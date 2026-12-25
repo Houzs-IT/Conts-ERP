@@ -3,9 +3,9 @@
    information"; migrations 0112, 0115). Three sections, the same fields, order,
    labels and required marks everywhere it is used:
 
-     Order information  Project, Start date, End date, Building, Unit, Property type *, Layout *, Built-up sq ft *
+     Order information  Project, Start date, End date, Building, Unit *, Property type *, Layout *, Built-up sq ft
      Customer           Customer name *, Phone *, Email, Salesperson
-     Delivery address   Address line 1 *, Address line 2, State, City, Postcode, Country, Sales location
+     Delivery address   Address line 1 *, Address line 2, State, City, Postcode (the last four required on a new record), Country, Sales location
 
    Order information comes first (picking the project fills the rest), full width;
    Customer and Delivery address follow side by side at equal height on wide pages.
@@ -29,15 +29,20 @@ import { usePickableStaff } from "../../../vendor/scm/lib/admin-queries";
 import { soInfoApi } from "./customerPropertyApi";
 import {
   applyLayout,
+  cleanBedroomsTyped,
   layoutFor,
+  OTHER_LAYOUT_VALUE,
   projectGaps,
   projectDatesText,
   type CustomerPropertyValue,
   type ProjectShared,
   type PropertyLists,
 } from "./customerPropertyModel";
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from "../../../lib/addressLineCopy";
 
 const input = "h-9 w-full min-w-0 rounded-md border border-border bg-surface px-2.5 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:bg-surface-dim disabled:text-ink-secondary";
+// Native selects indent their text ~4px past the padding; appearance-none lines it up with the inputs (index.css paints the chevron).
+const selectInput = `${input} appearance-none`;
 const ring = "border-err ring-2 ring-err/15";
 const labelCls = "mb-1 block text-[11px] font-semibold uppercase tracking-wide";
 
@@ -142,7 +147,7 @@ function ProjectPicker({ value, project, onPick, disabled, id }: {
         <ul role="listbox" className="absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-md border border-border bg-surface py-1 shadow-lg">
           {state === "loading" && rows.length === 0 && <li className="px-3 py-2 text-sm text-ink-secondary">Searching...</li>}
           {state === "error" && <li className="px-3 py-2 text-sm text-err">Projects could not be loaded. Try again.</li>}
-          {state !== "error" && rows.length === 0 && state !== "loading" && <li className="px-3 py-2 text-sm text-ink-secondary">No project without a sales order matches. A project takes one sales order; to start a new one, create it under Projects first.</li>}
+          {state !== "error" && rows.length === 0 && state !== "loading" && <li className="px-3 py-2 text-sm text-ink-secondary">No project matches. To start a new one, create it under Projects first.</li>}
           {rows.map((p) => (
             <li key={p.id}>
               <button
@@ -181,6 +186,12 @@ export interface CustomerBlockProps {
   readOnly?: boolean;
   /** Only managers may give an order to another salesperson (the SO's own rule); the project lets anyone with edit rights. */
   canChangeSalesperson?: boolean;
+  /** A record not saved yet: Address line 2, State, City and Postcode are required too. */
+  isNew?: boolean;
+  /** A new sales order: it becomes the project's contract, so it must name the project. */
+  isProjectRequired?: boolean;
+  isCustomerRequired?: boolean;
+  isAddressRequired?: boolean;
   /** Before migration 0112: no property lists, so the property fields are left out. */
   hideProperty?: boolean;
   /** "columns": Customer and Delivery address on the left, Order information on the right (wide pages). */
@@ -191,7 +202,7 @@ export interface CustomerBlockProps {
 
 export function CustomerBlock({
   mode, value, onChange, lists, project, onPickProject, missing, disabled, lockedKeys, readOnly = false,
-  canChangeSalesperson = true, hideProperty = false, arrangement = "stack", orderInfoFooter,
+  canChangeSalesperson = true, isNew = false, isProjectRequired = false, isCustomerRequired = true, isAddressRequired = true, hideProperty = false, arrangement = "stack", orderInfoFooter,
 }: CustomerBlockProps) {
   const uid = useId();
   const id = (k: string) => `${uid}-${k}`;
@@ -200,10 +211,15 @@ export function CustomerBlock({
   const off = (k: keyof CustomerPropertyValue) => disabled || !!lockedKeys?.has(k);
   const layouts = lists?.layouts ?? [];
   const types = lists?.propertyTypes ?? [];
-  const pickedLayout = layoutFor(value, layouts);
+  const [didChooseOtherLayout, setDidChooseOtherLayout] = useState(false);
+  const matchedLayout = layoutFor(value, layouts);
+  /* Counts typed under "Others" can equal a listed layout's; the typed name keeps it on "Others". */
+  const isTypedName = value.layoutLabel.trim() !== "" && matchedLayout?.label.toLowerCase() !== value.layoutLabel.trim().toLowerCase();
+  const pickedLayout = didChooseOtherLayout || isTypedName ? null : matchedLayout;
   const typeOptions = types.filter((t) => t.active || t.label === value.propertyType);
   const typeMissingFromList = value.propertyType && !types.some((t) => t.label === value.propertyType);
   const layoutOptions = layouts.filter((l) => l.active || l.id === pickedLayout?.id);
+  const isOtherPicked = !pickedLayout && (didChooseOtherLayout || value.layoutLabel.trim() !== "");
 
   /* Address: the same locality cascade the sales order uses (scm.my_localities). */
   const loc = useLocalities();
@@ -228,13 +244,14 @@ export function CustomerBlock({
   const staffRows = (staff.data ?? []).filter((s) => s.active || s.id === value.salespersonId);
   const staffName = (sid: string) => {
     const s = staffRows.find((x) => x.id === sid);
-    return s ? `${s.name} (${s.staffCode})` : sid && project?.salespersonId === sid ? project.salespersonName : "";
+    return s ? s.name : sid && project?.salespersonId === sid ? project.salespersonName : "";
   };
 
   const gaps = mode === "so" && project ? projectGaps(project) : [];
   const projectLabel = project ? `${project.code ?? `#${project.id}`} · ${project.name}` : mode === "project" ? "New project" : "";
   const dates = projectDatesText(project, mode);
-  const layoutText = value.layoutLabel || (value.bedrooms !== "" ? `${value.bedrooms} bed ${value.bathrooms} bath` : "");
+  const countsText = value.bedrooms !== "" ? `${value.bedrooms} bed ${value.bathrooms} bath` : "";
+  const layoutText = isOtherPicked && value.layoutLabel && countsText ? `${value.layoutLabel} · ${countsText}` : value.layoutLabel || countsText;
 
   /* Read-only: the same sections, fields, order and labels, as compact rows. */
   if (readOnly) {
@@ -280,13 +297,13 @@ export function CustomerBlock({
   const customer = (
     <Section title="Customer" fill={arrangement === "columns"}>
       <div className="grid grid-cols-1 gap-x-3 gap-y-3 sm:grid-cols-2">
-        <Cell label="Customer name" required missing={miss("Customer name")} htmlFor={id("name")}>
+        <Cell label="Customer name" required={isCustomerRequired} missing={miss("Customer name")} htmlFor={id("name")}>
           <input id={id("name")} className={cn(input, miss("Customer name") && ring)} value={value.customerName} disabled={off("customerName")}
             placeholder="e.g. Lim Mei Hua" onChange={(e) => set({ customerName: e.target.value })} />
         </Cell>
-        <Cell label="Phone" required missing={miss("Phone number")}>
+        <Cell label="Phone" required={isCustomerRequired} missing={miss("Phone number")}>
           <div className={cn(miss("Phone number") && "rounded-md ring-2 ring-err/30")}>
-            <PhoneInput className={input} value={value.customerPhone} onChange={(v) => set({ customerPhone: v })} disabled={off("customerPhone")} aria-label="Phone" />
+            <PhoneInput className={input} value={value.customerPhone} onChange={(phone) => set({ customerPhone: phone })} disabled={off("customerPhone")} aria-label="Phone" />
           </div>
         </Cell>
         <Cell label="Email" htmlFor={id("email")}>
@@ -294,13 +311,13 @@ export function CustomerBlock({
             placeholder="customer@example.com" onChange={(e) => set({ customerEmail: e.target.value })} />
         </Cell>
         <Cell label="Salesperson" htmlFor={id("sales")}>
-          <select id={id("sales")} className={input} value={value.salespersonId} disabled={off("salespersonId") || !canChangeSalesperson}
+          <select id={id("sales")} className={selectInput} value={value.salespersonId} disabled={off("salespersonId") || !canChangeSalesperson}
             onChange={(e) => set({ salespersonId: e.target.value })}>
             <option value="">{staff.isLoading ? "Loading..." : "Not set"}</option>
             {value.salespersonId && !staffRows.some((s) => s.id === value.salespersonId) && (
               <option value={value.salespersonId}>{project?.salespersonName || "Former staff"}</option>
             )}
-            {staffRows.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.staffCode})</option>)}
+            {staffRows.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
         </Cell>
       </div>
@@ -310,26 +327,30 @@ export function CustomerBlock({
   const address = (
     <Section title="Delivery address" fill={arrangement === "columns"}>
       <div className="grid grid-cols-1 gap-x-3 gap-y-3 sm:grid-cols-2">
-        <Cell label="Address line 1" required missing={miss("Address line 1")} className="sm:col-span-2" htmlFor={id("a1")}>
+        <Cell label={ADDRESS_LINE_1_LABEL} required={isAddressRequired} missing={miss("Address line 1")} className="sm:col-span-2" htmlFor={id("a1")}>
           <input id={id("a1")} className={cn(input, miss("Address line 1") && ring)} value={value.address1} disabled={off("address1")}
-            placeholder="Unit, street, area" onChange={(e) => set({ address1: e.target.value })} />
+            placeholder={ADDRESS_LINE_1_PLACEHOLDER} onChange={(e) => set({ address1: e.target.value })} />
         </Cell>
-        <Cell label="Address line 2" className="sm:col-span-2" htmlFor={id("a2")}>
-          <input id={id("a2")} className={input} value={value.address2} disabled={off("address2")}
-            placeholder="Apt, floor, building (optional)" onChange={(e) => set({ address2: e.target.value })} />
+        <Cell label={ADDRESS_LINE_2_LABEL} required={isNew && isAddressRequired} missing={miss("Address line 2")} className="sm:col-span-2" htmlFor={id("a2")}>
+          <input id={id("a2")} className={cn(input, miss("Address line 2") && ring)} value={value.address2} disabled={off("address2")}
+            placeholder={ADDRESS_LINE_2_PLACEHOLDER} onChange={(e) => set({ address2: e.target.value })} />
         </Cell>
-        <Cell label="State">
-          <StatePicker value={value.state} selectClassName={input} disabled={off("state")}
-            onChange={(next) => onChange({ ...value, ...pickState(next), postcode: value.postcode })} />
+        <Cell label="State" required={isNew && isAddressRequired} missing={miss("State")}>
+          <div className={cn(miss("State") && "rounded-md ring-2 ring-err/30")}>
+            <StatePicker value={value.state} selectClassName={input} disabled={off("state")}
+              onChange={(next) => onChange({ ...value, ...pickState(next), postcode: value.postcode })} />
+          </div>
         </Cell>
-        <Cell label="City">
-          <SearchableSelect className={input} value={value.city} disabled={off("city") || loc.isLoading} ariaLabel="City"
-            placeholder={loc.isLoading ? "Loading..." : cityPlaceholder(value.state)}
-            options={cities.map((c) => ({ value: c, label: c }))}
-            onChange={(c) => onChange({ ...value, ...pickCity(rows, triple, c), postcode: value.postcode })} />
+        <Cell label="City" required={isNew && isAddressRequired} missing={miss("City")}>
+          <div className={cn(miss("City") && "rounded-md ring-2 ring-err/30")}>
+            <SearchableSelect className={input} value={value.city} disabled={off("city") || loc.isLoading} ariaLabel="City"
+              placeholder={loc.isLoading ? "Loading..." : cityPlaceholder(value.state)}
+              options={cities.map((c) => ({ value: c, label: c }))}
+              onChange={(c) => onChange({ ...value, ...pickCity(rows, triple, c), postcode: value.postcode })} />
+          </div>
         </Cell>
-        <Cell label="Postcode" htmlFor={id("postcode")}>
-          <input id={id("postcode")} className={input} value={value.postcode} disabled={off("postcode")} inputMode="numeric"
+        <Cell label="Postcode" required={isNew && isAddressRequired} missing={miss("Postcode")} htmlFor={id("postcode")}>
+          <input id={id("postcode")} className={cn(input, miss("Postcode") && ring)} value={value.postcode} disabled={off("postcode")} inputMode="numeric"
             autoComplete="postal-code" placeholder="e.g. 05000" onChange={(e) => set({ postcode: e.target.value })} />
         </Cell>
         <Cell label="Country">
@@ -348,7 +369,7 @@ export function CustomerBlock({
       note={mode === "so" ? <span className="text-[11px] text-ink-secondary">Shared with the project</span> : undefined}
     >
       <div className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-4">
-        <Cell label="Project" className="col-span-2" htmlFor={id("project")}>
+        <Cell label="Project" required={isProjectRequired} missing={miss("Project")} className="col-span-2" htmlFor={id("project")}>
           {mode === "so"
             ? <ProjectPicker id={id("project")} value={value.projectId} project={project ?? null} onPick={(p) => onPickProject?.(p)} disabled={off("projectId")} />
             : <ReadOnly>{projectLabel}</ReadOnly>}
@@ -365,14 +386,14 @@ export function CustomerBlock({
           <input id={id("building")} className={input} value={value.building} disabled={off("building")} placeholder="e.g. Skyline Residence"
             onChange={(e) => set({ building: e.target.value })} />
         </Cell>
-        <Cell label="Unit" htmlFor={id("unit")}>
-          <input id={id("unit")} className={input} value={value.unitNo} disabled={off("unitNo")} placeholder="A-12-3"
+        <Cell label="Unit No." required={!hideProperty && isAddressRequired} missing={miss("Unit")} htmlFor={id("unit")}>
+          <input id={id("unit")} className={cn(input, miss("Unit") && ring)} value={value.unitNo} disabled={off("unitNo")} placeholder="A-12-3"
             onChange={(e) => set({ unitNo: e.target.value })} />
         </Cell>
         {!hideProperty && (
           <>
             <Cell label="Property type" required missing={miss("Property type")} htmlFor={id("ptype")}>
-              <select id={id("ptype")} className={cn(input, miss("Property type") && ring)} value={value.propertyType} disabled={off("propertyType")}
+              <select id={id("ptype")} className={cn(selectInput, miss("Property type") && ring)} value={value.propertyType} disabled={off("propertyType")}
                 onChange={(e) => set({ propertyType: e.target.value })}>
                 <option value="">Choose...</option>
                 {typeMissingFromList && <option value={value.propertyType}>{value.propertyType}</option>}
@@ -380,18 +401,35 @@ export function CustomerBlock({
               </select>
             </Cell>
             <Cell label="Layout" required missing={miss("Layout")} className="col-span-2" htmlFor={id("layout")}>
-              <select id={id("layout")} className={cn(input, miss("Layout") && ring)} disabled={off("layoutLabel")}
-                value={pickedLayout ? String(pickedLayout.id) : value.layoutLabel ? "custom" : ""}
+              <select id={id("layout")} className={cn(selectInput, miss("Layout") && ring)} disabled={off("layoutLabel")}
+                value={isOtherPicked ? OTHER_LAYOUT_VALUE : pickedLayout ? String(pickedLayout.id) : ""}
                 onChange={(e) => {
-                  if (e.target.value === "custom") return;
-                  onChange(applyLayout(value, layouts.find((l) => String(l.id) === e.target.value) ?? null));
+                  const isOther = e.target.value === OTHER_LAYOUT_VALUE;
+                  setDidChooseOtherLayout(isOther);
+                  onChange(applyLayout(value, isOther ? null : layouts.find((l) => String(l.id) === e.target.value) ?? null));
                 }}>
                 <option value="">Choose...</option>
-                {!pickedLayout && value.layoutLabel && <option value="custom">{value.layoutLabel}</option>}
                 {layoutOptions.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+                <option value={OTHER_LAYOUT_VALUE}>Others</option>
               </select>
+              {isOtherPicked && (
+                <div className="mt-1.5 grid grid-cols-2 gap-2">
+                  <Cell label="Layout name" required missing={miss("Layout")} className="col-span-2" htmlFor={id("layoutname")}>
+                    <input id={id("layoutname")} className={cn(input, miss("Layout") && ring)} value={value.layoutLabel} disabled={off("layoutLabel")}
+                      placeholder="e.g. Penthouse duplex" onChange={(e) => set({ layoutLabel: e.target.value })} />
+                  </Cell>
+                  <Cell label="Bedrooms" required missing={miss("Bedrooms")} htmlFor={id("bedrooms")}>
+                    <input id={id("bedrooms")} inputMode="text" className={cn(input, miss("Bedrooms") && ring)} value={value.bedrooms}
+                      disabled={off("layoutLabel")} placeholder="0" onChange={(e) => set({ bedrooms: cleanBedroomsTyped(e.target.value) })} />
+                  </Cell>
+                  <Cell label="Bathrooms" required missing={miss("Bathrooms")} htmlFor={id("bathrooms")}>
+                    <input id={id("bathrooms")} inputMode="numeric" className={cn(input, miss("Bathrooms") && ring)} value={value.bathrooms}
+                      disabled={off("layoutLabel")} placeholder="0" onChange={(e) => set({ bathrooms: e.target.value.replace(/\D/g, "").slice(0, 2) })} />
+                  </Cell>
+                </div>
+              )}
             </Cell>
-            <Cell label="Built-up sq ft" required missing={miss("Built-up sq ft")} htmlFor={id("sqft")}>
+            <Cell label="Built-up sq ft" missing={miss("Built-up sq ft")} htmlFor={id("sqft")}>
               <input id={id("sqft")} inputMode="decimal" className={cn(input, miss("Built-up sq ft") && ring)} value={value.builtUpSqft}
                 disabled={off("builtUpSqft")} placeholder="e.g. 1,100" onChange={(e) => set({ builtUpSqft: e.target.value.replace(/[^\d.,]/g, "") })} />
             </Cell>

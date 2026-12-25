@@ -4,6 +4,7 @@ import { ownerFor, VISIBLE } from '../../_lib/ownerScope';
 import { daysIn, todayMyt } from '../../_lib/ops';
 import { differingAccountTails } from '../../_lib/ownerBank';
 import { deductionTerm } from '../../../src/lib/statementTerms';
+import { movesReadyIn, reservationParts } from '../../_lib/unitMoves';
 
 /** GET /api/owner/summary?period=YYYY-MM — the gross-to-net for one finalised statement (the latest by default), payout and month stats. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
@@ -67,9 +68,14 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   // Accounts the units are paid to when any is not the main one (0180): bank and last four of each, never a number. [] otherwise.
   const accounts = st ? await differingAccountTails(env, st.id) : [];
 
+  // A guest who moved to another unit part-way (unitMoves.ts) counts on each unit for its own nights and that share of
+  // the money, as on the statement.
+  const parts = reservationParts(['id', 'state', 'channel', 'collected_revenue'], await movesReadyIn(env));
   const perf = await one<any>(env, `
-    SELECT COUNT(*) AS bookings, COALESCE(SUM(r.check_out::date - r.check_in::date), 0) AS nights, COALESCE(SUM(r.collected_revenue), 0) AS revenue
-    FROM reservations r JOIN units u ON u.id = r.unit_id
+    SELECT COUNT(DISTINCT r.id) AS bookings, COALESCE(SUM(r.check_out::date - r.check_in::date), 0) AS nights,
+           COALESCE(SUM(CASE WHEN r.moved_on IS NULL THEN r.collected_revenue::numeric
+             ELSE r.collected_revenue::numeric * (r.check_out::date - r.check_in::date) / (r.stay_out::date - r.stay_in::date) END), 0)::float8 AS revenue
+    FROM ${parts} r JOIN units u ON u.id = r.unit_id
     WHERE u.owner_id = ? AND r.state IN ('confirmed','checked_in','checked_out') AND r.channel NOT IN ('maintenance_block','owner_stay') AND r.check_in BETWEEN ? AND ?`, owner.id, start, end);
   const reviews = await one<any>(env, `
     SELECT ROUND(AVG(v.rating)::numeric, 2) AS rating, COUNT(*) AS n FROM reviews v JOIN units u ON u.id = v.unit_id

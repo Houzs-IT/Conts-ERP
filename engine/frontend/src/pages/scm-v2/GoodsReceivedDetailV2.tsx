@@ -3,6 +3,7 @@
 // Received value + qty landed, tinted green once posted.
 
 import { takeBack } from '../../lib/backTrail';
+import { PHONE_MORE_BUTTON, phoneMoreHeaderClass } from "../../components/scm-v2/phoneMoreActions";
 import { lazy, useCallback, useMemo, useState, type ReactNode } from "react";
 import { buildVariantSummary, fmtDate, fmtMoneySen, orderLineIdentity, fmtQty } from "@2990s/shared";
 import { formatPhone } from "@2990s/shared/phone";
@@ -35,7 +36,9 @@ import {
   useGrnDetail,
   usePostGrn,
   useCancelGrn,
+  GOODS_RECEIVED_REF,
 } from "../../vendor/scm/lib/grn-queries";
+import { useDocNumberInAddress } from "../../lib/docRef";
 import { useSupplierDetail } from "../../vendor/scm/lib/suppliers-queries";
 import { skuMapFromBindings, supplierCodeFor } from "../../vendor/scm/lib/supplier-doc-data";
 import { useSetBreadcrumbs } from "../../hooks/useBreadcrumbs";
@@ -250,7 +253,7 @@ function ReceivedHeroCard({ header, items }: { header: GrnHeader; items: GrnItem
       <div className="mt-4 space-y-2 border-t border-white/10 pt-4">
         <HeroLine k="Qty received" v={String(receivedQty)} />
         <HeroLine k="Qty on PO" v={String(orderedQty)} />
-        <HeroLine k="Total value" v={fmtMoney(total, header.currency)} strong />
+        <HeroLine k="Total" v={fmtMoney(total, header.currency)} strong />
         {isForeign && (
           <>
             <HeroLine k={`Rate (MYR / 1 ${header.currency})`} v={String(rate)} />
@@ -314,9 +317,8 @@ export function GoodsReceivedDetailV2() {
 }
 
 function GoodsReceivedDetailV2ReadOnly() {
-  const { id } = useParams<{ id: string }>();
-  /* Renovation mode (mig 0116): the project and each line's room / category copied from the PO. */
-  const reno = useRenoDocInfo("gr", id);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
   const navigate = useNavigate();
 
@@ -331,7 +333,11 @@ function GoodsReceivedDetailV2ReadOnly() {
   // (PI/PR). Consumed after `grn` resolves below.
   const [relMapOpen, setRelMapOpen] = useState(false);
 
-  const detail = useGrnDetail(id ?? null);
+  const detail = useGrnDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.grn?.id;
+  useDocNumberInAddress(GOODS_RECEIVED_REF, docRef, detail.data);
+  /* Renovation mode (mig 0116): the project and each line's room / category copied from the PO. */
+  const reno = useRenoDocInfo("gr", id);
   const postGrn = usePostGrn();
   const cancelGrn = useCancelGrn();
   const notify = useNotify();
@@ -385,11 +391,11 @@ function GoodsReceivedDetailV2ReadOnly() {
   // browser history happens to point). The list restores its own sticky
   // filters, so the prior filtered view comes back — no context lost.
   const goBack = () => navigate(takeBack(`${window.location.pathname}${window.location.search}`) ?? scmListReturnTo("/scm/grns"));
-  const goEdit = () => id && navigate(`/scm/grns/${id}?edit=1`);
+  const goEdit = () => docRef && navigate(`${GOODS_RECEIVED_REF.pagePath(docRef)}?edit=1`);
   /* "Add line" from the page you START on. The affordance existed only
      inside the editor, under a different name on each document, so the owner
      read it as missing (docs/bugs/0853). */
-  const goAddLine = () => id && navigate(addLineHref(`/scm/grns/${id}`));
+  const goAddLine = () => docRef && navigate(addLineHref(GOODS_RECEIVED_REF.pagePath(docRef)));
   // Render + download the GRN PDF via the shared jspdf generator (client-side),
   // mirroring the V1 GoodsReceivedDetail handler. The old `?print=1` navigation
   // was dead — nothing consumed that param — so the button did nothing.
@@ -560,8 +566,8 @@ function GoodsReceivedDetailV2ReadOnly() {
     },
     {
       key: "eta",
-      label: "ETA",
-      width: "96px",
+      label: "Delivery date",
+      width: "132px",
       align: "right",
       getValue: (l) => l.delivery_date ?? "",
       render: (l) => (
@@ -604,7 +610,7 @@ function GoodsReceivedDetailV2ReadOnly() {
     },
   ];
 
-  if (!id) {
+  if (!docRef) {
     return <div className="p-8 text-center text-ink-muted">No GRN specified.</div>;
   }
   if (detail.isPending) {
@@ -644,7 +650,7 @@ function GoodsReceivedDetailV2ReadOnly() {
             <ArrowLeft size={16} /> GRNs
           </button>
           <span className="font-mono text-[12.5px] font-semibold text-sidebar-ink">{grn.grn_number}</span>
-          <button type="button" className="text-sidebar-ink-muted" aria-label="More actions">
+          <button type="button" className={PHONE_MORE_BUTTON} aria-label="More actions" aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)}>
             <MoreHorizontal size={18} />
           </button>
         </div>
@@ -660,7 +666,7 @@ function GoodsReceivedDetailV2ReadOnly() {
         </div>
       </div>
 
-      <div className="sticky top-0 z-10 -mx-4 hidden border-b border-border bg-bg/95 px-4 py-4 backdrop-blur-sm sm:-mx-6 sm:px-6 md:block">
+      <div className={phoneMoreHeaderClass(moreOpen)}>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
             <button type="button" onClick={goBack} aria-label="Back to Goods Receipts" className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-ink-secondary hover:border-primary/50 hover:text-primary">
@@ -757,7 +763,7 @@ function GoodsReceivedDetailV2ReadOnly() {
               </div>
               {grn.notes && (
                 <div className="mt-4 rounded-lg border border-warning-text/25 bg-warning-bg px-4 py-3">
-                  <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-warning-text">Note</div>
+                  <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-warning-text">Remarks</div>
                   <p className="mt-1.5 text-[13px] leading-relaxed text-warning-text">{grn.notes}</p>
                 </div>
               )}

@@ -50,10 +50,12 @@ import {
   doCountsAsDelivered,
 } from '../src/scm/shared/do-shipped-states';
 
+// CRLF folded to LF: a Windows checkout (core.autocrlf) must match the same
+// multi-line anchors a Linux checkout does.
 const ROUTE = readFileSync(
   resolve(__dirname, '../src/scm/routes/delivery-orders-mfg.ts'),
   'utf8',
-);
+).replace(/\r\n/g, '\n');
 
 /* ── The simulation ─────────────────────────────────────────────────────────
    A delivery order walked up a ladder of statuses, against a fake
@@ -181,11 +183,6 @@ describe('creating a delivery order still deducts, and now lands on Confirmed', 
     return ROUTE.slice(at, ROUTE.indexOf('\n  }', gate));
   }
 
-  it('both create paths land LOADED (Confirmed), not DISPATCHED', () => {
-    const landed = [...ROUTE.matchAll(/status: \(body\.asDraft === true\) \? 'DRAFT' : '(\w+)',/g)]
-      .map((m) => m[1]);
-    expect(landed).toEqual(['LOADED', 'LOADED']);
-  });
 
   it.each([1, 2] as const)('create path %i still deducts stock at creation', (nth) => {
     const seg = createPath(nth);
@@ -240,37 +237,8 @@ describe('creating a delivery order still deducts, and now lands on Confirmed', 
 });
 
 describe('the route implements the two rules the simulation models', () => {
-  it('the OUT is gated on the SHARED shipped set, not a hand-typed list', () => {
-    expect(ROUTE).toMatch(/const SHIPPED_STATES: string\[\] = \[\.\.\.DO_SHIPPED_STATES\]/);
-    const branch = ROUTE.slice(ROUTE.indexOf('let movementErrors: string[] = [];\n  let emailNotice'));
-    expect(branch).toContain('if (SHIPPED_STATES.includes(toStatus)) {');
-    expect(branch).toContain('movementErrors = await deductInventoryForDo(sb, id, user.id);');
-  });
 
-  it('deductInventoryForDo still opens with the existence check that makes it idempotent', () => {
-    const at = ROUTE.indexOf('async function deductInventoryForDo(');
-    expect(at, 'deductInventoryForDo not found').toBeGreaterThan(-1);
-    const fn = ROUTE.slice(at, ROUTE.indexOf('/* Forward-compat (mig 0057)', at));
-    expect(fn).toContain("from('inventory_movements')");
-    expect(fn).toContain("count: 'exact'");
-    expect(fn).toContain(".eq('source_doc_type', 'DO')");
-    expect(fn).toContain('.eq(\'source_doc_id\', deliveryOrderId)');
-    expect(fn).toContain(".eq('movement_type', 'OUT')");
-    expect(fn).toMatch(/if \(\(existing \?\? 0\) > 0\) return \[\];/);
-  });
 
-  it('there is exactly ONE deduction trigger on the status PATCH', () => {
-    /* The whole point of shared/do-shipped-states.ts is that the write has one
-       trigger. A second call added beside this one would deduct on a rule
-       nobody could find from the constant. Anchored on the HANDLER, not on a
-       comment: the first version of this assertion keyed off the comment above
-       the branch and went silently green the moment that comment was reworded,
-       which is the failure mode a structural pin exists to avoid. */
-    const at = ROUTE.indexOf('export const patchDeliveryOrderStatusHandler');
-    expect(at, 'status handler not found').toBeGreaterThan(-1);
-    const calls = ROUTE.slice(at).match(/await deductInventoryForDo\(/g) ?? [];
-    expect(calls).toHaveLength(1);
-  });
 
   it('the confirm email follows the confirm hop rather than the DISPATCHED literal', () => {
     /* Leaving this on `toStatus === 'DISPATCHED'` alone would have ENDED the

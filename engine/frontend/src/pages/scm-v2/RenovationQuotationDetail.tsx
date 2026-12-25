@@ -12,7 +12,7 @@ import { DocAttachments } from '../../components/doc-attachments/DocAttachments'
 import { coverageStateOf } from '../../components/coverage-state';
 import { DataTable } from '../../components/DataTable';
 import { DetailAside, DetailGrid, DetailMain, Section } from '../../components/DetailLayout';
-import { refusalOf, useBrands, useQuotation, type QuotationView } from '../../lib/renovation/api';
+import { refusalOf, useBrands, useQuotation, useQuotationNumberInAddress, type QuotationView } from '../../lib/renovation/api';
 import { DATA_TABLE_LAYOUT_FAMILIES } from '../../components/dataTableLayoutFamilies';
 import { categoryRooms, roomOrdered } from '../../vendor/scm/lib/so-print-rooms';
 import { useMfgProducts } from '../../vendor/scm/lib/mfg-products-queries';
@@ -24,6 +24,7 @@ import { blockFromQuote, quotationLines, type QuotationLine } from './renovation
 import { RenovationOrderInfoCells } from './RenovationSoOrderInfo';
 import { SoAreaLines, SoLinesViewToggle, type SoLinesView } from './renovationSoAreaLines';
 import { SoInstalments } from './renovationSoInstalments';
+import { instalmentPreview } from '../../vendor/shared/renovation-money';
 import {
   AsideCard, Field, fmtMoney, initialsOf, KeyDateRow, OrderTotalCard, PersonRow, soLineColumns, SoAddressFields, SoCustomerFields, SoDetailHeader,
 } from './soDetailParts';
@@ -71,7 +72,7 @@ function QuotationView_({ view }: { view: QuotationView }) {
   const status = STATUS[quotation.status] ?? STATUS.DRAFT;
   const totals = revision.totals;
   const money = (sen: number) => fmtMoney(sen, 'MYR');
-  const columns = soLineColumns<QuotationLine>({ docNo: revision.docNo, docId: undefined, currency: 'MYR', status: quotation.status, coverage: coverageStateOf({ isLoading: false }) });
+  const columns = soLineColumns<QuotationLine>({ docNo: revision.docNo, docId: undefined, photoSource: 'reno', currency: 'MYR', status: quotation.status, coverage: coverageStateOf({ isLoading: false }) });
   const lineColumns = columns.filter((c) => LINE_COLUMNS.includes(c.key));
   const shownCount = rows.length;
   const editable = view.editable && canQuote;
@@ -134,7 +135,7 @@ function QuotationView_({ view }: { view: QuotationView }) {
               <DetailAside>
                 <div className="hidden space-y-3 md:block lg:sticky lg:top-[124px]">
                   <OrderTotalCard header={{ currency: 'MYR', status: quotation.status }} title="Quotation total" statusShown={status}
-                    subtotalSen={totals.netSen} discountSen={totals.docDiscountSen} totalSen={totals.finalSen} />
+                    subtotalSen={totals.netSen} discountSen={totals.docDiscountSen} totalDiscountSen={totals.docDiscountSen} totalSen={totals.finalSen} />
                   <AsideCard title="Key dates">
                     <KeyDateRow k="Quotation date" v={fmtDate(header.docDate)} />
                     <KeyDateRow k="Valid until" v={header.validUntil ? fmtDate(header.validUntil) : 'Not set'} muted={!header.validUntil} />
@@ -167,14 +168,18 @@ function QuotationView_({ view }: { view: QuotationView }) {
             <DocAttachments docType="quotation" docId={quotation.id} canEdit={canQuote} />
 
             <Section title="Payment schedule">
-              <SoInstalments money={money} rows={revision.instalments.map((i) => ({ seq: i.seq, label: i.label, pctBp: i.pctBp, amountSen: Math.round((totals.finalSen * i.pctBp) / 10000), paidSen: 0 }))} />
+              {/* As the bills will be: the last payment takes the remainder, so the four add up to the total to the sen. */}
+              <SoInstalments money={money} rows={(() => {
+                const bills = new Map(instalmentPreview(revision.instalments, totals.finalSen, new Map()).map((b) => [b.seq, b.amountSen]));
+                return revision.instalments.map((i) => ({ seq: i.seq, label: i.label, pctBp: i.pctBp, amountSen: bills.get(i.seq) ?? 0, paidSen: 0 }));
+              })()} />
             </Section>
 
             <Section title="Quotation details">
               <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-3">
                 <Field label="Attention" value={header.attention || '—'} muted={!header.attention} />
                 <Field label="Prepared by" value={header.preparedBy || '—'} muted={!header.preparedBy} />
-                {header.docDiscountSen > 0 && <Field label={header.docDiscountLabel || 'Discount'} value={money(header.docDiscountSen)} />}
+                {header.docDiscountSen > 0 && <Field label={header.docDiscountLabel || 'Total discount'} value={money(header.docDiscountSen)} />}
                 {header.intro && <Field label="Intro sentence" value={header.intro} />}
               </div>
             </Section>
@@ -190,6 +195,7 @@ export function RenovationQuotationDetail() {
   const [params] = useSearchParams();
   const rev = params.get('rev') ? Number(params.get('rev')) : undefined;
   const q = useQuotation(id, rev);
+  useQuotationNumberInAddress(id, rev, q.data);
   if (params.get('edit') === '1') return <SalesOrderNew asQuotation />;
   if (!q.data) return <div className="p-8 text-center text-[13px] text-ink-muted">{q.error ? refusalOf(q.error).message : 'Loading quotation…'}</div>;
   return <QuotationView_ view={q.data} />;

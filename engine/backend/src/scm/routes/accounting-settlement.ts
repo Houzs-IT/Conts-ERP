@@ -25,21 +25,26 @@
 // scm.payment_voucher.post rather than mint a key nobody holds).
 // ----------------------------------------------------------------------------
 
+/* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped throughout the acc layer (as in Houzs, where this code comes from) */
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { refreshUnconfirmedLinks, type LinkRow } from '../../acc/settlement';
-import { hasHouzsPerm } from '../lib/houzs-perms';
+import { canReadBooks, hasHouzsPerm } from '../lib/houzs-perms';
 import { requireActiveCompanyId, allowedCompanyIds } from '../lib/companyScope';
 import { todayMyt } from '../lib/my-time';
-import { parseStatement, type StatementColumnMap } from '../../acc/settlement-parse';
+import { cardTotalsOf, parseStatement, type StatementColumnMap } from '../../acc/settlement-parse';
 import { matchStatement, recordedNotArrived, listOnce, UNTAGGED_LIST, type MatchBucket, type PaymentCandidate } from '../../acc/settlement-match';
 import {
-  loadAcquirer, loadPaymentCandidates, loadSettledKeys, linesAlreadyOnFile, confirmSettlementRow, postStatementCharge,
+  loadAcquirer, loadPaymentCandidates, loadSettledKeys, loadSettledKeysFor, linesAlreadyOnFile, confirmSettlementRow, confirmSettlementGroup, postStatementCharge,
+  releaseSettlementRow, notThisOf, turnedDownKeysOf, MAX_TURNED_DOWN,
   postBatchReceipt, loadBatchReceipts, undoBatchReceipt, unconfirmSettlementRow, clearOrphanBatch, findPaymentsForRow,
 } from '../../acc/settlement';
+import { rematchOpenLines } from '../../acc/settlement-rematch';
+import { chunkIn, paginateAll } from '../lib/paginate-all';
 import { resolveRoles } from '../../acc/rules';
 import { loadLineMonth, loadLiveMonthLock } from '../../acc/bank';
 import { lockedRefusal } from '../../acc/bank-lock';
+import { bankFollowsMerchant, type BankFollows } from './accounting-bank';
 
 type Ctx = Context<{ Bindings: Env; Variables: Variables }>;
 
@@ -47,6 +52,13 @@ type Ctx = Context<{ Bindings: Env; Variables: Variables }>;
     other). One wrapper, so no handler in this file can be added without it. */
 const guard = (handler: (c: Ctx) => Promise<Response>) => async (c: Ctx): Promise<Response> => {
   if (!hasHouzsPerm(c, 'scm.payment_voucher.post')) {
+    return c.json({ error: "You don't have permission to reconcile acquirer settlements." }, 403);
+  }
+  return handler(c);
+};
+
+const readGuard = (handler: (c: Ctx) => Promise<Response>) => async (c: Ctx): Promise<Response> => {
+  if (!canReadBooks(c)) {
     return c.json({ error: "You don't have permission to reconcile acquirer settlements." }, 403);
   }
   return handler(c);
@@ -79,7 +91,21 @@ type StoredRow = {
   gross_sen: number; fee_sen: number; net_sen: number;
   bucket: string; match_reason: string | null; confirmed_at: string | null;
   posted_je_no: string | null; notes: string | null;
+  /** The lead line this one was matched together with (option B), else null. */
+  matched_with_row_id?: number | null;
+  /** The payments a person said this line is NOT ("Not this"), as "SOPAY:<id>" keys. */
+  not_this?: unknown;
+  /** 'QR' for a DuitNow QR line (owner 2026-11-09), else null — card. */
+  channel?: string | null;
 };
+
+/** The Online pool a report's QR lines are matched against — read only when it has one. */
+const onlinePoolFor = (
+  sb: Parameters<typeof loadPaymentCandidates>[0], companyId: number, acquirer: Parameters<typeof loadPaymentCandidates>[2],
+  from: string, to: string, hasQr: boolean,
+): ReturnType<typeof loadPaymentCandidates> => (hasQr
+  ? loadPaymentCandidates(sb, companyId, acquirer, from, to, [], { online: true })
+  : Promise.resolve({ ok: true as const, payments: [] }));
 
 /* ════════════════════════════════════════════════════════════════════════
    Acquirer setup — 决定4, entered once, shared by every company
@@ -94,12 +120,12 @@ type StoredRow = {
    the money lands in — per company, because the same merchant pays different
    companies into different banks. Owner, 2026-08-18: "例如pbb，在houzs 可能是
    maybank 收钱，但是在2990 是hong leong bank 收钱"). */
-export const settlementSetup = guard(async (c) => {
+export const settlementSetup = readGuard(async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
   const { data, error } = await sb.from('acc_acquirers')
-    .select('code, display_name, statement_format, has_unique_ref, fee_method, date_tolerance_days, column_map, total_net_label, dates_have_no_year, transit_account_code, fee_account_code, bank_account_code, is_active')
+    .select('code, display_name, statement_format, has_unique_ref, fee_method, date_tolerance_days, column_map, total_net_label, dates_have_no_year, transit_account_code, fee_account_code, bank_account_code, is_active, so_names')
     .eq('company_id', co.companyId).order('code');
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const acquirers = ((data ?? []) as Array<Record<string, any>>).map((a) => ({
@@ -150,6 +176,38 @@ export const settlementSetupSave = guard(async (c) => {
     global.date_tolerance_days = d;
   }
   if (body.columnMap !== undefined) global.column_map = body.columnMap ?? null;
+  /* The OTHER names the sales team keys this merchant as on a payment (owner
+     2026-10-21: 「Pinelabs=AEON，Public=PBB」). One name, one merchant: a name
+     two merchants both answered to would put the same sale in two statements'
+     pools, so it is refused, naming the merchant that already has it. */
+  if (body.soNames !== undefined) {
+    const raw: unknown[] = Array.isArray(body.soNames) ? body.soNames : String(body.soNames ?? '').split(',');
+    const names: string[] = [];
+    const seen = new Set<string>();
+    for (const v of raw) {
+      const t = String(v ?? '').trim();
+      if (t === '' || seen.has(t.toUpperCase())) continue;
+      if (t.length > 40) return c.json({ error: 'bad_so_name', message: `"${t.slice(0, 40)}…" is too long for a merchant name.` }, 400);
+      seen.add(t.toUpperCase());
+      names.push(t);
+    }
+    if (names.length > 10) return c.json({ error: 'bad_so_name', message: 'Give at most 10 other names.' }, 400);
+    const { data: allRaw, error: aErr } = await sb.from('acc_acquirer_config').select('code, display_name, so_names');
+    if (aErr) return c.json({ error: 'load_failed', reason: aErr.message }, 500);
+    const all = (allRaw ?? []) as Array<{ code: string; display_name: string; so_names: string[] | null }>;
+    const self = all.find((a) => a.code === code);
+    if (!self) return c.json({ error: 'not_found', message: `${code} is not a merchant.` }, 404);
+    const kept = names.filter((n) => n.toUpperCase() !== String(self.display_name).trim().toUpperCase());
+    for (const other of all) {
+      if (other.code === code) continue;
+      const theirs = [other.display_name, ...(other.so_names ?? [])].map((n) => String(n ?? '').trim().toUpperCase());
+      const clash = kept.find((n) => theirs.includes(n.toUpperCase()));
+      if (clash) {
+        return c.json({ error: 'so_name_taken', message: `"${clash}" is already ${other.display_name}'s name — one name can belong to one merchant only.` }, 409);
+      }
+    }
+    global.so_names = kept;
+  }
   if (Object.keys(global).length > 0) {
     global.updated_at = new Date().toISOString();
     const { error } = await sb.from('acc_acquirer_config').update(global).eq('code', code);
@@ -242,7 +300,7 @@ export const settlementMaintenance = guard(async (c) => {
      with them. A merchant no company uses is still a row: that is how a company
      starts using it. */
   const { data: cfgRaw, error: cErr } = await sb.from('acc_acquirer_config')
-    .select('code, display_name, statement_format, has_unique_ref, fee_method, date_tolerance_days, column_map, is_active')
+    .select('code, display_name, statement_format, has_unique_ref, fee_method, date_tolerance_days, column_map, is_active, so_names')
     .order('code');
   if (cErr) return c.json({ error: 'load_failed', reason: cErr.message }, 500);
 
@@ -328,6 +386,7 @@ export const settlementMaintenance = guard(async (c) => {
       fee_method: g.fee_method,
       date_tolerance_days: g.date_tolerance_days,
       column_map: g.column_map,
+      so_names: Array.isArray(g.so_names) ? g.so_names : [],
       ready: Boolean(g.statement_format && g.fee_method && g.column_map?.date && g.column_map?.gross),
       autoMatchable: g.has_unique_ref === true,
       byCompany,
@@ -359,6 +418,24 @@ export const settlementMaintenance = guard(async (c) => {
   });
 
   return c.json({ companies, merchants, banks, clearings, feeAccounts });
+});
+
+/* POST /rematch — decide one merchant's OPEN report lines again, for one
+   company (acc/settlement-rematch). Setup calls it after a merchant's matching
+   rule changes — its other names, its drift days, its unique reference — once
+   per company that uses the merchant: the rule is shared, the reports are each
+   company's own (owner 2026-10-21: 已经上传的报告也重新对一次). The company is
+   named like the maintenance writes name it, and the grant is re-checked. */
+export const settlementRematch = guard(async (c) => {
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
+  const target = maintenanceCompany(c, body.companyId);
+  if (!target.ok) return c.json(target.refusal, 409);
+  const code = String(body.acquirerCode ?? '').trim();
+  if (!code) return c.json({ error: 'no_merchant', message: 'Which merchant?' }, 400);
+  const r = await rematchOpenLines(c.get('supabase'), target.companyId, code);
+  if (!r.ok) return c.json({ error: 'rematch_failed', message: `${code} was not matched again: ${r.reason}`.slice(0, 190) }, 500);
+  return c.json(r);
 });
 
 
@@ -559,6 +636,12 @@ export const settlementUpload = guard(async (c) => {
     }, 409);
   }
   const stmt = dedupe.kept;
+  /* The head is what the acquirer owes THROUGH ITS CLEARING ACCOUNT: the card
+     lines. A DuitNow QR line's money reached the bank by its sale (owner
+     2026-11-09: 0000PP 是 qr direct 去 bank 的，不算卡机的) — it stays a line of
+     the report, matched to that sale, and never becomes money owed. */
+  const head = cardTotalsOf(stmt);
+  const qrRows = stmt.rows.filter((r) => r.channel === 'QR');
   const { data: batchRow, error: batchErr } = await sb.from('acc_settlement_batches').insert({
     company_id: co.companyId,
     acquirer_code: acquirerCode,
@@ -567,10 +650,10 @@ export const settlementUpload = guard(async (c) => {
     period_from: stmt.periodFrom,
     period_to: stmt.periodTo,
     row_count: stmt.rows.length,
-    gross_sen: stmt.grossSen,
-    fee_sen: stmt.feeSen,
-    net_sen: stmt.netSen,
-    stated_net_sen: stmt.statedNetSen,
+    gross_sen: head.grossSen,
+    fee_sen: head.feeSen,
+    net_sen: head.netSen,
+    stated_net_sen: head.statedNetSen,
     adjustment_sen: stmt.adjustmentSen,
     uploaded_by: (c.get('houzsUser') as { name?: string } | undefined)?.name ?? null,
   }).select('id').single();
@@ -590,19 +673,21 @@ export const settlementUpload = guard(async (c) => {
     await sb.from('acc_settlement_batches').delete().eq('id', batchId).eq('company_id', co.companyId);
   };
 
-  const [candidates, settled] = await Promise.all([
+  const [candidates, settled, online] = await Promise.all([
     /* The file's own references travel with the request: a payment carrying an
        exact reference must be found whatever its date (docs/bugs/0760). */
     loadPaymentCandidates(sb, co.companyId, acq.acquirer, stmt.periodFrom, stmt.periodTo,
       stmt.rows.map((r) => r.ref).filter((r): r is string => typeof r === 'string' && r !== '')),
     loadSettledKeys(sb, co.companyId),
+    onlinePoolFor(sb, co.companyId, acq.acquirer, stmt.periodFrom, stmt.periodTo, qrRows.length > 0),
   ]);
   if (!candidates.ok) { await abandonBatch(); return c.json({ error: 'load_failed', reason: candidates.reason }, 500); }
   if (!settled.ok) { await abandonBatch(); return c.json({ error: 'load_failed', reason: settled.reason }, 500); }
+  if (!online.ok) { await abandonBatch(); return c.json({ error: 'load_failed', reason: online.reason }, 500); }
 
   const decisions = matchStatement(
     { code: acq.acquirer.code, has_unique_ref: acq.acquirer.has_unique_ref, date_tolerance_days: acq.acquirer.date_tolerance_days },
-    stmt.rows, candidates.payments, settled.keys,
+    stmt.rows, candidates.payments, settled.keys, online.payments,
   );
 
   const { data: writtenRaw, error: rowsErr } = await sb.from('acc_settlement_rows').insert(
@@ -619,6 +704,8 @@ export const settlementUpload = guard(async (c) => {
       bucket: d.bucket,
       match_reason: d.matchReason,
       notes: d.clue,
+      /* Written only for a QR line, so a card-only upload's insert is what it always was. */
+      ...(d.row.channel === 'QR' ? { channel: 'QR' } : {}),
     })),
   ).select('id, line_no');
   if (rowsErr) { await abandonBatch(); return c.json({ error: 'save_failed', reason: rowsErr.message }, 500); }
@@ -679,11 +766,14 @@ export const settlementUpload = guard(async (c) => {
        batch, each with the report and line they are on (docs/bugs/0823). */
     alreadyOnReport: dedupe.alreadyOn.length,
     alreadyOnReportDetail: dedupe.alreadyOn,
-    statedNetSen: stmt.statedNetSen,
+    statedNetSen: head.statedNetSen,
     adjustmentSen: stmt.adjustmentSen,
-    grossSen: stmt.grossSen,
-    feeSen: stmt.feeSen,
-    netSen: stmt.netSen,
+    grossSen: head.grossSen,
+    feeSen: head.feeSen,
+    netSen: head.netSen,
+    /* The QR lines the file carried — money already in the bank by its sales. */
+    qrLines: qrRows.length,
+    qrSen: qrRows.reduce((s, r) => s + r.grossSen, 0),
     periodFrom: stmt.periodFrom,
     periodTo: stmt.periodTo,
     buckets: { MATCHED: autoMatched, NEEDS_CONFIRM: count('NEEDS_CONFIRM') + (count('MATCHED') - autoMatched), UNMATCHED: count('UNMATCHED'), IGNORED: 0 },
@@ -697,34 +787,66 @@ const BATCH_COLUMNS =
 const payableOf = (b: { stated_net_sen?: number | null; net_sen?: number | null }) =>
   Number(b.stated_net_sen ?? b.net_sen ?? 0);
 
+/** What the bank or acquirer KEPT off each statement's payout: charges booked
+    on an advice day (docs/bugs/0787) and charges kept off a credit, carried on
+    the receipt rows the caller already read (owner 2026-09-30). A read that
+    fails is a refusal, not "nothing was kept". */
+async function chargedByBatchOf(
+  sb: any, companyId: number, receipts: Array<{ batch_id: number; charge_sen?: number | null }>,
+): Promise<{ ok: true; byBatch: Map<number, number> } | { ok: false; reason: string }> {
+  const byBatch = new Map<number, number>();
+  const add = (id: number, sen: number) => { if (sen !== 0) byBatch.set(id, (byBatch.get(id) ?? 0) + sen); };
+  for (const r of receipts) add(Number(r.batch_id), Number(r.charge_sen ?? 0));
+  const { data, error } = await paginateAll<{ batch_id: number | null; charge_sen: number | null }>((f, t) => sb
+    .from('acc_settlement_payout_batches').select('batch_id, charge_sen')
+    .eq('company_id', companyId).order('id').range(f, t));
+  if (error) return { ok: false, reason: error.message };
+  for (const d of data ?? []) {
+    if (d.batch_id != null) add(Number(d.batch_id), Number(d.charge_sen ?? 0));
+  }
+  return { ok: true, byBatch };
+}
+
 /* GET /batches — the upload history, newest first, each carrying how much of
    its payout has actually arrived. Derived from the receipts on every read
    (§2.3: no caches), because "one statement, one credit" is not true — Hong
    Leong pays a multi-day statement one credit per day. */
-export const settlementBatches = guard(async (c) => {
+export const settlementBatches = readGuard(async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
-  const { data, error } = await sb.from('acc_settlement_batches')
-    .select(`${BATCH_COLUMNS}, uploaded_by`)
+  /* EVERY report, paged. This was the newest 100: by 2026-10-21 Houzs had 119
+     reports and 2990 140, so the oldest ones — and any line still open on them
+     — were off the screen with nothing saying so. Each read below pages the
+     same way, because each grows with every upload. */
+  const { data, error } = await paginateAll<Record<string, any>>((f, t) => sb
+    .from('acc_settlement_batches').select(`${BATCH_COLUMNS}, uploaded_by`)
     .eq('company_id', co.companyId)
-    .order('created_at', { ascending: false })
-    .limit(100);
+    .order('created_at', { ascending: false }).order('id', { ascending: false }).range(f, t));
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
-  const { data: recRaw, error: rcErr } = await sb.from('acc_settlement_receipts')
-    .select('batch_id, received_on, amount_sen').eq('company_id', co.companyId);
+  const { data: recRaw, error: rcErr } = await paginateAll<{ batch_id: number; received_on: string; amount_sen: number; charge_sen?: number | null }>((f, t) => sb
+    .from('acc_settlement_receipts').select('batch_id, received_on, amount_sen, charge_sen')
+    .eq('company_id', co.companyId).order('id').range(f, t));
   if (rcErr) return c.json({ error: 'load_failed', reason: rcErr.message }, 500);
+  /* What the bank or acquirer KEPT — booked on an advice day, or off a credit
+     (owner 2026-09-30) — settles the statement the way a credit does. */
+  const charged = await chargedByBatchOf(sb, co.companyId, (recRaw ?? []) as Array<{ batch_id: number; charge_sen?: number | null }>);
+  if (!charged.ok) return c.json({ error: 'load_failed', reason: charged.reason }, 500);
 
   /* How far the CARD MACHINE side has got. The two steps are two screens, so
      each list has to say where the other one stands: the payouts screen must
      not invite money against a statement nobody has reconciled. */
-  const { data: rowTally, error: rtErr } = await sb.from('acc_settlement_rows')
-    .select('batch_id, bucket, confirmed_at').eq('company_id', co.companyId);
+  const { data: rowTally, error: rtErr } = await paginateAll<{ batch_id: number; bucket: string; confirmed_at: string | null; channel?: string | null; gross_sen?: number | null }>((f, t) => sb
+    .from('acc_settlement_rows').select('batch_id, bucket, confirmed_at, channel, gross_sen')
+    .eq('company_id', co.companyId).order('id').range(f, t));
   if (rtErr) return c.json({ error: 'load_failed', reason: rtErr.message }, 500);
-  const reconciled = new Map<number, { confirmed: number; open: number; toConfirm: number; toChoose: number; noRecord: number }>();
-  for (const r of (rowTally ?? []) as Array<{ batch_id: number; bucket: string; confirmed_at: string | null }>) {
-    const at = reconciled.get(Number(r.batch_id)) ?? { confirmed: 0, open: 0, toConfirm: 0, toChoose: 0, noRecord: 0 };
+  const reconciled = new Map<number, { confirmed: number; open: number; toConfirm: number; toChoose: number; noRecord: number; qr: number; qrSen: number }>();
+  for (const r of (rowTally ?? []) as Array<{ batch_id: number; bucket: string; confirmed_at: string | null; channel?: string | null; gross_sen?: number | null }>) {
+    const at = reconciled.get(Number(r.batch_id)) ?? { confirmed: 0, open: 0, toConfirm: 0, toChoose: 0, noRecord: 0, qr: 0, qrSen: 0 };
+    /* The QR money a report carries (owner 2026-11-09) — in the bank by its
+       sales, so not part of what the report is owed; said beside it. */
+    if (r.channel === 'QR') { at.qr += 1; at.qrSen += Number(r.gross_sen ?? 0); }
     if (r.confirmed_at) at.confirmed += 1;
     else if (r.bucket !== 'IGNORED') {
       at.open += 1;
@@ -755,21 +877,26 @@ export const settlementBatches = guard(async (c) => {
 
   const batches = ((data ?? []) as Array<Record<string, any>>).map((b) => {
     const at = got.get(Number(b.id)) ?? { sen: 0, count: 0, lastOn: null };
-    const done = reconciled.get(Number(b.id)) ?? { confirmed: 0, open: 0, toConfirm: 0, toChoose: 0, noRecord: 0 };
+    const done = reconciled.get(Number(b.id)) ?? { confirmed: 0, open: 0, toConfirm: 0, toChoose: 0, noRecord: 0, qr: 0, qrSen: 0 };
     const payable = payableOf(b);
+    const kept = charged.byBatch.get(Number(b.id)) ?? 0;
     return {
       ...b,
+      qr_count: done.qr,
+      qr_gross_sen: done.qrSen,
       confirmed_count: done.confirmed,
       open_count: done.open,
       to_confirm_count: done.toConfirm,
       to_choose_count: done.toChoose,
       no_record_count: done.noRecord,
       received_sen: at.sen,
+      charged_sen: kept,
       receipt_count: at.count,
       /* The day it was FULLY received, and null while any of it is still out —
-         "partly in the bank" must not read as "in the bank". */
-      received_on: at.sen === payable && payable !== 0 ? at.lastOn : null,
-      outstanding_sen: payable - at.sen,
+         "partly in the bank" must not read as "in the bank". What the bank kept
+         counts as settled. */
+      received_on: at.sen + kept === payable && payable !== 0 ? at.lastOn : null,
+      outstanding_sen: payable - at.sen - kept,
     };
   });
   return c.json({ batches });
@@ -785,46 +912,74 @@ export const settlementBatchDetail = guard(async (c) => {
   if (!Number.isInteger(batchId)) return c.json({ error: 'bad_id' }, 400);
   const sb = c.get('supabase');
 
-  const { data: batch, error: bErr } = await sb.from('acc_settlement_batches')
-    .select(BATCH_COLUMNS)
-    .eq('id', batchId).eq('company_id', co.companyId).maybeSingle();
+  /* Reads that do not depend on each other run together. The lines carry the
+     company predicate too, so reading them beside the batch (rather than after
+     it proved to be this company's) can never load another company's rows. */
+  const [batchRes, paid, rowsRes] = await Promise.all([
+    sb.from('acc_settlement_batches')
+      .select(BATCH_COLUMNS)
+      .eq('id', batchId).eq('company_id', co.companyId).maybeSingle(),
+    /* Every credit recorded against this statement, and what is still out. */
+    loadBatchReceipts(sb, co.companyId, batchId),
+    sb.from('acc_settlement_rows')
+      .select('id, line_no, txn_date, ref, gross_sen, fee_sen, net_sen, bucket, match_reason, confirmed_at, posted_je_no, notes, matched_with_row_id, not_this, channel')
+      .eq('batch_id', batchId).eq('company_id', co.companyId).order('line_no'),
+  ]);
+  const { data: batch, error: bErr } = batchRes;
   if (bErr) return c.json({ error: 'load_failed', reason: bErr.message }, 500);
   if (!batch) return c.json({ error: 'not_found' }, 404);
   const b = batch as { acquirer_code: string; period_from: string; period_to: string };
 
-  /* Every credit recorded against this statement, and what is still out. */
-  const paid = await loadBatchReceipts(sb, co.companyId, batchId);
   if (!paid.ok) return c.json({ error: 'load_failed', reason: paid.reason }, 500);
 
-  const { data: rowsRaw, error: rErr } = await sb.from('acc_settlement_rows')
-    .select('id, line_no, txn_date, ref, gross_sen, fee_sen, net_sen, bucket, match_reason, confirmed_at, posted_je_no, notes')
-    .eq('batch_id', batchId).order('line_no');
+  const { data: rowsRaw, error: rErr } = rowsRes;
   if (rErr) return c.json({ error: 'load_failed', reason: rErr.message }, 500);
   const stored = (rowsRaw ?? []) as StoredRow[];
 
+  /* The payments already linked to each line — what the matched pile shows,
+     and what a re-opened line starts from. Read BEFORE the recompute, because
+     it decides which lines the recompute is even for. THIS report's lines
+     only: the whole company's links were read here, one call, and past
+     PostgREST's 1000-row ceiling a line's own link could be among the ones
+     silently dropped. Started now, awaited after the candidates. */
+  const linksP = chunkIn<Record<string, any>, number>(stored.map((r) => Number(r.id)), (batch, f, t) => sb
+    .from('acc_settlement_matches').select('settlement_row_id, payment_source, payment_id, doc_no, amount_sen')
+    .eq('company_id', co.companyId).in('settlement_row_id', batch).order('id').range(f, t));
+  const rolesP = resolveRoles(sb, co.companyId);
+
   const acq = await loadAcquirer(sb, co.companyId, b.acquirer_code);
   if (!acq.ok) return c.json({ error: 'acquirer_unavailable', message: acq.reason }, 400);
-  const [candidates, settled] = await Promise.all([
+  /* WHICH BANK this merchant pays THIS company (named in the reply below). */
+  const bankP = rolesP.then(async (roles) => {
+    const code = acq.acquirer.bank_account_code || roles.BANK_DEFAULT;
+    const { data, error } = await sb.from('accounts')
+      .select('account_code, account_name').eq('company_id', co.companyId).eq('account_code', code).maybeSingle();
+    return { code, data, error };
+  });
+  const [candidates, online] = await Promise.all([
     /* The stored lines' own references travel with the request, so a payment
        carrying an exact reference is found whatever its date — the four PBB
        lines that read "No payment recorded near …" while their payment sat in
        the ERP, keyed a week late (docs/bugs/0760). */
     loadPaymentCandidates(sb, co.companyId, acq.acquirer, b.period_from, b.period_to,
       stored.map((r) => r.ref).filter((r): r is string => typeof r === 'string' && r !== '')),
-    loadSettledKeys(sb, co.companyId),
+    /* A report's QR lines are matched to Online sales (owner 2026-11-09). */
+    onlinePoolFor(sb, co.companyId, acq.acquirer, b.period_from, b.period_to, stored.some((r) => r.channel === 'QR')),
   ]);
   if (!candidates.ok) return c.json({ error: 'load_failed', reason: candidates.reason }, 500);
+  if (!online.ok) return c.json({ error: 'load_failed', reason: online.reason }, 500);
+  const everyPayment = [...candidates.payments, ...online.payments];
+  /* Which of THESE payments another line already claimed. The matcher only
+     asks about the payments it is given, so reading the claims of exactly those
+     gives it the same answer as reading every claim the company ever made —
+     which is what this was: the whole table, paged, on every open. */
+  const settled = await loadSettledKeysFor(sb, co.companyId, everyPayment);
   if (!settled.ok) return c.json({ error: 'load_failed', reason: settled.reason }, 500);
 
-  /* The payments already linked to each line — what the matched pile shows,
-     and what a re-opened line starts from. Read BEFORE the recompute, because
-     it decides which lines the recompute is even for. */
-  const { data: linkRaw, error: lErr } = await sb.from('acc_settlement_matches')
-    .select('settlement_row_id, payment_source, payment_id, doc_no, amount_sen')
-    .eq('company_id', co.companyId);
+  const { data: linkRaw, error: lErr } = await linksP;
   if (lErr) return c.json({ error: 'load_failed', reason: lErr.message }, 500);
   const linksByRow = new Map<number, Array<Record<string, unknown>>>();
-  for (const l of (linkRaw ?? []) as Array<Record<string, any>>) {
+  for (const l of linkRaw) {
     const list = linksByRow.get(Number(l.settlement_row_id));
     if (list) list.push(l);
     else linksByRow.set(Number(l.settlement_row_id), [l]);
@@ -847,32 +1002,68 @@ export const settlementBatchDetail = guard(async (c) => {
   const refresh = await refreshUnconfirmedLinks(sb, {
     companyId: co.companyId,
     links: openLinks,
-    known: new Map(candidates.payments.map((p) => [`${p.source}:${p.id}`, { amountSen: Number(p.amountSen), docNo: p.docNo || null }])),
+    known: new Map(everyPayment.map((p) => [`${p.source}:${p.id}`, { amountSen: Number(p.amountSen), docNo: p.docNo || null }])),
   });
   if (!refresh.ok) return c.json({ error: 'load_failed', reason: refresh.reason }, 500);
   const needsAHuman = open.filter((r) => (linksByRow.get(r.id) ?? []).length === 0);
   const suggestions = matchStatement(
     { code: acq.acquirer.code, has_unique_ref: acq.acquirer.has_unique_ref, date_tolerance_days: acq.acquirer.date_tolerance_days },
-    needsAHuman.map((r) => ({ lineNo: r.line_no, txnDate: String(r.txn_date).slice(0, 10), ref: r.ref, grossSen: Number(r.gross_sen), feeSen: Number(r.fee_sen), netSen: Number(r.net_sen) })),
+    needsAHuman.map((r) => ({
+      lineNo: r.line_no, txnDate: String(r.txn_date).slice(0, 10), ref: r.ref, grossSen: Number(r.gross_sen), feeSen: Number(r.fee_sen), netSen: Number(r.net_sen),
+      ...(r.channel === 'QR' ? { channel: 'QR' as const } : {}),
+    })),
     candidates.payments,
     settled.keys,
+    online.payments,
   );
   const byLine = new Map(suggestions.map((d) => [d.row.lineNo, d]));
 
   /* Every payment in the window, by key — the linked ones are in here too:
-     `settled.keys` gates the MATCHER, it does not shrink this list. */
-  const paymentOf = new Map(candidates.payments.map((p) => [`${p.source}:${p.id}`, p]));
+     `settled.keys` gates the MATCHER, it does not shrink this list. A QR
+     line's Online sale is in here as well, so a linked one reads in full. */
+  const paymentOf = new Map(everyPayment.map((p) => [`${p.source}:${p.id}`, p]));
+
+  /* LINES MATCHED TOGETHER (owner 2026-11-03, option B): the payments are
+     linked once, to the group's lead; every line of the group shows them, and
+     names the lines it was matched with. */
+  const leadOf = (r: StoredRow): number => (r.matched_with_row_id == null ? Number(r.id) : Number(r.matched_with_row_id));
+  const groupOf = new Map<number, StoredRow[]>();
+  for (const r of stored) {
+    if (r.matched_with_row_id == null) continue;
+    const lead = stored.find((x) => Number(x.id) === leadOf(r));
+    if (!lead) continue;
+    if (!groupOf.has(Number(lead.id))) groupOf.set(Number(lead.id), [lead]);
+    groupOf.get(Number(lead.id))!.push(r);
+  }
 
   const rows = stored.map((r) => {
     const s = byLine.get(r.line_no);
+    const group = groupOf.get(leadOf(r));
+    /* "Not this": a payment a person said this line is not is never offered to
+       it again — not as a candidate, a pair, the pre-tick, or the clue. */
+    const notThis = new Set(notThisOf(r.not_this));
+    const keep = <P extends { source: string; id: string }>(list: P[]): P[] => list.filter((p) => !notThis.has(`${p.source}:${p.id}`));
+    /* Whatever the matcher put forward — its match, its guess (owner 2026-11-10)
+       or the payments it offered — a turned-down one makes the clue say so, not
+       still call it "the only payment of this amount". */
+    const putForward = [...(s?.matched ?? []), ...(s?.suggested ?? []), ...(s?.candidates ?? [])];
+    const turnedDown = [...new Map(putForward.filter((p) => notThis.has(`${p.source}:${p.id}`)).map((p) => [`${p.source}:${p.id}`, p])).values()];
+    const turnedDownIds = new Set([...notThis].map((k) => k.slice(k.indexOf(':') + 1)));
     return {
       ...r,
       txn_date: String(r.txn_date).slice(0, 10),
+      matched_with: group
+        ? {
+          leadRowId: leadOf(r),
+          lines: group.map((g) => ({ rowId: Number(g.id), lineNo: Number(g.line_no), grossSen: Number(g.gross_sen) })),
+          grossSen: group.reduce((t, g) => t + Number(g.gross_sen), 0),
+        }
+        : null,
       /* The linked rows carry a document number and an amount. The operator is
          reading a RECONCILIATION, so the sale itself belongs here too — who it
          was, when it was paid, what code the till recorded (owner: 我希望他是显示
          transaction detail 和 sales order detail, 而不是 document 罢了). */
-      linked: (linksByRow.get(r.id) ?? []).map((l) => {
+      linked: (linksByRow.get(leadOf(r)) ?? []).map((l) => {
         const p = paymentOf.get(`${String(l.payment_source)}:${String(l.payment_id)}`);
         return {
           ...l,
@@ -880,6 +1071,9 @@ export const settlementBatchDetail = guard(async (c) => {
           paid_on: p?.paidOn ?? null,
           customer_name: p?.customerName ?? null,
           approval_code: p?.approvalCode ?? null,
+          /* The redesign's Sales and Account sheet columns. */
+          salesperson: p?.salesperson ?? null,
+          account_sheet: p?.accountSheet ?? null,
         };
       }),
       /* A REF-MATCHED LINE CARRIES ITS PAYMENT IN `matched`, NOT `candidates`.
@@ -896,12 +1090,14 @@ export const settlementBatchDetail = guard(async (c) => {
          linked line is not recomputed at all — and is the whole answer when it
          is not. Pre-ticked, still his to confirm: nothing posts until he
          presses. */
-      candidates: (s?.candidates.length ? s.candidates : s?.matched) ?? [],
-      comboHints: s?.comboHints ?? [],
+      candidates: keep((s?.candidates.length ? s.candidates : s?.matched) ?? []),
+      comboHints: (s?.comboHints ?? []).filter((combo) => !combo.some((id) => turnedDownIds.has(String(id)))),
       /* The system's own best answer, pre-ticked on screen. A suggestion, never
          a decision — nothing posts until he confirms. */
-      suggested: (s?.suggested.length ? s.suggested : s?.matched) ?? [],
-      clue: s?.clue ?? r.notes,
+      suggested: keep((s?.suggested.length ? s.suggested : s?.matched) ?? []),
+      clue: turnedDown.length > 0
+        ? `Not ${turnedDown.map((p) => p.docNo || p.id).join(', ')} — you said so. Choose the sale, or find it.`
+        : s?.clue ?? r.notes,
     };
   });
 
@@ -919,10 +1115,7 @@ export const settlementBatchDetail = guard(async (c) => {
      into different banks and a wrong one is invisible until the bank statement
      disagrees. Unset falls back to the company default (the books never stop),
      but the fallback is reported, never silent. */
-  const roles = await resolveRoles(sb, co.companyId);
-  const bankCode = acq.acquirer.bank_account_code || roles.BANK_DEFAULT;
-  const { data: bankRow, error: bankErr } = await sb.from('accounts')
-    .select('account_code, account_name').eq('company_id', co.companyId).eq('account_code', bankCode).maybeSingle();
+  const { code: bankCode, data: bankRow, error: bankErr } = await bankP;
   /* The screen names WHICH BANK before money is recorded against it; a failed
      read must not dress up as "no such account". */
   if (bankErr) return c.json({ error: 'load_failed', reason: bankErr.message }, 500);
@@ -950,6 +1143,28 @@ export const settlementBatchDetail = guard(async (c) => {
 /* ════════════════════════════════════════════════════════════════════════
    Deciding a line
    ════════════════════════════════════════════════════════════════════════ */
+
+/* THE BANK FOLLOWS THE MERCHANT SIDE (owner 2026-11-17: 我只要对一边). Once a
+   line is confirmed, a bank credit this report now fully accounts for matches
+   itself (accounting-bank applyMerchantAgreedMatches): a ready QR credit, or a
+   payout of exactly what the report is still owed now that every line of it is
+   confirmed. Looked for around the report's first trading day. */
+type Sb = Parameters<typeof bankFollowsMerchant>[0];
+async function bankFollows(sb: Sb, companyId: number, batchIds: number[], actor: string | null): Promise<BankFollows> {
+  const ids = [...new Set(batchIds.filter((n) => Number.isInteger(n) && n > 0))];
+  if (ids.length === 0) return { matched: 0, jeNos: [], left: [] };
+  const { data, error } = await sb.from('acc_settlement_batches').select('period_from').eq('company_id', companyId).in('id', ids);
+  if (error) return { error: error.message };
+  const from = ((data ?? []) as Array<{ period_from: string | null }>).map((b) => String(b.period_from ?? '').slice(0, 10)).filter(Boolean).sort()[0] ?? null;
+  return bankFollowsMerchant(sb, companyId, from, actor);
+}
+/** The reports these lines are on. */
+async function batchesOfRows(sb: Sb, companyId: number, rowIds: number[]): Promise<number[]> {
+  if (rowIds.length === 0) return [];
+  const { data, error } = await sb.from('acc_settlement_rows').select('batch_id').eq('company_id', companyId).in('id', rowIds);
+  if (error) return [];
+  return [...new Set(((data ?? []) as Array<{ batch_id: number }>).map((r) => Number(r.batch_id)))];
+}
 
 /* POST /rows/:id/confirm — the moment that posts. `payments` may hold several
    (一笔刷卡对应两张订单); the sum must be the statement line, to the sen. */
@@ -981,7 +1196,44 @@ export const settlementConfirmRow = guard(async (c) => {
       : 500;
     return c.json({ error: r.status, message: r.reason }, status);
   }
-  return c.json(r);
+  const sb = c.get('supabase');
+  const actor = (c.get('houzsUser') as { name?: string } | undefined)?.name ?? null;
+  return c.json({ ...r, bank: await bankFollows(sb, co.companyId, await batchesOfRows(sb, co.companyId, [rowId]), actor) });
+});
+
+/* POST /rows/confirm-together — several lines of one report confirmed against
+   several payments (owner 2026-11-03, option B: the customer swiped twice for
+   two orders, and only the totals agree). `rowIds` are the lines; the sum of
+   `payments` must be the sum of their gross, to the sen. */
+export const settlementConfirmGroup = guard(async (c) => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
+  const rowIds = Array.isArray(body.rowIds) ? body.rowIds.map(Number).filter((n: number) => Number.isInteger(n)) : [];
+  const payments = Array.isArray(body.payments) ? body.payments : [];
+
+  const r = await confirmSettlementGroup(c.get('supabase'), {
+    companyId: co.companyId,
+    rowIds,
+    userName: (c.get('houzsUser') as { name?: string } | undefined)?.name ?? null,
+    payments: payments.map((p: any) => ({
+      source: p.source === 'SIPAY' ? 'SIPAY' : 'SOPAY',
+      id: String(p.id),
+      docNo: p.docNo == null ? null : String(p.docNo),
+      amountSen: Number(p.amountSen ?? 0),
+    })),
+  });
+  if (!r.ok) {
+    const status = r.status === 'not_found' ? 404
+      : r.status === 'group_too_small' ? 400
+      : ['amount_mismatch', 'no_payments', 'ignored', 'already_confirmed', 'different_reports', 'line_already_matched', 'payment_already_settled', 'payment_not_found', 'not_card_payment'].includes(r.status) ? 409
+      : 500;
+    return c.json({ error: r.status, message: r.reason }, status);
+  }
+  const sb = c.get('supabase');
+  const actor = (c.get('houzsUser') as { name?: string } | undefined)?.name ?? null;
+  return c.json({ ...r, bank: await bankFollows(sb, co.companyId, await batchesOfRows(sb, co.companyId, rowIds), actor) });
 });
 
 /* POST /batches/:id/confirm-matched — the "全部确认" button: post every line
@@ -1005,17 +1257,20 @@ export const settlementConfirmMatched = guard(async (c) => {
   const b = batchRaw as { acquirer_code: string; period_from: string; period_to: string };
 
   const { data: rowsRaw, error } = await sb.from('acc_settlement_rows')
-    .select('id, line_no, txn_date, ref, gross_sen, fee_sen, net_sen, bucket, confirmed_at')
+    .select('id, line_no, txn_date, ref, gross_sen, fee_sen, net_sen, bucket, confirmed_at, not_this')
     .eq('batch_id', batchId).eq('company_id', co.companyId);
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const stored = (rowsRaw ?? []) as StoredRow[];
   const pending = stored.filter((r) => r.bucket === 'MATCHED' && !r.confirmed_at);
 
-  const { data: linkRaw, error: lErr } = await sb.from('acc_settlement_matches')
-    .select('settlement_row_id, payment_source, payment_id, doc_no, amount_sen').eq('company_id', co.companyId);
+  /* This report's pending lines' links — not the company's whole table, which a
+     single read would cut at PostgREST's 1000 rows without a word. */
+  const { data: linkRaw, error: lErr } = await chunkIn<Record<string, any>, number>(pending.map((r) => Number(r.id)), (batch, f, t) => sb
+    .from('acc_settlement_matches').select('settlement_row_id, payment_source, payment_id, doc_no, amount_sen')
+    .eq('company_id', co.companyId).in('settlement_row_id', batch).order('id').range(f, t));
   if (lErr) return c.json({ error: 'load_failed', reason: lErr.message }, 500);
   const linksByRow = new Map<number, Array<Record<string, any>>>();
-  for (const l of (linkRaw ?? []) as Array<Record<string, any>>) {
+  for (const l of linkRaw) {
     const list = linksByRow.get(Number(l.settlement_row_id));
     if (list) list.push(l);
     else linksByRow.set(Number(l.settlement_row_id), [l]);
@@ -1058,6 +1313,8 @@ export const settlementConfirmMatched = guard(async (c) => {
       if (d.bucket !== 'MATCHED' || d.matched.length === 0) continue;
       const rowId = byLine.get(d.row.lineNo);
       if (rowId == null) continue;
+      const notThis = new Set(notThisOf(unlinked.find((r) => r.id === rowId)?.not_this));
+      if (d.matched.some((p) => notThis.has(`${p.source}:${p.id}`))) continue;
       rescued.set(rowId, d.matched.map((p) => ({
         source: p.source, id: p.id, docNo: p.docNo, amountSen: p.amountSen,
       })));
@@ -1102,6 +1359,7 @@ export const settlementConfirmMatched = guard(async (c) => {
     confirmed,
     failed,
     statementCharge: charge.ok ? { status: charge.status, ...(charge.jeNo ? { jeNo: charge.jeNo } : {}) } : null,
+    bank: confirmed > 0 ? await bankFollows(sb, co.companyId, [batchId], userName) : { matched: 0, jeNos: [], left: [] },
   });
 });
 
@@ -1123,13 +1381,18 @@ export const settlementBatchReceived = guard(async (c) => {
   if (!DAY.test(receivedOn)) {
     return c.json({ error: 'bad_date', message: 'Give the date the money reached the bank, as it reads on the bank statement.' }, 400);
   }
-  if (body.amountSen != null && !Number.isFinite(Number(body.amountSen))) {
-    return c.json({ error: 'bad_amount', message: 'Give the amount of this credit, as it reads on the bank statement.' }, 400);
+  /* Only a MISSING amount means "the rest of it". A null that was sent is what
+     JSON.stringify makes of NaN, i.e. an amount the screen could not read
+     ("3,500.00" through Number()), and taking the full outstanding for it
+     journaled money nobody typed. */
+  const amountGiven = body.amountSen !== undefined;
+  if (amountGiven && (typeof body.amountSen !== 'number' || !Number.isInteger(body.amountSen))) {
+    return c.json({ error: 'bad_amount', message: 'Could not read the amount of this credit. Type it as it reads on the bank statement, or leave it blank for the whole remaining amount.' }, 400);
   }
 
   const r = await postBatchReceipt(c.get('supabase'), co.companyId, batchId, {
     receivedOn,
-    amountSen: body.amountSen == null ? null : Number(body.amountSen),
+    amountSen: amountGiven ? body.amountSen : null,
     bankRef: body.bankRef == null ? null : String(body.bankRef),
     note: body.note == null ? null : String(body.note),
     userName: (c.get('houzsUser') as { name?: string } | undefined)?.name ?? null,
@@ -1225,6 +1488,32 @@ export const settlementRowUnconfirm = guard(async (c) => {
   return c.json({ ok: true, ...(r.jeNo ? { reversalJeNo: r.jeNo } : {}) });
 });
 
+/* POST /rows/:id/release — "Not this" (owner 2026-11-03, batch 3 d2): an
+   unconfirmed line's match is released and the line goes back to be chosen;
+   the payments it held are not offered to it again. Posts nothing.
+   Body `{ payments?: ["SOPAY:<id>", …] }`: the system's GUESS the screen showed,
+   for a line that holds no link (owner 2026-11-10). */
+export const settlementReleaseRow = guard(async (c) => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const rowId = Number(c.req.param('id'));
+  if (!Number.isInteger(rowId)) return c.json({ error: 'bad_id' }, 400);
+  let body: { payments?: unknown } = {};
+  try { body = (await c.req.json()) ?? {}; } catch { body = {}; }
+  const guessed = turnedDownKeysOf(body.payments);
+  if (guessed === null) {
+    return c.json({ error: 'bad_payments', message: `Name the payments as "SOPAY:<id>" or "SIPAY:<id>", at most ${MAX_TURNED_DOWN}.` }, 400);
+  }
+  const r = await releaseSettlementRow(c.get('supabase'), co.companyId, rowId, guessed);
+  if (!r.ok) {
+    const status = r.status === 'not_found' ? 404
+      : ['already_confirmed', 'ignored', 'nothing_matched'].includes(r.status) ? 409
+      : 500;
+    return c.json({ error: r.status, message: r.reason }, status);
+  }
+  return c.json(r);
+});
+
 /* POST /rows/:id/ignore — set a line aside (or put it back). A confirmed line
    cannot be ignored: it is in the ledger, and the way out of the ledger is a
    journal, not a checkbox. */
@@ -1279,7 +1568,7 @@ export const settlementIgnoreRow = guard(async (c) => {
      arrivedNotRecorded — the acquirer sent money with no sale behind it.
    Both are also what layer 4 (bank reconciliation, phase 4) will refuse to
    open until they are empty. */
-export const settlementWatchlist = guard(async (c) => {
+export const settlementWatchlist = readGuard(async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
@@ -1289,14 +1578,32 @@ export const settlementWatchlist = guard(async (c) => {
     : new Date(Date.parse(`${to}T00:00:00Z`) - 90 * 86_400_000).toISOString().slice(0, 10);
   const only = (c.req.query('acquirer') ?? '').trim();
 
+  /* so_names rides along: a payment keyed "Pinelabs" is AEON's, and is listed
+     under AEON rather than nowhere (owner 2026-10-21). */
   const { data: acqRaw, error: aErr } = await sb.from('acc_acquirers')
-    .select('code, display_name, date_tolerance_days')
+    .select('code, display_name, date_tolerance_days, so_names')
     .eq('company_id', co.companyId).eq('is_active', true).order('code');
   if (aErr) return c.json({ error: 'load_failed', reason: aErr.message }, 500);
-  const acquirers = ((acqRaw ?? []) as Array<{ code: string; display_name: string; date_tolerance_days: number }>)
+  const acquirers = ((acqRaw ?? []) as Array<{ code: string; display_name: string; date_tolerance_days: number; so_names?: string[] | null }>)
     .filter((a) => !only || a.code === only);
 
-  const settled = await loadSettledKeys(sb, co.companyId);
+  /* Every merchant's pool and the stranded lines are read together — they were
+     read one merchant after another. The pools are then walked in the same
+     order as before, which listOnce depends on. */
+  const [pools, strandedRes] = await Promise.all([
+    Promise.all(acquirers.map((a) => loadPaymentCandidates(sb, co.companyId, a, from, to))),
+    paginateAll<Record<string, any>>((f, t) => sb
+      .from('acc_settlement_rows').select('id, batch_id, acquirer_code, txn_date, ref, gross_sen, fee_sen, net_sen, notes')
+      .eq('company_id', co.companyId).eq('bucket', 'UNMATCHED')
+      .gte('txn_date', from).lte('txn_date', to).order('txn_date').order('id').range(f, t)),
+  ]);
+  const pooled: PaymentCandidate[] = [];
+  for (const got of pools) {
+    if (!got.ok) return c.json({ error: 'load_failed', reason: got.reason }, 500);
+    pooled.push(...got.payments);
+  }
+  /* Claimed or not, asked of the pooled payments only (see loadSettledKeysFor). */
+  const settled = await loadSettledKeysFor(sb, co.companyId, pooled);
   if (!settled.ok) return c.json({ error: 'load_failed', reason: settled.reason }, 500);
 
   /* An untagged payment is in EVERY acquirer's pool — that is how a statement
@@ -1305,16 +1612,12 @@ export const settlementWatchlist = guard(async (c) => {
      PBB, and the header counting it four times). */
   const recorded: Array<PaymentCandidate & { ageDays: number; acquirerCode: string | null }> = [];
   const listedUntagged = new Set<string>();
-  for (const a of acquirers) {
-    const got = await loadPaymentCandidates(sb, co.companyId, a, from, to);
-    if (!got.ok) return c.json({ error: 'load_failed', reason: got.reason }, 500);
+  acquirers.forEach((a, i) => {
+    const got = pools[i] as { ok: true; payments: PaymentCandidate[] };
     recorded.push(...listOnce(recordedNotArrived(got.payments, settled.keys, to), a.code, listedUntagged));
-  }
+  });
 
-  const { data: strandedRaw, error: sErr } = await sb.from('acc_settlement_rows')
-    .select('id, batch_id, acquirer_code, txn_date, ref, gross_sen, fee_sen, net_sen, notes')
-    .eq('company_id', co.companyId).eq('bucket', 'UNMATCHED')
-    .gte('txn_date', from).lte('txn_date', to).order('txn_date');
+  const { data: strandedRaw, error: sErr } = strandedRes;
   if (sErr) return c.json({ error: 'load_failed', reason: sErr.message }, 500);
   const stranded = ((strandedRaw ?? []) as Array<Record<string, any>>).filter((r) => !only || r.acquirer_code === only);
 
@@ -1322,13 +1625,19 @@ export const settlementWatchlist = guard(async (c) => {
      salesperson, read off the order and then off the staff table in two plain
      reads; a name that cannot be read is blank, never somebody else's. */
   const salespersonOf = new Map<string, string>();
+  /* The order's Ref No., HC13025, ZNT6656 (owner 2026-11-06: 我要有那个 reference), raw, the
+     way so-ref-lookup sends it: the screen resolves the pair through its one display rule. */
+  const refsOf = new Map<string, { ref: string | null; customer_so_no: string | null }>();
   {
     const docs = [...new Set(recorded.filter((p) => p.source === 'SOPAY').map((p) => p.docNo).filter(Boolean))];
     const staffIdOf = new Map<string, string>();
     for (let i = 0; i < docs.length; i += 200) {
-      const { data, error } = await sb.from('mfg_sales_orders').select('doc_no, salesperson_id').eq('company_id', co.companyId).in('doc_no', docs.slice(i, i + 200));
+      const { data, error } = await sb.from('mfg_sales_orders').select('doc_no, salesperson_id, ref, customer_so_no').eq('company_id', co.companyId).in('doc_no', docs.slice(i, i + 200));
       if (error) return c.json({ error: 'load_failed', reason: `salesperson: ${error.message}` }, 500);
-      for (const r of data as Array<{ doc_no: string; salesperson_id: string | null }>) if (r.salesperson_id) staffIdOf.set(r.doc_no, String(r.salesperson_id));
+      for (const r of data as Array<{ doc_no: string; salesperson_id: string | null; ref?: string | null; customer_so_no?: string | null }>) {
+        if (r.salesperson_id) staffIdOf.set(r.doc_no, String(r.salesperson_id));
+        refsOf.set(r.doc_no, { ref: r.ref ?? null, customer_so_no: r.customer_so_no ?? null });
+      }
     }
     const staffIds = [...new Set(staffIdOf.values())];
     const nameOf = new Map<string, string>();
@@ -1344,7 +1653,12 @@ export const settlementWatchlist = guard(async (c) => {
     to,
     recordedNotArrived: recorded
       .sort((a, b) => b.ageDays - a.ageDays)
-      .map((p) => ({ ...p, salespersonName: p.source === 'SOPAY' ? (salespersonOf.get(p.docNo) ?? null) : null })),
+      .map((p) => ({
+        ...p,
+        salespersonName: p.source === 'SOPAY' ? (salespersonOf.get(p.docNo) ?? null) : null,
+        ref: (p.source === 'SOPAY' ? refsOf.get(p.docNo)?.ref : null) ?? null,
+        customer_so_no: (p.source === 'SOPAY' ? refsOf.get(p.docNo)?.customer_so_no : null) ?? null,
+      })),
     arrivedNotRecorded: stranded,
     clean: recorded.length === 0 && stranded.length === 0,
   });
@@ -1374,24 +1688,36 @@ export const settlementInTransit = guard(async (c) => {
     : new Date(Date.parse(`${to}T00:00:00Z`) - 180 * 86_400_000).toISOString().slice(0, 10);
 
   const { data: acqRaw, error: aErr } = await sb.from('acc_acquirers')
-    .select('code, display_name, date_tolerance_days')
+    .select('code, display_name, date_tolerance_days, so_names')
     .eq('company_id', co.companyId).eq('is_active', true).order('code');
   if (aErr) return c.json({ error: 'load_failed', reason: aErr.message }, 500);
 
   /* Which payments a settlement line has claimed, whether that line has been
-     confirmed, and whether its batch's money has actually arrived. */
-  const { data: matchRaw, error: mErr } = await sb.from('acc_settlement_matches')
-    .select('payment_source, payment_id, settlement_row_id, amount_sen').eq('company_id', co.companyId);
+     confirmed, and whether its batch's money has actually arrived. Every one of
+     these four reads grows with every upload, so each is PAGED — a single read
+     stops at PostgREST's 1000 rows without saying so. */
+  const { data: matchRaw, error: mErr } = await paginateAll<Record<string, any>>((f, t) => sb
+    .from('acc_settlement_matches').select('payment_source, payment_id, settlement_row_id, amount_sen')
+    .eq('company_id', co.companyId).order('id').range(f, t));
   if (mErr) return c.json({ error: 'load_failed', reason: mErr.message }, 500);
-  const { data: rowRaw, error: rErr } = await sb.from('acc_settlement_rows')
-    .select('id, batch_id, confirmed_at, fee_sen').eq('company_id', co.companyId);
+  const { data: rowRaw, error: rErr } = await paginateAll<Record<string, any>>((f, t) => sb
+    .from('acc_settlement_rows').select('id, batch_id, confirmed_at, fee_sen, matched_with_row_id')
+    .eq('company_id', co.companyId).order('id').range(f, t));
   if (rErr) return c.json({ error: 'load_failed', reason: rErr.message }, 500);
-  const { data: batchRaw, error: bErr } = await sb.from('acc_settlement_batches')
-    .select('id, net_sen, stated_net_sen, adjustment_sen, adjustment_je_no').eq('company_id', co.companyId);
+  const { data: batchRaw, error: bErr } = await paginateAll<Record<string, any>>((f, t) => sb
+    .from('acc_settlement_batches').select('id, net_sen, stated_net_sen, adjustment_sen, adjustment_je_no')
+    .eq('company_id', co.companyId).order('id').range(f, t));
   if (bErr) return c.json({ error: 'load_failed', reason: bErr.message }, 500);
-  const { data: recRaw, error: rcErr } = await sb.from('acc_settlement_receipts')
-    .select('batch_id, amount_sen').eq('company_id', co.companyId);
+  const { data: recRaw, error: rcErr } = await paginateAll<Record<string, any>>((f, t) => sb
+    .from('acc_settlement_receipts').select('batch_id, amount_sen, charge_sen')
+    .eq('company_id', co.companyId).order('id').range(f, t));
   if (rcErr) return c.json({ error: 'load_failed', reason: rcErr.message }, 500);
+  /* A charge the bank kept (an advice day's, or one kept off a credit — owner
+     2026-09-30) is booked Dr expense / Cr transit: it has left transit exactly
+     as a credit has, so it counts beside the credits here, or this list and the
+     transit account would tell different stories by the charge. */
+  const kept = await chargedByBatchOf(sb, co.companyId, (recRaw ?? []) as Array<{ batch_id: number; charge_sen?: number | null }>);
+  if (!kept.ok) return c.json({ error: 'load_failed', reason: kept.reason }, 500);
 
   type BatchRow = { id: number; net_sen: number | null; stated_net_sen: number | null; adjustment_sen: number | null; adjustment_je_no: string | null };
   const batches = (batchRaw ?? []) as BatchRow[];
@@ -1402,8 +1728,9 @@ export const settlementInTransit = guard(async (c) => {
   for (const r of (recRaw ?? []) as Array<{ batch_id: number; amount_sen: number }>) {
     receivedByBatch.set(Number(r.batch_id), (receivedByBatch.get(Number(r.batch_id)) ?? 0) + Number(r.amount_sen ?? 0));
   }
+  const settledOf = (id: number): number => (receivedByBatch.get(id) ?? 0) + (kept.byBatch.get(id) ?? 0);
   const paidBatch = new Set(batches
-    .filter((b) => payableOf(b) !== 0 && (receivedByBatch.get(Number(b.id)) ?? 0) === payableOf(b))
+    .filter((b) => payableOf(b) !== 0 && settledOf(Number(b.id)) === payableOf(b))
     .map((b) => Number(b.id)));
   const rowInfo = new Map(((rowRaw ?? []) as Array<{ id: number; batch_id: number; confirmed_at: string | null; fee_sen: number | null }>)
     .map((r) => [Number(r.id), {
@@ -1441,10 +1768,18 @@ export const settlementInTransit = guard(async (c) => {
       into.set(key, (into.get(key) ?? 0) + share);
     });
   };
+  /* Lines matched together (option B) hold their payments on the lead: every
+     confirmed line's fee is spread over its lead's links. */
+  const feeOfLead = new Map<number, number>();
+  for (const r of (rowRaw ?? []) as Array<{ id: number; confirmed_at: string | null; fee_sen: number | null; matched_with_row_id?: number | null }>) {
+    if (!r.confirmed_at) continue;
+    const lead = r.matched_with_row_id == null ? Number(r.id) : Number(r.matched_with_row_id);
+    feeOfLead.set(lead, (feeOfLead.get(lead) ?? 0) + Number(r.fee_sen ?? 0));
+  }
   for (const [rowId, list] of byRow) {
     /* Only a CONFIRMED line's fee has actually left the account. */
     const row = rowInfo.get(rowId);
-    if (row?.confirmed === true) spread(row.feeSen, list, outOfTransit);
+    if (row?.confirmed === true) spread(feeOfLead.get(rowId) ?? row.feeSen, list, outOfTransit);
   }
 
   /* Two more things that have left in-transit without belonging to any single
@@ -1469,7 +1804,7 @@ export const settlementInTransit = guard(async (c) => {
     const list = matchesByBatch.get(id);
     if (!list || list.length === 0) continue;
     const adjustment = b.adjustment_je_no ? Number(b.adjustment_sen ?? 0) : 0;
-    const alreadyPaid = receivedByBatch.get(id) ?? 0;
+    const alreadyPaid = settledOf(id);
     if (adjustment !== 0) spread(adjustment, list, outOfTransit);
     if (alreadyPaid !== 0) spread(alreadyPaid, list, outOfTransit);
   }
@@ -1481,7 +1816,7 @@ export const settlementInTransit = guard(async (c) => {
   /* Same rule as the watchlist (docs/bugs/0688): money keyed in without a
      bank is every acquirer's candidate but ONE line here, under no acquirer. */
   const listedUntagged = new Set<string>();
-  for (const a of (acqRaw ?? []) as Array<{ code: string; display_name: string; date_tolerance_days: number }>) {
+  for (const a of (acqRaw ?? []) as Array<{ code: string; display_name: string; date_tolerance_days: number; so_names?: string[] | null }>) {
     const got = await loadPaymentCandidates(sb, co.companyId, a, from, to);
     if (!got.ok) return c.json({ error: 'load_failed', reason: got.reason }, 500);
     for (const p of listOnce(got.payments, a.code, listedUntagged)) {
@@ -1582,4 +1917,22 @@ export const settlementExport = guard(async (c) => {
       'Content-Disposition': `attachment; filename="settlement-batch-${batchId}.csv"`,
     },
   });
+});
+
+/* GET /rows/:id — one settlement line as it is now, with its matched payments (AI connector gap brief, 16 Dec 2026:
+   the connector shows a record before it changes it and checks it again at approval). The same read permission and
+   company as the batch screen that lists it; registered in accounting-record-reads.ts. */
+export const settlementRowDetail = readGuard(async (c) => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id)) return c.json({ error: 'bad_id' }, 400);
+  const sb = c.get('supabase');
+  const { data: row, error } = await sb.from('acc_settlement_rows').select('*').eq('id', id).eq('company_id', co.companyId).maybeSingle();
+  if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+  if (!row) return c.json({ error: 'not_found' }, 404);
+  const { data: matches, error: mErr } = await sb.from('acc_settlement_matches')
+    .select('id, settlement_row_id, payment_source, payment_id, doc_no').eq('company_id', co.companyId).eq('settlement_row_id', id).order('id');
+  if (mErr) return c.json({ error: 'load_failed', reason: mErr.message }, 500);
+  return c.json({ row, matches });
 });

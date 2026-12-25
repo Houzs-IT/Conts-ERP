@@ -23,52 +23,34 @@
 // ----------------------------------------------------------------------------
 
 import { useState } from 'react';
-import { AlertTriangle, ArrowLeft, CheckCheck, Landmark, Link2, Undo2, Upload } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCheck, Landmark, Link2, Plus, Undo2, Upload } from 'lucide-react';
 import {
-  useBankSetup, useBankStatements, useBankStatement, useUploadBankStatement,
-  useBookBankReceipt, useMatchBankLine, useMatchBankGroup, useIgnoreBankLine, useUndoBankLine, useSetStatementPeriod, useAutoMatchStatement,
-  type BankLine, type BankStatement, type Reconciliation, type LedgerEntry } from './bank-queries';
+  useBankStatements, useBankStatement,
+  useBookBankReceipt, useConfirmBankReceipt, useMatchBankLine, useMatchBankGroup, useIgnoreBankLine, useUndoBankLine, useSetStatementPeriod, useAutoMatchStatement,
+  type BankLine, type BankQrSales, type BankStatement, type Reconciliation, type LedgerEntry, leftForYou } from './bank-queries';
+import { useChargeChoices } from './settlement-queries';
 import { ICON, fmt, btn, softText, danger, good, panel, refusalText } from './settlement-ui';
 import styles from './Suppliers.module.css';
 import grid from './MerchantRecon.module.css';
+import look from './BankStatements.module.css';
 import { BankAccountTabs, currentAccount } from './BankAccountTabs';
 import { fmtDateOrDash } from '../../vendor/shared/format';
 import { DataTable } from '../../components/DataTable';
 import { ReconcilePickProvider, byDateThenLine, useReconcilePick } from './bank-reconcile-pick';
+import { EntryDocument, EntryNumber, entryDocText } from './bank-entry-doc';
+import { useReturnScroll } from '../../lib/returnScroll';
 
-export const BankStatementTab = () => {
+export const BankStatementTab = ({ onUpload }: { onUpload?: () => void }) => {
   const [statementId, setStatementId] = useState<number | null>(null);
   if (statementId != null) return <StatementView id={statementId} onBack={() => setStatementId(null)} />;
-  return <UploadAndList onOpen={setStatementId} />;
+  return <UploadAndList onOpen={setStatementId} onUpload={onUpload} />;
 };
 
 /* ── Upload, and the statements already read ──────────────────────────────── */
 
-/** The file's bytes or its text, through FileReader — the one reader every
-    browser (and the test runner's DOM) has. */
-const readAs = (f: File, as: 'bytes' | 'text'): Promise<ArrayBuffer | string> => new Promise((resolve, reject) => {
-  const r = new FileReader();
-  r.onload = () => resolve(r.result as ArrayBuffer | string);
-  r.onerror = () => reject(r.error ?? new Error('The file could not be read.'));
-  if (as === 'bytes') r.readAsArrayBuffer(f); else r.readAsText(f);
-});
-
-const UploadAndList = ({ onOpen }: { onOpen: (id: number) => void }) => {
-  const setup = useBankSetup();
+/* The upload itself is the page's Upload drawer (BankUpload.tsx) — one door, opened from here or from an account. */
+const UploadAndList = ({ onOpen, onUpload }: { onOpen: (id: number) => void; onUpload?: () => void }) => {
   const statements = useBankStatements();
-  const upload = useUploadBankStatement();
-  const [accountCode, setAccountCode] = useState('');
-  const [file, setFile] = useState<{ name: string; content: string; format: 'CSV' | 'PDF' } | null>(null);
-  /* Which year and month, for a file whose dates carry no year — the same
-     answer the merchant screen asks for, and the same narrow meaning. It is NOT
-     what files the statement into a month: a movement is put in the month its
-     own date falls in, so a label here could never move it. Saying so is the
-     whole point of the sentence under the field. */
-  const [statementMonth, setStatementMonth] = useState('');
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
-
-  const accounts = setup.data?.accounts ?? [];
-  const chosen = accounts.find((a) => a.account_code === accountCode) ?? null;
   const rows = statements.data?.statements ?? [];
   /* One account's files at a time, as on By month (owner 2026-09-13: 无法分辨). */
   const [account, setAccount] = useState<string | null>(null);
@@ -76,137 +58,19 @@ const UploadAndList = ({ onOpen }: { onOpen: (id: number) => void }) => {
   const current = currentAccount(codes, account);
   const shown = rows.filter((s) => s.account_code === current);
 
-  const readFile = (picked: FileList | null) => {
-    setResult(null);
-    const f = picked?.[0];
-    if (!f) { setFile(null); return; }
-    if (/\.pdf$/i.test(f.name)) {
-      /* The bank's monthly statement PDF (docs/bugs/0869): the browser reads
-         the text with where it was drawn; the server reads the bank's layout.
-         pdf.js is loaded here, on the press, and never for a CSV. */
-      void readAs(f, 'bytes')
-        .then(async (data) => {
-          const { extractPdfText } = await import('../../vendor/scm/lib/pdf-text');
-          return extractPdfText(data as ArrayBuffer);
-        })
-        .then((pdf) => setFile({ name: f.name, content: JSON.stringify(pdf), format: 'PDF' }))
-        .catch((err: unknown) => { setFile(null); setResult({ ok: false, text: refusalText(err, 'The PDF could not be read.') }); });
-      return;
-    }
-    void readAs(f, 'text')
-      .then((content) => setFile({ name: f.name, content: String(content), format: 'CSV' }))
-      .catch((err: unknown) => { setFile(null); setResult({ ok: false, text: refusalText(err, 'The file could not be read.') }); });
-  };
-
-  const send = () => {
-    if (!accountCode || !file) return;
-    setResult(null);
-    upload.mutate({
-      accountCode, fileName: file.name, content: file.content, format: file.format,
-      statementMonth: statementMonth || null,
-    }, {
-      onSuccess: (r) => {
-        setFile(null);
-        setResult({
-          ok: true,
-          /* A quiet month reads as what it is, not as "0 movements": the file
-             was filed, and the month it is for can now be closed
-             (docs/bugs/0794). */
-          text: r.lines === 0
-            ? `No transactions in this statement — filed for ${r.periodFrom.slice(0, 7)} at ${fmt(r.openingBalanceSen ?? 0)} throughout. The month can be reconciled and closed under By month.`
-            : `${r.lines} movement(s) over ${r.periodFrom} → ${r.periodTo}`
-            + `, ${fmt(r.inSen)} in and ${fmt(r.outSen)} out`
-            /* Say what was JOINED and what was LEFT OUT. Both are places a
-               reader could otherwise think the file was misread. */
-            + (r.joinedPairs > 0 ? ` · ${r.joinedPairs} credit(s) had their charge taken back separately and were joined` : '')
-            + (r.skippedLines > 0 ? ` · ${r.skippedLines} row(s) carried no transaction` : '')
-            /* A re-upload settling half its own lines is a surprise even when
-               every one of them is right, so it is said here and not only
-               findable inside the statement. */
-            + (r.alreadyRecorded > 0 ? ` · ${r.alreadyRecorded} were already recorded and have been left out` : '')
-            /* The obvious ones went in matched (docs/bugs/0814). */
-            + (r.autoMatched > 0 ? ` · ${r.autoMatched} matched by amount and name` : '')
-            /* And the bank's own contras (docs/bugs/0817). */
-            + (r.contraPairs > 0 ? ` · ${pairsReversed(r.contraPairs)} left out` : ''),
-        });
-        onOpen(r.statementId);
-      },
-      onError: (err) => setResult({ ok: false, text: refusalText(err, 'The statement could not be read.') }),
-    });
-  };
-
   return (
     <div className="space-y-4">
       <section className="space-y-2">
         <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-          <select value={accountCode} onChange={(e) => { setAccountCode(e.target.value); setResult(null); }}
-            aria-label="Bank account" style={{ padding: '6px 10px', fontSize: 'var(--fs-13)' }}>
-            <option value="">Which bank account?</option>
-            {accounts.filter((a) => a.is_active).map((a) => (
-              <option key={a.account_code} value={a.account_code}>
-                {a.bank_code} · {a.account_code}{a.account_no ? ` · ${a.account_no}` : ''}
-              </option>
-            ))}
-          </select>
-          <input type="file" accept=".csv,.txt,.pdf" aria-label="Bank statement file"
-            onChange={(e) => readFile(e.target.files)} style={{ fontSize: 'var(--fs-13)' }} />
-          <button type="button" style={btn(true, !accountCode || !file || upload.isPending)}
-            disabled={!accountCode || !file || upload.isPending} onClick={send}>
-            <Upload {...ICON} /> {upload.isPending ? 'Reading…' : 'Upload bank statement'}
-          </button>
+          <b>Bank statements read</b>
+          <span style={{ flex: 1 }} />
+          {onUpload && <button type="button" style={btn(true)} onClick={onUpload}><Upload {...ICON} /> Upload statement</button>}
         </div>
-
-        <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-          <label style={{ fontSize: 'var(--fs-13)', fontWeight: 600 }} htmlFor="bank-statement-month">
-            Year and month
-          </label>
-          <input id="bank-statement-month" type="month" value={statementMonth} aria-label="Statement month"
-            onChange={(e) => setStatementMonth(e.target.value)}
-            style={{ padding: '5px 8px', fontSize: 'var(--fs-13)' }} />
-          {/* Said plainly, because the field could otherwise be read as filing
-              the whole file into a month. It does not: every movement lands in
-              the month its own date falls in, and the month view is built from
-              those dates. This only supplies a year the file left out. */}
-          <span style={softText}>
-            For a file whose dates carry no year, or one with no transactions at all (a quiet month's
-            statement is filed under the month chosen here). The bank's monthly statement PDF is taken too
-            (Maybank for now) — it prints the opening and closing balances, so nothing needs typing under By
-            month; one source per month, the PDF or the CSV export, never both. For a file that prints full dates, naming the month
-            says this statement covers that whole month — the 1st to the last day — so the books are compared over
-            the same days; each movement still belongs to the month of its own date, and one dated outside the
-            month refuses the file.
-          </span>
-        </div>
-
-        {/* A config that cannot read anything must say so BEFORE an upload, not
-            as a refusal after one. */}
-        {chosen && !chosen.ready && (
-          <div style={{ fontSize: 'var(--fs-13)', color: danger }}>
-            {chosen.bank_code} has no statement columns set up, so nothing can be read from its file yet.
-          </div>
+        {statements.isError && (
+          <div role="alert" style={{ color: danger }}><AlertTriangle {...ICON} /> {refusalText(statements.error, 'The bank statements did not load.')}</div>
         )}
-        {setup.data && setup.data.recognises.length > 0 && (
-          <div style={softText}>
-            Card money is recognised for {setup.data.recognises.join(', ')}. Anything else is listed for you to match by hand.
-          </div>
-        )}
-        {accounts.length === 0 && !setup.isLoading && (
-          <div style={{ fontSize: 'var(--fs-13)', color: danger }}>
-            No bank account is set up to take a statement in this company yet — add one under Reconciliation setup → Bank statements.
-          </div>
-        )}
-        {result && (
-          <div style={{ fontSize: 'var(--fs-13)', color: result.ok ? good : danger, display: 'flex', gap: 6 }}>
-            {!result.ok && <AlertTriangle {...ICON} />}
-            <span>{result.text}</span>
-          </div>
-        )}
-      </section>
-
-      <section className="space-y-2">
-        <b>Bank statements read</b>
-        {rows.length === 0 && !statements.isLoading && (
-          <div style={softText}>None yet. Upload one above and it will be matched against the books.</div>
+        {rows.length === 0 && !statements.isLoading && !statements.isError && (
+          <div style={softText}>None yet. Upload one and it will be matched against the books.</div>
         )}
         <BankAccountTabs codes={codes} value={current} onChange={setAccount} ariaLabel="Bank account of the files listed" />
         {shown.length > 0 && (
@@ -264,18 +128,21 @@ const AutoMatchNow = ({ id }: { id: number }) => {
         <Link2 {...ICON} /> {run.isPending ? 'Matching…' : 'Match the obvious ones now'}
       </button>
       <span style={softText}>
-        A movement with exactly one entry of the same amount in the books, whose name the bank's line carries, is
-        matched without asking. A transfer the bank itself reversed under the same reference leaves with its
-        reversal, as a pair. The rest stay below for you.
+        A payment whose words carry a voucher's number (or the Draft number it went out under) is matched to that
+        voucher when the amounts agree, however many days apart. Otherwise a movement with exactly one entry of the
+        same amount in the books, whose name the bank's line carries, is matched without asking. A transfer the bank
+        itself reversed under the same reference leaves with its reversal, as a pair. Owners paid on one voucher are
+        matched to it once every unit's transfer is there. The rest stay below for you.
       </span>
       {run.data && (
         <span style={{ fontSize: 'var(--fs-13)', color: run.data.matched > 0 ? good : undefined }}>
-          {run.data.matched} matched by amount and name{run.data.matched > 0 ? ` — ${run.data.jeNos.join(', ')}` : ''}.
+          {run.data.matched} matched{run.data.matched > 0 ? ` — ${run.data.jeNos.join(', ')}` : ''}.
         </span>
       )}
       {run.data && run.data.contraPairs > 0 && (
         <span style={{ fontSize: 'var(--fs-13)', color: good }}>{pairsReversed(run.data.contraPairs)} left out.</span>
       )}
+      {run.data && leftForYou(run.data).map((left) => <span key={left} style={{ fontSize: 'var(--fs-12)', flexBasis: '100%' }}>{left}</span>)}
       {run.isError && <span style={{ fontSize: 'var(--fs-12)', color: danger }}>{refusalText(run.error, 'The rule did not run.')}</span>}
     </div>
   );
@@ -308,6 +175,8 @@ const RefileAsMonth = ({ statement }: { statement: { id: number; period_from: st
 const StatementView = ({ id, onBack }: { id: number; onBack: () => void }) => {
   const q = useBankStatement(id);
   const [showDone, setShowDone] = useState(false);
+  /* Back from an order opened here lands on the same spot (bank-entry-doc). */
+  useReturnScroll(q.data != null);
 
   const statement = q.data?.statement ?? null;
   const lines = q.data?.lines ?? [];
@@ -319,7 +188,7 @@ const StatementView = ({ id, onBack }: { id: number; onBack: () => void }) => {
   const entries = q.data?.unmatchedEntries ?? [];
 
   return (
-    <ReconcilePickProvider lines={ordered} entries={entries}>
+    <ReconcilePickProvider lines={ordered} entries={entries} ready={q.data != null}>
     <section className="space-y-3">
       <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'baseline', flexWrap: 'wrap' }}>
         <button type="button" style={btn()} onClick={onBack}><ArrowLeft {...ICON} /> All statements</button>
@@ -415,9 +284,9 @@ export const BooksNotOnBank = ({ entries }: { entries: LedgerEntry[] }) => {
                 <input type="checkbox" checked={pick.pickedEntries.includes(e.jeNo)} onChange={() => pick.toggleEntry(e.jeNo)}
                   aria-label={`Entry ${e.jeNo} for the picked movements`} />
               </td>
-              <td>{e.jeNo}{e.carried ? <span className={grid.sub}> · earlier month</span> : null}</td>
+              <td><EntryNumber entry={e} />{e.carried ? <span className={grid.sub}> · earlier month</span> : null}</td>
               <td>{fmtDateOrDash(e.entryDate)}</td>
-              <td>{e.reference ?? ([e.sourceType, e.sourceDocNo].filter(Boolean).join(' · ') || '—')}</td>
+              <td><EntryDocument text={entryDocText(e)} entry={e} /></td>
               <td>{e.who ?? e.partyName ?? e.notes ?? '—'}</td>
               <DrCr debitSen={e.debitSen} creditSen={e.creditSen} />
             </tr>
@@ -581,6 +450,7 @@ const KIND_LABEL: Record<BankLine['kind'], string> = {
   PAYOUT_NO_BATCH: 'a card payout with no report waiting',
   DUPLICATE: 'already recorded from an earlier upload',
   OTHER: 'not card money',
+  QR: 'DuitNow QR money',
 };
 
 /* ── The movements still to decide, and choosing one entry for several ───────
@@ -604,14 +474,14 @@ const KIND_LABEL: Record<BankLine['kind'], string> = {
    month, a report paid meanwhile); a refusal is named and the rest still post.
    A split, an unsure or an unmatched payout is not certain and stays below
    for a person. */
-const certainAllocation = (l: BankLine): { batchId: number; amountSen: number } | null => {
+export const certainAllocation = (l: BankLine): { batchId: number; amountSen: number } | null => {
   if (l.state !== 'OPEN' || l.kind !== 'PAYOUT' || l.matched_batch_id == null || l.amount_sen <= 0) return null;
   const b = l.candidates.find((x) => x.id === l.matched_batch_id);
   if (!b || b.outstandingSen !== l.amount_sen) return null;
   return { batchId: b.id, amountSen: b.outstandingSen };
 };
 
-const BookAllMatched = ({ lines }: { lines: BankLine[] }) => {
+export const BookAllMatched = ({ lines }: { lines: BankLine[] }) => {
   const book = useBookBankReceipt();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ posted: number; jeNos: string[]; refused: string[] } | null>(null);
@@ -705,10 +575,49 @@ export const OpenLines = ({ lines }: { lines: BankLine[] }) => {
 export const decisionKey = (l: BankLine): string =>
   `${l.id}|${l.kind}|${l.matched_batch_id ?? ''}|${(l.split ?? []).map((s) => `${s.batchId}:${s.amountSen}`).join('+')}`;
 
-export const OpenLine = ({ line, isPicked = false, onPick }: { line: BankLine; isPicked?: boolean; onPick?: () => void }) => {
+/* ── The day's DuitNow QR money (owner 2026-11-09) ─────────────────────────────
+   「这个hlbb merchant 的0000PP 是qr direct 去bank 的，不算卡机的」: the credit is
+   the QR sales already in the books, so the row names them and matches the
+   credit to their entries in one press — nothing is booked again. Until every
+   QR line of the report is linked to its sale on Merchant Recon, it says what
+   is missing and offers no press. */
+const QrSalesBlock = ({ line, qr }: { line: BankLine; qr: BankQrSales }) => {
+  const group = useMatchBankGroup();
+  return (
+    <div style={{ display: 'grid', gap: 4 }}>
+      {qr.sales.map((s, i) => (
+        <div key={`${s.docNo ?? 'sale'}-${i}`} style={{ fontSize: 'var(--fs-12)' }}>
+          <b>{s.docNo ?? 'a sale'}</b> · {fmt(s.amountSen)}
+          {s.jeNo && <span className={grid.sub}> · {s.jeNo}</span>}
+        </div>
+      ))}
+      {qr.waiting.map((w) => (
+        <div key={`waiting-${w.lineNo}`} className={grid.sub}>line {w.lineNo} · {fmt(w.grossSen)} — no sale linked yet</div>
+      ))}
+      {/* Not ready: the row's own note (the server's clue) already says what is missing — said once. */}
+      {qr.ready && (
+        <button type="button" style={{ ...btn(true, group.isPending), justifySelf: 'start' }} disabled={group.isPending}
+          onClick={() => group.mutate({ lineIds: [line.id], jeNos: qr.jeNos })}>
+          <Link2 {...ICON} /> {group.isPending ? 'Matching…' : 'These are the QR sales'}
+        </button>
+      )}
+      {group.isError && <span style={{ color: danger, fontSize: 'var(--fs-12)' }}>{refusalText(group.error, 'Not matched.')}</span>}
+    </div>
+  );
+};
+
+export const OpenLine = ({ line, isPicked = false, onPick, onRecordJournal }: {
+  line: BankLine; isPicked?: boolean; onPick?: () => void;
+  /** No entry found: record the movement as a manual journal (BankRecordJournal). Offered only where the month allows it. */
+  onRecordJournal?: () => void;
+}) => {
   const book = useBookBankReceipt();
   const match = useMatchBankLine();
+  const confirmReceipt = useConfirmBankReceipt();
   const ignore = useIgnoreBankLine();
+  /* Which waiting receipt this money in is (finance, 21 Dec 2026). Nothing pre-picked, as with entries. */
+  const [receipt, setReceipt] = useState<number | null>(null);
+  const receipts = line.receiptCandidates ?? [];
   /* Seeded from what the MATCHER decided, never from "the first candidate" —
      the two are different answers, and the wrong one books money against the
      wrong statement while looking exactly as confident.
@@ -736,14 +645,40 @@ export const OpenLine = ({ line, isPicked = false, onPick }: { line: BankLine; i
   const chosen = line.candidates.filter((b) => picked.includes(b.id));
   const allocatedSen = chosen.reduce((s, b) => s + b.outstandingSen, 0);
   const shortSen = line.amount_sen - allocatedSen;
+  /* WHAT THE ACQUIRER KEPT (owner 2026-09-30: 这个RM54 是charges 来的，和之前的
+     public bank一样 → 做). The reports ticked are owed MORE than the bank
+     credited — GHL paid RM 3,128.40 for RM 3,182.40 and sends no advice to book
+     the RM 54.00 on. Offered only when asked for: the difference is booked as a
+     charge on the LAST report ticked, whose share is its outstanding less it,
+     to the account Finance picks (starting on the acquirer's fee account). */
+  const keptSen = shortSen < 0 ? -shortSen : 0;
+  const [keeping, setKeeping] = useState(false);
+  const charging = keeping && keptSen > 0;
+  const choicesQ = useChargeChoices(charging);
+  const [chargeAccount, setChargeAccount] = useState('');
+  const [chargeNote, setChargeNote] = useState('');
+  const feeAccount = line.acquirer_code ? (choicesQ.data?.feeAccountByAcquirer[line.acquirer_code] ?? null) : null;
+  const account = chargeAccount || feeAccount || choicesQ.data?.chargeAccounts.at(0)?.accountCode || '';
+  const chargedReport = chosen.at(-1) ?? null;
+  const chargedShareSen = chargedReport ? chargedReport.outstandingSen - keptSen : 0;
+  const chargeReady = charging && account !== '' && chargeNote.trim() !== '' && chargedShareSen > 0;
   const [note, setNote] = useState('');
   const [asking, setAsking] = useState(false);
   /* Which ledger entry the operator says this movement is. Nothing is
      pre-selected: he is agreeing that two records are one fact, and a
      pre-ticked answer to that is a decision made for him. */
   const [entry, setEntry] = useState<string | null>(null);
+  /* Twenty RM 94.35 bills of one payee over half a year is a long list: the
+     week's entries and the ones whose account number the bank carries are
+     shown; older vouchers fold behind one line until asked for. */
+  const [showOlder, setShowOlder] = useState(false);
+  const shownEntries = showOlder
+    ? line.entryCandidates
+    : line.entryCandidates.filter((e) => e.late !== true || e.numberAgrees === true);
+  const olderHidden = line.entryCandidates.length - shownEntries.length;
   const failed = book.isError ? book.error
     : match.isError ? match.error
+    : confirmReceipt.isError ? confirmReceipt.error
       : ignore.isError ? ignore.error : null;
 
   return (
@@ -779,6 +714,7 @@ export const OpenLine = ({ line, isPicked = false, onPick }: { line: BankLine; i
         {line.note && <div className={grid.sub}>{line.note}</div>}
       </td>
       <td>
+        {line.qr_sales && <QrSalesBlock line={line} qr={line.qr_sales} />}
         {line.amount_sen > 0 && line.candidates.length > 0 && (
           <div style={{ display: 'grid', gap: 4 }}>
             {/* ONLY THE ANSWER, when there is one. The owner, on a month with
@@ -811,18 +747,48 @@ export const OpenLine = ({ line, isPicked = false, onPick }: { line: BankLine; i
             )}
             {/* Only when it does NOT add up — a running total nobody needs is
                 one more number in the way. */}
-            {picked.length > 0 && shortSen !== 0 && (
+            {picked.length > 0 && shortSen !== 0 && !charging && (
               <span className={grid.sub}>
                 Selected {fmt(allocatedSen)} of {fmt(line.amount_sen)} —{' '}
                 <b className={grid.bad}>{fmt(Math.abs(shortSen))} {shortSen > 0 ? 'short' : 'too much'}</b>
               </span>
             )}
-            <button type="button" style={btn(true, picked.length === 0 || shortSen !== 0 || book.isPending)}
-              disabled={picked.length === 0 || shortSen !== 0 || book.isPending}
-              onClick={() => book.mutate({
-                lineId: line.id,
-                allocations: chosen.map((b) => ({ batchId: b.id, amountSen: b.outstandingSen })),
-              })}>
+            {picked.length > 0 && keptSen > 0 && (
+              <label style={{ display: 'flex', gap: 6, alignItems: 'baseline', fontSize: 'var(--fs-12)' }}>
+                <input type="checkbox" checked={keeping} onChange={(e) => setKeeping(e.target.checked)}
+                  aria-label={`The bank kept ${fmt(keptSen)} for line ${line.line_no}`} />
+                <span>The bank kept <b>{fmt(keptSen)}</b> — book it as a charge</span>
+              </label>
+            )}
+            {charging && (
+              <div style={{ display: 'grid', gap: 4, paddingLeft: 20 }}>
+                <select aria-label={`Charge account for line ${line.line_no}`} value={account} onChange={(e) => setChargeAccount(e.target.value)}
+                  style={{ fontSize: 'var(--fs-12)', padding: '2px 6px', maxWidth: 260 }}>
+                  {(choicesQ.data?.chargeAccounts ?? []).map((a) => <option key={a.accountCode} value={a.accountCode}>{a.accountCode} · {a.accountName}</option>)}
+                </select>
+                <input aria-label={`What the bank kept it for, line ${line.line_no}`} value={chargeNote} onChange={(e) => setChargeNote(e.target.value)}
+                  placeholder={`e.g. ${line.acquirer_code ?? 'Terminal'} rental`} style={{ fontSize: 'var(--fs-12)', padding: '2px 6px', maxWidth: 260 }} />
+                {chargedReport && (
+                  <span className={grid.sub}>
+                    {fmt(line.amount_sen)} into the bank and {fmt(keptSen)} to {account || 'the account'}, against {chargedReport.fileName ?? `report ${chargedReport.id}`}.
+                    {chargedShareSen <= 0 ? ' That report is owed less than the charge — untick a report.' : ''}
+                  </span>
+                )}
+                {choicesQ.isError && <span style={{ color: danger, fontSize: 'var(--fs-12)' }}>{refusalText(choicesQ.error, 'The accounts could not be loaded.')}</span>}
+              </div>
+            )}
+            <button type="button" style={btn(true, picked.length === 0 || (shortSen !== 0 && !chargeReady) || book.isPending)}
+              disabled={picked.length === 0 || (shortSen !== 0 && !chargeReady) || book.isPending}
+              onClick={() => book.mutate(charging && chargedReport
+                ? {
+                  lineId: line.id,
+                  allocations: chosen.map((b) => ({ batchId: b.id, amountSen: b.id === chargedReport.id ? chargedShareSen : b.outstandingSen })),
+                  charge: { batchId: chargedReport.id, amountSen: keptSen, accountCode: account, note: chargeNote.trim() },
+                }
+                : {
+                  lineId: line.id,
+                  allocations: chosen.map((b) => ({ batchId: b.id, amountSen: b.outstandingSen })),
+                })}>
               <Landmark {...ICON} />{' '}
               {book.isPending ? 'Posting…' : picked.length > 1 ? `Money received — ${picked.length} reports` : 'Money received'}
             </button>
@@ -840,25 +806,60 @@ export const OpenLine = ({ line, isPicked = false, onPick }: { line: BankLine; i
             booked by hand, and refusing to show the entry because of what the
             movement LOOKS like would be the screen second-guessing the person
             holding the statement. */}
+        {/* MONEY IN A RECEIPT IS WAITING FOR (finance, 21 Dec 2026: draft the entry when the money is recorded, and
+            confirm it from the bank — on its own when only one fits and the bank names the customer, picked here
+            otherwise). Confirming gives the receipt its number on this bank, posts its entry, and matches the line. */}
+        {receipts.length > 0 && !asking && (
+          <div style={{ display: 'grid', gap: 4, marginTop: 4 }}>
+            <span className={grid.sub}>Official receipt{receipts.length === 1 ? '' : 's'} waiting for this money:</span>
+            {receipts.map((r) => (
+              <label key={r.id} style={{ display: 'flex', gap: 6, alignItems: 'baseline', fontSize: 'var(--fs-12)' }}>
+                <input type="radio" name={`receipt-${line.id}`} checked={receipt === r.id}
+                  onChange={() => setReceipt(r.id)}
+                  aria-label={`Receipt ${r.orNumber} for line ${line.line_no}`} />
+                <span>
+                  <b>{r.orNumber}</b> · {fmtDateOrDash(r.paidAt ?? '')}
+                  {r.daysApart > 0 && <span className={grid.sub}> ({r.daysApart}d apart)</span>}
+                  {r.named && <span className={`${look.pill} ${look.toneInfo}`} style={{ marginLeft: 6 }}>name agrees</span>}
+                  <div className={grid.sub}>{[r.docNo, r.customerName, r.method].filter(Boolean).join(' · ')}</div>
+                </span>
+              </label>
+            ))}
+            <button type="button" style={btn(true, receipt === null || confirmReceipt.isPending)}
+              disabled={receipt === null || confirmReceipt.isPending}
+              title="Confirms the receipt on this bank, posts its drafted entry, and matches this line to it"
+              onClick={() => { if (receipt != null) confirmReceipt.mutate({ lineId: line.id, receiptId: receipt }); }}>
+              <CheckCheck {...ICON} /> {confirmReceipt.isPending ? 'Confirming…' : 'This is it, confirm'}
+            </button>
+            {confirmReceipt.data?.note && <span className={grid.sub}>{confirmReceipt.data.note}</span>}
+          </div>
+        )}
         {line.entryCandidates.length > 0 && !asking && (
           <div style={{ display: 'grid', gap: 4, marginTop: 4 }}>
-            {line.entryCandidates.map((e) => (
+            {shownEntries.map((e) => (
               <label key={e.jeNo} style={{ display: 'flex', gap: 6, alignItems: 'baseline', fontSize: 'var(--fs-12)' }}>
                 <input type="radio" name={`entry-${line.id}`} checked={entry === e.jeNo}
                   onChange={() => setEntry(e.jeNo)}
                   aria-label={`Entry ${e.jeNo} for line ${line.line_no}`} />
                 <span>
-                  <b>{e.jeNo}</b> · {fmtDateOrDash(e.entryDate)}
-                  {e.daysApart > 0 && <span className={grid.sub}> ({e.daysApart}d apart)</span>}
+                  <b><EntryNumber entry={e} /></b> · {fmtDateOrDash(e.entryDate)}
+                  {e.daysApart > 0 && <span className={grid.sub}> ({e.daysApart}d {e.late ? 'before the bank paid' : 'apart'})</span>}
+                  {e.numberAgrees && <span className={`${look.pill} ${look.toneInfo}`} style={{ marginLeft: 6 }}>account no. agrees</span>}
                   {(e.reference ?? e.who ?? e.sourceType ?? e.sourceDocNo ?? e.partyName) && (
                     <div className={grid.sub}>
-                      {e.reference ?? [e.sourceType, e.sourceDocNo].filter(Boolean).join(' · ')}
+                      <EntryDocument text={e.reference ?? [e.sourceType, e.sourceDocNo].filter(Boolean).join(' · ')} entry={e} />
                       {(e.who ?? e.partyName) ? ` · ${e.who ?? e.partyName}` : ''}
                     </div>
                   )}
+                  {e.detail && <div className={grid.sub}>For: {e.detail}</div>}
                 </span>
               </label>
             ))}
+            {olderHidden > 0 && (
+              <button type="button" style={{ ...btn(), padding: '2px 8px', justifySelf: 'start' }} onClick={() => setShowOlder(true)}>
+                Show {olderHidden} older {olderHidden === 1 ? 'voucher' : 'vouchers'} of this amount
+              </button>
+            )}
             <button type="button" style={btn(true, entry === null || match.isPending)}
               disabled={entry === null || match.isPending}
               onClick={() => { if (entry) match.mutate({ lineId: line.id, jeNo: entry }); }}>
@@ -867,6 +868,15 @@ export const OpenLine = ({ line, isPicked = false, onPick }: { line: BankLine; i
           </div>
         )}
 
+        {/* NOTHING IN THE BOOKS FITS (owner 2026-11-03 on d10: 「这样需要」): a bank
+            charge out, interest in — recorded from the line itself as a journal,
+            posted and matched to it in one go. */}
+        {onRecordJournal && !asking && (
+          <button type="button" style={{ ...btn(true), marginTop: 4, marginRight: 6, padding: '2px 8px' }} onClick={onRecordJournal}
+            title="Opens a manual journal on this line's day with the bank's leg filled in; Save & post posts it and matches this line to it">
+            <Plus {...ICON} /> Record journal
+          </button>
+        )}
         {!asking && (
           <button type="button" style={{ ...btn(), marginTop: 4, padding: '2px 8px' }} onClick={() => setAsking(true)}>
             Not ours to reconcile
@@ -914,6 +924,11 @@ export const DoneLine = ({ line }: { line: BankLine }) => {
               {line.matches.length > 0 ? ` · ${line.matches.map((m) => m.je_no).join(', ')}` : ''}
               {/* Said, because nobody pressed it (docs/bugs/0814). */}
               {line.matches.some((m) => m.match_reason === 'amount+name') ? ' · matched by amount and name' : ''}
+              {line.matches.some((m) => m.match_reason === 'amount+document') ? " · matched by the voucher number on the bank's line" : ''}
+              {line.matches.some((m) => m.match_reason === 'qr+report') ? ' · matched by itself: the merchant report agrees' : ''}
+              {line.matches.some((m) => m.match_reason === 'booking.com') ? ' · posted by itself: the Booking.com stay it pays' : ''}
+              {line.matches.some((m) => m.match_reason === 'receipt+name') ? ' · its receipt confirmed by itself, by amount and name' : ''}
+              {line.matches.some((m) => m.match_reason === 'owners') ? ' · matched by itself: a unit on the voucher that pays the owners' : ''}
             </span>}
       </td>
       <td>

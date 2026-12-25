@@ -19,25 +19,44 @@
 
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
-import { hasHouzsPerm } from '../lib/houzs-perms';
+import { canReadBooks, hasHouzsPerm } from '../lib/houzs-perms';
 import { requireActiveCompanyId } from '../lib/companyScope';
-import { parseBankStatement, movementFingerprint } from '../../acc/bank-parse';
+import { parseBankStatement } from '../../acc/bank-parse';
+import { REPEAT_KIND, pairRepeats, repeatNote, repeatsAmong } from '../../acc/bank-repeats';
 import { readPdfContent, pdfDigits, parsePdfStatement } from '../../acc/bank-parse-pdf';
 import { monthWindow } from '../../acc/bank-month';
 import {
-  groupBankMovements, matchBankMovements, entryCandidatesFor, obviousEntryFor, bankReversalPairs,
-  type BankRecognitionRule, type PayableBatch, type PayoutAdviceForMatch,
+  groupBankMovements, matchBankMovements, entryCandidatesFor, obviousEntryFor, bankReversalPairs, qrSalesFor,
+  voucherEntryFor, voucherNumbersIn, withoutCompanyPrefix, withDetail, ENTRY_PAID_LATER_DAYS, type EntryCandidate, type EntryCandidateSource,
+  type BankRecognitionRule, type PayableBatch, type PayoutAdviceForMatch, type QrReportForMatch, type QrSales,
 } from '../../acc/bank-match';
 import { reconcileBankStatement, type StatementMovement } from '../../acc/bank-reconcile';
 import {
   loadBankConfigs, loadBankConfig, parseConfigFrom,
   loadRecognitionRules, loadPayableBatches, loadPayoutAdvices, loadAccountLedger,
-  loadLiveMonthLock, loadLineMonth, loadClaimedElsewhere, claimedSetFor, jeNosOf } from '../../acc/bank';
+  loadLiveMonthLock, loadLineMonth, loadClaimedElsewhere, claimedSetFor, jeNosOf, loadLinesForRepeats, loadLineMatches,
+  loadQrReports, loadEntryDetails } from '../../acc/bank';
+import { chunkIn, paginateAll } from '../lib/paginate-all';
+import { merchantAgreedActions } from '../../acc/bank-merchant-auto';
+import { readFailure } from '../lib/read-failure';
+import { loadOpenTallies, openTallySql } from '../../acc/bank-statement-open';
 import { lockedRefusal, lockMonthOf } from '../../acc/bank-lock';
-import { postBatchReceipt, undoBatchReceipt } from '../../acc/settlement';
+import { undoBatchReceipt } from '../../acc/settlement';
+import { postBankCredit } from '../../acc/bank-receive';
+import { formaliseReceiptsForBankMatch } from '../../acc/receipts';
+import { applyObviousReceiptConfirms, confirmReceiptForLine } from '../../acc/bank-receipt-match';
+import { applyBookingComPayouts } from '../../conts/booking-com-payouts';
+import { applyOwnersPayments } from '../../conts/owner-bank-lines';
 import { withJournalRefs } from '../../acc/journal-refs';
 import { fmtSen } from '../shared/format';
-import { chunkIn } from '../lib/paginate-all';
+/* A bank's code as people say it (from Houzs's finance to-do). */
+const BANK_NAMES: Record<string, string> = {
+  MBB: 'Maybank', MAYBANK: 'Maybank', HLB: 'Hong Leong', PBB: 'Public Bank', PBE: 'Public Bank',
+  CIMB: 'CIMB', UOB: 'UOB', ALLIANCE: 'Alliance', ABB: 'Alliance', ABMB: 'Alliance', RHB: 'RHB',
+  AMB: 'AmBank', AMBANK: 'AmBank', OCBC: 'OCBC', HSBC: 'HSBC', BIMB: 'Bank Islam', BSN: 'BSN',
+  AFFIN: 'Affin', MUAMALAT: 'Muamalat', AGRO: 'Agrobank', RAKYAT: 'Bank Rakyat', SCB: 'Standard Chartered',
+};
+const bankName = (code: string): string => BANK_NAMES[code.trim().toUpperCase()] ?? code.trim();
 
 type Ctx = Context<{ Bindings: Env; Variables: Variables }>;
 
@@ -52,6 +71,13 @@ export const bankGuard = (handler: (c: Ctx) => Promise<Response>) => async (c: C
 };
 
 const guard = bankGuard;
+
+const readGuard = (handler: (c: Ctx) => Promise<Response>) => async (c: Ctx): Promise<Response> => {
+  if (!canReadBooks(c)) {
+    return c.json({ error: "You don't have permission to reconcile bank statements." }, 403);
+  }
+  return handler(c);
+};
 
 /**
  * A CLOSED MONTH REFUSES EVERY WRITE THAT WOULD CHANGE WHAT IT SAYS.
@@ -122,7 +148,7 @@ const userName = (c: Ctx) => (c.get('houzsUser') as { name?: string } | undefine
 
 /* ── GET /bank/setup — which accounts can take a statement ────────────────── */
 
-export const bankSetup = guard(async (c) => {
+export const bankSetup = readGuard(async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
@@ -131,10 +157,26 @@ export const bankSetup = guard(async (c) => {
   if (!cfgs.ok) return c.json({ error: 'load_failed', reason: cfgs.reason }, 500);
   if (!rules.ok) return c.json({ error: 'load_failed', reason: rules.reason }, 500);
 
+  /* The names the Bank statements cards print (redesign batch 3): the bank as
+     people say it, and the account's own name off the chart — three Maybank
+     accounts are three cards, and only their names tell them apart. An
+     account with no name on the chart prints its code. */
+  const codes = cfgs.configs.map((cfg) => cfg.account_code);
+  const names = new Map<string, string>();
+  if (codes.length > 0) {
+    const { data, error } = await sb.from('accounts').select('account_code, account_name').eq('company_id', co.companyId).in('account_code', codes);
+    if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+    for (const a of (data ?? []) as Array<{ account_code: string; account_name: string | null }>) {
+      if (a.account_name) names.set(String(a.account_code), String(a.account_name));
+    }
+  }
+
   return c.json({
     accounts: cfgs.configs.map((cfg) => ({
       account_code: cfg.account_code,
       bank_code: cfg.bank_code,
+      bank_name: bankName(cfg.bank_code),
+      account_name: names.get(cfg.account_code) ?? null,
       account_no: cfg.account_no,
       statement_format: cfg.statement_format,
       is_active: cfg.is_active,
@@ -280,7 +322,7 @@ export const bankUpload = guard(async (c) => {
   if (!batches.ok) return c.json({ error: 'load_failed', reason: batches.reason }, 500);
   if (!payouts.ok) return c.json({ error: 'load_failed', reason: payouts.reason }, 500);
 
-  const movements = groupBankMovements(parsed.lines);
+  const movements = groupBankMovements(parsed.lines, rules.rules);
   const decisions = matchBankMovements({
     movements, rules: rules.rules, batches: batches.batches, payouts: payouts.payouts,
   });
@@ -301,54 +343,18 @@ export const bankUpload = guard(async (c) => {
      reconciles every few days and again at month end (2026-09-08: 可能隔几天我
      就做一次), so overlapping exports are the ordinary case, not a mistake.
 
-     Keyed on the movement's FINGERPRINT (bank-parse.ts movementFingerprint):
-     its day, its amount and its WORDS in any order — not its text, because the
-     same transaction reads "Fund transfer RACHEL NG" on Hong Leong's monthly
-     statement and "RACHEL NG Fund transfer" on its any-day export. COUNTED, not
-     just seen: two identical transfers on one day are two movements, and a
-     longer export carrying one more of them than an earlier one contributes
-     exactly that one. */
-  const seenBefore = new Map<string, { count: number; where: string }>();
-  {
-    const { data: mine, error: mErr } = await sb.from('acc_bank_statements')
-      .select('id').eq('company_id', co.companyId).eq('account_code', accountCode);
-    if (mErr) return c.json({ error: 'load_failed', reason: mErr.message }, 500);
-    const ids = ((mine ?? []) as Array<{ id: number }>).map((s) => Number(s.id));
-    if (ids.length > 0) {
-      /* Chunked and paged (gap G13): an account's earlier lines pass PostgREST's per-response ceiling, and a
-         repeat missed here is brought in twice. */
-      const { data, error: seenErr } = await chunkIn(ids, (batch, from, to) => sb.from('acc_bank_statement_lines')
-        .select('booked_on, description, reference, amount_sen, state, posted_je_no, statement_id')
-        .eq('company_id', co.companyId).in('statement_id', batch)
-        .order('id').range(from, to));
-      if (seenErr) return c.json({ error: 'load_failed', reason: seenErr.message }, 500);
-      for (const r of (data ?? []) as Array<Record<string, any>>) {
-        const key = movementFingerprint({
-          bookedOn: String(r.booked_on).slice(0, 10), amountSen: Number(r.amount_sen ?? 0),
-          description: String(r.description ?? ''), reference: (r.reference as string | null) ?? null,
-        });
-        const at = seenBefore.get(key) ?? { count: 0, where: '' };
-        at.count += 1;
-        at.where = r.posted_je_no
-          ? String(r.posted_je_no)
-          : `statement ${r.statement_id}${String(r.state) === 'OPEN' ? ' (still open there)' : String(r.state) === 'IGNORED' ? ' (ignored there)' : ''}`;
-        seenBefore.set(key, at);
-      }
-    }
-  }
-  /* Which of THIS file's movements are repeats — decided once, in file order,
-     so the first occurrences of a repeated fingerprint are the ones that match
-     what was seen and any beyond that count are new. */
-  const usedNow = new Map<string, number>();
-  const alreadyRecorded = decisions.map((d) => {
-    const key = movementFingerprint(d.movement);
-    const seen = seenBefore.get(key);
-    if (!seen) return null;
-    const used = usedNow.get(key) ?? 0;
-    if (used >= seen.count) return null;
-    usedNow.set(key, used + 1);
-    return seen.where;
-  });
+     The same movement, however each file printed it (acc/bank-repeats.ts): the
+     same day and amount, and one print's WORDS all inside the other's — "Fund
+     transfer RACHEL NG" on Hong Leong's monthly statement is "RACHEL NG Fund
+     transfer" on its any-day export, and since 2026-10-14 the monthly file's
+     "Cr Adv-Interbank GIRO at KLM" is the export's "Cr Adv-Interbank GIRO".
+     Paired one to one, in file order: two identical transfers on one day are
+     two movements, and a longer export carrying one more of them than an
+     earlier one contributes exactly that one. A line already filed as a repeat
+     is a copy and is never an earlier print. */
+  const earlier = await loadLinesForRepeats(sb, co.companyId, accountCode);
+  if (!earlier.ok) return c.json({ error: 'load_failed', reason: earlier.reason }, 500);
+  const alreadyRecorded = pairRepeats(earlier.lines.filter((l) => l.kind !== REPEAT_KIND), decisions.map((d) => d.movement));
 
   const fileHash = await sha256Hex(content);
   const { data: stmtRow, error: stmtErr } = await sb.from('acc_bank_statements').insert({
@@ -386,12 +392,7 @@ export const bankUpload = guard(async (c) => {
          PROVEN identical, and the person who uploaded the file is the one who
          can say. What the screen owes him is the truth about why it is here. */
       const d = already
-        ? {
-          ...raw,
-          kind: 'DUPLICATE' as const,
-          clue: `This movement is already recorded — ${already} on a statement uploaded earlier.`
-            + ' Leave it out unless the bank really paid twice.',
-        }
+        ? { ...raw, kind: REPEAT_KIND, clue: repeatNote(already) }
         : raw;
       return {
       statement_id: statementId,
@@ -442,6 +443,28 @@ export const bankUpload = guard(async (c) => {
     ? { ok: true as const, matched: 0, jeNos: [] as string[], contraPairs: 0 }
     : await applyObviousMatches(sb, co.companyId, { id: statementId, account_code: accountCode, period_to: periodTo });
   if (!obvious.ok) return c.json({ error: 'match_failed', reason: obvious.reason, message: `The file was read, but the obvious matches could not be applied: ${obvious.reason}` }, 500);
+  /* A customer transfer matched is its money seen: its receipt turns formal (owner 2026-11-09). */
+  await formaliseReceiptsForBankMatch(sb, co.companyId, accountCode, obvious.jeNos, userName(c));
+  /* And the merchant money the merchant side already agrees with (owner 2026-11-17). */
+  const merchant = decisions.length === 0
+    ? { ok: true as const, matched: 0 }
+    : await applyMerchantAgreedMatches(sb, co.companyId, { statementIds: [statementId], bookedFrom: null }, userName(c));
+  if (!merchant.ok) return c.json({ error: 'match_failed', reason: merchant.reason, message: `The file was read, but the merchant matches could not be applied: ${merchant.reason}` }, 500);
+  /* And customer money whose waiting receipt is obvious: confirmed and matched (finance, 21 Dec 2026). */
+  const receipts = decisions.length === 0
+    ? { ok: true as const, confirmed: 0, jeNos: [] as string[], left: [] as string[] }
+    : await applyObviousReceiptConfirms(sb, co.companyId, { id: statementId, account_code: accountCode }, userName(c));
+  if (!receipts.ok) return c.json({ error: 'match_failed', reason: receipts.reason, message: `The file was read, but the waiting receipts could not be confirmed: ${receipts.reason}` }, 500);
+  /* And a Booking.com payout whose stay is obvious: posted and matched (finance, 22 Dec 2026). */
+  const bookingCom = decisions.length === 0
+    ? { ok: true as const, posted: 0, jeNos: [] as string[], left: [] as string[] }
+    : await applyBookingComPayouts(sb, co.companyId, { id: statementId, account_code: accountCode });
+  if (!bookingCom.ok) return c.json({ error: 'match_failed', reason: bookingCom.reason, message: `The file was read, but the Booking.com payouts could not be booked: ${bookingCom.reason}` }, 500);
+  /* And owners paid on one voucher, a line on the bank for each unit (chew, 21 Dec 2026). */
+  const owners = decisions.length === 0
+    ? { ok: true as const, here: 0, left: [] as string[] }
+    : await applyOwnersPayments(sb, co.companyId, { id: statementId, account_code: accountCode });
+  if (!owners.ok) return c.json({ error: 'match_failed', reason: owners.reason, message: `The file was read, but the owners' payments could not be matched: ${owners.reason}` }, 500);
 
   const counts = decisions.reduce<Record<string, number>>((acc, d, idx) => {
     const kind = alreadyRecorded[idx] ? 'DUPLICATE' : d.kind;
@@ -459,8 +482,17 @@ export const bankUpload = guard(async (c) => {
        re-upload that quietly settles half its own lines is a surprise, even
        when every one of them is right. */
     alreadyRecorded: counts.DUPLICATE ?? 0,
-    /* Matched by amount and name on the way in (docs/bugs/0814). */
-    autoMatched: obvious.matched,
+    /* Matched by amount and name on the way in (docs/bugs/0814), and the
+       merchant money its report already agrees with (owner 2026-11-17). */
+    autoMatched: obvious.matched + merchant.matched + receipts.confirmed + bookingCom.posted + owners.here,
+    /* Receipts confirmed by their bank line on the way in, and what was left for a person. */
+    receiptsConfirmed: receipts.confirmed,
+    receiptsLeft: receipts.left,
+    /* Booking.com payouts booked by their bank line on the way in, and what the books refused. */
+    bookingComPosted: bookingCom.posted,
+    bookingComLeft: bookingCom.left,
+    /* An owners' voucher with only some of its units on the bank. */
+    ownersLeft: owners.left,
     /* Pairs the bank itself reversed, left out on the way in (docs/bugs/0817). */
     contraPairs: obvious.contraPairs,
     periodFrom,
@@ -486,6 +518,8 @@ export const bankUpload = guard(async (c) => {
 export type FreshDecision = {
   kind: string; acquirer_code: string | null; trading_date: string | null; merchant_no: string | null;
   matched_batch_id: number | null; split: Array<{ batchId: number; amountSen: number }> | null; note: string | null;
+  /** The acquirer's payment advice made this decision (acc/bank-match byAdvice). */
+  by_advice: boolean;
 };
 export function freshDecisions(
   lines: Array<Record<string, unknown>>,
@@ -506,10 +540,33 @@ export function freshDecisions(
   decisions.forEach((d, i) => {
     out.set(Number(open[i]!.id), {
       kind: d.kind, acquirer_code: d.acquirerCode, trading_date: d.tradingDate, merchant_no: d.merchantNo,
-      matched_batch_id: d.batchId, split: d.split.length > 0 ? d.split : null, note: d.clue,
+      matched_batch_id: d.batchId, split: d.split.length > 0 ? d.split : null, note: d.clue, by_advice: d.byAdvice,
     });
   });
   return out;
+}
+
+/* ── The bank's DuitNow QR credit, decided on every read (owner 2026-11-09) ──
+   An OPEN credit that is a day's QR money (acc/bank-match qrSalesFor) is not a
+   card payout: its money is already in the books through the QR sales, so it
+   is shown as QR money with those sales' entries — matched to them by itself once
+   ready (applyMerchantAgreedMatches), or by a press of match-group — and offered
+   no report to book a payout against, which would put the money in the bank
+   twice. Nothing is written here. */
+export function withQrSales<T extends Record<string, unknown>>(
+  lines: T[], rules: BankRecognitionRule[], reports: QrReportForMatch[], claimed: ReadonlySet<string>, accountCode: string,
+): T[] {
+  if (reports.length === 0) return lines;
+  return lines.map((l) => {
+    if (String(l.state) !== 'OPEN' || Number(l.amount_sen ?? 0) <= 0) return l;
+    const qr: QrSales | null = qrSalesFor(
+      { amountSen: Number(l.amount_sen), description: String(l.description ?? ''), reference: (l.reference as string | null) ?? null },
+      rules, reports, claimed, accountCode,
+    );
+    if (!qr) return l;
+    /* The line's own row with the QR answer laid over it — `qr_sales` rides along. */
+    return { ...l, kind: 'QR', note: qr.clue, matched_batch_id: null, split: null, qr_sales: qr } as T;
+  });
 }
 
 /* ── The obvious ones, matched without a hand (docs/bugs/0814) ────────────────
@@ -521,6 +578,14 @@ export function freshDecisions(
    existed. Reads fail closed: a ledger or claim read that fails matches
    nothing and says so.
 
+   THE VOUCHER THE LINE NAMES COMES FIRST (owner 2026-11-10: 银行单上写着 PV
+   号码的，直接配那张 PV，不管差几天). A payment printing its voucher's number —
+   or the Draft number it went out under, read through the audit trail to the
+   number the voucher took at Checked — with the voucher's amount is that
+   voucher, however many days after it the bank paid: reason "amount+document"
+   (acc/bank-match voucherEntryFor). `only` narrows the matching to some lines —
+   a voucher just posted asks for its own (matchBankLinesNamingVoucher).
+
    THE BANK'S OWN CONTRAS COME FIRST (docs/bugs/0817). A transfer the bank
    reversed under the same reference is not looking for an entry — the entry
    belongs to the retry, if there was one — and the rule below would have
@@ -530,6 +595,7 @@ export function freshDecisions(
    until that match is undone. */
 async function applyObviousMatches(
   sb: Parameters<typeof loadAccountLedger>[0], companyId: number, statement: { id: number; account_code: string; period_to: string },
+  only: ReadonlySet<number> | null = null,
 ): Promise<{ ok: true; matched: number; jeNos: string[]; contraPairs: number } | { ok: false; reason: string }> {
   const { data: linesRaw, error: lErr } = await sb.from('acc_bank_statement_lines')
     .select('id, line_no, booked_on, description, reference, amount_sen, state, kind')
@@ -556,7 +622,7 @@ async function applyObviousMatches(
     }
   }
 
-  const open = lines.filter((l) => String(l.kind) === 'OTHER' && !paired.has(Number(l.id)));
+  const open = lines.filter((l) => String(l.kind) === 'OTHER' && !paired.has(Number(l.id)) && (only == null || only.has(Number(l.id))));
   if (open.length === 0) return { ok: true, matched: 0, jeNos: [], contraPairs: pairs.length };
 
   const [ledger, elsewhere] = await Promise.all([
@@ -567,17 +633,18 @@ async function applyObviousMatches(
   if (!ledger.ok) return { ok: false, reason: ledger.reason };
   if (!elsewhere.ok) return { ok: false, reason: elsewhere.reason };
   const claimed = claimedSetFor(elsewhere, ledger.movements);
+  const former = await loadDraftVoucherNumbers(sb, open, ledger.movements, claimed);
+  if (!former.ok) return { ok: false, reason: former.reason };
 
   const jeNos: string[] = [];
   for (const l of open) {
-    const hit = obviousEntryFor(
-      { bookedOn: String(l.booked_on).slice(0, 10), amountSen: Number(l.amount_sen), description: String(l.description ?? ''), reference: l.reference ?? null },
-      ledger.movements,
-      claimed,
-    );
+    const movement = { bookedOn: String(l.booked_on).slice(0, 10), amountSen: Number(l.amount_sen), description: String(l.description ?? ''), reference: l.reference ?? null };
+    const byVoucher = voucherEntryFor(movement, ledger.movements, claimed, former.numbers);
+    const hit = byVoucher ?? obviousEntryFor(movement, ledger.movements, claimed);
     if (!hit) continue;
     const { error: insErr } = await sb.from('acc_bank_statement_matches').insert({
-      bank_line_id: Number(l.id), company_id: companyId, je_no: hit.jeNo, amount_sen: Number(l.amount_sen), match_reason: 'amount+name',
+      bank_line_id: Number(l.id), company_id: companyId, je_no: hit.jeNo, amount_sen: Number(l.amount_sen),
+      match_reason: byVoucher ? 'amount+document' : 'amount+name',
     });
     if (insErr) return { ok: false, reason: insErr.message };
     const { error: upErr } = await sb.from('acc_bank_statement_lines')
@@ -588,6 +655,98 @@ async function applyObviousMatches(
     jeNos.push(hit.jeNo);
   }
   return { ok: true, matched: jeNos.length, jeNos, contraPairs: pairs.length };
+}
+
+/** The Draft numbers the open lines name, read through to the formal number
+    each voucher took at Checked — the voucher's CHECK row in the audit trail
+    (scm.entity_audit_log, field_changes pv_number Draft → formal). Asked only
+    of the vouchers the books could pay those lines with: unheld, of a line's
+    amount. Keyed with and without the company prefix. */
+async function loadDraftVoucherNumbers(
+  sb: Parameters<typeof loadAccountLedger>[0],
+  open: ReadonlyArray<{ amount_sen: number; description: string | null; reference: string | null }>,
+  ledger: readonly EntryCandidateSource[],
+  claimed: ReadonlySet<string>,
+): Promise<{ ok: true; numbers: Map<string, string[]> } | { ok: false; reason: string }> {
+  const numbers = new Map<string, string[]>();
+  const amounts = new Set(open
+    .filter((l) => voucherNumbersIn(`${l.description ?? ''} ${l.reference ?? ''}`).some((n) => /(^|-)DRAFT-/.test(n)))
+    .map((l) => Number(l.amount_sen)));
+  if (amounts.size === 0) return { ok: true, numbers };
+  const formals = [...new Set(ledger
+    .filter((e) => e.sourceType === 'PV' && e.sourceDocNo != null && !claimed.has(e.jeNo) && amounts.has(e.debitSen - e.creditSen))
+    .map((e) => String(e.sourceDocNo)))];
+  if (formals.length === 0) return { ok: true, numbers };
+  const { data, error } = await sb.from('entity_audit_log')
+    .select('entity_doc_no, field_changes')
+    .eq('entity_type', 'PAYMENT_VOUCHER')
+    .in('entity_doc_no', formals);
+  if (error) return { ok: false, reason: error.message };
+  for (const r of (Array.isArray(data) ? data : []) as Array<{ entity_doc_no: string | null; field_changes: unknown }>) {
+    const changes = Array.isArray(r.field_changes) ? r.field_changes as Array<{ field?: string; from?: unknown; to?: unknown }> : [];
+    for (const ch of changes) {
+      const from = String(ch.from ?? '').toUpperCase();
+      if (ch.field !== 'pv_number' || !/(^|-)DRAFT-/.test(from)) continue;
+      const formal = String(ch.to ?? r.entity_doc_no ?? '');
+      if (!formal) continue;
+      for (const key of new Set([from, withoutCompanyPrefix(from)])) numbers.set(key, [...new Set([...(numbers.get(key) ?? []), formal])]);
+    }
+  }
+  return { ok: true, numbers };
+}
+
+/**
+ * A voucher just posted looks for its payment on the bank: an OPEN line of a
+ * statement of the account it paid from whose words name it — its number, or
+ * a Draft number it carried before Checked — goes through the same pass as an
+ * upload, narrowed to those lines (owner 2026-11-10: 直接配那张 PV，不管差几天).
+ * A line in a closed month is never OPEN, so a closed month is never touched.
+ * Reads fail closed: nothing is matched and the reason is returned.
+ */
+export async function matchBankLinesNamingVoucher(
+  sb: Parameters<typeof loadAccountLedger>[0], companyId: number,
+  voucher: { pvNumber: string | null; creditAccountCode: string | null }, actor: string | null,
+): Promise<{ ok: true; matched: number; jeNos: string[] } | { ok: false; reason: string }> {
+  const pvNumber = String(voucher.pvNumber ?? '').trim();
+  const accountCode = String(voucher.creditAccountCode ?? '').trim();
+  if (!pvNumber || !accountCode) return { ok: true, matched: 0, jeNos: [] };
+  const stmtRes = await paginateAll<Record<string, unknown>>((lo, hi) => sb.from('acc_bank_statements')
+    .select('id, account_code, period_to').eq('company_id', companyId).eq('account_code', accountCode).order('id').range(lo, hi));
+  if (stmtRes.error) return { ok: false, reason: stmtRes.error.message };
+  const statements = (stmtRes.data ?? []) as Array<{ id: number; account_code: string; period_to: string }>;
+  if (statements.length === 0) return { ok: true, matched: 0, jeNos: [] };
+
+  /* The numbers it answers to: its own, and each Draft number it carried. */
+  const { data: audit, error: auditErr } = await sb.from('entity_audit_log')
+    .select('field_changes').eq('entity_type', 'PAYMENT_VOUCHER').eq('entity_doc_no', pvNumber);
+  if (auditErr) return { ok: false, reason: auditErr.message };
+  const names = new Set([pvNumber.toUpperCase(), withoutCompanyPrefix(pvNumber)]);
+  for (const r of (Array.isArray(audit) ? audit : []) as Array<{ field_changes: unknown }>) {
+    for (const ch of (Array.isArray(r.field_changes) ? r.field_changes : []) as Array<{ field?: string; from?: unknown }>) {
+      const from = String(ch.from ?? '').toUpperCase();
+      if (ch.field === 'pv_number' && from) { names.add(from); names.add(withoutCompanyPrefix(from)); }
+    }
+  }
+
+  const lineRes = await paginateAll<Record<string, unknown>>((lo, hi) => sb.from('acc_bank_statement_lines')
+    .select('id, statement_id, description, reference')
+    .eq('company_id', companyId).eq('state', 'OPEN').eq('kind', 'OTHER')
+    .in('statement_id', statements.map((st) => Number(st.id)))
+    .order('id').range(lo, hi));
+  if (lineRes.error) return { ok: false, reason: lineRes.error.message };
+  const naming = ((lineRes.data ?? []) as Array<{ id: number; statement_id: number; description: string | null; reference: string | null }>)
+    .filter((l) => voucherNumbersIn(`${l.description ?? ''} ${l.reference ?? ''}`).some((n) => names.has(n) || names.has(withoutCompanyPrefix(n))));
+  if (naming.length === 0) return { ok: true, matched: 0, jeNos: [] };
+
+  const only = new Set(naming.map((l) => Number(l.id)));
+  const jeNos: string[] = [];
+  for (const statement of statements.filter((st) => naming.some((l) => Number(l.statement_id) === Number(st.id)))) {
+    const r = await applyObviousMatches(sb, companyId, statement, only);
+    if (!r.ok) return { ok: false, reason: r.reason };
+    jeNos.push(...r.jeNos);
+  }
+  await formaliseReceiptsForBankMatch(sb, companyId, accountCode, jeNos, actor);
+  return { ok: true, matched: jeNos.length, jeNos };
 }
 
 /* POST /bank/statements/:id/auto-match — the same rule, for a statement
@@ -609,7 +768,225 @@ export const bankStatementAutoMatch = guard(async (c) => {
   }
   const r = await applyObviousMatches(sb, co.companyId, statement);
   if (!r.ok) return c.json({ error: 'match_failed', reason: r.reason, message: `The obvious matches could not be applied: ${r.reason}` }, 500);
-  return c.json({ ok: true, matched: r.matched, jeNos: r.jeNos, contraPairs: r.contraPairs });
+  await formaliseReceiptsForBankMatch(sb, co.companyId, statement.account_code, r.jeNos, userName(c));
+  const merchant = await applyMerchantAgreedMatches(sb, co.companyId, { statementIds: [statement.id], bookedFrom: null }, userName(c));
+  if (!merchant.ok) return c.json({ error: 'match_failed', reason: merchant.reason, message: `The merchant matches could not be applied: ${merchant.reason}` }, 500);
+  const receipts = await applyObviousReceiptConfirms(sb, co.companyId, statement, userName(c));
+  if (!receipts.ok) return c.json({ error: 'match_failed', reason: receipts.reason, message: `The waiting receipts could not be confirmed: ${receipts.reason}` }, 500);
+  const bookingCom = await applyBookingComPayouts(sb, co.companyId, statement);
+  if (!bookingCom.ok) return c.json({ error: 'match_failed', reason: bookingCom.reason, message: `The Booking.com payouts could not be booked: ${bookingCom.reason}` }, 500);
+  const owners = await applyOwnersPayments(sb, co.companyId, statement);
+  if (!owners.ok) return c.json({ error: 'match_failed', reason: owners.reason, message: `The owners' payments could not be matched: ${owners.reason}` }, 500);
+  return c.json({
+    ok: true, matched: r.matched + merchant.matched + receipts.confirmed + bookingCom.posted + owners.matched,
+    jeNos: [...r.jeNos, ...merchant.jeNos, ...receipts.jeNos, ...bookingCom.jeNos, ...owners.jeNos],
+    contraPairs: r.contraPairs, receiptsConfirmed: receipts.confirmed, receiptsLeft: receipts.left,
+    bookingComPosted: bookingCom.posted, bookingComLeft: bookingCom.left, ownersLeft: owners.left,
+  });
+});
+
+/* ── The bank's merchant money, once the merchant side agrees ─────────────────
+   Owner 2026-11-17: 他应该和 merchant 一样我只要对一边，只是如果银行实际收到的钱同个
+   merchant report 还有没有对上的才应该卡着. Which credits is acc/bank-merchant-auto's
+   rule; this does them through the doors a person's press goes through — a ready
+   QR credit to its sales' entries the way match-group writes them (reason
+   "qr+report"), a certain payout through postBankCredit, the way "Money
+   received — all matched payouts" books it. Runs on upload, on a statement's
+   auto-match, and after a Merchant Recon write that can complete a report — a
+   confirm, a payment advice, a payout charge: whichever side is done second
+   finishes it. A line in a closed month, or one whose month cannot be read, is
+   left for a person, and so is anything a door refuses — each named in `left`.
+   Reads fail closed: nothing is matched and the reason is returned. */
+export async function applyMerchantAgreedMatches(
+  sb: Parameters<typeof loadAccountLedger>[0], companyId: number,
+  scope: { statementIds: number[] | null; bookedFrom: string | null },
+  actor: string | null,
+): Promise<{ ok: true; matched: number; qr: number; payouts: number; jeNos: string[]; left: string[] } | { ok: false; reason: string }> {
+  const done = { qr: 0, payouts: 0, jeNos: [] as string[], left: [] as string[] };
+  const result = () => ({ ok: true as const, matched: done.qr + done.payouts, ...done });
+
+  const stmtRes = await paginateAll<{ id: number; account_code: string }>((lo, hi) => {
+    let q = sb.from('acc_bank_statements').select('id, account_code').eq('company_id', companyId);
+    if (scope.statementIds) q = q.in('id', scope.statementIds);
+    return q.order('id').range(lo, hi);
+  });
+  if (stmtRes.error) return { ok: false, reason: stmtRes.error.message };
+  const accountOf = new Map((stmtRes.data ?? []).map((st) => [Number(st.id), String(st.account_code)]));
+  if (accountOf.size === 0) return result();
+
+  const linesRes = await chunkIn<Record<string, unknown>, number>([...accountOf.keys()], (ids, lo, hi) => {
+    let q = sb.from('acc_bank_statement_lines').select('*').eq('company_id', companyId).in('statement_id', ids)
+      .eq('state', 'OPEN').gt('amount_sen', 0);
+    if (scope.bookedFrom) q = q.gte('booked_on', scope.bookedFrom);
+    return q.order('id').range(lo, hi);
+  });
+  if (linesRes.error) return { ok: false, reason: linesRes.error.message };
+  const open = linesRes.data;
+  if (open.length === 0) return result();
+
+  const [rules, batches, payouts, qrReports] = await Promise.all([
+    loadRecognitionRules(sb), loadPayableBatches(sb, companyId), loadPayoutAdvices(sb, companyId), loadQrReports(sb, companyId),
+  ]);
+  if (!rules.ok) return { ok: false, reason: rules.reason };
+  if (!batches.ok) return { ok: false, reason: batches.reason };
+  if (!payouts.ok) return { ok: false, reason: payouts.reason };
+  if (!qrReports.ok) return { ok: false, reason: qrReports.reason };
+
+  /* Decided again against today's reports (docs/bugs/0815), then the QR answer
+     laid over, per bank — a QR sale counts only on the account it is booked to. */
+  const fresh = freshDecisions(open, rules.rules, batches.batches, payouts.payouts);
+  const decided: Array<Record<string, unknown>> = open.map((l) => ({ ...l, ...(fresh.get(Number(l.id)) ?? {}) }));
+  const accountOfLine = (l: Record<string, unknown>) => accountOf.get(Number(l.statement_id)) ?? '';
+  const answered: Array<Record<string, unknown>> = [];
+  if (qrReports.reports.length === 0) answered.push(...decided);
+  else {
+    for (const accountCode of [...new Set(decided.map(accountOfLine))].filter(Boolean)) {
+      const claims = await loadClaimedElsewhere(sb, companyId, accountCode, null);
+      if (!claims.ok) return { ok: false, reason: claims.reason };
+      answered.push(...withQrSales(decided.filter((l) => accountOfLine(l) === accountCode), rules.rules, qrReports.reports, claims.claimed, accountCode));
+    }
+  }
+
+  const actions = merchantAgreedActions(
+    answered.map((l) => {
+      const qr = l.qr_sales as { ready?: boolean; jeNos?: unknown[] } | null | undefined;
+      return {
+        id: Number(l.id), amountSen: Number(l.amount_sen ?? 0), kind: String(l.kind ?? ''),
+        matchedBatchId: l.matched_batch_id == null ? null : Number(l.matched_batch_id),
+        split: Array.isArray(l.split)
+          ? (l.split as Array<{ batchId?: unknown; amountSen?: unknown }>).map((p) => ({ batchId: Number(p.batchId), amountSen: Number(p.amountSen) }))
+          : null,
+        byAdvice: l.by_advice === true,
+        qr: qr ? { ready: qr.ready === true, jeNos: (qr.jeNos ?? []).map(String) } : null,
+      };
+    }),
+    batches.batches.map((b) => ({ id: b.id, outstandingSen: b.outstandingSen })),
+  );
+  if (actions.length === 0) return result();
+
+  const lineOf = new Map(answered.map((l) => [Number(l.id), l]));
+  const ledgers = new Map<string, EntryCandidateSource[]>();
+  for (const a of actions) {
+    const line = lineOf.get(a.lineId);
+    if (!line) continue;
+    const accountCode = accountOfLine(line);
+    const statementId = Number(line.statement_id);
+    const bookedOn = String(line.booked_on).slice(0, 10);
+    const named = `line ${String(line.line_no ?? a.lineId)} (${rm(Number(line.amount_sen))})`;
+
+    /* A closed month is never touched; a month that cannot be read is treated as closed. */
+    const held = await loadLiveMonthLock(sb, companyId, accountCode, lockMonthOf(bookedOn));
+    if (!held.ok || held.lock) { done.left.push(`${named}: ${held.ok ? 'its month is closed' : `its month could not be checked (${held.reason})`}`); continue; }
+
+    if (a.kind === 'payout') {
+      const booked = await postBankCredit(
+        sb, companyId,
+        { id: a.lineId, booked_on: bookedOn, reference: line.reference == null ? null : String(line.reference), statement_id: statementId },
+        a.allocations, null, actor,
+      );
+      if (!booked.ok) {
+        const said = booked.body as { message?: unknown; reason?: unknown };
+        done.left.push(`${named}: ${String(said.message ?? said.reason ?? 'not booked')}`);
+        continue;
+      }
+      done.payouts += 1;
+      done.jeNos.push(...booked.posted.map((p) => p.jeNo).filter((n): n is string => !!n));
+      continue;
+    }
+
+    /* QR: the entries by what the ledger says they are, and the two sides equal to the sen. */
+    let movements = ledgers.get(accountCode);
+    if (!movements) {
+      const ledger = await loadAccountLedger(sb, companyId, accountCode, '9999-12-31');
+      if (!ledger.ok) return { ok: false, reason: ledger.reason };
+      movements = ledger.movements;
+      ledgers.set(accountCode, movements);
+    }
+    const entries = a.jeNos.map((n) => movements.find((m) => m.jeNo === n) ?? null);
+    const found = entries.filter((e): e is EntryCandidateSource => e != null);
+    if (found.length !== entries.length) { done.left.push(`${named}: one of its sales has no posted entry on ${accountCode}`); continue; }
+    const entriesSen = found.reduce((sum, e) => sum + (e.debitSen - e.creditSen), 0);
+    if (entriesSen !== Number(line.amount_sen)) { done.left.push(`${named}: its sales' entries come to ${rm(entriesSen)}`); continue; }
+    const claims = await liveClaimsOn(sb, companyId, a.jeNos);
+    if (!claims.ok) return { ok: false, reason: claims.reason };
+    const here = claims.live.find((m) => m.accountCode === accountCode);
+    if (here) { done.left.push(`${named}: ${claimedHere(here.jeNo, accountCode)}`); continue; }
+    /* A write refused for ONE credit leaves that credit for a person and says
+       why; the run goes on to the rest (2026-11-17: the database refused
+       "qr+report" until its check knew the word, and the first QR credit
+       stopped every match after it). A match row left on a line still OPEN is
+       nobody's claim and is cleared the next time (liveClaimsOn's dead rows). */
+    if (claims.dead.length > 0) {
+      const { error: dErr } = await sb.from('acc_bank_statement_matches').delete().eq('company_id', companyId).in('id', claims.dead.map((m) => m.id));
+      if (dErr) { done.left.push(`${named}: not matched — ${dErr.message}`); continue; }
+    }
+    const { error: insErr } = await sb.from('acc_bank_statement_matches').insert(found.map((e) => ({
+      bank_line_id: a.lineId, company_id: companyId, je_no: e.jeNo, amount_sen: e.debitSen - e.creditSen, match_reason: 'qr+report',
+    })));
+    if (insErr) { done.left.push(`${named}: not matched — ${insErr.message}`); continue; }
+    const { error: upErr } = await sb.from('acc_bank_statement_lines')
+      .update({ state: 'POSTED', posted_je_no: a.jeNos[0]!, updated_at: new Date().toISOString() })
+      .eq('id', a.lineId).eq('company_id', companyId).eq('state', 'OPEN');
+    if (upErr) { done.left.push(`${named}: not matched — ${upErr.message}`); continue; }
+    await formaliseReceiptsForBankMatch(sb, companyId, accountCode, a.jeNos, actor);
+    done.qr += 1;
+    done.jeNos.push(...a.jeNos);
+  }
+  return result();
+}
+
+/** The bank side of a Merchant Recon write (a confirm, an advice, a charge), as
+    its reply carries it. The bank's lines from a month before `tradingFrom` on
+    are looked at: a payout follows the trading it pays, but a bank's own date is
+    not always its value date, and the matcher still decides each line on its
+    trading day and amount. The write itself has already happened; the bank's
+    answer rides along and never undoes it. */
+export type BankFollows = { matched: number; jeNos: string[]; left: string[] } | { error: string };
+export async function bankFollowsMerchant(sb: Parameters<typeof loadAccountLedger>[0], companyId: number, tradingFrom: string | null, actor: string | null): Promise<BankFollows> {
+  const bookedFrom = tradingFrom && /^\d{4}-\d{2}-\d{2}$/.test(tradingFrom)
+    ? new Date(Date.parse(`${tradingFrom}T00:00:00Z`) - 31 * 86_400_000).toISOString().slice(0, 10)
+    : null;
+  const r = await applyMerchantAgreedMatches(sb, companyId, { statementIds: null, bookedFrom }, actor);
+  return r.ok ? { matched: r.matched, jeNos: r.jeNos, left: r.left } : { error: r.reason };
+}
+
+/* ── POST /bank/statements/:id/repeats — what an earlier file already recorded ──
+   The upload's own rule for a statement already in (owner 2026-10-14: B，做 —
+   2990's Hong Leong month-end statement came in after the any-day export and
+   brought 42 of its movements back as still to decide, printed with "at KLM").
+   Each OPEN movement here that repeats one on a file of this account uploaded
+   BEFORE it (acc/bank-repeats.ts repeatsAmong) is filed the way a fresh upload
+   files it: a repeat, left out, its line naming where the movement is recorded.
+   Undo puts any one back. A closed month refuses, as every write here does. */
+export const bankStatementRepeats = guard(async (c) => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id)) return c.json({ error: 'bad_id' }, 400);
+  const sb = c.get('supabase');
+  const { data: stmt, error } = await sb.from('acc_bank_statements')
+    .select('id, account_code, period_from, period_to').eq('id', id).eq('company_id', co.companyId).maybeSingle();
+  if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+  if (!stmt) return c.json({ error: 'not_found' }, 404);
+  const statement = stmt as { id: number; account_code: string; period_from: string; period_to: string };
+  for (const edge of new Set([String(statement.period_from).slice(0, 10), String(statement.period_to).slice(0, 10)])) {
+    const shut = await refuseIfLocked(c, co.companyId, statement.account_code, edge, 'leaving out repeated movements on this statement');
+    if (shut) return shut;
+  }
+  const all = await loadLinesForRepeats(sb, co.companyId, statement.account_code);
+  if (!all.ok) return c.json({ error: 'load_failed', reason: all.reason }, 500);
+  const found = repeatsAmong(all.lines);
+  const mine = all.lines.filter((l) => l.statementId === id && found.has(l.id));
+  const leftOut: number[] = [];
+  for (const l of mine) {
+    /* Only while still OPEN: a movement decided in the meantime stays decided. */
+    const { data: done, error: upErr } = await sb.from('acc_bank_statement_lines')
+      .update({ kind: REPEAT_KIND, state: 'IGNORED', note: repeatNote(found.get(l.id)!), updated_at: new Date().toISOString() })
+      .eq('id', l.id).eq('company_id', co.companyId).eq('state', 'OPEN').select('id').maybeSingle();
+    if (upErr) return c.json({ error: 'save_failed', reason: upErr.message, leftOut: leftOut.length }, 500);
+    if (done) leftOut.push(l.id);
+  }
+  return c.json({ ok: true, leftOut: leftOut.length, lineIds: leftOut });
 });
 
 /* ── POST /bank/statements/:id/period — this file is the month's statement ──
@@ -665,7 +1042,7 @@ export const bankStatementPeriod = guard(async (c) => {
 
 /* ── GET /bank/statements — the list ──────────────────────────────────────── */
 
-export const bankStatements = guard(async (c) => {
+export const bankStatements = readGuard(async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
@@ -678,22 +1055,14 @@ export const bankStatements = guard(async (c) => {
   const statements = (stmtRaw ?? []) as Array<Record<string, any>>;
   if (statements.length === 0) return c.json({ statements: [] });
 
-  const { data: lineRaw, error: lErr } = await sb.from('acc_bank_statement_lines')
-    .select('statement_id, state, kind, amount_sen').eq('company_id', co.companyId);
-  if (lErr) return c.json({ error: 'load_failed', reason: lErr.message }, 500);
-
   /* Derived, never stored: how much of each statement is still undecided is a
-     live question, and a column would answer yesterday's. */
-  const openBy = new Map<number, { count: number; sen: number; payouts: number }>();
-  for (const l of (lineRaw ?? []) as Array<Record<string, any>>) {
-    if (String(l.state) !== 'OPEN') continue;
-    const id = Number(l.statement_id);
-    const at = openBy.get(id) ?? { count: 0, sen: 0, payouts: 0 };
-    at.count += 1;
-    at.sen += Number(l.amount_sen ?? 0);
-    if (String(l.kind).startsWith('PAYOUT')) at.payouts += 1;
-    openBy.set(id, at);
-  }
+     live question, and a column would answer yesterday's. Read in full — the
+     unpaged read this replaced stopped at PostgREST's 1,000 rows and showed
+     too few open lines once a company passed that — and a failed read is an
+     error on the screen, never 0 open. */
+  const tallies = await loadOpenTallies(sb, co.companyId, () => openTallySql(c.env, co.companyId));
+  if (!tallies.ok) return c.json(readFailure('bank_open_lines', tallies.error, { companyId: co.companyId }), 500);
+  const openBy = tallies.byStatement;
 
   return c.json({
     statements: statements.map((s) => {
@@ -705,7 +1074,7 @@ export const bankStatements = guard(async (c) => {
 
 /* ── GET /bank/statements/:id — one, with its reconciliation ──────────────── */
 
-export const bankStatementDetail = guard(async (c) => {
+export const bankStatementDetail = readGuard(async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const id = Number(c.req.param('id'));
@@ -718,14 +1087,23 @@ export const bankStatementDetail = guard(async (c) => {
   if (!stmt) return c.json({ error: 'not_found' }, 404);
   const statement = stmt as Record<string, any>;
 
-  const [linesRes, matchRes, ledger, batches, elsewhere, rules, payouts] = await Promise.all([
-    sb.from('acc_bank_statement_lines').select('*').eq('statement_id', id).eq('company_id', co.companyId).order('line_no'),
-    sb.from('acc_bank_statement_matches').select('bank_line_id, je_no, amount_sen, match_reason').eq('company_id', co.companyId),
+  /* The matches are read for THIS statement's lines, as soon as they are in —
+     the screen shows no other line's. This was every match the company holds,
+     paged, on every open. */
+  const linesP = paginateAll<Record<string, any>>((lo, hi) => (sb as Parameters<typeof loadAccountLedger>[0]).from('acc_bank_statement_lines').select('*').eq('statement_id', id).eq('company_id', co.companyId)
+    .order('line_no').order('id').range(lo, hi));
+  const [linesRes, matchRes, ledger, batches, elsewhere, rules, payouts, qrReports] = await Promise.all([
+    linesP,
+    linesP.then((r) => (r.error
+      ? { data: [], error: null }
+      : loadLineMatches(sb, co.companyId, (r.data ?? []).map((l) => Number(l.id)), 'id, bank_line_id, je_no, amount_sen, match_reason'))),
     loadAccountLedger(sb, co.companyId, String(statement.account_code), String(statement.period_to)),
     loadPayableBatches(sb, co.companyId),
-    loadClaimedElsewhere(sb, co.companyId, String(statement.account_code), id),
+    /* Only what was claimed by the statement's own last day: a later payment of an earlier entry leaves it waiting here. */
+    loadClaimedElsewhere(sb, co.companyId, String(statement.account_code), id, String(statement.period_to).slice(0, 10)),
     loadRecognitionRules(sb),
     loadPayoutAdvices(sb, co.companyId),
+    loadQrReports(sb, co.companyId),
   ]);
   if (linesRes.error) return c.json({ error: 'load_failed', reason: linesRes.error.message }, 500);
   if (matchRes.error) return c.json({ error: 'load_failed', reason: matchRes.error.message }, 500);
@@ -734,6 +1112,7 @@ export const bankStatementDetail = guard(async (c) => {
   if (!elsewhere.ok) return c.json({ error: 'load_failed', reason: elsewhere.reason }, 500);
   if (!rules.ok) return c.json({ error: 'load_failed', reason: rules.reason }, 500);
   if (!payouts.ok) return c.json({ error: 'load_failed', reason: payouts.reason }, 500);
+  if (!qrReports.ok) return c.json({ error: 'load_failed', reason: qrReports.reason }, 500);
   /* Every entry named the way a person knows it — the document's number and
      the customer, payee or merchant (docs/bugs/0918) — so the candidates and
      the outstanding list below read the same. */
@@ -792,11 +1171,34 @@ export const bankStatementDetail = guard(async (c) => {
     .filter((l) => !claimed.has(l.jeNo))
     .filter((l) => l.entryDate >= String(statement.period_from) || !claimedElsewhere.has(l.jeNo))
     .map((l) => ({ ...l, carried: l.entryDate < String(statement.period_from) }));
+  /* The day's QR money is matched to its sales, not booked as a payout. Only a
+     real claim — a POSTED bank line holding the entry — stands in its way; the
+     books-start rule in claimedSetFor is the reconciliation's, not a match. */
+  const decided = withQrSales(lines, rules.rules, qrReports.reports,
+    new Set<string>([...elsewhere.claimed, ...claimed].filter((n): n is string => typeof n === 'string')), String(statement.account_code));
+
+  /* Which LEDGER ENTRY each open line could be — the week's, and for a payment
+     the voucher written up to half a year before the bank paid it (owner
+     2026-12-15), named with what it was for. Not offered: anything a line of
+     this account holds, whenever the bank paid it. */
+  const anywhere = await loadClaimedElsewhere(sb, co.companyId, String(statement.account_code), id, null);
+  if (!anywhere.ok) return c.json({ error: 'load_failed', reason: anywhere.reason }, 500);
+  const offerClaimed = new Set<string>([...anywhere.claimed, ...claimed].filter((n): n is string => typeof n === 'string'));
+  const offered = new Map<number, EntryCandidate[]>();
+  for (const l of decided) {
+    if (String(l.state) !== 'OPEN') continue;
+    offered.set(Number(l.id), entryCandidatesFor(
+      { bookedOn: String(l.booked_on).slice(0, 10), amountSen: Number(l.amount_sen ?? 0) },
+      ledger.movements, offerClaimed, { paidLaterDays: ENTRY_PAID_LATER_DAYS },
+    ));
+  }
+  const details = await loadEntryDetails(sb, co.companyId, String(statement.account_code), [...offered.values()].flat().map((e) => e.jeNo));
+  if (!details.ok) return c.json({ error: 'load_failed', reason: details.reason }, 500);
 
   return c.json({
     statement,
     reconciliation,
-    lines: lines.map((l) => ({
+    lines: decided.map((l) => ({
       ...l,
       matches: liveMatches(l),
       /* Which statements this line COULD settle, recomputed live: a batch that
@@ -811,13 +1213,8 @@ export const bankStatementDetail = guard(async (c) => {
          the unmatched list above, because that list is windowed to the
          statement and an entry posted two days after it ends is exactly the
          cheque this is for. */
-      entryCandidates: String(l.state) === 'OPEN'
-        ? entryCandidatesFor(
-          { bookedOn: String(l.booked_on).slice(0, 10), amountSen: Number(l.amount_sen ?? 0) },
-          ledger.movements,
-          claimed as ReadonlySet<string>,
-        )
-        : [],
+      entryCandidates: withDetail(offered.get(Number(l.id)) ?? [],
+        `${String(l.description ?? '')} ${String(l.reference ?? '')}`, details.detailOf),
     })),
     unmatchedEntries,
   });
@@ -893,67 +1290,34 @@ export const bankLineReceipt = guard(async (c) => {
     }, 400);
   }
 
-  /* The DATE comes off the bank statement, not off the request: it is what the
-     bank says, and the whole point of uploading the file is that nobody has to
-     retype it. */
-  const receivedOn = String(line.booked_on).slice(0, 10);
-  const bankRef = line.reference ?? null;
-  const posted: Array<{ batchId: number; receiptId: number; jeNo?: string; outstandingSen: number }> = [];
-
-  /* WHICH BANK the money is in — the statement's own account, not the
-     acquirer's configured one. The owner asked exactly this: 不确定 maybank 对
-     其他的卡机. An acquirer set up to pay into Hong Leong whose credit turns up
-     on the Maybank statement really is money in Maybank, and booking it to Hong
-     Leong would leave Maybank's reconciliation permanently short by that
-     amount. The statement is evidence; the configuration is a guess made before
-     the money moved. */
-  const { data: stmtRaw, error: stmtRdErr } = await sb.from('acc_bank_statements')
-    .select('account_code').eq('id', line.statement_id).eq('company_id', co.companyId).maybeSingle();
-  if (stmtRdErr) return c.json({ error: 'load_failed', reason: stmtRdErr.message }, 500);
-  const bankAccountCode = (stmtRaw as { account_code?: string } | null)?.account_code ?? null;
-
-  for (const a of allocations) {
-    const r = await postBatchReceipt(sb, co.companyId, a.batchId, {
-      receivedOn, amountSen: a.amountSen, bankRef, bankAccountCode, userName: userName(c),
-    });
-    if (!r.ok) {
-      /* A refusal partway through must not leave half a payout booked. Every
-         receipt already written is reversed — through the engine, so the
-         contra entries exist — before the refusal is returned. */
-      const undone: string[] = [];
-      for (const done of posted) {
-        const back = await undoBatchReceipt(sb, co.companyId, done.receiptId);
-        if (!back.ok) undone.push(`${done.jeNo ?? done.receiptId}: ${back.reason}`);
-      }
-      return c.json({
-        error: r.status,
-        message: r.reason
-          + (undone.length > 0
-            ? ` — AND ${undone.length} earlier share(s) could not be taken back: ${undone.join('; ')}. Check the ledger before retrying.`
-            : posted.length > 0 ? ` The other ${posted.length} share(s) were taken back, so nothing is half-booked.` : ''),
-      }, 409);
+  /* WHAT THE ACQUIRER KEPT off this credit (owner 2026-09-30: 这个RM54 是charges
+     来的，和之前的public bank一样 → 做). GHL sends no advice, so the charge rides
+     the credit: named against ONE of the statements it pays, booked with that
+     share, to the account Finance picks. The shares above still add up to the
+     credit to the sen; the charge is what the statement is owed beyond them. */
+  let charge: { batchId: number; amountSen: number; accountCode: string; note: string } | null = null;
+  if (body.charge != null) {
+    const c0 = body.charge as Record<string, unknown>;
+    charge = {
+      batchId: Number(c0.batchId ?? 0),
+      amountSen: Math.round(Number(c0.amountSen ?? 0)),
+      accountCode: String(c0.accountCode ?? '').trim(),
+      note: String(c0.note ?? '').trim(),
+    };
+    if (!allocations.some((a) => a.batchId === charge!.batchId)) {
+      return c.json({ error: 'charge_batch', message: 'Say which of the statements this credit pays the charge was kept from.' }, 400);
     }
-    posted.push({ batchId: a.batchId, receiptId: r.receiptId, jeNo: r.jeNo, outstandingSen: r.outstandingSen });
   }
 
-  /* Point every receipt back at the movement it was read from. */
-  for (const p of posted) {
-    await sb.from('acc_settlement_receipts').update({ bank_line_id: lineId }).eq('id', p.receiptId);
-  }
-
-  const { error: upErr } = await sb.from('acc_bank_statement_lines').update({
-    state: 'POSTED',
-    /* One entry number when there is one, all of them when the credit was
-       split — the operator asks "which JE" and both answers are true. */
-    posted_je_no: posted.map((p) => p.jeNo).filter(Boolean).join(', ') || null,
-    updated_at: new Date().toISOString(),
-  }).eq('id', lineId).eq('company_id', co.companyId);
-  if (upErr) {
-    return c.json({
-      error: 'save_failed',
-      reason: `${upErr.message} (the receipt(s) WERE posted — the statement line did not record it)`,
-    }, 500);
-  }
+  /* The booking itself is shared with the gated repair that books a gross-and-fee
+     pair joined after its upload (acc/bank-receive.ts). */
+  const booked = await postBankCredit(
+    sb, co.companyId,
+    { id: lineId, booked_on: String(line.booked_on), reference: (line.reference as string | null) ?? null, statement_id: Number(line.statement_id) },
+    allocations, charge, userName(c),
+  );
+  if (!booked.ok) return c.json(booked.body, booked.status);
+  const posted = booked.posted;
 
   return c.json({
     ok: true,
@@ -961,7 +1325,7 @@ export const bankLineReceipt = guard(async (c) => {
     jeNo: posted.map((p) => p.jeNo).filter(Boolean).join(', '),
     /* Per statement, because a split has no single outstanding figure and the
        operator wants to know which of them is now clear. */
-    results: posted.map((p) => ({ batchId: p.batchId, jeNo: p.jeNo ?? null, outstandingSen: p.outstandingSen })),
+    results: posted.map((p) => ({ batchId: p.batchId, jeNo: p.jeNo ?? null, outstandingSen: p.outstandingSen, chargeSen: p.chargeSen })),
   });
 });
 
@@ -1248,8 +1612,38 @@ export const bankLineMatch = guard(async (c) => {
     .update({ state: 'POSTED', posted_je_no: jeNo, updated_at: new Date().toISOString() })
     .eq('id', lineId).eq('company_id', co.companyId);
   if (upErr) return c.json({ error: 'save_failed', reason: upErr.message }, 500);
+  await formaliseReceiptsForBankMatch(sb, co.companyId, account.accountCode, [jeNo], userName(c));
 
   return c.json({ ok: true, status: 'matched', jeNo });
+});
+
+/* ── POST /bank/lines/:id/confirm-receipt — this money is that waiting receipt ──
+   Finance, 21 Dec 2026: a customer's money on the statement and the DRAFT receipt recorded for it. Confirms the
+   receipt on this line's bank, posts the payment, and matches the line to the entry it posted, in one press
+   (acc/bank-receipt-match). Body: { receiptId }. A closed month refuses it. */
+export const bankLineConfirmReceipt = guard(async (c) => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const lineId = Number(c.req.param('id'));
+  if (!Number.isInteger(lineId)) return c.json({ error: 'bad_id' }, 400);
+  {
+    const shut = await refuseIfLineLocked(c, co.companyId, lineId, 'confirming a receipt against this movement');
+    if (shut) return shut;
+  }
+  let body: Record<string, unknown>;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
+  const receiptId = Number(body.receiptId);
+  if (!Number.isInteger(receiptId)) return c.json({ error: 'no_receipt', message: 'Say which receipt this money is.' }, 400);
+  const sb = c.get('supabase');
+  const { data: lineRaw, error } = await sb.from('acc_bank_statement_lines')
+    .select('statement_id').eq('id', lineId).eq('company_id', co.companyId).maybeSingle();
+  if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+  if (!lineRaw) return c.json({ error: 'not_found' }, 404);
+  const account = await accountOfStatement(sb, co.companyId, Number((lineRaw as { statement_id: number }).statement_id));
+  if (!account.ok) return c.json({ error: 'load_failed', reason: account.reason }, 500);
+  const r = await confirmReceiptForLine(sb, { companyId: co.companyId, lineId, receiptId, accountCode: account.accountCode, actor: userName(c), reason: 'receipt' });
+  if (!r.ok) return c.json({ error: r.error, message: r.message }, r.http);
+  return c.json({ ok: true, status: r.matched ? 'matched' : 'confirmed', orNumber: r.orNumber, jeNo: r.jeNo, note: r.note });
 });
 
 /* ── POST /bank/lines/match-group — several movements are one entry, or one
@@ -1345,6 +1739,7 @@ export const bankLinesMatchGroup = guard(async (c) => {
     .update({ state: 'POSTED', posted_je_no: jeNos[0]!, updated_at: new Date().toISOString() })
     .in('id', lineIds).eq('company_id', co.companyId);
   if (upErr) return c.json({ error: 'save_failed', reason: upErr.message }, 500);
+  await formaliseReceiptsForBankMatch(sb, co.companyId, accountCode, jeNos, userName(c));
 
   return c.json({ ok: true, status: 'matched', lines: lineIds.length, entries: jeNos.length, jeNos });
 });
@@ -1385,7 +1780,7 @@ const ruleValidationError = (body: Record<string, unknown>): string | null => {
   return null;
 };
 
-export const bankRulesList = guard(async (c) => {
+export const bankRulesList = readGuard(async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
@@ -1457,4 +1852,21 @@ export const bankRuleUpdate = guard(async (c) => {
   if (error) return c.json({ error: 'save_failed', reason: error.message }, 500);
   if (!data) return c.json({ error: 'not_found', message: `rule ${ruleId} does not exist` }, 404);
   return c.json({ ok: true, rule: data });
+});
+
+/* GET /bank/lines/:id — one movement as it is now, with its matches (AI connector gap brief, 16 Dec 2026: the
+   connector shows a record before it changes it and checks it again at approval). The same read permission and
+   company as the statement screen that lists it (bankStatementDetail); registered in accounting-record-reads.ts. */
+export const bankLineDetail = readGuard(async (c) => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id)) return c.json({ error: 'bad_id' }, 400);
+  const sb = c.get('supabase');
+  const { data: line, error } = await sb.from('acc_bank_statement_lines').select('*').eq('id', id).eq('company_id', co.companyId).maybeSingle();
+  if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+  if (!line) return c.json({ error: 'not_found' }, 404);
+  const matches = await loadLineMatches(sb, co.companyId, [id], 'id, bank_line_id, je_no, amount_sen, match_reason');
+  if (matches.error) return c.json({ error: 'load_failed', reason: matches.error.message }, 500);
+  return c.json({ line, matches: matches.data });
 });

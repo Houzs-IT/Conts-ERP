@@ -10,6 +10,8 @@ import { CATEGORY as REPAIR_CATEGORY } from './ops/OpsUi';
 import { PAYER_LABEL, CATEGORY_LABEL, MODEL, typeOf, codeName, type ContractType } from '../lib/revenueModel';
 import { useContractTypes } from '../lib/useContractTypes';
 import { statusLabel, type StatusEntity } from '../lib/status';
+import { TASK_CATEGORY_LABEL, TASK_FLAG_LABEL, isTaskCategory } from '../lib/maintenanceTaskTypes';
+import { RENT_BY, tenantBillsText } from '../lib/managedRent';
 import { CloseButton } from './CloseButton';
 import { useMedia } from '../lib/useMedia';
 
@@ -30,6 +32,7 @@ interface Payload { data: HistoryEntry[]; total: number; page: number; pageSize:
 const ACTION: Record<string, string> = {
   'reservation.create': 'created this reservation', 'reservation.duplicate': 'created this reservation as a copy',
   'reservation.status': 'changed the status', 'reservation.cancel': 'cancelled the reservation', 'reservation.dates': 'changed the dates',
+  'reservation.amount': 'changed the guest total',
   'reservation.details': 'changed the details', 'reservation.prepare': 'prepared the check-in', 'reservation.payment': 'recorded a payment',
   'reservation.late_checkout': 'requested a late checkout', 'reservation.late_checkout_paid': 'recorded a paid late checkout',
   'reservation.late_checkout_cancelled': 'cancelled a late checkout request',
@@ -46,6 +49,8 @@ const ACTION: Record<string, string> = {
   'owner.create': 'added this owner', 'owner.update': 'edited the owner', 'owner.invite': 'invited the owner to the portal', 'owner.notify': 'messaged the owner', 'owner.delete': 'deleted the owner', 'owner.view_as': 'opened the owner portal as this owner',
   'contract.create': 'created the contract', 'contract.update': 'edited the contract', 'contract.renew': 'started a new contract', 'contract.extend': 'extended the contract',
   'statement.generate': 'generated the statement', 'statement.finalise': 'marked the statement final', 'statement.send': 'sent the statement', 'statement.adjust': 'adjusted the statement',
+  'owner_ledger.record': 'recorded what owners are owed in the books',
+  'owner_ledger.pay': 'recorded owners as paid',
   'payout.create': 'created the owner payout', 'payout.run': 'started an owner payout run', 'payout.processing': 'marked it processing', 'payout.paid': 'marked it paid', 'payout.failed': 'marked it failed',
   'expense.create': 'recorded the expense', 'expense.update': 'edited the expense', 'expense.delete': 'deleted the expense',
   'task.assign': 'assigned the cleaning job', 'task.assign_cleaner': 'assigned the cleaning job', 'task.start': 'started the cleaning job', 'task.complete': 'finished the cleaning job',
@@ -58,6 +63,9 @@ const ACTION: Record<string, string> = {
   'maintenance.window_add': 'planned a visit', 'maintenance.window_remove': 'removed a visit', 'maintenance.photo': 'added a photo', 'maintenance.document': 'added a document',
   'maintenance.exchange': 'swapped a part', 'maintenance.block_released': 'gave the blocked nights back',
   'maintenance.support': 'asked the office for support', 'maintenance.support_given': 'cleared the support request',
+  'maintenance.no_job': 'closed the report: no job needed', 'maintenance.need_outsource': 'finished the check: it needs a contractor',
+  'maintenance.job_list.add': 'added this job to the job list', 'maintenance.job_list.update': 'edited the job', 'maintenance.job_list.retire': 'retired the job',
+  'maintenance.job_list.price': 'set the prices', 'maintenance.job_list.price_remove': 'took away a dated price',
   'user.invite': 'invited this person', 'user.update': 'edited the account', 'user.reset_link': 'made a password reset link', 'user.resend_invite': 'resent the invitation',
   'user.permission_change': 'changed permissions', 'user.category_access_change': 'changed the product categories they can see', 'department.category_access_change': 'changed the product categories this department can see', 'user.view_as': 'viewed the system as this person',
   'account.password_changed': 'changed the password', 'account.password_reset_completed': 'reset the password',
@@ -68,7 +76,7 @@ type Kind = 'money' | 'pct' | 'date' | 'when' | 'state' | 'role' | 'channel' | '
 const FIELD: Record<string, [string, Kind?]> = {
   state: ['Status', 'state'], status: ['Status', 'state'], readiness: ['Readiness', 'state'], reason: ['Reason'],
   checkIn: ['Check-in', 'date'], checkOut: ['Checkout', 'date'], checkInTime: ['Check-in time'], checkOutTime: ['Checkout time'],
-  grossBookingValue: ['Guest total', 'money'], amount: ['Amount', 'money'], finalAmount: ['Final amount', 'money'], quotedAmount: ['Quote', 'money'],
+  grossBookingValue: ['Guest total', 'money'], amount: ['Amount', 'money'], finalAmount: ['Final amount', 'money'], quotedAmount: ['Quote', 'money'], contractorAmount: ['Amount owed', 'money'],
   // vocab-ok: Net Payout to Owner is the owner report's exact wording
   netPayout: ['Net Payout to Owner', 'money'], grossSen: ['Guest total', 'money'], feeSen: ['Service fee', 'money'], managementFee: ['Operator share', 'money'],
   expensesTotal: ['Expenses', 'money'], adjustmentsTotal: ['Owner Adjustments', 'money'],
@@ -92,13 +100,24 @@ const FIELD: Record<string, [string, Kind?]> = {
   // A contract's terms (contract.update / renew / extend).
   contractCode: ['Contract type'], code: ['Code'], revenueModel: ['Income model'], agentPct: ['Agent share', 'pct'], agentName: ['Agent'],
   rent: ['Rent', 'money'], guarantee: ['Monthly minimum', 'money'], yearlyGuarantee: ['Yearly minimum', 'money'], tenantName: ['Tenant'],
-  endsOn: ['Ends on', 'date'], agreement: ['Agreement'],
+  endsOn: ['Ends on', 'date'], notRenewed: ['Not renewed', 'bool'], agreement: ['Agreement'],
+  rentCollectedBy: ['Rent collected by'], tenantPays: ['Bills the tenant pays'],
   countryCode: ['Nationality'], idType: ['ID type'], idNumber: ['ID number'], dateOfBirth: ['Date of birth'], language: ['Language'],
+  // A kind of job on the maintenance job list (migration 0459).
+  name: ['Name'], deptCharge: ['Department charge', 'money'], techPay: ['Technician pay', 'money'], effectiveFrom: ['From', 'date'],
+  asksOutsource: [TASK_FLAG_LABEL.asksOutsource, 'bool'], needsCheckTarget: [TASK_FLAG_LABEL.needsCheckTarget, 'bool'], needsFreeText: [TASK_FLAG_LABEL.needsFreeText, 'bool'],
+  directOutsource: [TASK_FLAG_LABEL.directOutsource, 'bool'], withHelper: [TASK_FLAG_LABEL.withHelper, 'bool'], sortOrder: ['Place in the list'], active: ['Active', 'bool'],
+  // A job added from the job list (migration 0461): the kind, by name.
+  taskType: ['Job list'],
+  // Why a job waits for the office (migration 0462): Damage report until the office makes it a job.
+  officeReason: ['Waiting for office', 'state'],
+  // The phone's Done, Need outsource and Hand to the office (migration 0465).
+  helper: ['Helped by'], handedOverBy: ['Handed to the office by'], categories: ['Repairs needed'],
 };
 const ID_TYPE: Record<string, string> = { mykad: 'MyKad', passport: 'Passport', other: 'Other ID' };
 const countryLabel = (code: string) => { try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) ?? code; } catch { return code; } };
 /** Kept in the record for the system's own use; nothing a person needs to read. */
-const HIDDEN = new Set(['moveId', 'documentId', 'windowId', 'channexBookingId', 'statementId', 'amountSource', 'sourceTaskId', 'reservationId', 'maintenanceIssueId', 'issueId', 'paymentId', 'otaBookingId', 'clashingReservationId', 'checked', 'created', 'fields', 'hasEmail', 'hasPhone', 'overlaps', 'splitFrom', 'previous', 'sharedPrevious']);
+const HIDDEN = new Set(['taskTypeId', 'helperTechnicianId', 'fromIssueId', 'jobs', 'moveId', 'documentId', 'windowId', 'channexBookingId', 'statementId', 'amountSource', 'sourceTaskId', 'reservationId', 'maintenanceIssueId', 'issueId', 'paymentId', 'otaBookingId', 'clashingReservationId', 'checked', 'created', 'fields', 'hasEmail', 'hasPhone', 'overlaps', 'splitFrom', 'previous', 'sharedPrevious']);
 
 /** Who reported a repair, in the words the Maintenance screen uses. */
 const REPORTED_BY: Record<string, string> = { guest: 'Guest', cleaner: 'Cleaner', inspection: 'Inspection', staff: 'Office' };
@@ -119,6 +138,8 @@ function known(k: string, v: string, table: string, types: readonly ContractType
   if (table === 'tasks' && k === 'kind' && CLEAN_KIND[v]) return CLEAN_KIND[v];
   if (table === 'tasks' && (k === 'state' || k === 'status') && v === 'resolved') return 'Done';
   if (k === 'chargeTo') return PAYER_LABEL[v] ?? null;
+  if (k === 'rentCollectedBy') return RENT_BY.find(r => r.value === v)?.label ?? null;
+  if (k === 'category' && table === 'maintenance_task_types') return isTaskCategory(v) ? TASK_CATEGORY_LABEL[v] : null;
   if (k === 'category') return (table === 'expenses' ? CATEGORY_LABEL[v] : REPAIR_CATEGORY[v] ?? CATEGORY_LABEL[v]) ?? null;
   if (k === 'assigneeKind') return ASSIGNEE_KIND[v] ?? null;
   if (k === 'model' || k === 'revenueModel') return MODEL[v as keyof typeof MODEL]?.label ?? null;
@@ -150,6 +171,7 @@ function show(k: string, v: unknown, names: Record<string, string>, types: reado
     if (kind === 'text' && /^[a-z]+(_[a-z]+)+$/.test(v)) return humanize(v);
     return v.length > 160 ? `${v.slice(0, 160)}...` : (k === 'owner' || k === 'displayName' ? personName(v) : v);
   }
+  if (k === 'tenantPays' && Array.isArray(v)) return tenantBillsText(v) || 'none';
   if (Array.isArray(v)) return v.map(x => (typeof x === 'string' ? x : JSON.stringify(x))).join(', ') || 'none';
   if (typeof v === 'number') return count(v);
   return JSON.stringify(v);

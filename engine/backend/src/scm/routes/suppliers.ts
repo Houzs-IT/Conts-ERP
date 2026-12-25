@@ -688,14 +688,18 @@ suppliers.patch('/:id', patchSupplierHandler);
 suppliers.get('/:id/bindings', async (c) => {
   const id = c.req.param('id');
   const supabase = c.get('supabase');
-  const { data, error } = await scopeToCompany(
+  /* Paged: the largest supplier already has ~580 items mapped, and one read stops at 1,000. id breaks item_code ties
+     (one code can be bound for two material kinds) so pages never overlap. */
+  const { data, error } = await paginateAll((from, to) => scopeToCompany(
     supabase
       .from('supplier_material_bindings')
       .select(BINDING_COLS)
       .eq('supplier_id', id),
     c,
   )
-    .order('item_code');
+    .order('item_code')
+    .order('id')
+    .range(from, to));
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   return c.json({ bindings: data ?? [] });
 });
@@ -1127,14 +1131,20 @@ suppliers.delete('/:id/bindings/:bindingId', async (c) => {
   {
     const { data: usedBy, error: usedErr } = await supabase
       .from('purchase_order_items')
-      .select('id')
+      .select('id, purchase_orders(po_number)')
       .eq('binding_id', bindingId)
-      .limit(1);
+      .limit(50);
     if (usedErr) return c.json({ error: 'binding_use_check_failed', reason: usedErr.message }, 500);
     if (usedBy && usedBy.length > 0) {
+      /* Name the orders, so whoever asked can open them (staff, 24 Dec 2026: "it gives no info"). */
+      const pos = [...new Set((usedBy as Array<{ purchase_orders: { po_number: string | null } | Array<{ po_number: string | null }> | null }>)
+        .flatMap((r) => (Array.isArray(r.purchase_orders) ? r.purchase_orders : r.purchase_orders ? [r.purchase_orders] : []))
+        .map((p) => p.po_number).filter((n): n is string => !!n))];
+      const named = pos.length === 0 ? 'a purchase order' : `${pos.length === 1 ? 'purchase order' : 'purchase orders'} ${pos.slice(0, 10).join(', ')}${pos.length > 10 ? ` and ${pos.length - 10} more` : ''}`;
       return c.json({
         error: 'binding_in_use',
-        reason: "This supplier binding has been used on a purchase order, so it can't be removed. It stays as the record of what was ordered.",
+        reason: `This supplier binding has been used on ${named}, so it can't be removed. It stays as the record of what was ordered.`,
+        purchaseOrders: pos,
       }, 409);
     }
   }
@@ -1359,9 +1369,11 @@ async function loadPriceRefreshPlan(c: any, supplierId: string, companyId: numbe
   /* A price change entered on the binding's timeline (POST .../price-changes)
      lands in supplier_binding_price_history and leaves price_valid_from alone:
      the newest effective_from there also makes the list "newer" than an invoice. */
-  const { data: hist, error: hErr } = await supabase.from('supplier_binding_price_history')
+  /* Paged like the bindings above: the largest supplier's history is ~580 rows and one read stops at 1,000. */
+  const { data: hist, error: hErr } = await paginateAll((from, to) => supabase.from('supplier_binding_price_history')
     .select('item_code, effective_from')
-    .eq('company_id', companyId).eq('supplier_id', supplierId).eq('material_kind', 'mfg_product');
+    .eq('company_id', companyId).eq('supplier_id', supplierId).eq('material_kind', 'mfg_product')
+    .order('id').range(from, to));
   if (hErr) return { ok: false as const, reason: hErr.message };
   const newest = new Map<string, string>();
   for (const h of (hist ?? []) as Array<{ item_code: string; effective_from: string | null }>) {

@@ -5,8 +5,7 @@
    - the renovation contract's own variation orders (scm.reno_variation_orders, renovation-vo.ts).
    Approving a renovation VO writes an so_amendments row too (amendment_id); that row is shown once, as the VO,
    because the VO carries the add / omit lines with their room and amounts.
-   PO: every purchase order stamped with the project (purchase_orders.project_id, 0116) or holding a line bought for
-   one of the project's SO lines (purchase_order_items.so_item_id).
+   PO: every purchase order line that is for the project (scm.v_po_line_projects, 0491).
    Client PO: the SO lines a live PO to the supplier CUSTOMER buys. It starts empty: a line comes here once MRP opens
    that PO (owner, 4 Nov 2026). */
 
@@ -623,7 +622,8 @@ export function poLineCounts(lines: readonly PoLine[]): PoAnswer["counts"] {
   };
 }
 
-/* The band a PO line sits in is the category stored on the PO line (else its PO); the category access filter reads the
+/* Only the lines that are for this project: one PO can buy for several (chew, 16 Dec 2026).
+   The band a PO line sits in is the category stored on the PO line (else its PO); the category access filter reads the
    product's live category (live_cat, live_sub), as /lines does, so a recategorised SKU moves between visible and hidden
    on both screens together. */
 export async function loadProjectPoLines(db: Db, projectId: number, companyId: number, scope: CategoryScope | null = null): Promise<PoAnswer> {
@@ -643,19 +643,15 @@ export async function loadProjectPoLines(db: Db, projectId: number, companyId: n
                SELECT 1 FROM scm.delivery_order_items doi JOIN scm.delivery_orders dd ON dd.id = doi.delivery_order_id
                 WHERE doi.so_item_id = pi.so_item_id AND dd.status::text NOT IN ('CANCELLED', 'DRAFT'))) AS delivered
        FROM scm.purchase_order_items pi
+       JOIN scm.v_po_line_projects v ON v.po_item_id = pi.id AND v.project_id = ?
        JOIN scm.purchase_orders po ON po.id = pi.purchase_order_id
        LEFT JOIN scm.suppliers s ON s.id = po.supplier_id
        ${CATEGORY_SQL("pi.item_code", "coalesce(pi.category_group, po.category_group)", "coalesce(pi.sub_category, po.sub_category)", "po.company_id")}
        LEFT JOIN scm.product_category_groups cgl ON cgl.code = prod.category_group
        LEFT JOIN scm.product_sub_categories scl ON scl.group_code = cgl.code AND scl.code = prod.sub_category
       WHERE po.company_id = ?
-        AND (po.project_id = ?
-             OR EXISTS (SELECT 1 FROM scm.purchase_order_items x
-                          JOIN scm.mfg_sales_order_items i ON i.id = x.so_item_id
-                          JOIN scm.mfg_sales_orders so ON so.doc_no = i.doc_no
-                         WHERE x.purchase_order_id = po.id AND ${PROJECT_SO}))
       ORDER BY po.po_date, po.po_number, pi.line_no NULLS LAST`,
-    companyId, projectId, projectId, companyId);
+    projectId, companyId);
   const lines: PoLine[] = r.filter((x) => lineVisible(scope, x.live_cat ?? null, x.live_sub ?? null)).map((x) => ({
     id: x.id, poId: x.po_id, poNumber: x.po_number, poStatus: x.po_status, supplierName: x.supplier_name,
     categoryCode: x.cat, categoryLabel: x.cat_label ?? "Other", categorySort: x.cat_sort ?? 999,

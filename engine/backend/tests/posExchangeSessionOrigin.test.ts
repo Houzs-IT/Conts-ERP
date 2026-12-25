@@ -1,4 +1,5 @@
 import { env } from "cloudflare:test";
+import { storedTokenKey } from "../src/services/token-hash";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import posRoutes from "../src/routes/pos";
@@ -56,7 +57,7 @@ async function mint(origin?: typeof SESSION_ORIGIN_POS): Promise<string> {
 
 async function originOf(token: string): Promise<string | null> {
   const row = await env.DB.prepare(`SELECT origin FROM sessions WHERE token = ?`)
-    .bind(token)
+    .bind(await storedTokenKey(token))
     .first<{ origin: string | null }>();
   expect(row, `no session row for ${token}`).not.toBeNull();
   return row!.origin ?? null;
@@ -115,8 +116,8 @@ beforeEach(async () => {
 
 afterEach(async () => {
   for (const t of mintedTokens) {
-    await env.SESSION_CACHE.delete(`sess:${t}`);
-    await env.DB.prepare(`DELETE FROM sessions WHERE token = ?`).bind(t).run();
+    await env.SESSION_CACHE.delete(`sess:${await storedTokenKey(t)}`);
+    await env.DB.prepare(`DELETE FROM sessions WHERE token = ?`).bind(await storedTokenKey(t)).run();
   }
   mintedTokens.length = 0;
   if (userId) await env.DB.prepare(`DELETE FROM users WHERE id = ?`).bind(userId).run();
@@ -232,8 +233,7 @@ describe("the population this ruling turns off", () => {
 
   /* The five money floors were REMOVED on 2026-08-18 (owner ruling: a POS
      caller may lower or cancel a line). What this gate turns off is now the
-     four drift 400s alone — see tests/soTotalFloorRemoved.test.ts, which pins
-     that the floors are gone AND that the drift rejects survived them. */
+     four drift 400s alone. */
   test("the refusals it gates are the four drift 400s", () => {
     const count = (rx: RegExp) => (soRouteSource.match(rx) ?? []).length;
     expect(count(/error:\s*'so_total_below_original'/g)).toBe(0);

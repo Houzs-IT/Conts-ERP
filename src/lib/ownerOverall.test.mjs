@@ -1,7 +1,7 @@
 // node --test src/lib/ownerOverall.test.mjs (npm test). Rows from the owner workbook's September 2026 overall report.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { overallFigures, overallTotals } from './ownerOverall.ts';
+import { overallFigures, overallTotals, stayCalc } from './ownerOverall.ts';
 
 const row = (contract, revenue, cleaning, utilities, additional, misc, ownerPct, ltGrr, o2, nights = 0, days = 30) =>
   overallFigures({ contract, revenue, cleaning, utilities, additional, misc, ownerPct, ltGrr, o2, nights, days });
@@ -116,4 +116,84 @@ test('totals add up and weight occupancy by nights', () => {
   assert.equal(t.losing, 1);
   assert.equal(t.occupancy, 50);
   assert.equal(overallTotals([]).occupancy, 0);
+});
+
+test('a showroom or warehouse is listed as Own use: its owner paid the rent, what is left the company\'s cost (chew, 1 Dec 2026)', async () => {
+  const { GROUP_NAME, OWNER_BASE_NAME, REPORT_GROUPS, reportWords } = await import('./ownerOverall.ts');
+  assert.ok(REPORT_GROUPS.includes('OWN'));
+  assert.ok(REPORT_GROUPS.indexOf('OWN') < REPORT_GROUPS.indexOf('NONE'));
+  assert.equal(GROUP_NAME.OWN, 'Own use');
+  assert.equal(OWNER_BASE_NAME.OWN, 'Rent to owner');
+  const w = reportWords('OWN');
+  assert.equal(w.income, 'Income');
+  assert.equal(w.company, 'Own use cost');
+  // An own-use unit reads like a long-term let: the rent is the owner base; with no stays, gain/loss is the cost.
+  const own = row('LT', 0, 0, 12_965, 0, 0, 0, 170_000, 0);
+  assert.equal(own.payout, 170_000);
+  assert.equal(own.gainLoss, -182_965);
+});
+
+// A managed unit let by the month (0527) reads like a long-term let: the owner base is what its statement pays of the
+// tenant's rent, and what is left is the operator share. Its agent, if any, takes a % of the rent (agentSen).
+test('listing management: the owner base is the owner\'s part of the rent, the rest is ours', async () => {
+  const { OWNER_BASE_NAME, reportWords } = await import('./ownerOverall.ts');
+  assert.equal(OWNER_BASE_NAME.MANAGE, "Owner's part of the rent");
+  assert.equal(reportWords('MANAGE').income, 'Rental Income');
+  // Rent 4,000.00 at 5%, internet 90.00: the owner gets 3,710.00 and we keep 200.00.
+  const ours = row('LT', 400_000, 0, 9_000, 0, 0, 0, 371_000, 0, 0, 0);
+  assert.equal(ours.payout, 371_000);
+  assert.equal(ours.gainLoss, 20_000);
+  assert.equal(ours.occupancy, 0);
+  // The owner collects a rent of 3,000.00 at 10%: 300.00 comes in, all ours, and the owner is paid nothing.
+  const theirs = row('LT', 30_000, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  assert.equal(theirs.payout, 0);
+  assert.equal(theirs.gainLoss, 30_000);
+  const withAgent = overallFigures({ ...ours, agentSen: 8_000 });
+  assert.equal(withAgent.agent, 8_000);
+  assert.equal(withAgent.company, 12_000);
+  // Let by the month: its days stay out of the total occupancy.
+  assert.equal(overallTotals([row('PS', 100_000, 0, 0, 0, 0, 50, 0, 0, 15, 30), ours]).occupancy, 50);
+});
+
+// chew, 3 Dec 2026: on a stay the month cuts, show the original amount or the sum. ARTE-MK20915, November 2026: Chin Vun
+// Jack's 30/10 to 02/11 stay, 1 of its 3 nights in November, RM 138.19 of RM 414.57. `money` is the page's rm(); a plain
+// stand-in here.
+const money = (sen) => `RM ${(sen / 100).toFixed(2)}`;
+
+test('a cut stay shows its whole amount times its nights in the month over all its nights', () => {
+  assert.equal(stayCalc([{ amount: 41_457, nights: 1, of: 3 }], money), 'RM 414.57 × 1/3 nights');
+  assert.equal(stayCalc([{ amount: 101_182, nights: 7, of: 8 }], money), 'RM 1011.82 × 7/8 nights');
+});
+
+test('a stay paid in monthly instalments shows each instalment it takes from', () => {
+  assert.equal(stayCalc([{ amount: 300_000, nights: 10, of: 30 }, { amount: 1_234_500, nights: 21, of: 31 }], money),
+    'RM 3000.00 × 10/30 nights + RM 12345.00 × 21/31 nights');
+});
+
+test('a one-night piece says night', () => {
+  assert.equal(stayCalc([{ amount: 9_000, nights: 1, of: 1 }], money), 'RM 90.00 × 1/1 night');
+});
+
+// finance, 10 Dec 2026: a yearly-GRR unit's Owner payout is what its statement pays, the tracker's top-up included in its own
+// column, so the bulk payment file pays it. ASTRUM-R1622 Nov 2026: GP 395.87 at 80%, share 316.70 + top-up 333.30, O2 -69.53.
+test('PS YGRR: the top-up makes Owner payout the statement\'s net payout, and comes off the operator share', () => {
+  const base = { contract: 'PS', revenue: 52_654, cleaning: 13_000, utilities: 67, additional: 0, misc: 0, electricity: 0, water: 67, internet: 0, sewerage: 0,
+    ownerPct: 80, ltGrr: 0, o2: -6_953, nights: 0, days: 30, operatorRounds: true };
+  const none = overallFigures(base);
+  assert.equal(none.topUp, 0);
+  assert.equal(none.payout, 24_717);
+  const topped = overallFigures({ ...base, topUp: 33_330 });
+  assert.equal(topped.ownerBase, 31_670);
+  assert.equal(topped.payout, 58_047);
+  assert.equal(topped.gainLoss, 39_587 - 31_670 - 33_330);
+  assert.equal(overallTotals([none, topped]).topUp, 33_330);
+});
+
+// SKYLINE-D4608 Nov 2026: GP 5,571.50 at 75%. The statement rounds the operator's 25% (1,392.875 → 1,392.88) and pays the
+// owner the rest, 4,178.62; rounding the owner's 75% (4,178.625 → 4,178.63) was a sen over.
+test('PS YGRR: the operator\'s share is rounded, the owner has the rest', () => {
+  const base = { contract: 'PS', revenue: 748_117, cleaning: 99_000, utilities: 81_967, additional: 10_000, misc: 0, electricity: 0, water: 0, internet: 0, sewerage: 0,
+    ownerPct: 75, ltGrr: 0, o2: 0, nights: 0, days: 30 };
+  assert.equal(overallFigures(base).o1, 417_863);
+  assert.equal(overallFigures({ ...base, operatorRounds: true }).o1, 417_862);
 });

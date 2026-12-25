@@ -42,6 +42,7 @@ import { mintMonthlyDocNo } from '../lib/doc-no';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY,
   isCrossCompanySource, crossCompanyConversionBlocked } from '../lib/companyScope';
+import { PURCHASE_CONSIGNMENT_RECEIVE_DOC, resolveDocId } from '../lib/doc-ref';
 import { todayMyt } from '../lib/my-time';
 import { changedLockedCols, identityLockedRefusal } from '../shared/header-inherited-lock';
 import { PCR_LOCK_COLS, PCR_LOCK_LABELS } from '../shared/document-policy';
@@ -274,8 +275,8 @@ async function resyncReceiveInventory(sb: any, receiveId: string, performedBy: s
      Best-effort — never fails the receive. */
   if (res.ok) await reconcileUncostedAfterIn(sb, writes, performedBy);
   try {
-    const { recomputeSoStockAllocation } = await import('../lib/so-stock-allocation');
-    await recomputeSoStockAllocation(sb);
+    const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
+    await queueAllocationRecompute(sb, 'purchase-consignment-receives');
   } catch { /* best-effort */ }
   return res.ok ? [] : [res.reason ?? 'PC receive inventory resync failed'];
 }
@@ -698,7 +699,10 @@ purchaseConsignmentReceives.get('/outstanding-order-lines', async (c) => {
 });
 
 purchaseConsignmentReceives.get('/:id', async (c) => {
-  const sb = c.get('supabase'); const id = c.req.param('id');
+  const sb = c.get('supabase');
+  const resolved = await resolveDocId(PURCHASE_CONSIGNMENT_RECEIVE_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
   const [h, i] = await Promise.all([
     scopeToCompany(sb.from('purchase_consignment_receives').select(`${HEADER}, supplier:suppliers(id, code, name), purchase_consignment_order:purchase_consignment_orders(id, pc_number)`).eq('id', id), c).maybeSingle(),
     sb.from('purchase_consignment_receive_items').select(ITEM).eq('pc_receive_id', id).order('created_at'),

@@ -27,7 +27,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const res = await notify(env, {
     template: 'owner.unit_blocked', recipient: owner.email, channel: 'email', subject: 'Your unit is blocked', body: lines.join('\n'),
     entityTable: 'owners', entityId: id, urgent: false,
+    // One owner can have two units blocked in the same hour.
+    idempotencyKey: `owner.unit_blocked|${id}|${b.unitLabel ?? ''}|${b.datesBlocked ?? ''}|${new Date().toISOString().slice(0, 13)}`,
   });
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'owner.notify', entityTable: 'owners', entityId: id, after: { unit: b.unitLabel ?? null, delivery: res.state } });
-  return json({ ok: true, delivery: res.state });
+  return json({ ok: true, delivery: res.state, reason: res.reason });
 };

@@ -2,7 +2,7 @@
 
    Open only when ALL of these are known to hold:
      - the renovation SO is confirmed (RENO_CONFIRMED / RENO_IN_PROGRESS / RENO_COMPLETED)
-     - instalment 1 is received in full
+     - instalment 1 is recorded on the sales order, whether finance has confirmed it yet or not
      - the customer signed off the shop drawings
      - the renovation permit is approved, or skipped by hand with a reason
    A fact that could not be read (null) keeps the gate CLOSED: every gate fails
@@ -21,8 +21,8 @@ export type GateReason =
 export const GATE_REASON_TEXT: Readonly<Record<GateReason, string>> = {
   so_missing: "No renovation sales order is linked to this project yet.",
   so_not_confirmed: "The sales order is not confirmed.",
-  billing_unavailable: "Customer billing cannot be read yet, so instalment 1 cannot be confirmed as received.",
-  instalment1_unpaid: "Instalment 1 has not been received in full.",
+  billing_unavailable: "Customer billing cannot be read yet, so instalment 1 cannot be checked.",
+  instalment1_unpaid: "Instalment 1 has not been recorded in full.",
   shop_drawings_unsigned: "The customer has not signed off the shop drawings.",
   permit_pending: "The renovation permit is not approved (or skipped with a reason).",
 };

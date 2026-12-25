@@ -19,9 +19,9 @@
 [data-theme="theconts"] {
 
   /* ---------- Brand core ---------- */
-  --color-brand-black: #121714;   /* Conts DS v2: the black slab, a touch green */
+  --color-brand-black: #141413;   /* Conts DS v2: the black slab, neutral */
   --color-brand-gold:  #C8A46A;   /* PROVISIONAL — champagne gold */
-  --color-brand-stone: #EEF0EC;   /* Conts DS v2: the canvas behind white cards, tinted toward the green */
+  --color-brand-stone: #F1EEE6;   /* Conts DS v2: the canvas behind white cards, warm white */
   --color-brand-white: #FFFFFF;
 
   /* ---------- Gold scale (generated from #C8A46A) ----------
@@ -90,12 +90,12 @@
   --color-neutral-fg:  #5C6155;   /* 5.86:1 on tint */
   --color-neutral-line:#C2C6BD;
 
-  /* ---------- Primary action (Conts DS v2): Conts green, for the one primary button and "on" states ----------
+  /* ---------- Primary action (Conts DS v2): dark grey, for the one primary button and "on" states ----------
    * Black stays the brand slab (sidebar, hero tile, selected segment); gold stays identity and focus. */
-  --color-primary:       #1A6152;   /* 7.30:1 under white text */
-  --color-primary-hover: #134A3F;
-  --color-primary-soft:  #E1EFEC;
-  --color-primary-ink:   #0C3F37;   /* text on the soft tint, 9.97:1 */
+  --color-primary:       #3D3B37;   /* 11.2:1 under white text */
+  --color-primary-hover: #2B2A27;
+  --color-primary-soft:  #E8E4DA;
+  --color-primary-ink:   #2B2A27;   /* text on the soft tint */
   --color-on-primary:    #FFFFFF;
 
   /* Solid semantic fills. White text on these: #A8352F = 6.53:1, #11694A = 6.68:1 */
@@ -105,8 +105,8 @@
   --color-success-solid-hover: #1F5839;
 
   /* ---------- Sidebar (the dark shell) ---------- */
-  --color-sidebar-bg:          #121714;
-  --color-sidebar-bg-elevated: #1B201D;
+  --color-sidebar-bg:          #141413;
+  --color-sidebar-bg-elevated: #1E1E1C;
   --color-sidebar-text:        #D9D4CB;
   --color-sidebar-text-muted:  #8F8A82;
   --color-sidebar-text-active: #F3E3C2;
@@ -119,37 +119,37 @@
 
   /* ---------- Surfaces ---------- */
   /* Conts DS v2: one neutral family tinted toward the green; a darker canvas behind white cards. */
-  --color-surface-page:     #EEF0EC;   /* the canvas */
+  --color-surface-page:     #F1EEE6;   /* the canvas */
   --color-surface-card:     #FFFFFF;
   --color-surface-elevated: #FFFFFF;
-  --color-surface-muted:    #F4F6F3;   /* table headers, tertiary surface */
-  --color-surface-sunken:   #E3E6E0;
-  --color-surface-inverse:  #121714;
+  --color-surface-muted:    #F8F6F1;   /* table headers, tertiary surface */
+  --color-surface-sunken:   #E9E4D9;
+  --color-surface-inverse:  #141413;
   --color-surface-selected: #F9F6EF;   /* gold tint: selected and hovered row */
-  --color-surface-hover:    #F4F6F3;
-  --color-surface-press:    #E3E6E0;
+  --color-surface-hover:    #F8F6F1;
+  --color-surface-press:    #E9E4D9;
   --color-surface-scrim:    rgba(21, 21, 21, 0.42);
-  --color-surface-skeleton: #E3E6E0;
+  --color-surface-skeleton: #E9E4D9;
 
   /* ---------- Text ---------- */
-  --color-text-primary:   #11140F;
-  --color-text-secondary: #3B4035;
-  --color-text-muted:     #5C6155;   /* 5.56:1 on the canvas */
-  --color-text-faint:     #7D8378;   /* placeholders, disabled and quiet counts; 3.90:1 on white */
+  --color-text-primary:   #141412;
+  --color-text-secondary: #3D3B37;
+  --color-text-muted:     #5E5A52;   /* 5.56:1 on the canvas */
+  --color-text-faint:     #7D786F;   /* placeholders, disabled and quiet counts; 3.90:1 on white */
   --color-text-inverse:   #FFFFFF;
   --color-text-on-dark:   #D9D4CB;   /* 12.28:1 on #121714 — body and labels on the shell */
   --color-text-on-dark-muted: #8F8A82; /* 5.3:1 — quietest micro labels. NEVER a white alpha:
                                           rgba(255,255,255,0.3) on #121110 is 2.72:1 and fails AA */
   --color-text-accent:    #87612A;   /* gold-family text on light surfaces, 5.57:1 on white */
-  --color-text-link:      #11140F;
+  --color-text-link:      #141412;
   --color-text-link-hover:#87612A;
 
   /* ---------- Borders ---------- */
-  --color-border-default:  #D6D9D2;
-  --color-border-strong:   #C2C6BD;
-  --color-border-muted:    #E3E6E0;   /* inner dividers inside a bordered card */
-  --color-border-hairline: #E3E6E0;
-  --color-border-inverse:  #121714;
+  --color-border-default:  #DDD8CC;
+  --color-border-strong:   #CFC9BC;
+  --color-border-muted:    #E6E1D6;   /* inner dividers inside a bordered card */
+  --color-border-hairline: #E6E1D6;
+  --color-border-inverse:  #141413;
   --color-border-focus:    #C8A46A;
   --color-border-on-dark:  rgba(255, 255, 255, 0.10);
 
@@ -570,7 +570,7 @@ select.field-input { appearance: none; cursor: pointer; }
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     animation-delay: 0s !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: 0s !important;
   }
   :root { --motion-fast: 0ms; --motion-standard: 0ms; --motion-slow: 0ms; }
 }

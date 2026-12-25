@@ -10,12 +10,14 @@
 
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import type { ReactNode } from 'react';
 import { describe, expect, test, vi } from 'vitest';
 
 /* Hoisted with the mocks that read them (vi.mock factories run before the
    file's own consts exist). */
-const { updateAsync, idle, DETAIL, shown, notifyMock } = vi.hoisted(() => {
+const { updateAsync, linesAsync, idle, DETAIL, shown, notifyMock, seen } = vi.hoisted(() => {
   const updateAsync = vi.fn(async (_b: Record<string, unknown>) => ({ ok: true }));
+  const linesAsync = vi.fn(async (_b: Record<string, unknown>) => ({ ok: true, changed: 1, journal: { id: 'je-1', jeNo: 'JE-2611-0100', rewritten: true } }));
   const idle = () => ({ mutateAsync: vi.fn(async () => ({ ok: true })), isPending: false });
   /* The rejected voucher as prod holds it: its formal number kept, every mark
      cleared, ONE stored line on the Other Creditor control, one AP-invoice
@@ -33,7 +35,9 @@ const { updateAsync, idle, DETAIL, shown, notifyMock } = vi.hoisted(() => {
   /* What the page loads: the AP payment above unless a test swaps it. */
   const shown: { detail: Record<string, unknown> } = { detail: DETAIL };
   const notifyMock = vi.fn();
-  return { updateAsync, idle, DETAIL, shown, notifyMock };
+  /* What the line's paperclip, the print preview and the bills' files were given. */
+  const seen: { also: unknown[]; rows: Array<{ label: string; value: ReactNode }>; print: ((a: string) => unknown) | null; pdf: ReturnType<typeof vi.fn>; billFails: boolean } = { also: [], rows: [], print: null, pdf: vi.fn(async () => undefined), billFails: false };
+  return { updateAsync, linesAsync, idle, DETAIL, shown, notifyMock, seen };
 });
 /* Conts (finance phase 1.5): the project field reads its own queries; it says here which project it shows and whether
    it can be changed. */
@@ -62,15 +66,17 @@ vi.mock('../../conts/projectLimitQueries', () => ({
     { id: 8, code: 'RN-8', name: 'OWN UNIT B-2-3', funding: 'internal', internal_department: 'rental' },
   ] } }),
 }));
-vi.mock('../../components/doc-attachments/DocAttachments', () => ({ LineFilesButton: () => null, DocAttachments: () => null }));
+vi.mock('../../components/doc-attachments/DocAttachments', () => ({ LineFilesButton: ({ also }: { also?: unknown[] }) => { seen.also = also ?? []; return null; }, DocAttachments: () => null }));
+vi.mock('../../lib/docRef', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/docRef')>()), useDocNumberInAddress: () => undefined }));
 vi.mock('../../vendor/scm/lib/payment-voucher-queries', async (importOriginal) => ({
   /* The real constants stay (PV_FILE_ACCEPT for the files card); only the hooks are stubbed. */
   ...(await importOriginal<typeof import('../../vendor/scm/lib/payment-voucher-queries')>()),
   usePaymentVoucherDetail: () => ({ data: shown.detail, isLoading: false }),
   useUpdatePaymentVoucher: () => ({ mutateAsync: updateAsync, isPending: false }),
+  useUpdatePvLines: () => ({ mutateAsync: linesAsync, isPending: false }),
   useCancelPaymentVoucher: idle, useSubmitPaymentVoucher: idle, useWithdrawPaymentVoucher: idle,
-  useCheckPaymentVoucher: idle, useApprovePaymentVoucher: idle, usePostNowPaymentVoucher: idle, useRejectPaymentVoucher: idle,
-  useApplyAdvance: idle, useUploadPvFile: idle, useDeletePvFile: idle,
+  useCheckPaymentVoucher: idle, useApprovePaymentVoucher: idle, usePostNowPaymentVoucher: idle, useRejectPaymentVoucher: idle, usePostPaymentVoucher: idle,
+  useApplyAdvance: idle, useUploadPvFile: idle, useDeletePvFile: idle, useReorderPvFiles: idle,
   useSupplierAdvances: () => ({ data: { advances: [], totalRemainingSen: 0 }, isLoading: false }),
   usePvFiles: () => ({ data: { files: [] }, isLoading: false, refetch: async () => ({ data: { files: [] } }) }),
   fetchPvFileBlobUrl: async () => ({ url: '', contentType: '' }),
@@ -84,6 +90,13 @@ vi.mock('../../vendor/scm/lib/ap-invoice-queries', () => ({
     { kind: 'API', id: 'api-meta', invoiceNumber: '2990-API-2609-004', supplierId: 'sup-meta', supplierCode: '405-M001', supplierName: 'META PLATFORM IRELAND LIMITED', supplierInvoiceRef: 'META-SEP', invoiceDate: '2026-09-01', dueDate: null, currency: 'MYR', totalSen: 1007742, paidSen: 0, outstandingSen: 1007742, status: 'POSTED' },
     { kind: 'API', id: 'api-other', invoiceNumber: '2990-API-2609-777', supplierId: 'sup-x', supplierCode: '405-X001', supplierName: 'SOMEONE ELSE', supplierInvoiceRef: null, invoiceDate: '2026-09-02', dueDate: null, currency: 'MYR', totalSen: 5000, paidSen: 0, outstandingSen: 5000, status: 'POSTED' },
   ] }, isLoading: false }),
+  /* The META bill carries the supplier's PDF; the voucher shows it (finance, 18 Dec 2026). */
+  useFilesOfApInvoices: (ids: string[]) => ids.map((id) => (seen.billFails
+    ? { data: undefined, isError: true, refetch: async () => ({ data: undefined }) }
+    : { isError: false, data: { files: id === 'api-meta'
+      ? [{ id: 'f-meta', file_name: 'META-SEP invoice.pdf', mime: 'application/pdf', size_bytes: 1200, sort_no: 1, created_at: '2026-09-01T00:00:00Z' }]
+      : [] } })),
+  fetchApInvoiceFileBlobUrl: vi.fn(async () => ({ url: 'blob:x', contentType: 'application/pdf' })),
 }));
 vi.mock('../../vendor/scm/lib/purchase-invoice-queries', () => ({
   usePurchaseInvoices: () => ({ data: { purchaseInvoices: [] }, isLoading: false }),
@@ -108,10 +121,12 @@ vi.mock('../../vendor/scm/components/ConfirmDialog', () => ({ useConfirm: () => 
 vi.mock('../../vendor/scm/components/NotifyDialog', () => ({ useNotify: () => notifyMock }));
 vi.mock('./EntityHistoryPanel', () => ({ EntityHistoryPanel: () => null }));
 vi.mock('../../components/scm-v2/PrintPreviewModal', () => ({
-  PrintPreviewModal: () => null,
-  usePrintPreview: () => ({ open: false, close: () => {}, openPreview: () => {} }),
+  PrintPreviewModal: ({ rows }: { rows: typeof seen.rows }) => { seen.rows = rows; return null; },
+  usePrintPreview: (deliver: (a: string) => unknown) => { seen.print = deliver; return { open: false, close: () => {}, openPreview: () => {} }; },
   useOpenPrintPreviewFromUrl: () => {},
 }));
+
+vi.mock('../../vendor/scm/lib/payment-voucher-pdf', () => ({ generatePaymentVoucherPdf: seen.pdf, withLineTargets: (l: unknown) => l }));
 
 import { PaymentVoucherDetail } from './PaymentVoucherDetail';
 
@@ -218,6 +233,8 @@ describe('a plain voucher: each line says what it is for', () => {
         expect.objectContaining({ description: 'Stationery', department: 'shared', unitId: null, projectId: null }),
       ]);
       expect('projectId' in body).toBe(false);
+      /* It pays no request and no claim. */
+      expect('claimLinks' in body).toBe(false);
     } finally {
       shown.detail = DETAIL;
     }
@@ -325,5 +342,171 @@ describe('a plain voucher: each line says what it is for', () => {
     } finally {
       shown.detail = DETAIL;
     }
+  });
+});
+
+/* Edit lines (chew, 2 Dec 2026: 我要什么阶段都可以改): a posted voucher's lines change what they are for, never their
+   amounts; a supplier payment's only their descriptions. The server rewrites the journal entry in place. */
+describe('Edit lines on a posted voucher', () => {
+  const POSTED = {
+    paymentVoucher: {
+      id: 'pv-9', pv_number: '2990-HPV-2611-050', status: 'POSTED', purpose: 'OTHER',
+      supplier_id: null, payee_name: 'ACE HARDWARE', credit_account_code: '310-0020',
+      voucher_date: '2026-11-20', total_sen: 30000, currency: 'MYR', exchange_rate: 1, notes: null,
+      submitted_at: '2026-11-20T01:00:00Z', checked_at: '2026-11-20T02:00:00Z', approved_at: '2026-11-20T03:00:00Z', company_id: 2,
+    },
+    lines: [
+      { id: 'p1', line_no: 1, description: 'Aircon service', debit_account_code: '900-A002', amount_sen: 20000, department: 'rental', unit_id: 'u-a31', project_id: null },
+      { id: 'p2', line_no: 2, description: 'Tiles', debit_account_code: '900-A002', amount_sen: 10000, department: 'supply', unit_id: null, project_id: 7 },
+    ],
+    allocations: [],
+  };
+
+  test('its amounts stay; the save sends each line by its number, with what it is for', async () => {
+    shown.detail = POSTED;
+    linesAsync.mockClear();
+    try {
+      draw('/scm/payment-vouchers/pv-9');
+      fireEvent.click(await screen.findByText('Edit lines'));
+      expect(screen.queryByLabelText('line 1 amount')).toBeNull();
+      fireEvent.change(screen.getAllByLabelText('Description')[0]!, { target: { value: 'Aircon service, A-31-05' } });
+      fireEvent.click(screen.getByText('Save lines'));
+      await waitFor(() => expect(linesAsync).toHaveBeenCalledTimes(1));
+      const arg = linesAsync.mock.calls[0]![0] as { id: string; lines: Array<Record<string, unknown>> };
+      expect(arg.id).toBe('pv-9');
+      expect(arg.lines).toEqual([
+        expect.objectContaining({ lineNo: 1, description: 'Aircon service, A-31-05', debitAccountCode: '900-A002', unitId: 'u-a31', projectId: null }),
+        expect.objectContaining({ lineNo: 2, description: 'Tiles', debitAccountCode: '900-A002', unitId: null, projectId: 7 }),
+      ]);
+      expect(arg.lines.some((l) => 'amountSen' in l)).toBe(false);
+    } finally {
+      shown.detail = DETAIL;
+    }
+  });
+
+  test("a supplier payment's lines send only their descriptions", async () => {
+    shown.detail = { ...DETAIL, paymentVoucher: { ...DETAIL.paymentVoucher, status: 'POSTED', submitted_at: '2026-09-08T01:00:00Z', checked_at: '2026-09-08T02:00:00Z', approved_at: '2026-09-08T03:00:00Z' } };
+    linesAsync.mockClear();
+    try {
+      draw('/scm/payment-vouchers/pv-9');
+      fireEvent.click(await screen.findByText('Edit lines'));
+      fireEvent.click(screen.getByText('Save lines'));
+      await waitFor(() => expect(linesAsync).toHaveBeenCalledTimes(1));
+      const arg = linesAsync.mock.calls[0]![0] as { lines: Array<Record<string, unknown>> };
+      expect(arg.lines).toEqual([{ lineNo: 1, description: 'Settle 1 invoice(s) — META PLATFORM IRELAND LIMITED' }]);
+    } finally {
+      shown.detail = DETAIL;
+    }
+  });
+});
+
+/* A voucher Paid made on the Unit report (chew, 23 Dec 2026): a line for each unit, as it was owed. */
+describe('a voucher that pays owners', () => {
+  test('is not edited or copied, also when opened to edit; it can still be cancelled', async () => {
+    shown.detail = { ...DETAIL, paymentVoucher: { ...DETAIL.paymentVoucher, owner_month: '2026-11', owner_kind: 'PS' } };
+    try {
+      draw();
+      expect(await screen.findByText(/^Made by Paid on the Unit report of 2026-11/)).toBeTruthy();
+      for (const name of ['Edit', 'Save', 'Copy as new']) expect(screen.queryByRole('button', { name })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    } finally {
+      shown.detail = DETAIL;
+    }
+  });
+});
+
+/* One voucher for several claims (chew, 17 Dec 2026: a line added on a saved draft named no claim, and the claim came out
+   smaller by its amount). */
+describe('a voucher for several claims', () => {
+  const part = (id: string, n: number, amount_sen: number, staff_receipt_id: string | null, over: Record<string, unknown> = {}) => ({
+    id, line_no: n, description: `Part ${n}`, debit_account_code: '900-A002', amount_sen, department: 'supply', sub_department_id: 's-dc', unit_id: null, project_id: 7,
+    payment_request_id: null, staff_receipt_id, ...over,
+  });
+  const FOR_TWO = {
+    paymentVoucher: { ...DETAIL.paymentVoucher, pv_number: 'TC-Draft-2612-330', purpose: 'OTHER', supplier_id: null, payee_name: 'LIM WEI LIANG', total_sen: 75_000 },
+    lines: [part('c1', 1, 12_000, 'R1'), part('c2', 2, 43_000, 'R2'), part('c3', 3, 20_000, 'R2')],
+    allocations: [], lineSources: { c1: 'CLM-2612-056', c2: 'CLM-2612-058', c3: 'CLM-2612-058' },
+  };
+  const pays = () => screen.queryAllByLabelText(/^Line \d+ pays$/).map((s) => (s as HTMLSelectElement).selectedOptions[0]!.textContent);
+  const links = () => (updateAsync.mock.calls[0]![0] as { claimLinks?: Array<{ staffReceiptId: string | null }> }).claimLinks?.map((l) => l.staffReceiptId);
+  const on = async (detail: Record<string, unknown>, run: () => Promise<void>) => {
+    shown.detail = detail;
+    updateAsync.mockClear();
+    notifyMock.mockClear();
+    try { await run(); } finally { shown.detail = DETAIL; }
+  };
+
+  test('each line says the claim it pays; a voucher for one says nothing', () => on(FOR_TWO, async () => {
+    const { unmount } = draw('/scm/payment-vouchers/pv-9');
+    const row = async (text: string) => (await screen.findByText(text)).closest('tr')!.textContent;
+    expect(await row('Part 1')).toContain('Pays CLM-2612-056');
+    expect(await row('Part 3')).toContain('Pays CLM-2612-058');
+    unmount();
+    shown.detail = { ...FOR_TWO, lines: FOR_TWO.lines.slice(1) };
+    draw('/scm/payment-vouchers/pv-9');
+    expect(await row('Part 3')).not.toContain('Pays');
+  }));
+
+  test('a line added under another pays its claim, and is never left out for want of an account', () => on(FOR_TWO, async () => {
+    draw();
+    fireEvent.click(await screen.findByLabelText('Add a line below line 1'));
+    expect(pays()).toEqual(['Pays CLM-2612-056', 'Pays CLM-2612-056', 'Pays CLM-2612-058', 'Pays CLM-2612-058']);
+    const amount = screen.getByLabelText('line 2 amount');
+    fireEvent.focus(amount);
+    fireEvent.change(amount, { target: { value: '323.30' } });
+    fireEvent.blur(amount);
+    fireEvent.click(screen.getByText('Save'));
+    await waitFor(() => expect(notifyMock).toHaveBeenCalledWith(expect.objectContaining({ title: "Choose each line's account" })));
+    expect(updateAsync).not.toHaveBeenCalled();
+    const box = amount.closest('div[class*="row"]')!.querySelector('input[role="combobox"]')!;
+    fireEvent.focus(box);
+    fireEvent.mouseDown(screen.getByText('900-A002 · Advertisement'));
+    fireEvent.click(screen.getByText('Save'));
+    await waitFor(() => expect(updateAsync).toHaveBeenCalledTimes(1));
+    expect(links()).toEqual(['R1', 'R1', 'R2', 'R2']);
+  }));
+
+  test('a draft saved before this: its line naming none is the one above\'s', () => on({ ...FOR_TWO, lines: [FOR_TWO.lines[0]!, part('old', 2, 32_330, null), FOR_TWO.lines[1]!] }, async () => {
+    draw();
+    await screen.findByLabelText('Line 1 pays');
+    expect(pays()).toEqual(['Pays CLM-2612-056', 'Pays CLM-2612-056', 'Pays CLM-2612-058']);
+    fireEvent.change(screen.getByLabelText('Line 2 pays'), { target: { value: 'R2' } });
+    fireEvent.click(screen.getByText('Save'));
+    await waitFor(() => expect(updateAsync).toHaveBeenCalledTimes(1));
+    expect(links()).toEqual(['R1', 'R2', 'R2']);
+  }));
+});
+
+describe('the bills a voucher pays bring their files', () => {
+  test('a linked AP invoice\'s file is in the voucher\'s one Files card, view only, and under the line\'s paperclip', async () => {
+    draw('/scm/payment-vouchers/pv-9');
+    await waitFor(() => expect(screen.getByText('META-SEP invoice.pdf')).toBeTruthy());
+    expect(screen.getByText(/from AP invoice 2990-API-2609-004 · PDF/)).toBeTruthy();
+    expect(screen.getAllByText('Files')).toHaveLength(1);
+    expect(screen.getByText('1 file')).toBeTruthy();
+    expect(screen.queryByText(/No files yet/)).toBeNull();
+    expect(screen.queryByLabelText('Remove META-SEP invoice.pdf')).toBeNull();
+    expect(seen.also).toMatchObject([{ id: 'ev-f-meta', readOnly: true, from: 'AP invoice 2990-API-2609-004', home: { type: 'ap_invoice', id: 'api-meta' } }]);
+  });
+
+  test('the print takes the bill\'s file though the voucher has none of its own', async () => {
+    seen.pdf.mockClear();
+    draw('/scm/payment-vouchers/pv-9');
+    await waitFor(() => expect(screen.getByText('META-SEP invoice.pdf')).toBeTruthy());
+    render(<>{seen.rows.find((r) => r.label === 'Files')!.value}</>);
+    expect((screen.getByLabelText('Include attached files in the print') as HTMLInputElement).checked).toBe(true);
+    await seen.print!('print');
+    expect(seen.pdf.mock.calls[0]![4]).toMatchObject({ withFilesOf: 'pv-9' });
+  });
+
+  test('a bill whose files cannot be read is said, and nothing prints without them', async () => {
+    seen.pdf.mockClear(); notifyMock.mockClear(); seen.billFails = true;
+    try {
+      draw('/scm/payment-vouchers/pv-9');
+      await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/AP invoice 2990-API-2609-004 could not be loaded/));
+      await seen.print!('print');
+      expect(seen.pdf).not.toHaveBeenCalled();
+      expect(notifyMock).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining('nothing was printed') }));
+    } finally { seen.billFails = false; }
   });
 });

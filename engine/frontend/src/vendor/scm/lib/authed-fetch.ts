@@ -20,6 +20,7 @@
 //   is kept verbatim.
 // ---------------------------------------------------------------------------
 
+import { sentenceForCode, wordsAndNextStep } from '../../../lib/error-sentences';
 import { serviceConfirm } from './dialog-service';
 import { describeRefusal } from './refusal-detail';
 import {
@@ -151,6 +152,37 @@ async function fetchWithTimeout(url: string, init: RequestInit, path: string): P
     }
     throw e;
   }
+}
+
+/* A second press of the same save (a double-click, or a retry while the first is still running) reuses the first
+   press's Idempotency-Key, and the server answers 409 idempotency_in_flight until the first finishes. That is not a
+   failure: once the first request has its answer, the same key replays it. So wait and ask again, and hand the caller
+   the first request's real outcome (click sweep F11/F12, 21 Nov 2026: the screen said "Save failed" about an order
+   and a payment that had both saved). A request that never finishes is taken over by the server after 5 minutes;
+   this gives up long before that and lets the in-flight answer through. */
+export const IN_FLIGHT_POLL_MS = 1000;
+export const IN_FLIGHT_MAX_WAIT_MS = 60_000;
+
+export async function isIdempotencyInFlight(res: Response): Promise<boolean> {
+  if (res.status !== 409) return false;
+  const text = await res.clone().text().catch(() => '');
+  return text.includes('"idempotency_in_flight"');
+}
+
+/** fetchWithTimeout, riding out the server's idempotency_in_flight answer for a keyed mutation. */
+export async function fetchRidingInFlight(
+  send: () => Promise<Response>,
+  hasIdemKey: boolean,
+  signal?: AbortSignal | null,
+  sleep: (ms: number, signal?: AbortSignal | null) => Promise<void> = (ms, sig) => abortableDelay(ms, sig ?? undefined),
+): Promise<Response> {
+  let res = await send();
+  if (!hasIdemKey) return res;
+  for (let waited = 0; waited < IN_FLIGHT_MAX_WAIT_MS && (await isIdempotencyInFlight(res)); waited += IN_FLIGHT_POLL_MS) {
+    await sleep(IN_FLIGHT_POLL_MS, signal);
+    res = await send();
+  }
+  return res;
 }
 
 /* Drop-ship confirm (port of 2990 07c45728) — when a sofa ship is blocked
@@ -320,7 +352,7 @@ export async function authedFetch<T>(path: string, init?: RequestInit): Promise<
   let res: Response;
   for (let attempt = 0; ; attempt++) {
     try {
-      res = await fetchWithTimeout(`${API_URL}${path}`, { ...init, headers }, path);
+      res = await fetchRidingInFlight(() => fetchWithTimeout(`${API_URL}${path}`, { ...init, headers }, path), hasIdemKey, abortSignal);
     } catch (e) {
       if (init?.signal?.aborted) throw e;
       if (isGet && attempt < 4 && !SLOW_READ_PATH.test(path)) { await abortableDelay(600 + attempt * 1200, init?.signal); continue; }
@@ -733,7 +765,9 @@ export function codeToWords(code: string): string {
    `so_migrated_readonly` earns it because since 2026-09-08 the answer differs
    per order — one still differs from the account book on `document total`, its
    neighbour matches and is open — and a class-level sentence cannot say which. */
-const SERVER_SENTENCE_WINS: ReadonlySet<string> = new Set(['so_migrated_readonly', 'payment_edit_locked', 'already_on_report']);
+/* qty_exceeds_remaining: goods receipt sends no sentence (the curated one below is about receiving), a purchase
+   order sends its own about ordering, which must win (staff list, 25 Dec 2026). */
+const SERVER_SENTENCE_WINS: ReadonlySet<string> = new Set(['so_migrated_readonly', 'payment_edit_locked', 'already_on_report', 'qty_exceeds_remaining']);
 
 /* A machine CODE, not a sentence: snake_case, no spaces. Mirrors the guard in
    api/client.ts. Without it an UNCURATED code that the backend echoes into both
@@ -762,7 +796,10 @@ export function humanApiError(status: number, body: string): string {
        one. Nothing about what they do changed. */
     const isPlain = (r: string) =>
       !!r && r.length < 200 && !r.trim().startsWith('{') && !isErrorCode(r) &&
-      !/violates|constraint|null value|column|relation|syntax|PGRST|error_code|\b\d{5}\b/i.test(r);
+      /* A bare five-digit run is a Postgres SQLSTATE (23505); one inside a document number (QT-TC-00148, IV/2610/00137)
+         is the document the sentence names, and dropping it hid "this bill is already booked as …" behind "That clashes
+         with something already in the system" (chew, 25 Nov 2026). */
+      !/violates|constraint|null value|column|relation|syntax|PGRST|error_code|(?<![-/\w])\d{5}\b/i.test(r);
 
     /* THE DIAGNOSTIC TAIL, DROPPED INSTEAD OF THE WHOLE SENTENCE.
        Sixteen fail-closed refusals in this tree write the operator's sentence
@@ -856,9 +893,19 @@ export function humanApiError(status: number, body: string): string {
     //    message below.
     const said = sayable(j.message) ?? sayable(j.reason);
     if (said) return said;
-    /* 3. A refused input with only an uncurated code: its words say more than the generic line below. */
-    if ((status === 400 || status === 422) && typeof j.error === 'string' && isErrorCode(j.error)) {
-      const words = codeToWords(j.error);
+    /* 2b. A code the server sent with no sentence of its own: the written list (lib/error-sentences). */
+    if (typeof j.error === 'string' && isErrorCode(j.error)) {
+      const written = sentenceForCode(j.error);
+      if (written) return written;
+    }
+    /* 2c. A sentence put in `error` itself: some refusals do that, and it used to be thrown away for the status line. */
+    if (typeof j.error === 'string' && !isErrorCode(j.error)) {
+      const inError = sayable(j.error);
+      if (inError) return inError;
+    }
+    /* 3. A refusal with only an unwritten code: its words and what to do say more than the generic status line. */
+    if ((status === 400 || status === 404 || status === 409 || status === 422) && typeof j.error === 'string' && isErrorCode(j.error) && j.error.length >= 3) {
+      const words = wordsAndNextStep(status, j.error);
       if (words) return words;
     }
   } catch { /* body wasn't JSON — fall through to the status map */ }
@@ -867,6 +914,7 @@ export function humanApiError(status: number, body: string): string {
   if (status === 404) return 'That item could no longer be found — it may have been changed or removed. Please refresh.';
   if (status === 409) return 'That clashes with something already in the system. Please refresh and check.';
   if (status === 400 || status === 422) return "Some of the details weren't accepted. Please check what you entered and try again.";
+  if (status === 413) return 'That file is too large. Make it smaller (for a photo, a lower size) and try again.';
   if (status >= 500) return 'The system hit a problem. Please try again — if it keeps happening, let IT know.';
   return 'Something went wrong. Please try again.';
 }

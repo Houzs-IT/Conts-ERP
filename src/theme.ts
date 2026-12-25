@@ -5,15 +5,15 @@ export const color = {
   goldTint: 'var(--color-gold-tint, #F9F6EF)', goldSoft: 'var(--color-gold-soft, #F3ECDF)', gold200: '#EADCBD', gold300: '#DDC597',
   gold: '#C8A46A', goldInk: 'var(--color-gold-ink, #87612A)',
   /** Conts DS v2: the black slab is a touch green. */
-  black: '#121714', charcoal: '#242824', basalt700: '#1B201D',
-  /** Conts green: the one primary action per page. Follows the theme. */
-  primary: 'var(--color-primary, #1A6152)', primaryHover: 'var(--color-primary-hover, #134A3F)', primarySoft: 'var(--color-primary-soft, #E1EFEC)', onPrimary: 'var(--color-on-primary, #FFFFFF)',
+  black: '#141413', charcoal: '#262624', basalt700: '#1E1E1C',
+  /** Conts grey: the one primary action per page. Follows the theme. */
+  primary: 'var(--color-primary, #3D3B37)', primaryHover: 'var(--color-primary-hover, #2B2A27)', primarySoft: 'var(--color-primary-soft, #E8E4DA)', onPrimary: 'var(--color-on-primary, #FFFFFF)',
   /** A strong fill and its text: black with white in light mode, lifted to warm charcoal in dark (theme-dark.css), where plain black vanishes on the cards. */
   fillStrong: 'var(--color-fill-strong, #151515)', onFillStrong: 'var(--color-on-fill-strong, #FFFFFF)', fillRing: 'var(--color-fill-ring, transparent)',
   dim: '#8F8A82', onDark: '#D9D4CB',
-  page: 'var(--color-page, #EEF0EC)', card: 'var(--color-card, #FFFFFF)', muted: 'var(--color-muted, #F4F6F3)', sunken: 'var(--color-sunken, #E3E6E0)',
-  border: 'var(--color-line, #D6D9D2)', borderMuted: 'var(--color-line-soft, #E3E6E0)', borderStrong: 'var(--color-line-strong, #C2C6BD)',
-  ink: 'var(--color-ink, #11140F)', inkSecondary: 'var(--color-ink-2, #3B4035)', textMuted: 'var(--color-muted-ink, #5C6155)', faint: 'var(--color-faint, #7D8378)',
+  page: 'var(--color-page, #F1EEE6)', card: 'var(--color-card, #FFFFFF)', muted: 'var(--color-muted, #F8F6F1)', sunken: 'var(--color-sunken, #E9E4D9)',
+  border: 'var(--color-line, #DDD8CC)', borderMuted: 'var(--color-line-soft, #E6E1D6)', borderStrong: 'var(--color-line-strong, #CFC9BC)',
+  ink: 'var(--color-ink, #141412)', inkSecondary: 'var(--color-ink-2, #3D3B37)', textMuted: 'var(--color-muted-ink, #5E5A52)', faint: 'var(--color-faint, #6A665E)',
 } as const;
 
 /** bg / fg / line. fg is AA on bg; line is for dots, borders, fills.
@@ -86,7 +86,7 @@ export const dcGlass = {
       + 'radial-gradient(52% 58% at 90% 34%,#BFE6EA 0%,rgba(191,230,234,0) 72%),'
       + 'radial-gradient(46% 46% at 40% 100%,#CBD3FA 0%,rgba(236,227,207,0) 72%),'
       + 'linear-gradient(160deg,#E6ECEA 0%,#ECEEF3 50%,#DDE2EC 100%)',
-    ink: '#111216', text: '#4A4A4A', muted: '#6B6B6B', faint: '#5A5A5A', surface: '#FFFFFF', accent: '#3D5AFE',
+    ink: '#111216', text: '#4A4A4A', muted: '#5A5A5A', faint: '#5A5A5A', surface: '#FFFFFF', accent: '#3D5AFE',
     /** The page the Beta screens sit on: grid, wash, then the backdrop. */
     get page() { return `${dcGrid},linear-gradient(180deg,rgba(250,251,253,.30),rgba(236,239,245,.38)),${this.backdrop}`; },
   },
@@ -95,7 +95,7 @@ export const dcGlass = {
       + 'radial-gradient(40% 40% at 88% 70%,rgba(150,90,255,.28) 0%,rgba(150,90,255,0) 70%),'
       + 'radial-gradient(35% 35% at 50% 100%,rgba(60,180,255,.18) 0%,rgba(60,180,255,0) 70%),'
       + 'linear-gradient(160deg,#151823 0%,#0D0F16 100%)',
-    ink: '#EEF1F8', text: '#B9C0D0', muted: '#9AA2B4', faint: '#A9B0C1', surface: '#FFFFFF', accent: '#9FC0FF', base: '#151823',
+    ink: '#EEF1F8', text: '#B9C0D0', muted: '#ADB4C5', faint: '#ADB4C5', surface: '#FFFFFF', accent: '#9FC0FF', base: '#151823',
     get page() { return `${dcGrid},linear-gradient(180deg,rgba(16,18,26,.25),rgba(16,18,26,.35)),${this.backdrop}`; },
   },
 } as const;

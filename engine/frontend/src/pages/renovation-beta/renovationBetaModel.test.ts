@@ -303,11 +303,34 @@ describe("dates as the mockup prints them", () => {
 
 describe("paymentCard", () => {
   const row = (status: "paid" | "billed" | "not_billed", stageCode: string | null) => ({ status, stageCode, unlocks: stageCode ? "Design" : null });
+  it("an instalment paid in AutoCount before go-live is paid, and says so (chew, 23 Nov 2026)", () => {
+    expect(paymentCard({ status: "paid", stageCode: null, unlocks: null, trigger: "manual", billedBeforeGoLive: true, paidBeforeGoLive: true }, "design", null))
+      .toEqual({ look: "paid", badge: "Paid", note: "Paid before go-live" });
+    expect(paymentCard({ status: "billed", stageCode: null, unlocks: null, trigger: "manual", billedBeforeGoLive: true }, "design", null))
+      .toMatchObject({ look: "alert", note: "Billed before go-live, waiting for payment" });
+  });
   it("paid is green and names what it unlocked", () => {
     expect(paymentCard(row("paid", "design"), "design", null)).toEqual({ look: "paid", badge: "Paid", note: "Paid · unlocked Design" });
   });
   it("an unpaid instalment whose step is reached is the red card", () => {
     expect(paymentCard(row("billed", "design"), "design", null)).toMatchObject({ look: "alert", badge: "Not confirmed", note: "Needed before Design" });
+  });
+  it("the payment Design waits on, recorded but not confirmed, says finance is to confirm it (chew, 18 Dec 2026)", () => {
+    expect(paymentCard({ ...row("billed", "design"), waitingSen: 300000 }, "design", null))
+      .toEqual({ look: "alert", badge: "Pending confirmation", note: "RM 3,000.00 recorded, finance to confirm", isWaitingForFinance: true });
+    // Nothing recorded yet: the project still waits on it in Sales order.
+    expect(paymentCard({ ...row("not_billed", "design"), waitingSen: 0 }, "design", null).note).toBe("Needed before Design");
+    // Part of a payment recorded does not open its step.
+    expect(paymentCard({ status: "billed", stageCode: "hardware", unlocks: "Hardware works", waitingSen: 100000 }, "hardware", null).note)
+      .toBe("Needed before Hardware works");
+    expect(paymentCard({ status: "not_billed", stageCode: "key_permit", unlocks: "Key collection & permit", waitingSen: 300000 }, "design", null).note)
+      .toBe("Needed before Key collection & permit");
+  });
+  it("a payment recorded in full holds nothing up: grey, finance to confirm", () => {
+    expect(paymentCard({ ...row("billed", "hardware"), waitingSen: 2420449, stepMoney: "recorded" }, "hardware", null))
+      .toEqual({ look: "quiet", badge: "Pending confirmation", note: "RM 24,204.49 recorded, finance to confirm", isWaitingForFinance: true });
+    expect(paymentCard({ ...row("billed", "design"), stepMoney: "received" }, "design", null))
+      .toEqual({ look: "quiet", badge: "Part paid", note: "Does not hold Design" });
   });
   it("a later step is the grey card, and the handover one says so", () => {
     expect(paymentCard({ status: "not_billed", stageCode: "handover", unlocks: "Cleaning & handover" }, "design", "2026-11-15")).toEqual({
@@ -402,6 +425,12 @@ describe("stepperItems", () => {
     expect(at("design", { soStatus: "CONFIRMED" })[0]).toMatchObject({ state: "done", sub: "Signed 10/08" });
     expect(at("design", { soStatus: "DRAFT" })[0]).toMatchObject({ state: "later", sub: "Not signed yet" });
     expect(at("design", { soStatus: "CANCELLED" })[0]).toMatchObject({ state: "later" });
+  });
+  it("ticks Design only when every Design step is done; moved on with steps open it says so (24 Nov 2026)", () => {
+    expect(at("renovation", { design: { done: 0, total: 6 } })[1]).toMatchObject({ state: "later", sub: "Moved on · 0 of 6 done" });
+    expect(at("ordering", { design: { done: 5, total: 6 } })[1]).toMatchObject({ state: "later", sub: "Moved on · 5 of 6 done" });
+    expect(at("renovation", { design: { done: 6, total: 6 } })[1]).toMatchObject({ state: "done", sub: "Design approved" });
+    expect(at("signed", { design: { done: 0, total: 6 } })[1]).toMatchObject({ state: "current", sub: "In progress" });
   });
     it("says in progress when the site tasks have no dates", () => {
     const items = at("renovation", { soDate: null, handoverOn: null, tasks: [] });

@@ -15,6 +15,21 @@ const fix = z.object({
   note: z.string().trim().min(3, 'Say why the times changed.').max(300),
 });
 
+/** GET /api/attendance/:id — one punch as the office fixes it (the AI Connector's "before" for a time fix). The same
+ *  access as fixing it. */
+export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
+  const { session, response } = await requireSession(request, env);
+  if (!session) return response!;
+  if (!mayWork(session, MANAGE)) return fail('FORBIDDEN', 'Your access does not include fixing attendance.', 403);
+  if (!(await hasAttendance(env))) return fail('NOT_MIGRATED', NOT_MIGRATED, 503);
+  const row = await one<AttendanceRow>(env, `SELECT ${ROW_COLS} FROM attendance WHERE id = ?`, String(params.id));
+  if (!row) return fail('NOT_FOUND', 'That day is not on record.', 404);
+  // The fix form's own fields too (HH:MM, Malaysia time), so an AI approval card shows the times before the change.
+  const myt = (at: string | null) => (at ? new Date(Date.parse(at) + 8 * 3600_000).toISOString() : null);
+  const inAt = myt(row.clock_in_at), outAt = myt(row.clock_out_at);
+  return json({ data: { ...toView(row), clockIn: inAt?.slice(11, 16) ?? null, clockOut: outAt?.slice(11, 16) ?? null, outNextDay: !!outAt && outAt.slice(0, 10) !== row.work_date } });
+};
+
 /** PATCH /api/attendance/:id { clockIn, clockOut, outNextDay?, note } — the office fixes a punch's times (a forgotten
  *  clock-out, a phone that died). The note says why; the history keeps the times before and after. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {

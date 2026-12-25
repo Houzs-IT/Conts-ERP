@@ -6,6 +6,8 @@ import { canonicalizeMyState } from "../scm/lib/canonical-state";
 import { canonicalizeVenue } from "../scm/lib/canonical-venue";
 import { deriveProjectCode, deriveProjectName, syncedNameForOrganizerChange } from "./project-naming";
 import { checklistRowDone } from "./checklistProgress";
+import { brandVisibleCond, type BrandSide } from "./projectBrandScope";
+import { DEFAULT_PER_PAGE, MAX_PER_PAGE } from "../lib/page-params";
 
 /** LIKE patterns for a word typed as a name's initials: SCCC reads Setia City
  *  Convention Centre. Letters only, 3 to 6 of them. */
@@ -1296,6 +1298,8 @@ export interface ListProjectsFilters {
    *  director's My Pending shows just their own queue. Empty/absent = every
    *  brand, which keeps the existing unrestricted approvers unchanged. */
   approver_brands?: string[];
+  /** The caller's company: projects of the other company's brand are left out (migration 0364). */
+  brand_side?: BrandSide | null;
   /** Sales-attending "pending" = the project has no sales attendees assigned
    *  yet (Sales PIC + directors). Standalone predicate (not a checklist item). */
   pending_sales_attending?: boolean;
@@ -1376,6 +1380,7 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
   const where: string[] = [];
   const binds: any[] = [];
   if (!f.include_archived) where.push("p.archived_at IS NULL");
+  if (f.brand_side) where.push(brandVisibleCond(f.brand_side));
   // Multi-company: PER-COMPANY isolation on the active company.
   if (f.company_id != null) {
     where.push("p.company_id = ?");
@@ -1874,7 +1879,7 @@ export async function listProjects(env: Env, f: ListProjectsFilters) {
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
 
   const page = f.page && f.page > 0 ? f.page : 1;
-  const perPage = Math.min(f.per_page ?? 50, 200);
+  const perPage = f.per_page && f.per_page > 0 ? Math.min(Math.floor(f.per_page), MAX_PER_PAGE) : DEFAULT_PER_PAGE;
   const offset = (page - 1) * perPage;
 
   const total = await env.DB.prepare(
@@ -2352,7 +2357,7 @@ export async function setChecklistStatus(
 export async function addChecklistComment(
   env: Env,
   itemId: number,
-  kind: "note" | "submit" | "reject" | "amend" | "approve" | "upload" | "remove", // upload/remove written as raw SQL by routes/projects.ts, bypassing here; mirror in pages/Projects.tsx, guarded by tests/checklistCommentKinds.test.ts
+  kind: "note" | "submit" | "reject" | "amend" | "approve" | "upload" | "remove", // upload/remove written as raw SQL by routes/projects.ts, bypassing here; mirror in pages/Projects.tsx
   body: string | null,
   userId: number
 ) {

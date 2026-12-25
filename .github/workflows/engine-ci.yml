@@ -1,0 +1,124 @@
+# Checks every pull request that changes the engine (engine/backend, engine/frontend) before it can merge: types, the
+# lint ratchet and the tests (npm test: backend's light suite, frontend's vitest). The ratchet's per-file ceilings may
+# only fall, so new lint debt fails here while the old debt is paid down over time. Ceilings were re-baselined to main
+# on 21 Nov 2026 (owner's choice: block new debt, clear old debt gradually); before this job existed nothing ran the
+# ratchet, and it had drifted ~100 file/rule pairs over.
+# deploy-engine-production.yml runs all of it again on main and publishes only when it passes.
+name: Engine CI
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - 'engine/backend/**'
+      - 'engine/frontend/**'
+      - 'engine/scripts/lint-ratchet.mjs'
+      - 'engine/scripts/check-import-cycles.mjs'
+      - 'engine/scripts/import-cycles-baseline.json'
+      - 'engine/scripts/check-hex-colours.mjs'
+      - 'engine/scripts/hex-colours-baseline.json'
+      - 'engine/scripts/check-hex-colours.test.mjs'
+      - '.github/workflows/engine-ci.yml'
+concurrency:
+  group: engine-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: engine/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: engine/backend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npx tsc -b
+      - name: Lint ratchet
+        run: npm run lint
+      - name: AI connector write catalog up to date
+        run: npm run audit:mcp-write-catalog
+  backend-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    # A throwaway Postgres for the AI connector's atomic-limit race (tests-pg/mcpAtomicLimits.pg.test.ts): the rate
+    # limit and /register statements use Postgres arrays, jsonb and data-modifying CTEs no stand-in can run.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: engine/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: engine/backend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Tests
+        run: npm test
+      # The AI Connector (src/conts/mcp): the write catalog ratchet (every registered write route has an entry, read
+      # from app.routes at test time), the confirm-first write flow per tier, the write fence, and the help tools.
+      - name: AI connector tests
+        run: npm run test:mcp
+      - name: AI connector limits race and switches on real Postgres
+        run: npx vitest run --config vitest.pg.config.ts tests-pg/mcpAtomicLimits.pg.test.ts tests-pg/mcpSwitchesAll.pg.test.ts
+        env:
+          TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/ci
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: engine/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: engine/frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npx tsc -b
+      - name: Lint ratchet
+        run: npm run lint
+      - name: Hex colour ratchet self-test
+        run: npm run test:hex-ratchet
+      - name: Raw fetch inventory
+        run: npm run check:raw-fetch
+  frontend-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    defaults:
+      run:
+        working-directory: engine/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: engine/frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test -- --shard=${{ matrix.shard }}/2

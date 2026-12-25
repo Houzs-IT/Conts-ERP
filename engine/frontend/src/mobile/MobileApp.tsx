@@ -56,6 +56,7 @@ const MobileProjectsEntry = lazy(() => import("./MobileRenovationProject").then(
 const MobileMailCenter = lazy(() => import("./MobileMailCenter").then((m) => ({ default: m.MobileMailCenter })));
 const MobileRoles = lazy(() => import("./MobileRoles").then((m) => ({ default: m.MobileRoles })));
 const MobileTitles = lazy(() => import("./MobileTitles").then((m) => ({ default: m.MobileTitles })));
+const MobileAiActions = lazy(() => import("./MobileAiActions").then((m) => ({ default: m.MobileAiActions })));
 const MobileAnnouncements = lazy(() => import("./MobileAnnouncements").then((m) => ({ default: m.MobileAnnouncements })));
 // The unacknowledged-notice pop-up. Lazy like every other mobile screen, and
 // only mounted once the unread badge says something IS waiting — that hook
@@ -159,6 +160,7 @@ type Screen =
   | { t: "mail" }
   | { t: "roles" }
   | { t: "titles" }
+  | { t: "ai-actions" }
   | { t: "announcements" }
   | { t: "inbox" }
   /* A real mobile destination this user's position may not open. Reached only
@@ -197,6 +199,7 @@ export function destinationScreen(to: string, label: string): DestinationTarget 
   if (path === "/activity-inbox") return { t: "inbox" };
   if (path === "/roles") return { t: "roles" };
   if (path === "/titles") return { t: "titles" };
+  if (path === "/ai-actions") return { t: "ai-actions" };
   if (path === "/scm/delivery-planning") return { t: "delivery-planning" };
   if (path === "/scm/warehouses/racks") return { t: "racks" };
   // Fleet Health on a phone IS the driver's mileage capture; the desktop Fleet
@@ -515,6 +518,10 @@ export const PROFILE_ORG_ITEMS: MobileMenuItem[] = [
      a distinct /titles path keeps it out of the /team?tab=* set the gate test
      pins. Reads ride users.read (screen mount); writes need roles.manage. */
   { to: "/titles", label: "Titles", gateVia: "/team?tab=hub" },
+  /* The person's own AI changes waiting for their Approve, and their own connected AI apps. The server lists only
+     the signed-in person's, and /ai-actions has no page permission on a computer either. An AI app's "approve it here"
+     link opens this address, so it has to open on a phone. */
+  { to: "/ai-actions", label: "AI Approvals", alwaysShow: true },
 ];
 
 /** Mobile app shell — bottom tab bar + slide-up module menu, permission-gated
@@ -1030,7 +1037,8 @@ function MobileAppInner() {
           ? () => setScreen({ t: "do-edit", key: screen.key, row: screen.row, title: screen.title })
           : undefined}
       onPOD={canPod ? () => setScreen({ t: "pod", docNo: String(doNo) }) : undefined}
-      flowNav={flowNav} />;
+      flowNav={flowNav}
+      onOpenPoAmendment={(amendment) => setScreen({ t: "po-amendment-detail", id: amendment.id })} />;
   }
   else if (screen.t === "module-form") {
     const cfg = MODULE_CONFIGS[screen.key];
@@ -1071,6 +1079,7 @@ function MobileAppInner() {
   else if (screen.t === "mail") overlay = <MobileMailCenter onBack={back} />;
   else if (screen.t === "roles") overlay = can("roles.read") ? <MobileRoles onBack={back} /> : <TabLocked title="Roles" />;
   else if (screen.t === "titles") overlay = can("users.read") ? <MobileTitles onBack={back} /> : <TabLocked title="Titles" />;
+  else if (screen.t === "ai-actions") overlay = <MobileAiActions onBack={back} />;
   else if (screen.t === "announcements") overlay = <MobileAnnouncements onBack={back} />;
   else if (screen.t === "inbox") overlay = <MobileInbox onBack={back} onOpen={(n) => { const doc = (n as { doc_no?: string }).doc_no; if (doc) setScreen({ t: "so-detail", docNo: doc }); }} />;
   else if (screen.t === "locked") overlay = <UrlLocked label={screen.label} onHome={leaveUrlDeadEnd} />;

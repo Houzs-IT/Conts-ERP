@@ -71,11 +71,14 @@ import {
 import { and, eq, sql } from "drizzle-orm";
 import { activeCompanyId, activeCompanySql, requireActiveCompanyId } from "../scm/lib/companyScope";
 import { refuseForeignChild, refuseForeignProject } from "./lib/project-company-gate";
+import { hasEncodedSeparator, mayStreamAttachment } from "./lib/attachment-access";
 import { isStageKey } from "../scm/shared/renovation-stages";
 import { renovationCalendarRows } from "../services/renovation/calendarSpan";
 import { calendarMePersonIds, renovationCalendarItems } from "../services/renovation/calendarItems";
 import type { Db as RenoDb } from "../services/renovation/load";
+import { brandVisibleSql, loadBrandSide } from "../services/projectBrandScope";
 import { listScopeQuery, loadListScopeRows, renovationListScope } from "../services/renovation/listScope";
+import { parsePageNumber, parsePerPage } from "../lib/page-params";
 
 /* The context the extracted handlers below receive. They are exported so the
    route tests can drive them directly; the shape is exactly what app.get/post
@@ -835,7 +838,7 @@ app.post("/:id/fair-report/apply", requirePermission("projects.write"), async (c
 // organizer's projects, and returns the pure `reconcileSchedule` diff (MATCH /
 // DATE_CHANGED / NEW / MISSING). Writes NOTHING — the owner applies approved date
 // changes via the normal project PATCH.
-const RECONCILE_MODEL = "claude-sonnet-4-6";
+const RECONCILE_MODEL = "claude-sonnet-5-5";
 const RECONCILE_URL = "https://api.anthropic.com/v1/messages";
 app.post("/schedule-reconcile/scan", requirePermission("projects.write"), async (c) => {
   const apiKey = (c.env as { ANTHROPIC_API_KEY?: string }).ANTHROPIC_API_KEY;
@@ -987,7 +990,8 @@ app.post("/:id/finance/recompute-auto", requirePermission("projects.write"), asy
 
 app.get("/summary", requirePageAccess("projects.list"), async (c) => {
   // Multi-company: active-company predicate ("" when unresolved).
-  const coSql = activeCompanySql(c);
+  const brandSide = await loadBrandSide(c.env.DB as unknown as RenoDb, c.get("user"));
+  const coSql = activeCompanySql(c) + brandVisibleSql(brandSide, "projects");
   const byStage = await c.env.DB.prepare(
     `SELECT stage, COUNT(*) as count
        FROM projects WHERE archived_at IS NULL${coSql}
@@ -1019,7 +1023,7 @@ app.get("/summary", requirePageAccess("projects.list"), async (c) => {
     `SELECT COUNT(*) as count
        FROM project_checklist c
        JOIN projects p ON p.id = c.project_id
-      WHERE p.archived_at IS NULL${activeCompanySql(c, "p.company_id")}
+      WHERE p.archived_at IS NULL${activeCompanySql(c, "p.company_id")}${brandVisibleSql(brandSide)}
         AND c.status = 'pending'
         AND c.due_date IS NOT NULL
         AND substr(c.due_date, 1, 10) < ?`
@@ -1189,6 +1193,7 @@ app.get("/", requirePageAccess("projects.list"), async (c) => {
     pending_approve: pendingApprove,
     pending_director: pendingDirector,
     approver_brands: approverBrands,
+    brand_side: await loadBrandSide(c.env.DB as unknown as RenoDb, user),
     pending_sales_attending: pendingSalesAttending || undefined,
     pending_agreement: pendingAgreement || undefined,
     pending_defect_review: pendingDefectReview || undefined,
@@ -1218,8 +1223,8 @@ app.get("/", requirePageAccess("projects.list"), async (c) => {
     month: monthParam || undefined,
     from: fromParam || undefined,
     to: toParam || undefined,
-    page: parseInt(c.req.query("page") || "1", 10),
-    per_page: parseInt(c.req.query("per_page") || "50", 10),
+    page: parsePageNumber(c.req.query("page")),
+    per_page: parsePerPage(c.req.query("per_page")),
     include_archived: c.req.query("include_archived") === "1",
     sort_by: c.req.query("sort_by") || undefined,
     sort_dir: (c.req.query("sort_dir") || "").toLowerCase() === "asc" ? "asc" : "desc",
@@ -1786,6 +1791,29 @@ app.get(
   }
 );
 
+/* One template item or section as the template editor shows it (AI connector gap brief, 16 Dec 2026: shown before a
+   change and checked again at approval). Same page access as the editor's read above, and reached the same way: through
+   its template, which must be this company's. */
+app.get("/checklist-templates/items/:itemId", requirePageAccess("projects.list"), async (c) => {
+  const id = parseInt(c.req.param("itemId"), 10);
+  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  const item = await c.env.DB.prepare(
+    `SELECT id, template_id, seq, title, description, required_perm, role_label, crew_visible, due_offset_days, section_id, requires_review
+       FROM project_checklist_template_items WHERE id = ?`
+  ).bind(id).first<{ template_id: number }>();
+  if (!item || !(await findTemplateInCompany(c, Number(item.template_id)))) return c.json({ error: "Not found" }, 404);
+  return c.json({ item });
+});
+app.get("/checklist-templates/sections/:sectionId", requirePageAccess("projects.list"), async (c) => {
+  const id = parseInt(c.req.param("sectionId"), 10);
+  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  const section = await c.env.DB.prepare(
+    `SELECT id, template_id, name, sort_order, display_mode, stage_key FROM project_checklist_template_sections WHERE id = ?`
+  ).bind(id).first<{ template_id: number }>();
+  if (!section || !(await findTemplateInCompany(c, Number(section.template_id)))) return c.json({ error: "Not found" }, 404);
+  return c.json({ section });
+});
+
 app.post(
   "/checklist-templates/:id/items",
   requirePermission("projects.manage"),
@@ -2001,7 +2029,9 @@ app.get("/analytics/profitability", requirePageAccess("projects.finances"), asyn
   const binds: any[] = [];
   if (scope === "started") {
     where.push("substr(p.start_date, 1, 10) <= ?");
-    binds.push(new Date().toISOString().slice(0, 10));
+    // Malaysia's today, not UTC's: before 08:00 MYT the UTC date is yesterday, so
+    // projects starting today were left out of "started" (audit 2026-11-28, C4).
+    binds.push(todayMyt());
   } else if (scope === "completed") {
     where.push("p.stage = 'completed'");
   }
@@ -2249,7 +2279,9 @@ app.get("/analytics/profitability/drill", requirePageAccess("projects.finances")
   const binds: any[] = [];
   if (scope === "started") {
     where.push("substr(p.start_date, 1, 10) <= ?");
-    binds.push(new Date().toISOString().slice(0, 10));
+    // Malaysia's today, not UTC's: before 08:00 MYT the UTC date is yesterday, so
+    // projects starting today were left out of "started" (audit 2026-11-28, C4).
+    binds.push(todayMyt());
   } else if (scope === "completed") {
     where.push("p.stage = 'completed'");
   }
@@ -2411,14 +2443,18 @@ app.get("/sales-rep-options", requirePermission("projects.write"), async (c) => 
 
 // ── Detail ────────────────────────────────────────────────────
 
-app.get("/:id", requirePageAccess("projects.list"), async (c) => {
-  const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+/**
+ * The project as THIS person may see it (the detail screen's payload): this company only, a crew-scoped helper only on
+ * a project they are crewed on, finance / payment / sensitive / setup-and-dismantle rows stripped by position, sales
+ * reports scoped to their own line. Null = not found for them. Shared by GET /:id and the one-record reads below, so
+ * a record read alone is never more visible than on the screen.
+ */
+async function projectViewFor(c: Context<{ Bindings: Env }>, id: number): Promise<Record<string, unknown> | null> {
   const user = c.get("user");
   // Multi-company: a cross-company id resolves null -> 404 (indistinguishable
   // from a nonexistent id). Predicate skipped when the context is unresolved.
   const detail = await getProjectDetail(c.env, id, activeCompanyId(c));
-  if (!detail) return c.json({ error: "Not found" }, 404);
+  if (!detail) return null;
   // Row-level PIC/brand visibility ACL removed (owner decision 2026-08-19): any
   // user with projects page access sees any project in their active company
   // (the getProjectDetail load above is company-scoped). Crew scoping below is
@@ -2427,7 +2463,7 @@ app.get("/:id", requirePageAccess("projects.list"), async (c) => {
   // (same 404-shape as the other row-ACL misses so ids aren't probeable).
   if (isCrewScopedUser(user)) {
     const phases = await getUserPhasesOnProject(c.env, id, user?.id ?? 0, user?.name);
-    if (phases.length === 0) return c.json({ error: "Not found" }, 404);
+    if (phases.length === 0) return null;
   }
   // Row-level PIC/brand visibility ACL removed (owner decision 2026-08-19):
   // every viewer now gets the full row-level view of the project. `level` /
@@ -2519,8 +2555,48 @@ app.get("/:id", requirePageAccess("projects.list"), async (c) => {
       ),
     };
   }
-  return c.json({ ...payload, _access: access });
+  return { ...payload, _access: access };
+}
+
+app.get("/:id", requirePageAccess("projects.list"), async (c) => {
+  const id = parseInt(c.req.param("id"), 10);
+  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  const view = await projectViewFor(c, id);
+  return view ? c.json(view) : c.json({ error: "Not found" }, 404);
 });
+
+/* One record of a project as the project screen shows it to this person (AI connector gap brief, 16 Dec 2026: shown
+   before a change and checked again at approval). Found through its project, then picked from projectViewFor, so the
+   same page access, company, crew scope and position strips apply: a row the screen hides is not found here either.
+   Registered before "/:id/..." routes cannot shadow them: each is a distinct static first segment. */
+const CHILD_VIEWS = {
+  checklist: { owner: "SELECT project_id FROM project_checklist WHERE id = ?", list: "checklist", key: "item" },
+  "checklist-attachments": {
+    owner: "SELECT c.project_id FROM project_checklist_attachments a JOIN project_checklist c ON c.id = a.item_id WHERE a.id = ?",
+    list: "checklist_attachments",
+    key: "attachment",
+  },
+  sections: { owner: "SELECT project_id FROM project_checklist_sections WHERE id = ?", list: "sections", key: "section" },
+  "stock-transfers": { owner: "SELECT project_id FROM project_stock_transfers WHERE id = ?", list: "stock_transfers", key: "transfer" },
+  "finance-lines": { owner: "SELECT project_id FROM project_finance_lines WHERE id = ?", list: "finance_lines", key: "line" },
+} as const;
+async function projectChildView(c: Context<{ Bindings: Env }>, kind: keyof typeof CHILD_VIEWS, rawId: string): Promise<Response> {
+  const id = parseInt(rawId, 10);
+  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  const v = CHILD_VIEWS[kind];
+  const owner = await c.env.DB.prepare(v.owner).bind(id).first<{ project_id: number | null }>();
+  if (!owner?.project_id) return c.json({ error: "Not found" }, 404);
+  const view = await projectViewFor(c, Number(owner.project_id));
+  const list: unknown = view?.[v.list];
+  const row = Array.isArray(list) ? (list as Array<{ id?: unknown }>).find((r) => Number(r.id) === id) : undefined;
+  if (!row) return c.json({ error: "Not found" }, 404);
+  return c.json({ projectId: Number(owner.project_id), [v.key]: row });
+}
+app.get("/checklist/:itemId", requirePageAccess("projects.list"), (c) => projectChildView(c, "checklist", c.req.param("itemId")));
+app.get("/checklist/attachments/:attId", requirePageAccess("projects.list"), (c) => projectChildView(c, "checklist-attachments", c.req.param("attId")));
+app.get("/sections/:sectionId", requirePageAccess("projects.list"), (c) => projectChildView(c, "sections", c.req.param("sectionId")));
+app.get("/stock-transfers/:tid", requirePageAccess("projects.list"), (c) => projectChildView(c, "stock-transfers", c.req.param("tid")));
+app.get("/finance/lines/:lineId", requirePageAccess("projects.list"), (c) => projectChildView(c, "finance-lines", c.req.param("lineId")));
 
 // ── Create ────────────────────────────────────────────────────
 
@@ -2745,9 +2821,9 @@ app.post("/:id/archive", requirePermission("projects.manage"), async (c) => {
   const co = activeCompanySql(c);
   const { results: live } = await c.env.DB.prepare(
     `SELECT doc_no AS no FROM scm.mfg_sales_orders WHERE project_id = ?${co} AND status::text NOT IN (${SO_NOT_LIVE})
-     UNION ALL SELECT po_number FROM scm.purchase_orders WHERE project_id = ?${co} AND status::text NOT IN ('CANCELLED', 'RECEIVED')
+     UNION ALL SELECT po_number FROM scm.purchase_orders WHERE (project_id = ? OR id IN (SELECT purchase_order_id FROM scm.v_po_line_projects WHERE project_id = ?))${co} AND status::text NOT IN ('CANCELLED', 'RECEIVED')
      UNION ALL SELECT po_number FROM scm.production_orders WHERE project_id = ?${co} AND status::text NOT IN ('CANCELLED', 'RECEIVED')`,
-  ).bind(id, id, id).all<{ no: string }>();
+  ).bind(id, id, id, id).all<{ no: string }>();
   if ((live ?? []).length > 0) {
     return c.json({ error: "project_has_live_documents", message: `This project still has live documents: ${liveDocList(live.map((r) => r.no))}. Finish or cancel them first, then archive it.` }, 409);
   }
@@ -2841,11 +2917,8 @@ app.get("/finance/by-project", requirePageAccess("projects.finances"), async (c)
   const stage = c.req.query("stage") || "";
   const search = c.req.query("search") || "";
   const includeArchived = c.req.query("include_archived") === "1";
-  const page = parseInt(c.req.query("page") || "1", 10);
-  const perPage = Math.min(
-    parseInt(c.req.query("per_page") || "50", 10),
-    200
-  );
+  const page = parsePageNumber(c.req.query("page"));
+  const perPage = parsePerPage(c.req.query("per_page"));
   const offset = (page - 1) * perPage;
 
   const db = getDb(c.env);
@@ -3052,11 +3125,8 @@ app.get("/finance/lines", requirePageAccess("projects.finances"), async (c) => {
   const category = c.req.query("category") || "";
   const projectId = parseInt(c.req.query("project_id") || "", 10);
   const search = c.req.query("search") || "";
-  const page = parseInt(c.req.query("page") || "1", 10);
-  const perPage = Math.min(
-    parseInt(c.req.query("per_page") || "50", 10),
-    200
-  );
+  const page = parsePageNumber(c.req.query("page"));
+  const perPage = parsePerPage(c.req.query("per_page"));
   const offset = (page - 1) * perPage;
 
   const db = getDb(c.env);
@@ -3316,7 +3386,8 @@ app.post("/:id/phase-photos", async (c) => {
   if (phase !== "setup" && phase !== "dismantle" && phase !== "service" && phase !== "schedule") {
     return c.json({ error: "Something went wrong. Please try again." }, 400);
   }
-  if (!body.r2_key) return c.json({ error: "Something went wrong with the upload. Please try again." }, 400);
+  // Only this project's own phase-photo upload may be filed (the stream route trusts this table for slips/ keys).
+  if (!body.r2_key || !body.r2_key.startsWith(`project-phase-photos/${id}/`)) return c.json({ error: "Something went wrong with the upload. Please try again." }, 400);
 
   const granted = user?.permissions_set ?? user?.permissions;
   const canManage = !!user && hasPermission(granted, "projects.write");
@@ -4772,6 +4843,11 @@ const PROJECT_ATTACH_ALLOWED = new Set([
 ]);
 const PROJECT_ATTACH_MAX = 25 * 1024 * 1024; // 25 MB
 
+// The project-file categories (mig 021's list). The category becomes the start of the file's key, which the attachment
+// stream reads (ledger- / payment- / sales-report- are money and rep files with their own rules), so an upload may not
+// pick any other word, or a slash.
+const PROJECT_ATTACH_CATEGORIES = new Set(["floorplan", "render_3d", "contract", "permit", "photo", "other"]);
+
 function projectAttachmentKey(projectId: number, category: string, ext: string): string {
   return `projects/${projectId}/${category}-${Date.now()}.${ext}`;
 }
@@ -4788,6 +4864,9 @@ app.put("/:id/attachments", requirePermission("projects.write"), async (c) => {
   const fileName = c.req.query("name") || null;
   const roleParam = (c.req.query("role") || "").toLowerCase();
   const role = PROJECT_ATTACH_ROLES.has(roleParam) ? roleParam : null;
+  if (!PROJECT_ATTACH_CATEGORIES.has(category)) {
+    return c.json({ error: `Category must be one of: ${[...PROJECT_ATTACH_CATEGORIES].join(", ")}` }, 400);
+  }
   if (!PROJECT_ATTACH_ALLOWED.has(ext)) {
     return c.json({ error: `Extension '${ext}' not allowed` }, 400);
   }
@@ -4823,10 +4902,14 @@ app.put("/:id/attachments", requirePermission("projects.write"), async (c) => {
   return c.json({ id: r.meta.last_row_id, key }, 201);
 });
 
-// Stream the asset. Auth middleware already gated the request. {.+}
-// captures the slash-containing key.
+// Stream a project file. {.+} captures the slash-containing key. The bucket is
+// shared (mail, slips, documents), so only a project key the caller may open is
+// served: routes/lib/attachment-access.ts (DC-01). Refusals look like a miss.
 app.get("/attachments/:key{.+}", async (c) => {
   const key = c.req.param("key");
+  if (hasEncodedSeparator(new URL(c.req.url).pathname) || !(await mayStreamAttachment(c, key))) {
+    return c.json({ error: "Not found" }, 404);
+  }
   const obj = await c.env.POD_BUCKET.get(key);
   if (!obj) return c.json({ error: "Not found" }, 404);
   return new Response(obj.body as ReadableStream, {
@@ -4835,7 +4918,8 @@ app.get("/attachments/:key{.+}", async (c) => {
       // Block MIME-sniffing the server-derived content-type back into
       // html/svg (parity with mail-center.ts's INLINE_SAFE serve).
       "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "public, max-age=86400",
+      // Per-person answer: never kept by a shared cache or the browser.
+      "Cache-Control": "private, no-store",
     },
   });
 });
@@ -4988,7 +5072,7 @@ app.get("/calendar/events", requirePageAccess("projects.calendar"), async (c) =>
   // Multi-company: the calendar follows the active company ("" when the
   // context is unresolved). Inlined fragment so the positional binds above
   // stay untouched.
-  const coSql = activeCompanySql(c, "p.company_id");
+  const coSql = activeCompanySql(c, "p.company_id") + brandVisibleSql(await loadBrandSide(c.env.DB as unknown as RenoDb, user));
 
   // Projects whose [start_date, end_date] overlaps [from, to]. The
   // active_section_name subquery returns the project's current

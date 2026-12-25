@@ -1,6 +1,7 @@
 import { type Env, run, one, json, fail, audit, nowIso, transaction } from '../../../_lib/db';
 import { requireSession } from '../../../_lib/auth';
 import { forgetRules } from '../../../_lib/access';
+import { pushEngineRights } from '../../../_lib/engineAccessEnd';
 import { cleanName, isRecord, isSort, isUniqueViolation, loadPosition, parsePositionMove } from '../../../_lib/accessRules';
 
 /** PATCH /api/departments/positions/:id { name?, sort? } -> { position }. Management only. A new name is carried to
@@ -83,5 +84,6 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
     });
   });
   forgetRules();
+  await pushEngineRights(env);
   return json({ ok: true, moved: count });
 };

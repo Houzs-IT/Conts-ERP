@@ -2,6 +2,7 @@
 // ledger-queries — the General Ledger the AutoCount way (owner 2026-09-14;
 // docs/bugs/0924): GET /accounting/gl/ledger, its shape, and the pure helpers
 // the screen, the CSV and the PDF share — so the three can never disagree.
+// Conts (chew, 4 Dec 2026): each line also names its unit and its project.
 // ----------------------------------------------------------------------------
 
 import { useQuery } from '@tanstack/react-query';
@@ -22,6 +23,10 @@ export type LedgerLine = {
   doc2: string | null;
   description: string | null;
   who: string | null;
+  /** The Property OS unit the line was paid for (a Rental line), "M VERTICA D-18-03"; absent from an older engine. */
+  unit?: string | null;
+  /** The renovation project the line is on, by name; absent from an older engine. */
+  project?: string | null;
   debitSen: number;
   creditSen: number;
   balanceSen: number;
@@ -58,6 +63,10 @@ export type LedgerParams = {
   showReversed?: boolean;
   /** Conts (finance phase 1, spec 3.5): one department's lines; empty = the whole company. */
   department?: Department | '';
+  /** Conts (finance, 16 Dec 2026): one Property OS unit's lines, by its id; empty = every unit. */
+  unit?: string;
+  /** Conts (finance, 16 Dec 2026): one renovation project's lines, by its id; null = every project. */
+  project?: number | null;
 };
 
 /** The query string the ledger is asked with — one place, so the screen's
@@ -73,6 +82,8 @@ export const ledgerQuery = (p: LedgerParams): string => {
   }
   if (p.showReversed) q.set('showReversed', '1');
   if (p.department) q.set('department', p.department);
+  if (p.unit) q.set('unit', p.unit);
+  if (p.project != null) q.set('project', String(p.project));
   return q.toString();
 };
 
@@ -103,8 +114,9 @@ export const counterLabel = (c: LedgerLine['counter']): string =>
 export const journalLabel = (j: LedgerJournal): string =>
   ({ SALES: 'Sales', PURCHASE: 'Purchase', BANK: 'Bank', CASH: 'Cash', GENERAL: 'General' })[j];
 
-/** The ledger's columns, the owner's order — ONE home for the screen, the CSV and the PDF. */
-export const LEDGER_COLUMNS = ['Date', 'Entry', 'Journal', 'Other side', 'Ref. 1', 'Ref. 2', 'Description', 'Debit', 'Credit', 'Balance'] as const;
+/** The ledger's columns, the owner's order — ONE home for the screen, the CSV and the PDF. Unit and Project after the
+    description (chew, 4 Dec 2026: "我要显示每笔还的钱的 unit 和 project"). */
+export const LEDGER_COLUMNS = ['Date', 'Entry', 'Journal', 'Other side', 'Ref. 1', 'Ref. 2', 'Description', 'Unit', 'Project', 'Debit', 'Credit', 'Balance'] as const;
 
 const csvCell = (s: string): string => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
 
@@ -115,13 +127,14 @@ export function ledgerCsv(r: LedgerReport): string {
   const head = ['Account', ...LEDGER_COLUMNS, 'Reversal'];
   const rows: string[][] = [head];
   for (const b of r.blocks) {
-    rows.push([`${b.code} ${b.name}`, '', '', '', '', '', '', 'BALANCE B/F', '', '', fmtLedger(b.openingSen), '']);
+    rows.push([`${b.code} ${b.name}`, '', '', '', '', '', '', 'BALANCE B/F', '', '', '', '', fmtLedger(b.openingSen), '']);
     for (const l of b.lines) {
-      rows.push([b.code, fmtDate(l.date), l.jeNo, journalLabel(l.journal), counterLabel(l.counter), l.doc ?? '', l.doc2 ?? '', l.description ?? '', fmtSide(l.debitSen), fmtSide(l.creditSen), fmtLedger(l.balanceSen), l.reversal]);
+      rows.push([b.code, fmtDate(l.date), l.jeNo, journalLabel(l.journal), counterLabel(l.counter), l.doc ?? '', l.doc2 ?? '', l.description ?? '',
+        l.unit ?? '', l.project ?? '', fmtSide(l.debitSen), fmtSide(l.creditSen), fmtLedger(l.balanceSen), l.reversal]);
     }
-    rows.push([b.code, '', '', '', '', '', '', 'TOTAL', fmtLedger(b.debitSen), fmtLedger(b.creditSen), fmtLedger(b.closingSen), '']);
+    rows.push([b.code, '', '', '', '', '', '', 'TOTAL', '', '', fmtLedger(b.debitSen), fmtLedger(b.creditSen), fmtLedger(b.closingSen), '']);
   }
-  rows.push(['', '', '', '', '', '', '', 'GRAND TOTAL', fmtLedger(r.totals.debitSen), fmtLedger(r.totals.creditSen), '', '']);
+  rows.push(['', '', '', '', '', '', '', 'GRAND TOTAL', '', '', fmtLedger(r.totals.debitSen), fmtLedger(r.totals.creditSen), '', '']);
   return rows.map((row) => row.map(csvCell).join(',')).join('\n');
 }
 

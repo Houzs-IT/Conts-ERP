@@ -50,7 +50,24 @@ vi.mock("../../auth/salesAccess", async (importOriginal) => ({
 vi.mock("../../hooks/useStaffLookup", () => ({ useStaffLookup: () => ({ nameOf: (_a: unknown, _b: unknown, fallback: string) => fallback }) }));
 vi.mock("../../vendor/scm/lib/delivery-return-queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../vendor/scm/lib/delivery-return-queries")>()),
-  useDeliveryReturns: () => ({ data: { deliveryReturns: h.rows }, isLoading: false, error: null }),
+  useDeliveryReturnsPaged: () => {
+    const refundable = h.rows.filter((row) => row.status !== "CANCELLED");
+    return {
+      data: {
+        deliveryReturns: h.rows,
+        total: h.rows.length,
+        page: 0,
+        pageSize: 50,
+        statusCounts: { all: h.rows.length, draft: 0, open: 0, inspected: 0, refunded: 0, cancelled: 0 },
+        summary: { refundSen: refundable.reduce((sum, row) => sum + Number(row.local_total_sen ?? 0), 0), pendingCount: 0, refundedCount: 0 },
+      },
+      isLoading: false,
+      isFetching: false,
+      isPlaceholderData: false,
+      error: null,
+      refetch: vi.fn(),
+    };
+  },
   useDeliveryReturnDetail: () => ({ data: undefined, isLoading: false, error: null }),
   useUpdateDeliveryReturnStatus: () => ({ mutate: vi.fn(), isPending: false }),
 }));
@@ -218,5 +235,14 @@ describe("Delivery Returns list: the ONE Export", () => {
     fireEvent.click(screen.getByRole("button", { name: "Export" }));
     await waitFor(() => expect(h.notify).toHaveBeenCalled());
     expect(h.written).toHaveLength(0);
+  });
+});
+
+describe("Refund value (click sweep 2, G9)", () => {
+  it("leaves cancelled returns out", () => {
+    h.rows = [dr("d-1", "HC-DR-2608-0001", { local_total_sen: 250000 }), dr("d-2", "HC-DR-2608-0002", { status: "CANCELLED", local_total_sen: 8000 })];
+    mount("/scm/delivery-returns");
+    expect(screen.getAllByText("RM 2,500.00").length).toBeGreaterThan(0);
+    expect(screen.queryByText("RM 2,580.00")).toBeNull();
   });
 });

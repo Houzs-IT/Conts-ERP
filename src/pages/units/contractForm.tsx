@@ -3,8 +3,10 @@ import { Field } from '../../components/Field';
 import { Select } from '../../components/Select';
 import { MoneyInput, PercentInput, DateField } from '../../components/inputs';
 import { StatusBadge } from '../../components/StatusBadge';
-import { rm } from '../../lib/format';
+import { ChoiceChips } from '../../components/ChoiceChips';
+import { rm, date } from '../../lib/format';
 import { cx } from '../../lib/design-tokens';
+import { RENT_BY, TENANT_BILLS, type RentBy, type TenantBill } from '../../lib/managedRent';
 import { MODEL, MODEL_TONE, typeOf, codeName, codeFromModel, isTenancy, isShare, offeredTypes, optionsOfType, type ContractType, type ContractTypeOptions, type RevenueModel, type ContractCode } from '../../lib/revenueModel';
 
 /** The rent-to-rent grid beyond the rent and deposit (0161): what else we pay the owner, and what we rent it out for. */
@@ -21,8 +23,12 @@ export interface ContractView {
   typeStored?: boolean;
   monthlyRent: number; deposit: number | null; tenantName: string | null;
   startsOn: string | null; endsOn: string | null; renewsOn: string | null; miscCharges: boolean; sharedWith: number; createdAt: string | null;
-  /** MANAGE: the owner's amount a month, sen. */
+  /** Ended for good on its end date: no rent after it. */
+  notRenewed?: boolean;
+  /** MANAGE: the tenant's rent a month, sen. */
   ownerAmount?: number | null;
+  /** MANAGE: who collects that rent, and the bills the tenant pays when we do (0527). */
+  rentCollectedBy?: RentBy | null; tenantPays?: TenantBill[];
   /** Rent to rent (0161), recorded only. Sen or null. */
   rentToRent?: Partial<Record<RentToRentKey, number | null>>;
 }
@@ -31,8 +37,8 @@ export interface Draft {
   revenueModel: RevenueModel; contractCode: ContractCode; yearlyGuarantee: number | null; ownerPct: number | null; managementPct: number | null; agentPct: number | null; agentName: string;
   minimumGuarantee: number | null; guaranteeStartsOn: string; guaranteeEndsOn: string;
   monthlyRent: number | null; deposit: number | null; tenantName: string;
-  startsOn: string; endsOn: string; renewsOn: string; miscCharges: boolean;
-  ownerAmount: number | null;
+  startsOn: string; endsOn: string; renewsOn: string; miscCharges: boolean; notRenewed: boolean;
+  ownerAmount: number | null; rentCollectedBy: RentBy | null; tenantPays: TenantBill[];
   depositUtilities: number | null; depositCard: number | null;
   rentOutAmount: number | null; rentOutDeposit: number | null; rentOutDepositUtilities: number | null; rentOutDepositCard: number | null;
 }
@@ -47,8 +53,8 @@ export function draftOf(c: ContractView, types: readonly ContractType[]): Draft 
     agentPct: pctOf(c.agentPct ?? 0), agentName: c.agentName ?? '',
     minimumGuarantee: senOrEmpty(c.minimumGuarantee), guaranteeStartsOn: c.guaranteeStartsOn ?? '', guaranteeEndsOn: c.guaranteeEndsOn ?? '',
     monthlyRent: senOrEmpty(c.monthlyRent), deposit: senOrEmpty(c.deposit), tenantName: c.tenantName ?? '',
-    startsOn: c.startsOn?.slice(0, 10) ?? '', endsOn: c.endsOn?.slice(0, 10) ?? '', renewsOn: c.renewsOn?.slice(0, 10) ?? '', miscCharges: c.miscCharges,
-    ownerAmount: senOrEmpty(c.ownerAmount),
+    startsOn: c.startsOn?.slice(0, 10) ?? '', endsOn: c.endsOn?.slice(0, 10) ?? '', renewsOn: c.renewsOn?.slice(0, 10) ?? '', miscCharges: c.miscCharges, notRenewed: !!c.notRenewed,
+    ownerAmount: senOrEmpty(c.ownerAmount), rentCollectedBy: c.rentCollectedBy ?? null, tenantPays: c.tenantPays ?? [],
     depositUtilities: c.rentToRent?.depositUtilities ?? null, depositCard: c.rentToRent?.depositCard ?? null,
     rentOutAmount: c.rentToRent?.rentOutAmount ?? null, rentOutDeposit: c.rentToRent?.rentOutDeposit ?? null,
     rentOutDepositUtilities: c.rentToRent?.rentOutDepositUtilities ?? null, rentOutDepositCard: c.rentToRent?.rentOutDepositCard ?? null,
@@ -58,7 +64,7 @@ export function blankDraft(type?: ContractType): Draft {
   return {
     revenueModel: type?.revenueModel ?? 'management', contractCode: type?.code ?? '', yearlyGuarantee: null, ownerPct: 75, managementPct: 25, agentPct: 0, agentName: '',
     minimumGuarantee: null, guaranteeStartsOn: '', guaranteeEndsOn: '', monthlyRent: null, deposit: null, tenantName: '',
-    startsOn: '', endsOn: '', renewsOn: '', miscCharges: false, ownerAmount: null,
+    startsOn: '', endsOn: '', renewsOn: '', miscCharges: false, notRenewed: false, ownerAmount: null, rentCollectedBy: null, tenantPays: [],
     depositUtilities: null, depositCard: null, rentOutAmount: null, rentOutDeposit: null, rentOutDepositUtilities: null, rentOutDepositCard: null,
   };
 }
@@ -66,22 +72,25 @@ export interface ContractBody extends Partial<Record<RentToRentKey, number | nul
   revenueModel: RevenueModel; contractCode: ContractCode;
   yearlyGuarantee?: number; ownerPct?: number; managementPct?: number; agentPct?: number; agentName?: string | null; miscCharges?: boolean;
   minimumGuarantee?: number; guaranteeStartsOn?: string | null; guaranteeEndsOn?: string | null;
-  monthlyRent?: number; ownerAmount?: number; deposit?: number | null; tenantName?: string;
-  startsOn: string; endsOn: string | null; renewsOn: string | null;
+  monthlyRent?: number; ownerAmount?: number; rentCollectedBy?: RentBy | null; tenantPays?: TenantBill[]; deposit?: number | null; tenantName?: string;
+  startsOn: string; endsOn: string | null; renewsOn: string | null; notRenewed?: boolean;
 }
+/** Whether the contract has a monthly rent, which its end date can stop ("Not renewed"): every type but a plain split. */
+const hasRent = (m: RevenueModel, options: ContractTypeOptions): boolean => !isShare(m) || options.hasFixedOwnerAmount;
 export function bodyOf(d: Draft, options: ContractTypeOptions): ContractBody {
   const m = d.revenueModel, share = isShare(m);
   return {
     revenueModel: m, contractCode: d.contractCode,
     ...(m === 'management_yearly_guarantee' ? { yearlyGuarantee: d.yearlyGuarantee ?? 0 } : {}),
-    ...(share ? { ownerPct: ownerPctOf(d, options), managementPct: d.managementPct ?? 0, agentPct: agentPctOf(d, options), agentName: options.hasAgentShare ? d.agentName || null : null, miscCharges: d.miscCharges } : {}),
+    ...(share ? { ownerPct: ownerPctOf(d, options), managementPct: d.managementPct ?? 0, agentPct: agentPctOf(d, options), agentName: options.hasAgentShare ? d.agentName || null : null, miscCharges: !options.hasFixedOwnerAmount && d.miscCharges } : {}),
     ...(m === 'management_guarantee' ? { minimumGuarantee: d.minimumGuarantee ?? 0, guaranteeStartsOn: d.guaranteeStartsOn || null, guaranteeEndsOn: d.guaranteeEndsOn || null } : {}),
     ...(!share ? { monthlyRent: d.monthlyRent ?? 0 } : {}),
-    ...(options.hasFixedOwnerAmount ? { ownerAmount: d.ownerAmount ?? 0 } : {}),
+    ...(options.hasFixedOwnerAmount ? { ownerAmount: d.ownerAmount ?? 0, rentCollectedBy: d.rentCollectedBy, tenantPays: d.rentCollectedBy === 'company' ? d.tenantPays : [] } : {}),
     ...(m === 'master_lease' ? { deposit: d.deposit ?? null } : {}),
     ...(options.hasRentOutGrid ? Object.fromEntries(RENT_TO_RENT_KEYS.map(k => [k, d[k]])) : {}),
     ...(isTenancy(m) ? { tenantName: d.tenantName, managementPct: options.hasNoOperatorShare ? 0 : d.managementPct ?? 0 } : {}),
     startsOn: d.startsOn, endsOn: d.endsOn || null, renewsOn: d.renewsOn || null,
+    ...(hasRent(m, options) && d.endsOn ? { notRenewed: d.notRenewed } : {}),
   };
 }
 /** Problems the form can see before asking the server (the server checks the same and more). */
@@ -93,7 +102,8 @@ export function problems(d: Draft, options: ContractTypeOptions): Record<string,
     else if (Math.abs(sum - 100) > 0.001) f.ownerPct = `Owner, management and agent add up to ${Number(sum.toFixed(2))}%, not 100%.`;
     if (m === 'management_guarantee' && !((d.minimumGuarantee ?? 0) > 0)) f.minimumGuarantee = 'Enter the monthly minimum.';
     if (m === 'management_yearly_guarantee' && !((d.yearlyGuarantee ?? 0) > 0)) f.yearlyGuarantee = 'Enter the guarantee for each contract year.';
-    if (options.hasFixedOwnerAmount && !((d.ownerAmount ?? 0) > 0)) f.ownerAmount = "Enter the owner's amount.";
+    if (options.hasFixedOwnerAmount && !((d.ownerAmount ?? 0) > 0)) f.ownerAmount = "Enter the tenant's monthly rent.";
+    if (options.hasFixedOwnerAmount && !d.rentCollectedBy) f.rentCollectedBy = 'Pick who collects the rent.';
   } else if (!((d.monthlyRent ?? 0) > 0)) f.monthlyRent = 'Enter the monthly rent.';
   if (isTenancy(m) && !d.tenantName.trim()) f.tenantName = 'Enter the tenant.';
   if (d.endsOn && d.startsOn && d.endsOn < d.startsOn) f.endsOn = 'The end date is before the start date.';
@@ -102,10 +112,13 @@ export function problems(d: Draft, options: ContractTypeOptions): Record<string,
 }
 
 const agentPctOf = (d: Draft, options: ContractTypeOptions): number => (options.hasAgentShare ? d.agentPct ?? 0 : 0);
-/** A fixed owner amount has no Owner % box: the owner's share of the split is what management and agent leave. */
+/** A fixed owner amount has no Owner % box: the owner's part of the rent is what management and agent leave. */
 const ownerPctOf = (d: Draft, options: ContractTypeOptions): number =>
   (options.hasFixedOwnerAmount ? Number((100 - (d.managementPct ?? 0) - agentPctOf(d, options)).toFixed(2)) : d.ownerPct ?? 0);
 export { isShare };
+
+/** What the owner is paid on a type with a fixed owner amount, as each model says it (MODEL[].statement). */
+const MANAGED_STATEMENT = 'The Conts collects the rent: the owner gets it less the operator share and owner-paid costs. The owner collects it: only the operator share is income, and nothing is paid to the owner.';
 
 export function ModelChip({ model, label }: { model: RevenueModel; label?: string }): ReactElement {
   return <StatusBadge tone={MODEL_TONE[model]} label={label ?? MODEL[model].label} />;
@@ -156,7 +169,7 @@ export function ContractFields({ d, set, errors, types, offered, label = 'Income
           <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-copy">
             <dt className="text-muted-ink">Type</dt><dd className="m-0 font-medium text-ink">{o?.label ?? d.contractCode}{o?.package ? ` (${o.package})` : ''}</dd>
             <dt className="text-muted-ink">Terms</dt><dd className="m-0 text-ink [text-wrap:pretty]">{o?.blurb}</dd>
-            <dt className="text-muted-ink">Statement</dt><dd className="m-0 text-ink [text-wrap:pretty]">{MODEL[m].statement}</dd>
+            <dt className="text-muted-ink">Statement</dt><dd className="m-0 text-ink [text-wrap:pretty]">{options.hasFixedOwnerAmount ? MANAGED_STATEMENT : MODEL[m].statement}</dd>
           </dl>
         </div>
       )}
@@ -164,9 +177,8 @@ export function ContractFields({ d, set, errors, types, offered, label = 'Income
       {d.contractCode && <>
         <div className={formGrid}>
           {share && <>
-            {/* A fixed owner amount: RM instead of a %; the owner % still makes the split up to 100 until
-                the MANAGE payout is decided (PLAN-units-form.md Q6b). */}
-            {options.hasFixedOwnerAmount ? money('ownerAmount', 'Owner (RM)') : pct('ownerPct', 'Owner %')}
+            {/* A fixed owner amount: the tenant's rent in RM instead of a %; our fee is Management % of it. */}
+            {options.hasFixedOwnerAmount ? money('ownerAmount', 'Owner (RM)', "The tenant's monthly rent.") : pct('ownerPct', 'Owner %')}
             {pct('managementPct', 'Management %')}
             {options.hasAgentShare && <>
               {pct('agentPct', 'Agent %')}
@@ -179,7 +191,7 @@ export function ContractFields({ d, set, errors, types, offered, label = 'Income
             {day('guaranteeEndsOn', 'Minimum applies until')}
           </>}
           {m === 'management_yearly_guarantee' && money('yearlyGuarantee', 'Guarantee per contract year (RM)',
-            `${(d.yearlyGuarantee ?? 0) > 0 ? `${rm(d.yearlyGuarantee ?? 0)} a year / 12 months = ${rm(Math.round((d.yearlyGuarantee ?? 0) / 12))} per month. ` : ''}Checked once a year: on the last statement of each contract year the company tops up any shortfall.`)}
+            `${(d.yearlyGuarantee ?? 0) > 0 ? `${rm(d.yearlyGuarantee ?? 0)} a year / 12 months = ${rm(Math.round((d.yearlyGuarantee ?? 0) / 12))} per month. ` : ''}Earned month by month from the contract's start day (a part month by its days): whenever the owner has received less than the guarantee earned so far in the contract year, the company tops up that month.`)}
           {m === 'grr' && money('monthlyRent', 'Monthly rent to owner (RM)', 'Paid whatever the unit earns.')}
           {m === 'master_lease' && !options.hasRentOutGrid && <>
             {money('monthlyRent', 'Monthly rent to the owner (RM)', 'Recorded as a company cost; no owner statement.')}
@@ -195,6 +207,30 @@ export function ContractFields({ d, set, errors, types, offered, label = 'Income
           <p className="m-0 -mt-2 text-meta text-muted-ink">
             Operator share = {rm(d.ownerAmount ?? 0)} x {pctText(d.managementPct ?? 0)}% = <span className="font-semibold text-ink">{rm(Math.round(((d.ownerAmount ?? 0) * (d.managementPct ?? 0)) / 100))}</span>
           </p>
+        )}
+        {options.hasFixedOwnerAmount && (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1">
+              <ChoiceChips<RentBy> label="Rent collected by" required options={RENT_BY} value={d.rentCollectedBy ?? ''} onChange={v => set({ rentCollectedBy: v })}
+                help={RENT_BY.find(r => r.value === d.rentCollectedBy)?.help} />
+              {errors.rentCollectedBy && <span className="text-meta text-critical">{errors.rentCollectedBy}</span>}
+            </div>
+            {d.rentCollectedBy === 'company' && (
+              <div role="group" aria-label="Bills the tenant pays" className="flex flex-col gap-1.5">
+                <span className="ds-label">Bills the tenant pays</span>
+                <div className="flex flex-wrap gap-x-5 gap-y-2">
+                  {TENANT_BILLS.map(b => (
+                    <label key={b.value} className="flex items-center gap-2 text-copy cursor-pointer">
+                      <input type="checkbox" checked={d.tenantPays.includes(b.value)} className="accent-[var(--color-gold-ink)]"
+                        onChange={e => set({ tenantPays: TENANT_BILLS.map(x => x.value).filter(v => (v === b.value ? e.target.checked : d.tenantPays.includes(v))) })} />
+                      {b.label}
+                    </label>
+                  ))}
+                </div>
+                <span className="text-meta text-muted-ink">Never deducted from the owner.</span>
+              </div>
+            )}
+          </div>
         )}
         {options.hasRentOutGrid && (() => {
           // One row per thing, one column per side: the row name is printed once, so the two sides read across.
@@ -233,10 +269,17 @@ export function ContractFields({ d, set, errors, types, offered, label = 'Income
           {day('startsOn', m === 'master_lease' ? 'Lease starts' : isTenancy(m) ? 'Tenancy starts' : 'Contract starts')}
           {day('endsOn', m === 'master_lease' ? 'Lease ends' : isTenancy(m) ? 'Tenancy ends' : 'Contract ends')}
           {day('renewsOn', 'Renews on')}
-          {share && (
+          {share && !options.hasFixedOwnerAmount && (
             <label className="flex items-start gap-2 pt-[26px] text-copy cursor-pointer">
               <input type="checkbox" checked={d.miscCharges} onChange={e => set({ miscCharges: e.target.checked })} className="mt-[3px] accent-[var(--color-gold-ink)]" />
               <span>Deduct miscellaneous charges <span className="block text-meta text-muted-ink">RM 100 x the occupancy rate, never more than RM 100 (e.g. 80% occupied = RM 80)</span></span>
+            </label>
+          )}
+          {/* A rent past its end date runs on until the contract is renewed; ticked, it stops at the end date. */}
+          {hasRent(m, options) && d.endsOn && (
+            <label className="flex items-start gap-2 pt-[26px] text-copy cursor-pointer">
+              <input type="checkbox" checked={d.notRenewed} onChange={e => set({ notRenewed: e.target.checked })} className="mt-[3px] accent-[var(--color-gold-ink)]" />
+              <span>Not renewed: no rent after {date(d.endsOn)} <span className="block text-meta text-muted-ink">Unticked, the rent carries on after the end date until the contract is renewed.</span></span>
             </label>
           )}
         </div>

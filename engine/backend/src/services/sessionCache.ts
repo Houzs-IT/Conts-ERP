@@ -1,6 +1,7 @@
 import type { Env } from "../types";
 import type { AuthUser } from "./auth";
 import { revokeUser } from "./session-revocation";
+import { HASHED_TOKEN_PREFIX, storedTokenKey } from "./token-hash";
 
 // KV-backed cache for the hydrated session user. Every authenticated request
 // currently runs a 3-table JOIN (sessions+users+roles) + a page-access load +
@@ -22,7 +23,8 @@ import { revokeUser } from "./session-revocation";
 // aid and can never extend revoked access.
 
 const TTL_SECONDS = 60;
-const keyFor = (token: string) => `sess:${token}`;
+// Keyed by the token's stored form (token-hash.ts), never the plain token.
+const keyFor = (storedKey: string) => `sess:${storedKey}`;
 
 export async function getCachedUser(env: Env, token: string): Promise<AuthUser | null> {
   if (!env.SESSION_CACHE) return null;
@@ -78,9 +80,13 @@ export async function bustUserSessions(env: Env, userId: number, exceptToken?: s
     const rows = await env.DB.prepare(`SELECT token FROM sessions WHERE user_id = ?`)
       .bind(userId)
       .all<{ token: string }>();
+    // Cache entries are keyed by the stored (hashed) form of the token. A row written before that holds the
+    // plain token, whose entry is keyed by its hash too.
+    const except = exceptToken ? new Set([exceptToken, await storedTokenKey(exceptToken)]) : null;
     for (const r of rows.results ?? []) {
-      if (exceptToken && r.token === exceptToken) continue;
-      await env.SESSION_CACHE.delete(keyFor(r.token));
+      if (except?.has(r.token)) continue;
+      const key = r.token.startsWith(HASHED_TOKEN_PREFIX) ? r.token : await storedTokenKey(r.token);
+      await env.SESSION_CACHE.delete(keyFor(key));
     }
   } catch {
     /* non-fatal */

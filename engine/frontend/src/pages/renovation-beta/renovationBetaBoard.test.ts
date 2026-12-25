@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { BetaBoard, BetaBoardProject } from "./renovationBetaBoardApi";
 import {
-  add, amendDue, bookIssue, buildModel, conditionText, deadlineGroups, designSteps, diff, ds, filterCounts, homeCounts, inFilter, homeList, homeRow, initials, items,
-  listFor, monthCells, nextFor, progressByPerson, progressList, rangeFor, shiftMonth, stage, status, type BoardModel, type DesignProject,
+  add, amendDue, amendmentNeedsApproval, bookIssue, pausedDaysLeft, buildModel, conditionText, deadlineGroups, designSteps, diff, ds, filterCounts, homeCounts, inFilter, homeList, homeRow, initials, items,
+  listFor, monthCells, whoName, nextFor, progressByPerson, progressList, rangeFor, reportsOf, secondPaymentText, shiftMonth, stage, status, stepDone, type BoardModel, type DesignProject,
 } from "./renovationBetaBoard";
 
 const TODAY = "2026-10-23";
@@ -152,6 +152,15 @@ describe("status words", () => {
   });
 });
 
+describe("Measure step", () => {
+  it("is done once the 3D has started, as the condition pill reads it", () => {
+    const started = buildModel(board([{ ...aster, measuredOn: null, appointments: [] }]));
+    expect(stepDone(started, started.projects[0], "measure")).toBe(true);
+    const none = buildModel(board([{ ...aster, measuredOn: null, appointments: [], start3dOn: null, files: [] }]));
+    expect(stepDone(none, none.projects[0], "measure")).toBe(false);
+  });
+});
+
 describe("next step and Home", () => {
   it("finds the next deadline", () => {
     expect(nextFor(m, get(4))).toMatchObject({ t: "3D 2nd amendment due", d: "2026-10-23" });
@@ -202,6 +211,31 @@ describe("deadline groups", () => {
     expect(g.waiting.map((x) => x.p.id)).toEqual([6]);
     expect(g.todo.map((x) => `${x.p.id}:${x.k}`)).toEqual(["5:sb"]);
     expect(items(m, 3).map((x) => x.p.id)).toEqual([1]);
+  });
+  it("shows 3D or 2D rows alone under the drawings filter, without bookings, handover or to-dos", () => {
+    const g3 = deadlineGroups(m, "All", "3");
+    expect(g3.week.map((x) => `${x.p.id}:${x.type === "appt" ? x.ak : x.k}`)).toEqual(["4:3"]);
+    expect(g3.later).toHaveLength(0);
+    expect(g3.waiting.map((x) => `${x.p.id}:${x.k}`)).toEqual(["6:3"]);
+    expect(g3.ready).toHaveLength(0);
+    expect(g3.todo).toHaveLength(0);
+    const g2 = deadlineGroups(m, "All", "2");
+    expect(g2.week.map((x) => `${x.p.id}:${x.type === "appt" ? x.ak : x.k}`)).toEqual(["1:2"]);
+    expect(g2.waiting).toHaveLength(0);
+    expect(g2.ready.map((x) => `${x.p.id}:${x.k}`)).toEqual(["10:2"]);
+  });
+  it("drops the design rows of a project past Design on the Projects list, as its Step says", () => {
+    const steps = new Map([[4, "closed"], [6, "renovation"], [10, "handover"], [5, "ordering"], [1, "design"]]);
+    const moved = buildModel(board([baron, trinity, lakeville, fresh, aster, legacy, riana]), steps);
+    const g = deadlineGroups(moved, "All");
+    expect(g.week.map((x) => `${x.p.id}:${x.type === "appt" ? x.ak : x.k}`)).toEqual(["1:2", "5:cm", "11:sb"]);
+    expect(g.waiting).toHaveLength(0);
+    expect(g.ready).toHaveLength(0);
+    expect(g.todo.map((x) => `${x.p.id}:${x.k}`)).toEqual(["13:as"]);
+    // The Projects list's Due reads the same: no design due or waiting left on a moved-on project.
+    expect(nextFor(moved, moved.byId.get(4)!)).toBeNull();
+    expect(nextFor(moved, moved.byId.get(6)!)).toBeNull();
+    expect(nextFor(moved, moved.byId.get(1)!)).toMatchObject({ t: "2D due" });
   });
   it("asks for PO and bookings once 2D is approved", () => {
     const g = deadlineGroups(buildModel(board([{ ...trinity, poDoneOn: null, appointments: [] }])), "All");
@@ -288,6 +322,44 @@ describe("several 3D and 2D people", () => {
     expect(g.find((x) => x.person?.id === 2)?.projects.map((x) => x.id)).toEqual(progressList(m, 2).map((x) => x.id));
   });
 
+  it("reads an old unoffered row as the account of the same name, so Viewing that person finds its projects", () => {
+    const oldAlex = { id: 40, name: "ALEX  GOH", roles: [], offered: false };
+    const oldJx = { id: 41, name: "JIA XIN", roles: [], offered: false };
+    const b = board([
+      project({ id: 30, building: "Old", unitNo: "1", customerName: "A", lead: { id: 40, name: "ALEX  GOH" }, sitePic: { id: 41, name: "JIA XIN" } }),
+      project({ id: 31, building: "Old", unitNo: "2", customerName: "B", lead: { id: 40, name: "ALEX  GOH" }, people3d: [{ id: 40, name: "ALEX  GOH" }, { id: 4, name: "alex goh" }] }),
+    ]);
+    b.people = [{ id: 4, name: "alex goh", roles: [], offered: true }, { id: 1, name: "JIAXIN", roles: [], offered: true }, oldAlex, oldJx];
+    const x = buildModel(b);
+    expect(progressList(x, 4).map((p) => p.id).sort()).toEqual([30, 31]);
+    expect(progressList(x, 1).map((p) => p.id)).toEqual([30]);
+    expect(progressList(x, 40)).toEqual([]);
+    expect(progressByPerson(x).map((g) => [g.person?.id, g.projects.length])).toEqual([[4, 2], [1, 1]]);
+    expect(x.byId.get(31)?.team["3"]).toEqual([{ id: 4, name: "alex goh" }]);
+    expect(buildModel({ ...b, mePersonId: 40 }).mePersonId).toBe(4);
+  });
+
+  it("keeps an old row as itself when two offered people share its name", () => {
+    const b = board([project({ id: 32, building: "Old", unitNo: "3", customerName: "C", lead: { id: 40, name: "Ali" }, sitePic: null })]);
+    b.people = [{ id: 4, name: "Ali", roles: [], offered: true }, { id: 5, name: "ALI", roles: [], offered: true }, { id: 40, name: "Ali", roles: [], offered: false }];
+    expect(progressList(buildModel(b), 40).map((p) => p.id)).toEqual([32]);
+  });
+
+  it("lists the offered people who report straight to a person, by name (YH, 23 Nov 2026)", () => {
+    const b = board([]);
+    b.people = [
+      { id: 1, name: "JIAXIN", roles: [], offered: true }, { id: 41, name: "Jia Xin", roles: [], offered: false },
+      { id: 3, name: "Yi Xuan", roles: [], offered: true, managerPersonId: 1 }, { id: 2, name: "Ying Tzy", roles: [], offered: true, managerPersonId: 41 },
+      { id: 6, name: "Under Yi Xuan", roles: [], offered: true, managerPersonId: 3 }, { id: 7, name: "Gone", roles: [], offered: false, managerPersonId: 1 },
+      { id: 8, name: "Self", roles: [], offered: true, managerPersonId: 8 },
+    ];
+    const x = buildModel(b);
+    expect(reportsOf(x, 1)).toEqual([{ id: 3, name: "Yi Xuan" }, { id: 2, name: "Ying Tzy" }]);
+    expect(reportsOf(x, 3)).toEqual([{ id: 6, name: "Under Yi Xuan" }]);
+    expect(reportsOf(x, 8)).toEqual([]);
+    expect(reportsOf(m, 1)).toEqual([]);
+  });
+
   it("offers only people linked to an active account, but still names everyone", () => {
     expect(mm.people.map((x) => x.id)).toEqual([1, 2, 3, 4, 5]);
     expect(mm.everyone.find((x) => x.id === 9)?.offered).toBe(false);
@@ -321,3 +393,76 @@ describe("calendar entries (audit, 20 Nov 2026)", () => {
     expect(listFor(withEvents, 2, "2026-10-23").events.map((e) => e.eventId)).toEqual([2]);
   });
 });
+
+describe("a booking for several people (owner, 22 Nov 2026)", () => {
+  const two = buildModel({
+    ...board([{ ...trinity, appointments: [{ kind: "carpentry_measure", onDate: "2026-10-24", atTime: "10:00:00", personId: 2, personIds: [2, 4], withText: null, whoText: "Ah Seng", doneAt: null }] }]),
+    events: [{ id: 7, projectId: 5, onDate: "2026-10-23", atTime: "09:00", type: "client", note: null, personId: 1, personIds: [1, 3], whoText: "Mr Lim", done: false }],
+  });
+
+  it("shows a work on each picked person's own calendar, and on nobody else's", () => {
+    expect(listFor(two, 1, "2026-10-23").events.map((e) => e.eventId)).toEqual([7]);
+    expect(listFor(two, 3, "2026-10-23").events.map((e) => e.eventId)).toEqual([7]);
+    expect(listFor(two, 2, "2026-10-23").events.map((e) => e.eventId)).toEqual([]);
+  });
+
+  it("shows an appointment on each picked person's own calendar", () => {
+    const on = (who: number) => listFor(two, who, "2026-10-24").events.filter((e) => e.appt).length;
+    expect([on(2), on(4), on(1)]).toEqual([1, 1, 0]);
+    expect(deadlineGroups(two, 4).week.concat(deadlineGroups(two, 4).late, deadlineGroups(two, 4).two, deadlineGroups(two, 4).later).some((x) => x.type === "appt")).toBe(true);
+  });
+
+  it("names everyone going, then the typed name", () => {
+    const ev = two.events.find((e) => e.eventId === 7);
+    expect(ev && whoName(ev)).toBe("Jia Xin, Yi Xuan, Mr Lim");
+  });
+
+  it("reads a booking from an older server by its one person", () => {
+    const old = buildModel({ ...board([trinity]), events: [{ id: 8, projectId: 5, onDate: "2026-10-23", atTime: null, type: "client", note: null, personId: 2, done: false }] });
+    expect(old.events[0].people).toEqual([YT]);
+  });
+});
+
+describe("design rules from the 2D/3D spec", () => {
+  const v1 = file("3d", 1, "2026-10-10");
+  const base = project({ id: 77, building: "Sateria", unitNo: "E-33A-05", customerName: "Ms Azlin", start3dOn: "2026-10-05", files: [v1] });
+  const firstOf = (model: BoardModel): DesignProject => {
+    const first = model.projects.at(0);
+    if (!first) throw new Error("the board has no project");
+    return first;
+  };
+  const note = (n: number, notedOn: string) => ({ id: 900 + n, kind: "3d" as const, notedOn, closedOn: null, days: null });
+
+  it("normal staff need approval while an amendment is open or the stage has 3", () => {
+    const open = buildModel(board([{ ...base, notes: [note(1, "2026-10-12")] }]));
+    expect(amendmentNeedsApproval(open, firstOf(open), "3")).toBe(true);
+    const answered = (n: number) => ({ ...note(n, "2026-10-12"), closedOn: "2026-10-13" });
+    const three = buildModel(board([{ ...base, notes: [answered(1), answered(2), answered(3)] }]));
+    expect(amendmentNeedsApproval(three, firstOf(three), "3")).toBe(true);
+    const fresh = buildModel(board([base]));
+    expect(amendmentNeedsApproval(fresh, firstOf(fresh), "3")).toBe(false);
+  });
+
+  it("a higher role never needs approval", () => {
+    const model = buildModel({ ...board([{ ...base, notes: [note(1, "2026-10-12")] }]), canOverrideDesign: true });
+    expect(amendmentNeedsApproval(model, firstOf(model), "3")).toBe(false);
+  });
+
+  it("the clock keeps the days left from the day the version went in", () => {
+    const model = buildModel(board([base]));
+    const progress = stage(model, firstOf(model), "3");
+    expect(progress.st).toBe("wait");
+    if (progress.st === "wait") expect(pausedDaysLeft(progress.r)).toBe(5);
+  });
+
+  it("a skipped stage is done and a received second payment ticks its step", () => {
+    const model = buildModel(board([{ ...base, files: [], skipped: { "3d": "2026-10-20" }, secondPaymentReceived: true }]));
+    const project = firstOf(model);
+    expect(stage(model, project, "3").st).toBe("ok");
+    expect(stepDone(model, project, "w3d")).toBe(true);
+    expect(stepDone(model, project, "payment_2")).toBe(true);
+    expect(secondPaymentText(project)).toBe("Received");
+    expect(secondPaymentText({ ...project, secondPaymentWaitsFinance: true })).toBe("Finance to confirm");
+  });
+});
+

@@ -40,6 +40,8 @@ import { columnDescription } from "../lib/columnDescriptions";
 import { rowsToTsv } from "./dataTableClipboard";
 import { tickedOrAll } from "./dataTableTicked";
 import { DataTableFreezeItems, keysThrough } from "./DataTableFreezeItems";
+import { DataTableHeaderGroupRow } from "./DataTableHeaderGroupRow";
+import { BLANK_LINE, BLOCK_LINE, blockEdges, dropPlace, orderColumns } from "./dataTableHeaderGroups";
 import { parseUrlColFilters, serializeUrlColFilters, UrlFilterResync } from "./dataTableUrlFilters";
 import { useInRouterContext } from "react-router-dom";
 import { ResetFiltersButton } from "./ResetFiltersButton";
@@ -54,7 +56,7 @@ import { withSingleActive } from "./LayoutSection";
 import { showAllColumnPrefs, toggleColumnPrefs, type ColumnPrefs } from "./dataTableColumnPrefs";
 import { UdfCell } from "./UdfCell";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { useInVisitColFilters } from "./dataTableColFilterMemory";
+import { readInVisitSearch, useInVisitColFilters, writeInVisitSearch } from "./dataTableColFilterMemory";
 import { useFrozenTableHeader } from "./useFrozenTableHeader";
 import { useSmallViewport } from "../hooks/useSmallViewport";
 import { inferColumnGroup } from "../lib/columnGroups";
@@ -104,6 +106,7 @@ import { buildSearchBlob, conditionToken, isConditionToken, looksLikeDateColumn,
 import { MobileVirtualList } from "../mobile/MobileVirtualList";
 import { reorderKeys } from "../lib/reorder";
 import { useDragAutoScroll } from "./useDragAutoScroll";
+import { Pagination } from "./Pagination";
 
 import type { Column, DataTableProps, SortDir, SortState } from "./dataTableTypes";
 import {
@@ -120,6 +123,10 @@ import {
   sanitizeStringList,
   useViewportClampedPos,
 } from "./dataTableHelpers";
+
+// Under the 500ms platform default so the quick view never feels laggy; a slower
+// double click still opens the full page, the drawer just shows first.
+const DOUBLE_CLICK_HOLD_MS = 250;
 
 export type { Column, ColumnLayoutPreset, DataTableProps } from "./dataTableTypes";
 
@@ -167,6 +174,9 @@ function DataTableInner<T, L>({
   onRowDoubleClick,
   getRowStyle,
   initialRowLimit,
+  pageSize,
+  pageSizeOptions,
+  onPageSizeChange,
   onRowReorder,
   defaultSort,
   embedded = false,
@@ -196,6 +206,8 @@ function DataTableInner<T, L>({
   mobileCard,
   expandable,
   fixedColumnWidths,
+  lockedLayout = false,
+  frozenColumns,
   contextMenu,
   groupBy,
   selection,
@@ -204,7 +216,10 @@ function DataTableInner<T, L>({
   const isSmallViewport = useSmallViewport();
   /* `clientSearch`: the grid owns the box and filters the loaded rows itself
      (SCM DataGrid parity). A page-controlled `search` always wins. */
-  const [clientQuery, setClientQuery] = useState("");
+  /* Remembered for this visit like the funnels: opening a row and coming Back finds the same search (chew, 7 Dec 2026). */
+  const searchMemoryKey = tableId && persistFilters ? `search:${tableId}` : null;
+  const [clientQuery, setClientQueryState] = useState(() => (searchMemoryKey ? readInVisitSearch(searchMemoryKey) : ""));
+  const setClientQuery = useCallback((q: string) => { setClientQueryState(q); if (searchMemoryKey) writeInVisitSearch(searchMemoryKey, q); }, [searchMemoryKey]);
   const clientSearching = !!clientSearch && !searchProp;
   const search: Props<T, L>["search"] =
     searchProp ??
@@ -425,7 +440,7 @@ function DataTableInner<T, L>({
     legacyStorageKey("pinnedr"),
     sanitizeStringList,
   );
-  const pinnedSet = useMemo(() => new Set(pinned), [pinned]);
+  const pinnedSet = useMemo(() => new Set([...pinned, ...(frozenColumns ?? [])]), [pinned, frozenColumns]);
   const pinnedRightSet = useMemo(() => new Set(pinnedRight), [pinnedRight]);
   // Header right-click menu — transient (not persisted). Holds the anchor
   // point and the column it was opened on. null = closed.
@@ -855,7 +870,8 @@ function DataTableInner<T, L>({
   // in their definition order (not reorderable); everything else follows
   // the user's order, then anything new that isn't yet in the stored
   // order gets appended (so new columns appear at the end without the
-  // user losing their arrangement).
+  // user losing their arrangement). Columns under a merged header stay
+  // side by side whatever order was stored (orderColumns).
   const allColumns = useMemo(() => {
     const alwaysFirst = rawColumns.filter((c) => c.alwaysVisible);
     const movable = rawColumns.filter((c) => !c.alwaysVisible);
@@ -864,22 +880,7 @@ function DataTableInner<T, L>({
        stored order that predates a newly added column, so a preset only has to
        name the columns it actually wants up front. */
     const effectiveOrder = order && order.length > 0 ? order : baselineLayout?.order ?? [];
-    if (effectiveOrder.length === 0) return [...alwaysFirst, ...movable];
-    const byKey = new Map(movable.map((c) => [c.key, c]));
-    const ordered: Column<T>[] = [];
-    for (const k of effectiveOrder) {
-      const col = byKey.get(k);
-      if (col) {
-        ordered.push(col);
-        byKey.delete(k);
-      }
-    }
-    // Any movable columns not mentioned in the stored order (e.g. newly
-    // added UDFs) land at the end.
-    for (const c of movable) {
-      if (byKey.has(c.key)) ordered.push(c);
-    }
-    return [...alwaysFirst, ...ordered];
+    return [...alwaysFirst, ...orderColumns(movable, effectiveOrder)];
   }, [rawColumns, order, baselineLayout]);
 
   /* Effective hidden = hidden ∪ defaultHidden-not-explicitly-shown, reading the
@@ -998,14 +999,14 @@ function DataTableInner<T, L>({
   // for the inline width style and for computing sticky-left offsets.
   const resolveWidth = useCallback(
     (col: Column<T>): number => {
-      const user = widths[col.key];
+      const user = lockedLayout ? undefined : widths[col.key];
       if (typeof user === "number" && user > 0) return user;
       const seen = measuredWidths?.[col.key];
       if (typeof seen === "number" && seen > 0) return seen;
       const parsed = parsePxWidth(col.width);
       return parsed ?? DEFAULT_COL_WIDTH;
     },
-    [widths, measuredWidths]
+    [widths, measuredWidths, lockedLayout]
   );
 
   /* Total table width for the fixed-width layout (opt-in `fixedColumnWidths`):
@@ -1075,7 +1076,6 @@ function DataTableInner<T, L>({
   const presetOptions = useMemo(() => {
     if (resolvedPresets.length === 0) return undefined;
     const movable = allColumns.filter((c) => !c.alwaysVisible);
-    const known = new Set(movable.map((c) => c.key));
     const defaultHiddenKeys = new Set(
       movable.filter((c) => c.defaultHidden).map((c) => c.key),
     );
@@ -1088,9 +1088,7 @@ function DataTableInner<T, L>({
       const layout = presetLayout(p);
       const hidden = new Set(layout.hidden);
       const shown = new Set(layout.shown);
-      const ordered = layout.order.filter((k) => known.has(k));
-      const seen = new Set(ordered);
-      const arranged = [...ordered, ...[...known].filter((k) => !seen.has(k))];
+      const arranged = orderColumns(movable, layout.order).map((c) => c.key);
       const wouldShow = arranged.filter(
         (k) => !hidden.has(k) && !(defaultHiddenKeys.has(k) && !shown.has(k)),
       );
@@ -1152,16 +1150,13 @@ function DataTableInner<T, L>({
    *  widths the layout does not carry (Reset to my default); a picked preset
    *  without widths leaves the current ones alone. */
   function applyLayout(layout: StoredLayout, exactWidths: boolean) {
-    const known = new Set(allColumns.filter((c) => !c.alwaysVisible).map((c) => c.key));
+    const movable = allColumns.filter((c) => !c.alwaysVisible);
+    const known = new Set(movable.map((c) => c.key));
     const keep = (keys: string[]) => keys.filter((k) => known.has(k));
-    const ordered = keep(layout.order);
-    const orderedSet = new Set(ordered);
-    setOrder([
-      ...ordered,
-      // Columns the saved layout predates (a newer release added them) go last
-      // rather than vanishing from the order entirely.
-      ...[...known].filter((k) => !orderedSet.has(k)),
-    ]);
+    // Columns the saved layout predates (a newer release added them) keep a
+    // place, the last or beside their neighbour under a merged header, rather
+    // than vanishing from the order entirely.
+    setOrder(orderColumns(movable, layout.order).map((c) => c.key));
     setShownList(keep(layout.shown));
     setHiddenList(keep(layout.hidden));
     // A frozen column this layout hides would hold a slot in the freeze run it
@@ -1315,9 +1310,9 @@ function DataTableInner<T, L>({
           /* Explicit beats inferred: a page that sorted its columns by hand
              (Sales Orders) keeps that sort; every other list gets the shared
              classifier rather than one flat scroll. */
-          group: c.group || inferColumnGroup(c.key, c.label || c.key) || "",
+          group: c.group || c.headerGroup || inferColumnGroup(c.key, c.label || c.key) || "",
           visible: !effectiveHidden.has(c.key),
-          width: resolveWidth(c),
+          width: Math.round(resolveWidth(c)),
           pinned: pinnedSet.has(c.key)
             ? ("left" as const)
             : pinnedRightSet.has(c.key)
@@ -1498,7 +1493,7 @@ function DataTableInner<T, L>({
     const onMove = (ev: MouseEvent) => {
       const r = resizeRef.current;
       if (r !== gesture) return;
-      const next = Math.max(MIN_COL_WIDTH, r.startW + (ev.clientX - r.startX));
+      const next = Math.max(MIN_COL_WIDTH, Math.round(r.startW + (ev.clientX - r.startX)));
       updateWidths((prev) => ({ ...prev, [r.key]: next }), false);
     };
     const onUp = () => finish();
@@ -1584,13 +1579,18 @@ function DataTableInner<T, L>({
   //
   // Index-before-removal (not after) is deliberate: it matches the drawer's
   // long-standing behaviour, so the two gestures can never disagree.
+  //
+  // Under a merged header the slot is the one dropPlace gives: a column stays
+  // in its own block, and one outside the blocks goes past them all.
   const reorderTo = useCallback(
     (key: string, targetKey: string) => {
       if (key === targetKey) return;
-      const next = allColumns.filter((c) => !c.alwaysVisible).map((c) => c.key);
+      const movable = allColumns.filter((c) => !c.alwaysVisible);
+      const place = dropPlace(movable, key, targetKey);
+      if (place === null) return;
+      const next = movable.map((c) => c.key);
       const from = next.indexOf(key);
-      const to = next.indexOf(targetKey);
-      if (from < 0 || to < 0) return;
+      const to = next.indexOf(place);
       next.splice(from, 1);
       next.splice(to, 0, key);
       setOrder(next);
@@ -1601,7 +1601,7 @@ function DataTableInner<T, L>({
   /* A header can be picked up unless it is `alwaysVisible` — those are pinned
      to the front by contract and "can't be reordered past" (see the Column
      type), so letting one be dragged would promise a move we won't honour. */
-  const canDragHeader = (c: Column<T>) => !c.alwaysVisible;
+  const canDragHeader = (c: Column<T>) => !lockedLayout && !c.alwaysVisible;
 
   /* Refuse drops ACROSS the pinned/unpinned divide. Pinned columns are hoisted
      to the front at render time (displayColumns), so dropping an unpinned
@@ -1613,7 +1613,10 @@ function DataTableInner<T, L>({
   const freezeSideOf = (key: string) =>
     pinnedSet.has(key) ? "left" : pinnedRightSet.has(key) ? "right" : "none";
 
-  const canDropHeader = (c: Column<T>) =>
+  /** The header the carried column lands beside when dropped on `c`, or null
+   *  when `c` refuses it. That is `c` itself, except over a merged-header block
+   *  the column cannot join: then the block's edge (dropPlace). */
+  const dropAt = (c: Column<T>): string | null =>
     !!dragCol &&
     dragCol !== c.key &&
     canDragHeader(c) &&
@@ -1622,7 +1625,9 @@ function DataTableInner<T, L>({
        would let a right-frozen header be dropped into the scrolling middle —
        rewriting the stored order while the column stayed put, which is the
        silent no-op this guard exists to prevent. */
-    freezeSideOf(dragCol) === freezeSideOf(c.key);
+    freezeSideOf(dragCol) === freezeSideOf(c.key)
+      ? dropPlace(displayColumns.filter((d) => freezeSideOf(d.key) === freezeSideOf(c.key)), dragCol, c.key)
+      : null;
 
   function endHeaderDrag() {
     setDragCol(null);
@@ -1881,11 +1886,16 @@ function DataTableInner<T, L>({
      the reported count below still run over the WHOLE set — only the render is
      capped. State, so it resets to the first page each time the table remounts. */
   const [rowLimit, setRowLimit] = useState<number | null>(initialRowLimit ?? null);
+  const [page, setPage] = useState(1);
+  const pageCount = pageSize && sortedRows ? Math.max(1, Math.ceil(sortedRows.length / pageSize)) : 1;
+  const pageNo = Math.min(page, pageCount);
+  useEffect(() => { setPage(1); }, [sortedRows?.length, sort, clientQuery, colFilters]);
   const limitedRows = useMemo(
-    () => (sortedRows && rowLimit != null && sortedRows.length > rowLimit ? sortedRows.slice(0, rowLimit) : sortedRows),
-    [sortedRows, rowLimit],
+    () => (pageSize && sortedRows ? sortedRows.slice((pageNo - 1) * pageSize, pageNo * pageSize)
+      : sortedRows && rowLimit != null && sortedRows.length > rowLimit ? sortedRows.slice(0, rowLimit) : sortedRows),
+    [sortedRows, rowLimit, pageSize, pageNo],
   );
-  const hiddenByLimit = (sortedRows?.length ?? 0) - (limitedRows?.length ?? 0);
+  const hiddenByLimit = pageSize ? 0 : (sortedRows?.length ?? 0) - (limitedRows?.length ?? 0);
   // Ticked rows while any are, else all shown: the footer, Export and Ctrl+C share it.
   const actionRows = useMemo(() => (sortedRows ? tickedOrAll(sortedRows, selection?.selectedIds, getRowKey) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- getRowKey is an inline prop; keys are stable per row
@@ -1898,6 +1908,22 @@ function DataTableInner<T, L>({
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dropKey, setDropKey] = useState<string | null>(null);
   const dragScroll = useDragAutoScroll(() => scrollWrapRef.current);
+  /* A double click fires click, click, dblclick, so a row with both handlers
+     holds the single click for one double-click interval and drops it when the
+     second click lands. Without this the quick-view drawer flashes open before
+     the full page loads. */
+  const rowClickTimer = useRef<number | null>(null);
+  const cancelRowClick = () => {
+    if (rowClickTimer.current != null) { window.clearTimeout(rowClickTimer.current); rowClickTimer.current = null; }
+  };
+  useEffect(() => cancelRowClick, []);
+  const fireRowClick = (row: T, clickCount: number) => {
+    if (!onRowClick) return;
+    if (!onRowDoubleClick) { onRowClick(row); return; }
+    cancelRowClick();
+    if (clickCount > 1) return;
+    rowClickTimer.current = window.setTimeout(() => { rowClickTimer.current = null; onRowClick(row); }, DOUBLE_CLICK_HOLD_MS);
+  };
   const onRowDrop = (toKey: string) => {
     dragScroll.stop();
     if (dragKey && dragKey !== toKey && sortedRows) {
@@ -1936,9 +1962,13 @@ function DataTableInner<T, L>({
   /* In the fixed layout a blank last column takes the slack, so a column made
      narrower gives its space to the blank instead of to its neighbours. It
      sits before any right-frozen run, which stays at the right edge. */
-  const fillerCount = layoutFixed ? 1 : 0;
+  const fillerCount = layoutFixed && !lockedLayout ? 1 : 0;
   const fillerAt = displayColumns.length - stickyRightCount;
   const totalColSpan = displayColumns.length + expandColCount + selectColCount + fillerCount;
+  /* The lines that part the merged-header blocks, header to footer; none in a table without such blocks. */
+  const edges = useMemo(() => blockEdges(displayColumns, stickyCount, stickyRightCount), [displayColumns, stickyCount, stickyRightCount]);
+  const blockLine = (i: number) => edges.at.has(i) && BLOCK_LINE;
+  const fillerLine = edges.blank && BLANK_LINE;
   useLayoutEffect(() => {
     if (layoutFixed || !showTable || effectiveLoading || !sortedRows?.length) return;
     const heads = scrollWrapRef.current?.querySelectorAll<HTMLElement>("thead th[data-col-key]");
@@ -1951,7 +1981,8 @@ function DataTableInner<T, L>({
       /* A wide list squeezes every column: the one naming the row keeps its declared width, or doc numbers cut off. */
       const col = displayColumns.find((c) => c.key === th.dataset.colKey);
       const floor = col?.alwaysVisible ? parsePxWidth(col.width) ?? 0 : 0;
-      next[th.dataset.colKey!] = Math.max(MIN_COL_WIDTH, floor, Math.round(w));
+      /* The exact width: rounded down, the longest amount no longer fitted by a fraction of a pixel and lost its end. */
+      next[th.dataset.colKey!] = Math.max(MIN_COL_WIDTH, floor, w);
     }
     setMeasured({ idKey, widths: next });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- scrollWrapRef is a ref
@@ -2094,10 +2125,19 @@ function DataTableInner<T, L>({
     renderList.length > VIRTUAL_ROW_THRESHOLD;
   const tbodyRef = useRef<HTMLTableSectionElement>(null);
   const rowHeightRef = useRef(ROW_HEIGHT_ESTIMATE);
-  const [winRange, setWinRange] = useState<{ start: number; end: number }>({
+  const [winRange, setWinRange] = useState<{ start: number; end: number; top: number; bottom: number }>({
     start: 0,
     end: VIRTUAL_ROW_THRESHOLD * 2,
+    top: 0,
+    bottom: 0,
   });
+  /* Each row's own height, once drawn, by its key (chew, 25 Nov 2026: the list jumped up and down while scrolling).
+     The spacers used to be (rows off screen) x (the average height of the rows on screen); that average moved as
+     rows of other heights came into view, so the spacer above grew and shrank under the reader and the table
+     shook. A row's measured height is now kept and summed, and a row never drawn counts at one height fixed at the
+     first measure, so the spacers move only by what really changed. */
+  const rowHeightsRef = useRef(new Map<string, number>());
+  const rowEstimateRef = useRef<number | null>(null);
 
   /* Scroll-to-row (map pin -> board row, DataGrid parity). The nonce is the
      trigger, so the same pin clicked twice scrolls again. A windowed row may not
@@ -2146,34 +2186,74 @@ function DataTableInner<T, L>({
   useEffect(() => {
     if (!canVirtualize) return;
     let raf = 0;
+    const heights = rowHeightsRef.current;
+    const keyAt = (i: number): string | null => {
+      const it = renderList.at(i);
+      return it?.kind === "row" ? String(getRowKey(it.row)) : null;
+    };
     const measure = () => {
       raf = 0;
       const el = tbodyRef.current;
       if (!el) return;
-      /* The average of the rows drawn, not the first one: with text wrapped the
-         rows are no longer one height. */
       const drawn = el.querySelectorAll<HTMLElement>("tr[data-vrow]");
       let sum = 0;
-      drawn.forEach((tr) => { sum += tr.offsetHeight; });
-      if (drawn.length > 0 && sum > 0) rowHeightRef.current = sum / drawn.length;
-      const rh = rowHeightRef.current || ROW_HEIGHT_ESTIMATE;
-      const top = el.getBoundingClientRect().top; // tbody top relative to viewport
+      drawn.forEach((tr) => {
+        const h = tr.offsetHeight;
+        sum += h;
+        const k = tr.getAttribute("data-rowkey");
+        if (k != null && h > 0) heights.set(k, h);
+      });
+      if (rowEstimateRef.current == null && drawn.length > 0 && sum > 0) rowEstimateRef.current = sum / drawn.length;
+      const est = rowEstimateRef.current ?? ROW_HEIGHT_ESTIMATE;
+      rowHeightRef.current = est;
+      const hOf = (i: number) => { const k = keyAt(i); return (k != null ? heights.get(k) : undefined) ?? est; };
+      const above = -el.getBoundingClientRect().top; // how far the tbody's top is above the viewport
       const vh = window.innerHeight;
-      const first = Math.max(0, Math.floor(-top / rh) - VIRTUAL_OVERSCAN);
-      const count = Math.ceil(vh / rh) + VIRTUAL_OVERSCAN * 2;
-      const last = Math.min(renderList.length, first + count);
-      setWinRange((prev) => (prev.start === first && prev.end === last ? prev : { start: first, end: last }));
+      const n = renderList.length;
+      let i = 0;
+      let y = 0;
+      while (i < n && y + hOf(i) <= above) { y += hOf(i); i++; }
+      const first = Math.max(0, i - VIRTUAL_OVERSCAN);
+      let j = i;
+      let y2 = y;
+      while (j < n && y2 < above + vh) { y2 += hOf(j); j++; }
+      const last = Math.min(n, j + VIRTUAL_OVERSCAN);
+      let top = 0;
+      for (let k = 0; k < first; k++) top += hOf(k);
+      let bottom = 0;
+      for (let k = last; k < n; k++) bottom += hOf(k);
+      top = Math.round(top);
+      bottom = Math.round(bottom);
+      setWinRange((prev) => (prev.start === first && prev.end === last && prev.top === top && prev.bottom === bottom
+        ? prev : { start: first, end: last, top, bottom }));
     };
     const onScroll = () => { if (!raf) raf = requestAnimationFrame(measure); };
+    /* A new width can rewrap every row: heights are measured again. */
+    const onResize = () => { heights.clear(); rowEstimateRef.current = null; onScroll(); };
     measure();
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    window.addEventListener("resize", onScroll);
+    window.addEventListener("resize", onResize);
     return () => {
       window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("resize", onResize);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [canVirtualize, renderList.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- getRowKey is a caller prop read fresh each measure
+  }, [canVirtualize, renderList]);
+  /* Drawn rows change height when they are drawn again (wrap on or off, columns shown or hidden): measure after each
+     window change so the cache follows, without waiting for a scroll. */
+  useEffect(() => {
+    if (!canVirtualize) return;
+    const el = tbodyRef.current;
+    if (!el) return;
+    let changed = 0;
+    for (const tr of Array.from(el.querySelectorAll<HTMLElement>("tr[data-vrow]"))) {
+      const k = tr.getAttribute("data-rowkey");
+      const h = tr.offsetHeight;
+      if (k != null && h > 0 && rowHeightsRef.current.get(k) !== h) { rowHeightsRef.current.set(k, h); changed += 1; }
+    }
+    if (changed > 0) window.dispatchEvent(new Event("scroll"));
+  });
   const vStart = canVirtualize ? winRange.start : 0;
   const vEnd = canVirtualize ? Math.min(renderList.length, winRange.end) : renderList.length;
 
@@ -2189,9 +2269,21 @@ function DataTableInner<T, L>({
     boxStyle: freezeBoxStyle,
     scrollStyle: freezeScrollStyle,
   } = useFrozenTableHeader(showTable);
+  const loadedRootHeightRef = useRef(0);
+  useLayoutEffect(() => {
+    if (!effectiveLoading) loadedRootHeightRef.current = freezeRootRef.current?.offsetHeight ?? 0;
+  });
+  const handlePageChange = (nextPage: number): void => {
+    setPage(nextPage);
+    scrollWrapRef.current?.scrollTo({ top: 0 });
+    const tableRoot = freezeRootRef.current;
+    if (tableRoot && tableRoot.getBoundingClientRect().top < 0) tableRoot.scrollIntoView({ block: "start" });
+  };
+  const heldRootStyle =
+    effectiveLoading && loadedRootHeightRef.current > 0 ? { minHeight: loadedRootHeightRef.current } : undefined;
 
   return (
-    <div ref={freezeRootRef}>
+    <div ref={freezeRootRef} style={heldRootStyle}>
       {urlFilterParam && inRouter && <UrlFilterResync param={urlFilterParam} value={serializeUrlColFilters(colFilters)} />}
       {/* ── Toolbar (always rendered; an embedded grid has none) ── */}
       <div className={cn("dt-bar mb-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between", embedded && "hidden")}>
@@ -2318,7 +2410,7 @@ function DataTableInner<T, L>({
             )}
             {mobileView === "cards" ? "Table" : "Cards"}
           </button>
-          <button
+          {!lockedLayout && <><button
             type="button"
             onClick={() => setWrapText(!wrapText)}
             aria-pressed={wrapText}
@@ -2333,7 +2425,7 @@ function DataTableInner<T, L>({
             totalCount={chooserOptions.length}
             onClick={() => setChooserOpen(true)}
             active={chooserOpen}
-          />
+          /></>}
         </div>
       </div>
 
@@ -2405,6 +2497,20 @@ function DataTableInner<T, L>({
             // sum (it scrolls) and at least the container (the filler takes it).
             style={layoutFixed ? { tableLayout: "fixed", minWidth: fixedTableWidth } : undefined}
           >
+            {/* The thead ::before band becomes an anonymous first row, so fixed widths must come from cols: https://www.w3.org/TR/CSS21/tables.html#anonymous-boxes */}
+            {layoutFixed && (
+              <colgroup>
+                {selection && <col style={{ width: 36 }} />}
+                {expandable && <col style={{ width: 32 }} />}
+                {displayColumns.map((c, i) => (
+                  <Fragment key={c.key}>
+                    {i === fillerAt && fillerCount > 0 && <col />}
+                    <col style={{ width: resolveWidth(c) }} />
+                  </Fragment>
+                ))}
+                {fillerAt === displayColumns.length && fillerCount > 0 && <col />}
+              </colgroup>
+            )}
             {/* z-30, ABOVE the body sticky cells (z-20): the thead's own z-index
                 opens a stacking context, so a frozen header <th>'s inline z-30 is
                 scoped to it and cannot out-stack a body sticky cell at the ROOT
@@ -2412,7 +2518,19 @@ function DataTableInner<T, L>({
                 the frozen header on scroll-down — the header's own corner showed
                 a data row where its heading should be. Lifting the whole thead
                 above z-20 keeps the frozen header on top on both axes. */}
-            <thead className="sticky top-0 z-30">
+            {/* The band above: while the page scrolls, useFrozenTableHeader moves this header a frame late, so rows
+                scrolled past showed in a strip above it. The table box clips the band, so it only ever covers those rows. */}
+            <thead className="sticky top-0 z-30 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-screen before:bg-surface-dim">
+              <DataTableHeaderGroupRow
+                columns={displayColumns}
+                edges={edges}
+                gutters={selectColCount + expandColCount}
+                slack={fillerCount > 0}
+                stickyLeft={stickyLeft}
+                stickyRight={stickyRight}
+                stickyRightCount={stickyRightCount}
+                widthOf={resolveWidth}
+              />
               <tr>
                 {selection && (
                   <th
@@ -2505,7 +2623,7 @@ function DataTableInner<T, L>({
                   }
                   return (
                     <Fragment key={c.key}>
-                    {i === fillerAt && fillerCount > 0 && <th aria-hidden className="border-b-2 border-border bg-surface-dim p-0" />}
+                    {i === fillerAt && fillerCount > 0 && <th aria-hidden className={cn("border-b-2 border-border bg-surface-dim p-0", fillerLine)} />}
                     <th
                       data-col-key={c.key}
                       style={cellStyle}
@@ -2528,17 +2646,18 @@ function DataTableInner<T, L>({
                         }
                       }}
                       onDragOver={(e) => {
-                        if (!canDropHeader(c)) return;
+                        const at = dropAt(c);
+                        if (at === null) return;
                         // Without preventDefault the browser refuses the drop.
                         e.preventDefault();
                         e.dataTransfer.dropEffect = "move";
-                        if (dropCol !== c.key) setDropCol(c.key);
+                        if (dropCol !== at) setDropCol(at);
                       }}
                       onDragLeave={() => {
-                        if (dropCol === c.key) setDropCol(null);
+                        if (dropCol !== null && dropCol === dropAt(c)) setDropCol(null);
                       }}
                       onDrop={(e) => {
-                        if (!canDropHeader(c)) return;
+                        if (dropAt(c) === null) return;
                         e.preventDefault();
                         if (dragCol) reorderTo(dragCol, c.key);
                         endHeaderDrag();
@@ -2582,7 +2701,8 @@ function DataTableInner<T, L>({
                         // Delineate the frozen region: a right border on the
                         // last sticky column reads as the freeze line.
                         isLastSticky && "border-r border-border shadow-freeze-r",
-                        isFirstStickyRight && "border-l border-border shadow-freeze-l"
+                        isFirstStickyRight && "border-l border-border shadow-freeze-l",
+                        blockLine(i)
                       )}
                     >
                       <span className="inline-flex items-center gap-1" title={c.description ?? columnDescription(tableId, c.key)}>
@@ -2655,7 +2775,7 @@ function DataTableInner<T, L>({
                           stops click/contextmenu propagation so dragging it
                           never sorts or opens the column menu. Double-click
                           auto-fits (clears the stored width). */}
-                      <span
+                      {!lockedLayout && <span
                         role="separator"
                         aria-orientation="vertical"
                         aria-label="Resize column"
@@ -2667,7 +2787,7 @@ function DataTableInner<T, L>({
                           autoFitColumn(c.key);
                         }}
                         className="absolute right-0 top-0 z-10 h-full w-1.5 cursor-col-resize touch-none select-none opacity-0 transition-opacity hover:bg-primary/40 group-hover/th:opacity-100"
-                      />
+                      />}
                       {/* Insertion bar — where the carried column will land.
                           Owner 2026-07-24 asked for a BOLD line ("加粗线条"),
                           drawn on the side the column is arriving FROM so it
@@ -2675,7 +2795,7 @@ function DataTableInner<T, L>({
                           Absolutely positioned (not a background tint) because
                           `cn` is a plain join: a conditional bg-* class would
                           race the th's own bg-surface-dim. */}
-                      {dropCol === c.key && canDropHeader(c) && (
+                      {dropCol === c.key && dropAt(c) !== null && (
                         <span
                           aria-hidden
                           className={cn(
@@ -2689,7 +2809,7 @@ function DataTableInner<T, L>({
                   );
                 })}
                 {fillerAt === displayColumns.length && fillerCount > 0 && (
-                  <th aria-hidden className="border-b-2 border-border bg-surface-dim p-0" />
+                  <th aria-hidden className={cn("border-b-2 border-border bg-surface-dim p-0", fillerLine)} />
                 )}
               </tr>
             </thead>
@@ -2719,7 +2839,7 @@ function DataTableInner<T, L>({
               )}
               {canVirtualize && vStart > 0 && (
                 <tr aria-hidden>
-                  <td colSpan={totalColSpan} style={{ height: vStart * rowHeightRef.current, padding: 0, border: 0 }} />
+                  <td colSpan={totalColSpan} style={{ height: winRange.top, padding: 0, border: 0, transition: "none" }} />
                 </tr>
               )}
               {!effectiveLoading &&
@@ -2795,15 +2915,15 @@ function DataTableInner<T, L>({
                         }}
                         onClick={
                           onRowClick || rowClickTicks
-                            ? () => {
+                            ? (e) => {
                                 if (rowClickTicks && selKey != null && !selection.isDisabled?.(selKey)) {
                                   selection.onToggle(selKey);
                                 }
-                                onRowClick?.(row);
+                                fireRowClick(row, e.detail);
                               }
                             : undefined
                         }
-                        onDoubleClick={onRowDoubleClick ? () => onRowDoubleClick(row) : undefined}
+                        onDoubleClick={onRowDoubleClick ? () => { cancelRowClick(); onRowDoubleClick(row); } : undefined}
                         /* A clickable row is reachable from the keyboard: Enter is the
                            click, Shift+Enter the double-click (a keyboard has no
                            second click). Only on the row itself, never on a control
@@ -2946,7 +3066,7 @@ function DataTableInner<T, L>({
                               : undefined;
                           return (
                             <Fragment key={c.key}>
-                            {i === fillerAt && fillerCount > 0 && <td aria-hidden className="border-b border-border-subtle p-0 group-hover:bg-[#3f6b53]/25" />}
+                            {i === fillerAt && fillerCount > 0 && <td aria-hidden className={cn("border-b border-border-subtle p-0 group-hover:bg-[#3f6b53]/25", fillerLine)} />}
                             <td
                               data-col-key={c.key}
                               style={cellStyle}
@@ -2982,6 +3102,7 @@ function DataTableInner<T, L>({
                                 // Freeze line on the last sticky column.
                                 isLastSticky && "border-r border-border shadow-freeze-r",
                                 isFirstStickyRight && "border-l border-border shadow-freeze-l",
+                                blockLine(i),
                                 c.className
                               )}
                             >
@@ -2991,7 +3112,7 @@ function DataTableInner<T, L>({
                           );
                         })}
                         {fillerAt === displayColumns.length && fillerCount > 0 && (
-                          <td aria-hidden className="border-b border-border-subtle p-0 group-hover:bg-[#3f6b53]/25" />
+                          <td aria-hidden className={cn("border-b border-border-subtle p-0 group-hover:bg-[#3f6b53]/25", fillerLine)} />
                         )}
                       </tr>
                       {/* Inline expanded sub-row (opt-in `expandable`). Spans
@@ -3016,7 +3137,15 @@ function DataTableInner<T, L>({
                 })}
               {canVirtualize && vEnd < renderList.length && (
                 <tr aria-hidden>
-                  <td colSpan={totalColSpan} style={{ height: (renderList.length - vEnd) * rowHeightRef.current, padding: 0, border: 0 }} />
+                  <td colSpan={totalColSpan} style={{ height: winRange.bottom, padding: 0, border: 0, transition: "none" }} />
+                </tr>
+              )}
+              {/* The pager rides the last row, like "Load more": outside the table it sat under the frozen table box and missed the night inks. */}
+              {pageSize && sortedRows && sortedRows.length > Math.min(pageSize, ...(pageSizeOptions ?? [])) && (
+                <tr>
+                  <td colSpan={totalColSpan} className="border-t border-border px-3 pb-3">
+                    <Pagination page={pageNo} perPage={pageSize} total={sortedRows.length} onPageChange={handlePageChange} onPerPageChange={onPageSizeChange} perPageOptions={pageSizeOptions} />
+                  </td>
                 </tr>
               )}
               {hiddenByLimit > 0 && (
@@ -3056,7 +3185,7 @@ function DataTableInner<T, L>({
                         : null;
                     return (
                       <Fragment key={c.key}>
-                        {i === fillerAt && fillerCount > 0 && <td aria-hidden className="border-t-2 border-border bg-surface-dim p-0" />}
+                        {i === fillerAt && fillerCount > 0 && <td aria-hidden className={cn("border-t-2 border-border bg-surface-dim p-0", fillerLine)} />}
                         <td
                           data-total-key={c.key}
                           style={cellStyle}
@@ -3067,6 +3196,7 @@ function DataTableInner<T, L>({
                             c.align === "center" && "text-center",
                             i === 0 && !expandable && !selection && "pl-5",
                             i === displayColumns.length - 1 && "pr-5",
+                            blockLine(i),
                           )}
                         >
                           {c.total ? c.total(footerTotals.rows) : label}
@@ -3075,7 +3205,7 @@ function DataTableInner<T, L>({
                     );
                   })}
                   {fillerAt === displayColumns.length && fillerCount > 0 && (
-                    <td aria-hidden className="border-t-2 border-border bg-surface-dim p-0" />
+                    <td aria-hidden className={cn("border-t-2 border-border bg-surface-dim p-0", fillerLine)} />
                   )}
                 </tr>
               </tfoot>

@@ -60,7 +60,11 @@ await stay('rc-ar2', u2.id, 'HMCHECK0AR2', '2026-10-06', '2026-10-07', 20_000, 0
 await stay('rc-add', u2.id, 'HMCHECK0ADD', '2026-10-08', '2026-10-10', 30_000, 0);
 await stay('rc-kep', u2.id, 'HMCHECK0KEP', '2026-10-12', '2026-10-14', 20_000, 3_000);
 await stay('rc-pik', u2.id, 'HMCHECK0PIK', '2026-10-19', '2026-10-21', 30_000, 0);
-await stay('rc-fut', u2.id, 'HMCHECK0FUT', '2026-11-20', '2026-11-23', 30_000, 0, 'confirmed');
+// The stay to come is always 30 to 33 days ahead (Malaysia time): a fixed date stopped being "to come" on 23 Nov 2026.
+const ahead = (n) => new Date(Date.now() + 8 * 3600e3 + n * 864e5).toISOString().slice(0, 10);
+const usDay = (iso) => `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}`;
+const FUT_IN = ahead(30), FUT_OUT = ahead(33);
+await stay('rc-fut', u2.id, 'HMCHECK0FUT', FUT_IN, FUT_OUT, 30_000, 0, 'confirmed');
 
 // October's statement for u1's owner is final before the files come.
 const statementOf = async (ownerId, month) => (await db(`SELECT id, state FROM owner_statements WHERE owner_id = $1 AND period_start LIKE $2`, ownerId, `${month}%`))[0];
@@ -83,8 +87,8 @@ const rows = [
   line('10/21/2026', 'Resolution Payout', 'HMCHECK0ADD', '50.00', { details: 'Resolution payout for resolution CLA-9' }),
   line('10/22/2026', 'Resolution Payout', 'HMCHECK0PIK', '80.00', { details: 'Resolution payout for airport pickup CLA-7' }),
   line('10/13/2026', 'Reservation', 'HMCHECK0KEP', '190.00', { start: '10/12/2026', end: '10/14/2026', nights: '2' }),
-  line('10/15/2026', 'Reservation', 'HMCHECK0FUT', '300.00', { start: '11/20/2026', end: '11/23/2026', nights: '3' }),
-  line('10/16/2026', 'Adjustment', 'HMCHECK0FUT', '-300.00', { start: '11/20/2026', end: '11/23/2026', nights: '3' }),
+  line('10/15/2026', 'Reservation', 'HMCHECK0FUT', '300.00', { start: usDay(FUT_IN), end: usDay(FUT_OUT), nights: '3' }),
+  line('10/16/2026', 'Adjustment', 'HMCHECK0FUT', '-300.00', { start: usDay(FUT_IN), end: usDay(FUT_OUT), nights: '3' }),
 ];
 r = await call('POST', '/api/airbnb-recon/upload', { month: MONTH, files: [{ name: 'airbnb-check.csv', rows }] });
 check('the Airbnb file uploads', r.status < 300 && r.json?.added === rows.length, r.text);
@@ -198,6 +202,67 @@ r = await call('POST', '/api/airbnb-recon/decisions', { month: MONTH, items: [{ 
 check('… and an inactive type cannot be chosen', r.status === 422 && /inactive/.test(r.text), r.text);
 r = await call('POST', '/api/airbnb-recon/income-types', { id: 'ait-aircover', name: 'AirCover', matchWords: 'AirCover', active: true });
 check('AirCover active again', r.status === 200 && lineOf(await month(), 'HMCHECK0AR2')?.income?.[0]?.proposed?.typeId === 'ait-aircover', r.text);
+
+// What each payout is made of (finance, 15 Dec 2026; migration 0502): the lines under a Payout in the file are its
+// lines, sorted for the books, and a line in another currency is what the payout leaves after its ringgit lines.
+{
+  const PAY = '2026-12';
+  await stay('rc-pay', u2.id, 'HMCHECK0PAY', '2026-12-02', '2026-12-04', 120_000, 0);
+  const payFile = [
+    { ...line('12/05/2026', 'Payout', '', ''), 'Paid out': '1,525.00', 'Reference code': 'PCHECK1' },
+    line('12/05/2026', 'Reservation', 'HMCHECK0PAY', '1,200.00', { start: '12/02/2026', end: '12/04/2026', nights: '2' }),
+    line('12/05/2026', 'Resolution Payout', 'HMCHECK0PAY', '100.00', { details: 'AirCover damage reimbursement for resolution CLSF-9' }),
+    { ...line('12/05/2026', 'Misc Credit', '', '80.00', { details: 'Quarterly rebate payout for host nights stayed incentive' }), Currency: 'USD' },
+  ];
+  r = await call('POST', '/api/airbnb-recon/upload', { month: PAY, files: [{ name: 'airbnb-payout-check.csv', rows: payFile }] });
+  check('a file with a payout uploads', r.status < 300 && r.json?.added === payFile.length, r.text);
+  // As a file uploaded before migration 0502 left them: no line names its payout.
+  await db(`UPDATE airbnb_transactions SET payout_key = NULL WHERE month = $1`, PAY);
+  const payoutOf = async () => (await call('GET', `/api/airbnb-recon?month=${PAY}`)).json?.payouts?.find(p => p.referenceCode === 'PCHECK1');
+  let p = await payoutOf();
+  check('… a payout whose lines do not name it has no breakdown yet', p?.breakdown?.linked === false, JSON.stringify(p?.breakdown));
+  r = await call('POST', '/api/airbnb-recon/upload', { month: PAY, files: [{ name: 'airbnb-payout-check.csv', rows: payFile }] });
+  check('… uploading the file again records no line twice', r.status < 300 && r.json?.added === 0 && r.json?.duplicates === payFile.length, r.text);
+  p = await payoutOf();
+  const b = p?.breakdown;
+  check('… and breaks the payout down: the reservation, AirCover as company income, the USD rebate', b?.linked === true && b.difference === 0
+    && b.totals.stay === 120_000 && b.totals.company === 10_000 && b.totals.host_fee === 0 && b.totals.other === 22_500, JSON.stringify(b?.totals));
+  check('… the reservation names its unit', b?.parts?.find(x => x.type === 'Reservation')?.units?.length === 1, JSON.stringify(b?.parts?.[0]));
+  check('… the rebate is in ringgit at the rate the payout implies', b?.converted?.[0]?.currency === 'USD' && b.converted[0].value === 22_500 && b.converted[0].rate === 2.8125,
+    JSON.stringify(b?.converted));
+  // Only a payout whose every line finance has settled may go to a journal entry (finance, 15 Dec 2026).
+  check('… not settled while its AirCover waits to be confirmed', b?.settled === false && b.unsettled?.join() === 'HMCHECK0PAY', JSON.stringify(b?.unsettled));
+  // Its journal entry waits for that too (finance, 18 Dec 2026).
+  const entry = async () => (await call('GET', `/api/airbnb-recon/journal?payoutId=${p.id}`)).json;
+  let je = await entry();
+  check('… no journal entry yet: it says which reservation to settle', je?.ready === false && /HMCHECK0PAY/.test(je.reason ?? '') && je.journal === null, JSON.stringify(je));
+  r = await call('POST', '/api/airbnb-recon/journal', { payoutId: p.id });
+  check('… and making it is refused', r.status === 409 && r.json?.error?.code === 'NOT_READY_TO_POST', r.text);
+  r = await call('POST', '/api/airbnb-recon/decisions', { month: PAY, items: [{ code: 'HMCHECK0PAY', decision: 'confirm' }] });
+  check('… the reservation confirms', r.status === 200, r.text);
+  p = await payoutOf();
+  check('… then the payout is settled, its AirCover as finance recorded it', p?.breakdown?.settled === true && !p.breakdown.unsettled.length
+    && p.breakdown.parts.find(x => x.type === 'Resolution Payout')?.typeId === 'ait-aircover', JSON.stringify(p?.breakdown?.parts?.map(x => [x.type, x.kind, x.typeId, x.settled])));
+  je = await entry();
+  const jl = (je?.lines ?? []).map(l => [l.accountCode, l.debitSen, l.creditSen]);
+  check('… its journal entry: Dr bank the transfer, Cr the booking, AirCover, the rebate', je?.ready === true && /^ABNB-2026-12-05-[0-9a-f]{12}$/.test(je.docNo ?? '')
+    && JSON.stringify(jl) === JSON.stringify([['310-0010', 152_500, 0], ['550-0010', 0, 120_000], ['800-0020', 0, 10_000], ['810-0030', 0, 22_500]]), JSON.stringify(je));
+  // Every booking's line names its unit (finance, 21 Dec 2026: the entry is made "with units"); the bank and the rebate none.
+  check('… the booking’s lines name its unit, the bank and the rebate none', JSON.stringify((je?.lines ?? []).map(l => l.unitId))
+    === JSON.stringify([null, u2.id, u2.id, null]), JSON.stringify(je?.lines?.map(l => [l.accountCode, l.unitId])));
+  const accounts = (await call('GET', '/api/airbnb-recon/journal-accounts')).json;
+  check('the accounts finance gave are listed, each part and income type', accounts?.ready === true
+    && accounts.accounts.find(a => a.key === 'ait-early-late')?.accountCode === '800-0010' && accounts.accounts.find(a => a.key === 'other')?.accountCode === '810-0030', JSON.stringify(accounts));
+  r = await call('POST', '/api/airbnb-recon/journal-accounts', { key: 'other', accountCode: '810-0031' });
+  check('… and finance changes one', r.status === 200 && (await entry())?.lines?.at(-1)?.accountCode === '810-0031', r.text);
+  r = await call('POST', '/api/airbnb-recon/journal-accounts', { key: 'other', accountCode: '810-0030' });
+  r = await call('POST', '/api/airbnb-recon/journal-accounts', { key: 'nothing', accountCode: '810-0030' });
+  check('… not a part that does not exist', r.status === 404, r.text);
+  r = await call('POST', '/api/airbnb-recon/journal-accounts', { key: 'other', accountCode: '810-0030' }, 'finance_admin');
+  check('… nor without access', r.status === 403, r.text);
+  r = await call('POST', '/api/airbnb-recon/journal', { payoutId: p.id });
+  check('posting needs the books (not set up here): refused, nothing recorded', r.status === 501 && !(await db(`SELECT 1 FROM airbnb_payout_journals`)).length, r.text);
+}
 
 r = await call('POST', '/api/airbnb-recon/decisions', { month: MONTH, items: [{ code: 'HMCHECK0PIK', decision: 'confirm' }] }, 'finance_admin');
 check('confirming needs access to Airbnb reconciliation', r.status === 403, r.text);

@@ -14,7 +14,7 @@
 // ----------------------------------------------------------------------------
 
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
-import { hasHouzsPerm } from '../scm/lib/houzs-perms';
+import { canReadBooks } from '../scm/lib/houzs-perms';
 import { paginateAll } from '../scm/lib/paginate-all';
 import { inChunks } from './reno-completion';
 import { countsInTheBooks } from './reversal-pairs';
@@ -54,7 +54,8 @@ async function countedLines(sb: any, companyId: number, from: string, to: string
   return lines.map((l) => ({ ...l, je: byId.get(String(l.journal_entry_id))! }));
 }
 
-async function pnlTypes(sb: any, companyId: number): Promise<Map<string, { type: 'INCOME' | 'EXPENSE'; name: string }>> {
+/** Each income and expense account's type and name. Also read by acc/cleaning-checks.ts. */
+export async function pnlTypes(sb: any, companyId: number): Promise<Map<string, { type: 'INCOME' | 'EXPENSE'; name: string }>> {
   const r = await paginateAll((f: number, t: number) => sb.from('accounts').select('account_code, account_name, account_type').eq('company_id', companyId)
     .in('account_type', ['INCOME', 'EXPENSE']).order('account_code').range(f, t));
   if (r.error) throw new Error(`sub-department spend: accounts: ${(r.error as { message?: string }).message ?? 'failed'}`);
@@ -133,7 +134,7 @@ const range = (c: Ctx): { from: string; to: string } | null => {
 
 export const subDepartmentSpendHandler = async (c: Ctx): Promise<Response> => {
   /* What each part of the business earned and spent is statement data: the statements' own key. */
-  if (!hasHouzsPerm(c, 'scm.payment_voucher.post')) return c.json({ error: "You don't have permission to read the financial statements." }, 403);
+  if (!canReadBooks(c)) return c.json({ error: "You don't have permission to read the financial statements." }, 403);
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const r = range(c);

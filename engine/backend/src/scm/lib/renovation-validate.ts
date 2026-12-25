@@ -15,6 +15,9 @@ export const PO_PAYABLE_ON = ['ON_CONFIRM', 'ON_RECEIPT', 'ON_HANDOVER', 'MANUAL
 /* Codes the documents write themselves; never typed on a line. */
 export const RESERVED_ITEM_CODES = ['RENO-ADJUST', 'RENO-DISCOUNT', 'RENO-PROGRESS', 'RENO-CREDIT'] as const;
 
+export const RENO_PHOTO_KEY_PATTERN = /^reno-lines\/\d+\/[0-9a-f-]{36}\.[a-z0-9]{2,5}$/;
+const MAX_LINE_PHOTOS = 10;
+
 const int = z.number().int();
 const money = int.min(-2_000_000_000).max(2_000_000_000);
 
@@ -43,6 +46,9 @@ const lineSchema = z.object({
   deliveryAfterDays: int.min(0).max(3650).nullable().optional(),
   /* Packages module (owner, 20 Nov 2026): the package this line was added from; screen only, never printed. */
   fromPackageId: z.string().uuid().nullable().optional(),
+  remark: z.string().max(500).optional(),
+  photoUrls: z.array(z.string().regex(RENO_PHOTO_KEY_PATTERN)).max(MAX_LINE_PHOTOS).optional(),
+  variants: z.record(z.string(), z.unknown()).optional(),
   pageBreakBefore: z.boolean().optional().default(false),
   voChange: z.enum(['ADD', 'OMIT']).nullable().optional(),
   omitTargetLineId: z.string().uuid().nullable().optional(),
@@ -94,6 +100,9 @@ export interface NormLine {
   deliveryAfterDays: number | null;
   /** The package (scm.reno_quotation_templates) the line was added from; null when typed by hand. */
   fromPackageId?: string | null;
+  remark?: string;
+  photoUrls?: string[];
+  variants?: Record<string, unknown>;
   pageBreakBefore: boolean;
   voChange: 'ADD' | 'OMIT' | null;
   omitTargetLineId: string | null;
@@ -152,7 +161,7 @@ export function normaliseSections(input: unknown, mode: 'doc' | 'vo' = 'doc', uo
       const measureMilli = parseMeasureMilli(l.measure ?? null);
       if (measureMilli !== null && Number.isNaN(measureMilli)) problems.push(`${at}: measure must be a number with at most 3 decimals.`);
       const measureUom = measureMilli === null ? null : String(l.measureUom ?? 'FT').toUpperCase();
-      if (measureUom !== null && !measureUoms.includes(measureUom)) problems.push(`${at}: measure unit must be one of ${measureUoms.join(', ')}.`);
+      if (measureUom !== null && !measureUoms.includes(measureUom)) problems.push(`${at}: ${l.measure} ${measureUom} cannot be saved. Only an item sold by length or area (${measureUoms.join(', ')}) takes a decimal qty; to sell this one by the foot, change its unit to FT in Products.`);
       const uom = l.uom ? String(l.uom).toUpperCase() : null;
       if (uom !== null && !isUom(uom, uoms)) problems.push(`${at}: unknown unit ${uom}.`);
       const itemCode = l.itemCode ? l.itemCode.trim().toUpperCase() : null;
@@ -189,6 +198,9 @@ export function normaliseSections(input: unknown, mode: 'doc' | 'vo' = 'doc', uo
         processingAfterDays: l.processingAfterDays ?? null,
         deliveryAfterDays: l.deliveryAfterDays ?? null,
         fromPackageId: l.fromPackageId ?? null,
+        remark: (l.remark ?? '').trim(),
+        photoUrls: l.photoUrls ?? [],
+        variants: l.variants ?? {},
         pageBreakBefore: l.pageBreakBefore,
         voChange: mode === 'vo' ? (l.voChange ?? 'ADD') : null,
         omitTargetLineId: mode === 'vo' ? (l.omitTargetLineId ?? null) : null,
@@ -249,6 +261,7 @@ const headerSchema = z.object({
   propertyType: z.string().max(80).optional(),
   layoutLabel: z.string().max(80).optional(),
   bedrooms: int.min(0).max(20).nullable().optional(),
+  bedroomsText: z.string().regex(/^(\d{1,2}(\+\d{1,2})?)?$/).optional(),
   bathrooms: int.min(0).max(20).nullable().optional(),
   landAreaSqft: z.number().positive().lt(100_000_000).nullable().optional(),
   landSize: z.string().max(40).optional(),

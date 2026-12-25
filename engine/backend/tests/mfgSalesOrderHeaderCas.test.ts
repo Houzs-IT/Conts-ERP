@@ -527,6 +527,7 @@ describe('an edit that picks a fair EVENT records that event', () => {
   const fairDb = {
     prepare: (sql: string) => ({
       bind: (...vals: unknown[]) => ({
+        first: async () => null,
         all: async () => {
           if (!/p\.start_date = \?/.test(sql)) return { results: [] };
           const company = Number(/p\.company_id = (\d+)/.exec(sql)?.[1]);

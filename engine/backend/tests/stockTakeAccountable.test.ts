@@ -270,7 +270,7 @@ describe('post gate — variance threshold', () => {
 describe('blind counts — server-side stripping', () => {
   test('a blind OPEN take hides system_qty and variance from a non-supervisor', async () => {
     const t = takeFixture({ blind: true });
-    const res = await harness(t).app.request('/stock-takes/st-1');
+    const res = await harness(t).app.request('/stock-takes/STK-2608-001');
     expect(res.status).toBe(200);
     const body = await res.json() as Row;
     expect(body.viewer).toEqual({ isAssignee: true, canSupervise: false, blindActive: true });
@@ -281,7 +281,7 @@ describe('blind counts — server-side stripping', () => {
 
   test('a supervisor sees the real figures on the same blind OPEN take', async () => {
     const t = takeFixture({ blind: true });
-    const res = await harness(t, { perms: ['scm.stock_take.supervise'] }).app.request('/stock-takes/st-1');
+    const res = await harness(t, { perms: ['scm.stock_take.supervise'] }).app.request('/stock-takes/STK-2608-001');
     const body = await res.json() as Row;
     expect(body.viewer.blindActive).toBe(false);
     expect(body.viewer.canSupervise).toBe(true);
@@ -290,7 +290,7 @@ describe('blind counts — server-side stripping', () => {
 
   test('after POSTING, a blind take reveals to everyone', async () => {
     const t = takeFixture({ blind: true, status: 'POSTED' });
-    const res = await harness(t).app.request('/stock-takes/st-1');
+    const res = await harness(t).app.request('/stock-takes/STK-2608-001');
     const body = await res.json() as Row;
     expect(body.viewer.blindActive).toBe(false);
     expect(body.lines[0].system_qty).toBe(10);
@@ -298,7 +298,7 @@ describe('blind counts — server-side stripping', () => {
 
   test('a non-blind take is untouched and viewer flags are honest', async () => {
     const t = takeFixture({ assignee_staff_id: OTHER_STAFF });
-    const res = await harness(t).app.request('/stock-takes/st-1');
+    const res = await harness(t).app.request('/stock-takes/STK-2608-001');
     const body = await res.json() as Row;
     expect(body.viewer).toEqual({ isAssignee: false, canSupervise: false, blindActive: false });
     expect(body.lines[0].system_qty).toBe(10);
@@ -471,10 +471,10 @@ describe('round 1 (owner 2026-10-06)', () => {
 
   test('detail carries the RM estimate per line; a blind OPEN take withholds it', async () => {
     const open = takeFixture();
-    const body = await (await harness(open).app.request('/stock-takes/st-1')).json() as Row;
+    const body = await (await harness(open).app.request('/stock-takes/STK-2608-001')).json() as Row;
     expect(body.lines[0].est_unit_cost_sen).toBe(1000);
     const blind = takeFixture({ blind: true });
-    const hidden = await (await harness(blind).app.request('/stock-takes/st-1')).json() as Row;
+    const hidden = await (await harness(blind).app.request('/stock-takes/STK-2608-001')).json() as Row;
     expect(hidden.lines[0].est_unit_cost_sen).toBeNull();
   });
 });
@@ -569,7 +569,7 @@ describe('a whole-warehouse take (2,000+ lines) is read whole', () => {
   test('the detail (PDF / Excel source) carries every line', async () => {
     ROW_CAP = 1000;
     const t = big(1500);
-    const res = await harness(t, { perms: ['*'] }).app.request('/stock-takes/st-1');
+    const res = await harness(t, { perms: ['*'] }).app.request('/stock-takes/STK-2608-001');
     expect(res.status).toBe(200);
     expect(((await res.json()) as Row).lines).toHaveLength(1500);
   });

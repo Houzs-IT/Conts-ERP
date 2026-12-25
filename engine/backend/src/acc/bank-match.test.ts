@@ -15,9 +15,10 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  groupBankMovements, recogniseAcquirer, matchBankMovements, exactCombination,
+  MAX_CHARGE_SHARE, groupBankMovements, recogniseAcquirer, matchBankMovements, exactCombination,
   type BankRecognitionRule, type PayableBatch, type PayoutAdviceForMatch, namesAgree, obviousEntryFor,
-  bankReversalPairs, type ReversalSource } from './bank-match';
+  bankReversalPairs, type ReversalSource, voucherEntryFor, voucherNumbersIn,
+  entryCandidatesFor, numbersAgree, withDetail, ENTRY_PAID_LATER_DAYS, olderPaymentsWaiting } from './bank-match';
 import type { BankLine } from './bank-parse';
 
 let seq = 0;
@@ -141,6 +142,103 @@ describe('joining a credit to the charge taken back against it', () => {
       line({ lineNo: 20, amountSen: 300, reference: 'C' }),
     ]);
     expect(movements.map((m) => m.lines[0]!.lineNo)).toEqual([10, 20, 30]);
+  });
+});
+
+/* Maybank's statement PDF prints no reference (owner 2026-10-15, 2990's
+   September: 这一笔RM4048.00是要扣RM18.22的 … 转full amount给我们再扣). The pair
+   joins on what the acquirer rule proves instead — the same acquirer, merchant,
+   words and day — and nothing a rule cannot vouch for ever does. */
+describe('a gross-and-fee pair with no reference — joined on the acquirer rule', () => {
+  const pdf = (over: Partial<BankLine>) => line({
+    bookedOn: '2026-09-07', reference: null, description: 'DR/CARD SALES M/N 2649949 D 9', ...over,
+  });
+  const REPORT: PayableBatch = {
+    id: 96, acquirerCode: 'MBB', fileName: '027032649949_DVS04E_1_20260906.CSV',
+    periodFrom: '2026-09-06', periodTo: '2026-09-06', payableSen: 402978, outstandingSen: 402978,
+  };
+
+  it("joins 2990's real pair into the one payout its report is owed, and decides it", () => {
+    const movements = groupBankMovements([pdf({ lineNo: 11, amountSen: 404800 }), pdf({ lineNo: 13, amountSen: -1822 })], RULES);
+    expect(movements).toHaveLength(1);
+    expect(movements[0]).toMatchObject({ amountSen: 402978, chargeSen: 1822, reference: null });
+    expect(movements[0]!.lines.map((l) => l.lineNo)).toEqual([11, 13]);
+    const [d] = matchBankMovements({ movements, rules: RULES, batches: [REPORT] });
+    expect(d).toMatchObject({ kind: 'PAYOUT', batchId: 96, acquirerCode: 'MBB', merchantNo: '2649949' });
+  });
+
+  it('keeps them apart when no rules are given — the reference-only behaviour', () => {
+    expect(groupBankMovements([pdf({ amountSen: 404800 }), pdf({ amountSen: -1822 })])).toHaveLength(2);
+  });
+
+  it('never joins lines no rule recognises: a transfer in and a transfer out stay two', () => {
+    expect(groupBankMovements([
+      line({ reference: null, description: 'FUND TRANSFER', amountSen: 300000 }),
+      line({ reference: null, description: 'FUND TRANSFER', amountSen: -50000 }),
+    ], RULES)).toHaveLength(2);
+  });
+
+  it('never joins on a rule that names no merchant', () => {
+    expect(groupBankMovements([
+      line({ reference: null, description: 'Book Transfer Third AEON CREDIT SERVICE', amountSen: 326246 }),
+      line({ reference: null, description: 'Book Transfer Third AEON CREDIT SERVICE', amountSen: -500 }),
+    ], RULES)).toHaveLength(2);
+  });
+
+  it('never joins two merchants, two days, or two different prints', () => {
+    expect(groupBankMovements([pdf({ amountSen: 404800 }), pdf({ amountSen: -1822, description: 'DR/CARD SALES M/N 2649964 D 9' })], RULES)).toHaveLength(2);
+    expect(groupBankMovements([pdf({ amountSen: 404800 }), pdf({ amountSen: -1822, bookedOn: '2026-09-08' })], RULES)).toHaveLength(2);
+    expect(groupBankMovements([pdf({ amountSen: 404800 }), pdf({ amountSen: -1822, description: 'DR/CARD SALES M/N 2649949 REVERSAL' })], RULES)).toHaveLength(2);
+  });
+
+  it('never joins two credits of one merchant on one day, and never a debit bigger than its credit', () => {
+    expect(groupBankMovements([pdf({ amountSen: 404800 }), pdf({ amountSen: 100000 }), pdf({ amountSen: -1822 })], RULES)).toHaveLength(3);
+    expect(groupBankMovements([pdf({ amountSen: 1000 }), pdf({ amountSen: -5000 })], RULES)).toHaveLength(2);
+  });
+
+  it('a line WITH a reference still joins only on its reference', () => {
+    const movements = groupBankMovements([
+      pdf({ amountSen: 87500, reference: 'D90200808' }),
+      pdf({ amountSen: -394, reference: null }),
+    ], RULES);
+    expect(movements).toHaveLength(2);
+  });
+});
+
+/* Owner 2026-11-09 (2990's November HLB statement, line 28 read as "RM 40,000.00 less
+   RM 33,000.00 charge"): Hong Leong prints the other party's name as the reference, and
+   an own-account transfer names the company itself both ways — so a transfer in and a
+   transfer out on one day share it. They are two movements: only a card payout takes
+   its fee back, and a fee is a small share of the payout. */
+describe('a shared reference is not a payout and its fee', () => {
+  const hlb = (over: Partial<BankLine>) => line({
+    bookedOn: '2026-11-05', description: 'Instant Transfer', reference: '2990 HOME SDN. BHD. Transfer', ...over,
+  });
+
+  it('keeps a transfer in and a transfer out apart, whole, when no rule calls the credit a payout', () => {
+    const movements = groupBankMovements([hlb({ lineNo: 28, amountSen: 4_000_000 }), hlb({ lineNo: 29, amountSen: -3_300_000 })], RULES);
+    expect(movements.map((m) => [m.lines[0]!.lineNo, m.amountSen, m.chargeSen])).toEqual([[28, 4_000_000, 0], [29, -3_300_000, 0]]);
+  });
+
+  it('keeps a small debit beside a transfer apart too: a shared word is not a shared payout', () => {
+    expect(groupBankMovements([
+      line({ amountSen: 500_000, reference: 'Fund Transfer', description: 'MBB CT- SOMEBODY*' }),
+      line({ amountSen: -10_000, reference: 'Fund Transfer', description: 'MBB CT- SUPPLIER*' }),
+    ], RULES)).toHaveLength(2);
+  });
+
+  it('never calls more than a tenth of a payout its fee, rules or not', () => {
+    expect(groupBankMovements([hlb({ amountSen: 4_000_000 }), hlb({ amountSen: -3_300_000 })])).toHaveLength(2);
+    const card = { reference: 'D90200808', description: 'DR/CARD SALES M/N 2259020 DATED 08082026' };
+    expect(groupBankMovements([line({ ...card, amountSen: 100_000 }), line({ ...card, amountSen: -20_000 })], RULES)).toHaveLength(2);
+    expect(MAX_CHARGE_SHARE).toBe(0.1);
+  });
+
+  it('still joins the card payout and its fee the rules recognise', () => {
+    const card = { reference: 'D90200808', description: 'DR/CARD SALES M/N 2259020 DATED 08082026' };
+    const movements = groupBankMovements([line({ ...card, amountSen: 87_500 }), line({ ...card, amountSen: -394 })], RULES);
+    expect(movements).toHaveLength(1);
+    expect(movements[0]).toMatchObject({ amountSen: 87_106, chargeSen: 394 });
   });
 });
 
@@ -627,5 +725,150 @@ describe('a movement the bank itself reversed', () => {
   it('gives each reversal one original, the earliest still unpaired, and never an original twice', () => {
     expect(ids(bankReversalPairs([mv(1), mv(2), reversal(3), reversal(4)]))).toEqual([[1, 3], [2, 4]]);
     expect(ids(bankReversalPairs([mv(1), reversal(3), reversal(4)]))).toEqual([[1, 3]]);
+  });
+});
+
+/* ── The voucher the bank's line names (owner 2026-11-10) ─────────────────────
+   「银行单上写着 PV 号码的，直接配那张 PV，不管差几天」. 2990's Hong Leong October:
+   five payments printed their voucher's number — four the formal one, one the
+   Draft number it was paid under — and were dated 12 to 24 days after the
+   voucher, past the week an equal amount is offered in, so they sat under "No
+   entry found" with their voucher under "Not on the bank yet". The number and the
+   amount together name one entry; the days do not matter. The prints as stored. */
+describe('the voucher a bank line names', () => {
+  const pv = (jeNo: string, entryDate: string, doc: string, creditSen: number) =>
+    ({ jeNo, entryDate, sourceType: 'PV', sourceDocNo: doc, debitSen: 0, creditSen, partyName: null, notes: null });
+  const LEDGER = [
+    pv('2990-JE-2610-0362', '2026-10-15', '2990-HPV-2610-018', 266711),
+    pv('2990-JE-2610-0447', '2026-10-06', '2990-HPV-2610-009', 1802079),
+    pv('2990-JE-2611-0135', '2026-11-02', '2990-HPV-2611-011', 114006),
+    pv('HC-JE-2609-0300', '2026-09-20', 'HC-MPV-2609-012', 2338100),
+    { jeNo: '2990-JE-2610-0263', entryDate: '2026-10-22', sourceType: 'SOPAY', sourceDocNo: '75c8212b-f5f6-4845-95c9-339d29683bb4', debitSen: 168200, creditSen: 0 },
+  ];
+  const mv = (bookedOn: string, amountSen: number, description: string, reference: string | null) => ({ bookedOn, amountSen, description, reference });
+
+  it('reads formal and Draft numbers out of the words, with or without the company prefix', () => {
+    expect(voucherNumbersIn('Fund Trf fr CA to CA-Internet(B) 10-0015 0017 0026 2990-HPV-2610-018 HOUZS VENTURE HOLDING')).toEqual(['2990-HPV-2610-018']);
+    expect(voucherNumbersIn('CIB Instant Transfer at DIO SHOWROOM_DECO 2990-Draft-2610-006 LOO WEN WEI 20261030HLBBMYKL')).toEqual(['2990-DRAFT-2610-006']);
+    expect(voucherNumbersIn('DUITNOW PAYPRX DR MPV-2609-012 INVOICE JULY 2026')).toEqual(['MPV-2609-012']);
+    expect(voucherNumbersIn('Instant Transfer YEAP KAR CHUN Yeap Kar Chun')).toEqual([]);
+  });
+
+  it('is the voucher named, twelve days before the payment', () => {
+    expect(voucherEntryFor(mv('2026-10-27', -266711, 'Fund Trf fr CA to CA-Internet(B)', '10-0015 0017 0026 2990-HPV-2610-018 HOUZS VENTURE HOLDING'), LEDGER, new Set()))
+      .toMatchObject({ jeNo: '2990-JE-2610-0362', amountSen: -266711, daysApart: 12 });
+  });
+
+  it('reads the Draft number a payment went out under through to the number the voucher took at Checked', () => {
+    const former = new Map([['2990-DRAFT-2610-006', ['2990-HPV-2610-009']]]);
+    expect(voucherEntryFor(mv('2026-10-30', -1802079, 'CIB Instant Transfer at DIO', 'SHOWROOM_DECO 2990-Draft-2610-006 LOO WEN WEI 20261030HLBBMYKL'), LEDGER, new Set(), former))
+      .toMatchObject({ jeNo: '2990-JE-2610-0447', daysApart: 24 });
+    /* Without the Draft's history there is nothing to read it through. */
+    expect(voucherEntryFor(mv('2026-10-30', -1802079, 'CIB Instant Transfer at DIO', 'SHOWROOM_DECO 2990-Draft-2610-006 LOO WEN WEI'), LEDGER, new Set())).toBeNull();
+  });
+
+  it('takes the number as Maybank prints it, without the company prefix', () => {
+    expect(voucherEntryFor(mv('2026-09-23', -2338100, 'DUITNOW PAYPRX DR MPV-2609-012 INVOICE JULY 2026', null), LEDGER, new Set())?.jeNo).toBe('HC-JE-2609-0300');
+  });
+
+  it('is nothing when the amount differs, the entry is already matched, or the voucher is not ours', () => {
+    /* RM 9.00 "Short Transfer" naming a RM 1,140.06 voucher. */
+    expect(voucherEntryFor(mv('2026-11-06', -900, 'Fund Trf fr CA to CA-Internet(B)', 'HOUZS VENTURE HOLDING SDN. BHD. Short Transfer 2990-HPV-2611-011'), LEDGER, new Set())).toBeNull();
+    expect(voucherEntryFor(mv('2026-10-27', -266711, 'Fund Trf', '2990-HPV-2610-018'), LEDGER, new Set(['2990-JE-2610-0362']))).toBeNull();
+    /* Houzs's refund voucher on 2990's bank: the amount is a receipt's, the voucher is not 2990's. */
+    expect(voucherEntryFor(mv('2026-10-28', 168200, 'Fund Transfer at DIO', 'REFUND TO 2990 HC-HPV-2610-113 HOUZS CENTURY SDN. BHD.'), LEDGER, new Set())).toBeNull();
+    /* A voucher is money out: a credit never takes one. */
+    expect(voucherEntryFor(mv('2026-10-27', 266711, 'Fund Trf', '2990-HPV-2610-018'), LEDGER, new Set())).toBeNull();
+  });
+
+  it('leaves two named vouchers of the same amount to a person', () => {
+    const twin = [...LEDGER, pv('2990-JE-2610-0363', '2026-10-15', '2990-HPV-2610-019', 266711)];
+    expect(voucherEntryFor(mv('2026-10-27', -266711, 'Fund Trf', '2990-HPV-2610-018 2990-HPV-2610-019'), twin, new Set())).toBeNull();
+    /* One of the two named carries the amount: that one. */
+    const other = [...LEDGER, pv('2990-JE-2610-0364', '2026-10-15', '2990-HPV-2610-020', 50000)];
+    expect(voucherEntryFor(mv('2026-10-27', -266711, 'Fund Trf', '2990-HPV-2610-018 2990-HPV-2610-020'), other, new Set())?.jeNo).toBe('2990-JE-2610-0362');
+  });
+});
+
+/* ── A voucher the bank paid weeks later (owner 2026-12-15) ───────────────────
+   HLB November 2026: TIME's 05/11 payment of RM 160.90 was AutoCount's
+   HPV-2610-256 (JE-2610-0497, 14/10) — 22 days before, past the week, so the
+   line sat under "No entry found" with nothing to pick. And on 02/11 the
+   week's only RM 94.35 TM voucher (A1811's) was matched to D3807's payment,
+   because twenty TM bills of one amount differ only by account number. */
+describe('a voucher the bank paid weeks later', () => {
+  const ledger = [
+    { jeNo: 'JE-2610-0497', entryDate: '2026-10-14', sourceType: 'ACJ', sourceDocNo: 'HPV-2610-256', debitSen: 0, creditSen: 16090, partyName: 'TT DOTCOM SDN BHD' },
+    { jeNo: 'JE-2611-0109', entryDate: '2026-11-02', sourceType: 'ACJ', sourceDocNo: 'HPV-2611-012', debitSen: 0, creditSen: 9435, partyName: 'TM UNIFI' },
+    { jeNo: 'JE-2610-0300', entryDate: '2026-10-03', sourceType: 'ACJ', sourceDocNo: 'HPV-2610-100', debitSen: 0, creditSen: 9435, partyName: 'TM UNIFI' },
+    { jeNo: 'JE-2604-0001', entryDate: '2026-04-01', sourceType: 'ACJ', sourceDocNo: 'HPV-2604-001', debitSen: 0, creditSen: 9435, partyName: 'TM UNIFI' },
+    { jeNo: 'JE-2612-0001', entryDate: '2026-12-01', sourceType: 'PV', sourceDocNo: 'TC-HPV-2612-001', debitSen: 0, creditSen: 9435, partyName: 'TM UNIFI' },
+    { jeNo: 'OR-1', entryDate: '2026-10-01', sourceType: 'RCT', sourceDocNo: 'OR-1', debitSen: 9435, creditSen: 0, partyName: 'A TENANT' },
+  ];
+  const later = { paidLaterDays: ENTRY_PAID_LATER_DAYS };
+
+  it('offers a payment its voucher from weeks before, marked late, after the week\'s', () => {
+    const got = entryCandidatesFor({ bookedOn: '2026-11-05', amountSen: -9435 }, ledger, new Set(), later);
+    expect(got.map((e) => [e.jeNo, e.late === true])).toEqual([
+      ['JE-2611-0109', false], ['JE-2610-0300', true],
+    ]);
+    expect(entryCandidatesFor({ bookedOn: '2026-11-05', amountSen: -16090 }, ledger, new Set(), later)[0]?.jeNo).toBe('JE-2610-0497');
+  });
+
+  it('keeps to the week when not asked — the obvious-ones rule', () => {
+    expect(entryCandidatesFor({ bookedOn: '2026-11-05', amountSen: -16090 }, ledger, new Set())).toEqual([]);
+    expect(obviousEntryFor({ bookedOn: '2026-11-05', amountSen: -16090, description: 'TT DOTCOM SDN BHD', reference: null }, ledger, new Set())).toBeNull();
+  });
+
+  it('never reaches past half a year, nor forward, nor for money in, nor to a claimed entry', () => {
+    const got = entryCandidatesFor({ bookedOn: '2026-11-05', amountSen: -9435 }, ledger, new Set(['JE-2610-0300']), later).map((e) => e.jeNo);
+    expect(got).toEqual(['JE-2611-0109']); // not April's (past 183 days), not December's (after the bank), not the claimed one
+    expect(entryCandidatesFor({ bookedOn: '2026-11-05', amountSen: 9435 }, ledger, new Set(), later)).toEqual([]);
+  });
+
+  it('reads the account number the bank carries against what the voucher was for', () => {
+    expect(numbersAgree('7038429614 DBSAUXIX22611051005Y TM UNIFI', 'Internet 2026-11 7038429614 — TC-HPV-2611-077')).toBe(true);
+    expect(numbersAgree('29495918072317 DBPB995Q TT DOTCOM', 'Internet 2026-10 294959180723 — TC-HPV-2611-139')).toBe(true);
+    expect(numbersAgree('7038152109 DB2JQ1ME TM UNIFI', 'Internet 2026-11 7038429614')).toBe(false);
+    expect(numbersAgree('7038152109 DB2JQ1ME TM UNIFI', 'SKYLINE A-18-11 WIFI NOV 26')).toBe(false);
+    /* The day a transfer was sent is not an account: every payment that day carries it. */
+    expect(numbersAgree('KSBIV0020357(D4713) 20261105HLBBMYKL010OCB51764234', 'KSBIV0020355(C1210) 20261105HLBBMYKL010OCB51767234')).toBe(false);
+  });
+
+  it('puts the entry whose account number agrees first, and says what each was for', () => {
+    const cands = entryCandidatesFor({ bookedOn: '2026-11-05', amountSen: -9435 }, ledger, new Set(), later);
+    const detailOf = new Map([['JE-2611-0109', 'SKYLINE A-18-11 WIFI NOV 26'], ['JE-2610-0300', 'Internet 2026-10 7038429614']]);
+    const got = withDetail(cands, '7038429614 DBSAUXIX TM UNIFI', detailOf);
+    expect(got.map((e) => [e.jeNo, e.numberAgrees, e.detail])).toEqual([
+      ['JE-2610-0300', true, 'Internet 2026-10 7038429614'],
+      ['JE-2611-0109', false, 'SKYLINE A-18-11 WIFI NOV 26'],
+    ]);
+  });
+});
+
+/* ── One voucher, two movements (owner 2026-12-18) ────────────────────────────
+   HLB November 2026, lines 35 and 44: U Mobile RM 72.10 twice on 02/11 for
+   Skyline C10-13. AutoCount's HPV-2610-360 (JE-2610-0715, 23/10) is RM 144.20
+   — October and November together. No single line equals it and the month's
+   list starts at the first statement, so neither line could reach it. */
+describe('older payment vouchers the month list does not show', () => {
+  const ledger = [
+    { jeNo: 'JE-2610-0715', entryDate: '2026-10-23', sourceType: 'ACJ', sourceDocNo: 'HPV-2610-360', debitSen: 0, creditSen: 14420, partyName: 'U MOBILE SDN. BHD.' },
+    { jeNo: 'JE-2610-0594', entryDate: '2026-10-19', sourceType: 'ACJ', sourceDocNo: 'HPV-2610-303', debitSen: 0, creditSen: 3500, partyName: 'U MOBILE SDN. BHD.' },
+    { jeNo: 'JE-2610-0001', entryDate: '2026-10-01', sourceType: 'RCT', sourceDocNo: 'OR-1', debitSen: 5000, creditSen: 0, partyName: 'A TENANT' },
+    { jeNo: 'JE-2604-0001', entryDate: '2026-04-01', sourceType: 'ACJ', sourceDocNo: 'HPV-2604-001', debitSen: 0, creditSen: 9435, partyName: 'TM UNIFI' },
+    { jeNo: 'JE-2611-0005', entryDate: '2026-11-03', sourceType: 'PV', sourceDocNo: 'TC-HPV-2611-005', debitSen: 0, creditSen: 7210, partyName: 'U MOBILE' },
+    { jeNo: 'JE-2610-0900', entryDate: '2026-10-30', sourceType: 'ACJ', sourceDocNo: 'HPV-2610-400', debitSen: 0, creditSen: 1000, partyName: 'SHOWN' },
+  ];
+  const opts = { periodFrom: '2026-11-01', shown: new Set(['JE-2610-0900']), claimed: new Set(['JE-2610-0594']), days: ENTRY_PAID_LATER_DAYS };
+
+  it('lists the unclaimed payments of the half year before the month, newest first', () => {
+    expect(olderPaymentsWaiting(ledger, opts).map((e) => e.jeNo)).toEqual(['JE-2610-0715']);
+  });
+
+  it('leaves out money in, a claimed voucher, one already listed, one past half a year and the month\'s own', () => {
+    const got = olderPaymentsWaiting(ledger, { ...opts, claimed: new Set(), shown: new Set() }).map((e) => e.jeNo);
+    expect(got).toEqual(['JE-2610-0900', 'JE-2610-0715', 'JE-2610-0594']);
+    expect(olderPaymentsWaiting(ledger, { ...opts, periodFrom: 'not a day' })).toEqual([]);
   });
 });

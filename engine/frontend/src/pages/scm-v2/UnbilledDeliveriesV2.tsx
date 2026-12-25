@@ -110,7 +110,7 @@ function ViewToggle({ value, onChange }: { value: "table" | "cards"; onChange: (
         onClick={() => onChange(which)}
         aria-pressed={active}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-colors",
+          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-colors",
           active ? "bg-primary text-white shadow-sm" : "text-ink-secondary hover:bg-primary-soft hover:text-primary"
         )}
       >
@@ -419,48 +419,44 @@ export function UnbilledDeliveriesV2() {
         />
       </div>
 
-      <div className="mb-5 hidden grid-cols-2 gap-3 md:grid lg:grid-cols-4">
+      <div className="mb-3 hidden flex-wrap gap-2 md:flex">
         {/* THE headline — absolute, not filter-scoped (see stats memo). */}
-        <StatCard
+        <StatCard compact
           label="Over 12 months"
           value={fmtRm(stats.over365Value)}
           subtitle={`${stats.over365Count.toLocaleString("en-MY")} deliveries never billed`}
           tone={stats.over365Value > 0 ? "error" : undefined}
-          rail="bg-err"
           active
           pending={statsPending} {...statsFail}
         />
-        <StatCard
+        <StatCard compact
           label="Not billed"
           value={fmtRm(stats.unbilled)}
           subtitle="Scoped to current filter"
-          rail="bg-primary"
           pending={statsPending} {...statsFail}
         />
-        <StatCard
+        <StatCard compact
           label="Partly billed"
           value={fmtRm(stats.partlyValue)}
           subtitle={`${stats.partlyCount.toLocaleString("en-MY")} part-invoiced deliveries`}
           tone={stats.partlyValue > 0 ? "warning" : undefined}
-          rail="bg-accent-bright"
           pending={statsPending} {...statsFail}
         />
-        <StatCard
+        <StatCard compact
           label="Oldest"
           value={stats.oldest > 0 ? `${stats.oldest.toLocaleString("en-MY")} days` : "—"}
           subtitle={data?.as_of ? `As at ${fmtDate(data.as_of)}` : "Scoped to current filter"}
-          rail="bg-accent"
           pending={statsPending} {...statsFail}
         />
       </div>
 
-      <div className="sticky top-0 z-10 -mx-4 mb-3 bg-bg/95 px-4 py-2 backdrop-blur-sm md:hidden">
+      <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">
         <input
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search DO, customer, salesperson…"
-          className="h-10 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
+          className="h-11 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
         />
       </div>
 

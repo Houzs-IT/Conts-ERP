@@ -35,12 +35,14 @@ import { formatPhone } from '@2990s/shared/phone';
 import { buildVariantSummary, fmtDateOrDash, fmtMoneySen } from '@2990s/shared';
 import {
   usePurchaseConsignmentOrderDetail,
+  PURCHASE_CONSIGNMENT_ORDER_REF,
   useUpdatePurchaseConsignmentOrderHeader,
   useAddPurchaseConsignmentOrderItem,
   useUpdatePurchaseConsignmentOrderItem,
   useDeletePurchaseConsignmentOrderItem,
   useCancelPurchaseConsignmentOrder,
 } from '../../vendor/scm/lib/purchase-consignment-order-queries';
+import { useDocNumberInAddress } from '../../lib/docRef';
 import {
   useSuppliers,
   useSupplierDetail,
@@ -124,9 +126,11 @@ const draftFromItem = (it: PoItemRow): EditLine => ({
 });
 
 export const PurchaseConsignmentOrderDetail = () => {
-  const { id } = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const detail = usePurchaseConsignmentOrderDetail(id ?? null);
+  const detail = usePurchaseConsignmentOrderDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.purchaseOrder.id;
+  useDocNumberInAddress(PURCHASE_CONSIGNMENT_ORDER_REF, docRef, detail.data);
   const updateHeader = useUpdatePurchaseConsignmentOrderHeader();
   const cancel = useCancelPurchaseConsignmentOrder();
   const addItem = useAddPurchaseConsignmentOrderItem();
@@ -316,7 +320,7 @@ export const PurchaseConsignmentOrderDetail = () => {
         ))}
         <div style={{
           fontSize: 'var(--fs-11)', marginTop: 1,
-          color: remaining > 0 ? 'var(--c-festive-b, #B8331F)' : 'var(--c-secondary-a, #2F5D4F)',
+          color: remaining > 0 ? 'var(--c-festive-b, var(--c-festive-b))' : 'var(--c-secondary-a, var(--c-secondary-a))',
         }}>
           {remaining > 0 ? `Balance ${remaining}` : 'Fully received'}
         </div>
@@ -667,7 +671,7 @@ export const PurchaseConsignmentOrderDetail = () => {
                     <td className={styles.priceCell}>{fmtRm(it.line_total_sen, po.currency)}</td>
                     <td className={styles.tableRight}>{it.delivery_date ?? '—'}</td>
                     <td>{renderReceived(it)}</td>
-                    <td className={styles.tableRight} style={{ fontWeight: balance > 0 ? 600 : 400, color: balance > 0 ? 'var(--c-festive-b, #B8331F)' : 'var(--fg-muted)' }}>
+                    <td className={styles.tableRight} style={{ fontWeight: balance > 0 ? 600 : 400, color: balance > 0 ? 'var(--c-festive-b, var(--c-festive-b))' : 'var(--fg-muted)' }}>
                       {balance > 0 ? balance : '—'}
                     </td>
                   </tr>

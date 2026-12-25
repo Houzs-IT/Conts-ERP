@@ -1,3 +1,4 @@
+import { maySetServicePrices } from '../../../_lib/cleaningPowers';
 import { type Env, all, one, run, json, fail, audit, nowIso, mytToday } from '../../../_lib/db';
 import { requireSession, isFieldRole } from '../../../_lib/auth';
 import { mayWork } from '../../../_lib/access';
@@ -17,7 +18,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const domain = new URL(request.url).searchParams.get('domain');
   const items = await all<any>(env, `SELECT * FROM service_items ${domain && (DOMAINS as readonly string[]).includes(domain) ? 'WHERE domain = ?' : ''} ORDER BY domain, active DESC, code`, ...(domain ? [domain] : []));
   const prices = await loadPrices(env);
-  return json({ ready: true, ...meta, mayEdit: !!session.manage || mayWork(session, ITEM_WRITERS), mayPrice: !!session.manage,
+  return json({ ready: true, ...meta, mayEdit: !!session.manage || mayWork(session, ITEM_WRITERS), mayPrice: maySetServicePrices(session),
     items: items.map(i => itemView(i, prices.get(i.id) ?? [], meta.today, grids)) });
 };
 
@@ -36,7 +37,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (b.cleanKind && await one(env, 'SELECT 1 AS x FROM service_items WHERE clean_kind = ? AND active = 1', b.cleanKind)) return fail('CONFLICT', 'Another active item is already the price for that clean type.', 409, { cleanKind: 'Taken by another item.' });
   let priceRows: ReturnType<typeof checkPriceRows> | null = null;
   if (b.prices) {
-    if (!session.manage) return fail('FORBIDDEN', 'Only management sets prices.', 403);
+    if (!maySetServicePrices(session)) return fail('FORBIDDEN', 'Setting prices is not in your access.', 403);
     priceRows = checkPriceRows(b.prices, !!b.byLayout, await layoutGrid(env));
     if ('error' in priceRows) return priceRows.error;
   }

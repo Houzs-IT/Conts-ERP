@@ -570,7 +570,7 @@ export function Sales() {
           type="search"
           value={search}
           onChange={(e) => patchParams({ search: e.target.value })}
-          placeholder="Search customer / phone / ref no…"
+          placeholder="Search customer / phone / ref no / project…"
           className="h-8 flex-1 min-w-[200px] max-w-[320px] rounded-md border border-border bg-surface px-3 text-[11px] outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
         />
         <SearchProgress active={searchTransition.isSearching} label={searchTransition.statusText} />
@@ -1547,7 +1547,7 @@ export function EntryPanel({
               {payments.length > 0 && (
                 <>
                   <tr className="text-[11px]">
-                    <td colSpan={2} className="px-2 py-1.5 text-right text-ink-secondary">Deposit Paid</td>
+                    <td colSpan={2} className="px-2 py-1.5 text-right text-ink-secondary">Paid to date</td>
                     <td className="px-2 py-1.5 text-right font-mono font-bold">{fmtMoney(paidTotal)}</td>
                     <td colSpan={4} />
                   </tr>

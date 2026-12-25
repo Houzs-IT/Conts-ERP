@@ -63,6 +63,7 @@
 // Mounted at '/delivery-planning' in scm/index.ts.
 // ----------------------------------------------------------------------------
 
+import { pickStopPerKey } from '../shared/trip-stop-pick';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { HC_SUBSTATUS_VALUES, HC_MESSAGE_STATUS_VALUES, fieldsSchema, SO_FIELD_COLS, DO_FIELD_COLS, type DeliveryOrderExecRow, type DoExecOut } from './delivery-planning-fields';
@@ -85,6 +86,7 @@ import { activeCompanyId, scopeToCompany, scopeToAllowedCompanies, companyCodeMa
 /* Service-Case rows on this board are company-scoped (owner ruling 2026-08-21).
    Both statements live in ONE module, with the reasoning, so the predicate is
    assertable and cannot be re-derived by hand here. */
+import { scheduleReadHandler } from './delivery-schedule-read';
 import { assrBoardUnionSql, assrOpenCaseGuardSql, ASSR_BOARD_LEGS } from '../lib/assr-board-scope';
 import { recordSoAudit, type FieldChange } from '../lib/so-audit';
 import { advanceSoGeneration } from '../lib/so-generation';
@@ -680,14 +682,18 @@ export const deliveryPlanningBoardHandler = async (c: Context<{ Bindings: Env; V
     const docByDoId = new Map<string, string>();
     for (const [dn, arr] of doByDoc) for (const d of arr) docByDoId.set(d.id, dn);
 
-    type StopRow = { dp_no?: string | null; do_id?: string | null; trip_id?: string | null; tripId?: string | null; stop_no?: number | null; stopNo?: number | null; eta_offset_s?: number | null; etaOffsetS?: number | null };
+    type StopRow = { dp_no?: string | null; do_id?: string | null; trip_id?: string | null; tripId?: string | null; stop_no?: number | null; stopNo?: number | null; eta_offset_s?: number | null; etaOffsetS?: number | null; created_at?: string | null; createdAt?: string | null };
+    /* A DO can have more than one stop (a redelivery after a COMPLETED run keeps that run's stop): the one shown is
+       pickStop's (a trip still on, then the newest stop), never the last row read (review of #1768). */
+    const tripStatusById = new Map<string, unknown>();
+    const stopCreated = (s: StopRow) => (s.createdAt ?? s.created_at ?? null) as string | null;
+    const stopTrip = (s: StopRow) => (s.tripId ?? s.trip_id ?? null) as string | null;
     const take = (rows: StopRow[] | null | undefined) => {
-      for (const s of rows ?? []) {
+      const chosen = pickStopPerKey(rows ?? [], (s) => s.do_id ?? null, (s) => tripStatusById.get(String(stopTrip(s))), stopCreated);
+      for (const [doId, s] of chosen) {
         const no = s.dp_no;
         if (!no) continue;
-        const dn = (s.do_id && docByDoId.get(s.do_id)) || null;
-        // Last write wins = the most recent schedule, matching the crew = latest-DO
-        // convention this board already uses.
+        const dn = docByDoId.get(doId) ?? null;
         if (dn) dpNoByDoc.set(dn, no);
       }
     };
@@ -697,9 +703,8 @@ export const deliveryPlanningBoardHandler = async (c: Context<{ Bindings: Env; V
            filter that used to live in the query (`dp_no IS NOT NULL`) now lives
            in take(), same rows either way. */
         const { data: stopRows } = await chunkIn<StopRow>(doIds, (batch, from, to) => sb.from('trip_stops')
-          .select('dp_no, do_id, trip_id, stop_no, eta_offset_s').in('do_id', batch)
+          .select('dp_no, do_id, trip_id, stop_no, eta_offset_s, created_at').in('do_id', batch)
           .order('do_id').range(from, to));
-        take(stopRows.filter((s) => s.dp_no != null));
 
         /* Resolve the stops' trips (bounded .in) and keep only live ones —
            a CANCELLED trip is no arrangement (the reverse reconcile already
@@ -716,6 +721,7 @@ export const deliveryPlanningBoardHandler = async (c: Context<{ Bindings: Env; V
             id: string; trip_no?: string | null; tripNo?: string | null;
             trip_date?: string | null; tripDate?: string | null; status?: string | null;
           }>) {
+            tripStatusById.set(String(t.id), t.status);
             if (String(t.status ?? '').toUpperCase() === 'CANCELLED') continue;
             liveTripById.set(String(t.id), {
               id: String(t.id),
@@ -723,10 +729,11 @@ export const deliveryPlanningBoardHandler = async (c: Context<{ Bindings: Env; V
               trip_date: (t.tripDate ?? t.trip_date ?? null) as string | null,
             });
           }
-          for (const s of stopRows) {
-            const tripId = (s.tripId ?? s.trip_id) as string | null;
+          const chosen = pickStopPerKey(stopRows.filter((s) => liveTripById.has(String(stopTrip(s)))), (s) => s.do_id ?? null, (s) => tripStatusById.get(String(stopTrip(s))), stopCreated);
+          for (const [doId, s] of chosen) {
+            const tripId = stopTrip(s);
             const trip = tripId ? liveTripById.get(tripId) : undefined;
-            const dn = (s.do_id && docByDoId.get(s.do_id)) || null;
+            const dn = docByDoId.get(doId) ?? null;
             if (dn && trip) tripByDoc.set(dn, {
               ...trip,
               stop_no: (s.stopNo ?? s.stop_no ?? null) as number | null,
@@ -734,6 +741,7 @@ export const deliveryPlanningBoardHandler = async (c: Context<{ Bindings: Env; V
             });
           }
         }
+        take(stopRows.filter((s) => s.dp_no != null));
       }
     } catch { /* leave the maps empty — rows render dp_no / trip null */ }
   }
@@ -891,7 +899,9 @@ export const deliveryPlanningBoardHandler = async (c: Context<{ Bindings: Env; V
       // money — balance / outstanding (centi). Live balance (= local_total −
       // Σpayments, from mfg_sales_orders_with_payment_totals view) is the SO list
       // source-of-truth; base-table balance_sen is the fallback.
-      balance_sen: Number(r.balance_sen ?? 0),
+      /* The stored balance_sen is the gross total on every order (docs/SAVE-BUG-CLASSES.md class 4): when the
+         live read failed the board shows the whole total as owing, and says so (AMBER below). */
+      balance_sen: liveBalanceByDoc.get(docNo) ?? Number(r.local_total_sen ?? 0),
       balance_sen_live: liveBalanceByDoc.has(docNo) ? liveBalanceByDoc.get(docNo)! : null,
       local_total_sen: Number(r.local_total_sen ?? 0),
       /* AR-005 delivery-release gate (docs/agents/operating-spec.md §7.10 —
@@ -904,7 +914,7 @@ export const deliveryPlanningBoardHandler = async (c: Context<{ Bindings: Env; V
       release_gate: (() => {
         const total = Number(r.local_total_sen ?? 0);
         const live = liveBalanceByDoc.has(docNo) ? liveBalanceByDoc.get(docNo)! : null;
-        const bal = live != null ? live : Number(r.balance_sen ?? 0);
+        const bal = live != null ? live : total;
         const g = computeReleaseGate({
           totalSen: total,
           paidSen: Math.max(0, total - bal),
@@ -1185,12 +1195,12 @@ export const deliveryPlanningBoardHandler = async (c: Context<{ Bindings: Env; V
   try {
     const assrCaseIds = [...new Set(assrOrders.map((o) => o.assr_id).filter((x): x is number => x != null))];
     if (assrCaseIds.length) {
-      const { data: stops } = await chunkIn<{ assr_case_id: number; stop_type: string; trip_id: string }, number>(assrCaseIds, (batch, from, to) => sb.from('trip_stops')
-        .select('assr_case_id, stop_type, trip_id').in('assr_case_id', batch).order('assr_case_id').range(from, to));
+      const { data: stops } = await chunkIn<{ assr_case_id: number; stop_type: string; trip_id: string; created_at?: string | null }, number>(assrCaseIds, (batch, from, to) => sb.from('trip_stops')
+        .select('assr_case_id, stop_type, trip_id, created_at').in('assr_case_id', batch).order('assr_case_id').range(from, to));
       if (stops.length) {
         const tripIds = [...new Set(stops.map((s) => s.trip_id).filter(Boolean))];
         const { data: trips } = await chunkIn<{ id: string; driver_id: string | null; lorry_id: string | null }>(tripIds,
-          (batch, from, to) => sb.from('trips').select('id, driver_id, lorry_id').in('id', batch).order('id').range(from, to));
+          (batch, from, to) => sb.from('trips').select('id, driver_id, lorry_id, status').in('id', batch).order('id').range(from, to));
         const tripById = new Map(trips.map((t) => [String(t.id), t]));
         const driverIds = [...new Set(trips.map((t) => t.driver_id).filter((x): x is string => !!x))];
         const lorryIds = [...new Set(trips.map((t) => t.lorry_id).filter((x): x is string => !!x))];
@@ -1199,7 +1209,9 @@ export const deliveryPlanningBoardHandler = async (c: Context<{ Bindings: Env; V
         const driverName = new Map(((drvRaw ?? []) as Array<{ id: string; name: string | null }>).map((d) => [String(d.id), d.name]));
         const lorryPlate = new Map(((lryRaw ?? []) as Array<{ id: string; plate: string | null }>).map((l) => [String(l.id), l.plate]));
         const stopByKey = new Map<string, { driver: string | null; lorry: string | null }>();
-        for (const s of stops) {
+        // One leg can have more than one stop (a COMPLETED run's stop is kept): pickStop's, not the last row read.
+        const chosenLegStops = pickStopPerKey(stops, (s) => `${s.assr_case_id}#${s.stop_type}`, (s) => (tripById.get(String(s.trip_id)) as { status?: string | null } | undefined)?.status, (s) => s.created_at ?? null);
+        for (const s of chosenLegStops.values()) {
           const t = tripById.get(String(s.trip_id));
           stopByKey.set(`${s.assr_case_id}#${s.stop_type}`, {
             driver: t?.driver_id ? (driverName.get(String(t.driver_id)) ?? null) : null,
@@ -1873,6 +1885,8 @@ deliveryPlanning.get('/:docNo/lines', async (c) => {
 });
 
 deliveryPlanning.get('/do/:doRef/pod', doPodContextHandler);
+/* What it is scheduled as now, read before PATCH /:type/:id/schedule by the AI connector (delivery-schedule-read.ts). */
+deliveryPlanning.get('/:type/:id/schedule', scheduleReadHandler);
 
 /* Region match: ALL → everything; else a configured region code → orders whose
    region set (customer-state buckets) includes it. validCodes is the active
@@ -2272,6 +2286,13 @@ deliveryPlanning.patch('/:type/:id/schedule', async (c) => {
     ).bind(caseId).first()) as { id: number } | null;
     if (!openCase) return c.json({ error: 'not_found' }, 404);
 
+    /* Before anything is written: a leg on a trip that is out on the road is never moved off it (409). */
+    if (assrWantsTrip) {
+      const legRow = (await c.env.DB.prepare(`SELECT ${col} AS leg_date FROM assr_cases WHERE id = ?`).bind(caseId).first()) as { leg_date: string | null } | null;
+      const locked = await tripMoveRefusal(c, c.get('supabase'), { type: 'assr', caseId, stopType: ASSR_STOP_TYPE[jobKind], legDate: legRow?.leg_date ?? null }, p);
+      if (locked) return c.json({ error: 'on_trip_out', message: locked }, 409);
+    }
+
     // Write the driving date when the date cell was the edit (unchanged behaviour).
     if (p.scheduleDate !== undefined) {
       try {
@@ -2313,6 +2334,13 @@ deliveryPlanning.patch('/:type/:id/schedule', async (c) => {
   // A trip-only schedule (no date/state) is still a valid change — only 400 when
   // there's NOTHING to do at all.
   const coId = activeCompanyId(c) ?? null;
+  /* Before anything is written: an order on a trip that is out on the road is never moved off it (409). The stale-run
+     carry is read here too, so the check covers it. */
+  const carry = type === 'so' && !wantsTrip && p.scheduleDate ? await staleRunOfSo(c.get('supabase'), coId, id, p.scheduleDate) : null;
+  if (wantsTrip || carry) {
+    const locked = await tripMoveRefusal(c, c.get('supabase'), { type, id }, { ...p, ...carry });
+    if (locked) return c.json({ error: 'on_trip_out', message: locked }, 409);
+  }
   const crew = type === 'so' && !wantsTrip && hasSeatPatch(p) && coId != null
     ? await assignSoCrew(c.get('supabase'), coId, id, p, (c.get('user') as { id?: string } | null)?.id ?? null).catch((e: Error) => ({ error: e.message })) : undefined;
   if (crew === null) return c.json({ error: 'no_delivery_order', reason: 'Create a delivery order first, then assign the crew.' }, 409);
@@ -2389,7 +2417,6 @@ deliveryPlanning.patch('/:type/:id/schedule', async (c) => {
   if (!data) return c.json({ error: 'not_found' }, 404);
 
   // ── Trip wiring — find-or-create a trip, append a stop.
-  const carry = type === 'so' && !wantsTrip && p.scheduleDate ? await staleRunOfSo(sb, coId, id, p.scheduleDate) : null;
   const wiring: TripWiring = wantsTrip || carry
     ? await scheduleOntoTrip(c, sb, type, id, { ...p, ...carry })
     : { state: 'NOT_REQUESTED' };
@@ -2475,6 +2502,92 @@ export function staleStopSweepFor(doId: string | null, soId: string | null): Sta
     state: 'NO_KEY',
     reason: 'the order has no do_id/so_id uuid, so no stop was written for it and none can be stranded',
   };
+}
+
+/* A STOP ON A TRIP THAT IS OUT IS NOT A STALE COPY (owner rule, 15 Dec 2026:
+   nothing is ever deleted through the AI connector, and a re-schedule is one of
+   its actions; review of #1768). Only a stop on a trip still PLANNED is moved off
+   it. A stop on a trip that is out (IN_PROGRESS), or whose trip cannot be read,
+   refuses the re-schedule (409, before anything is written). A stop on a trip
+   that is done (COMPLETED) or CANCELLED is the record of what happened: it is left
+   as it is and the new stop is added, which is how a redelivery after a completed
+   run works. Pure, so it is tested without a database. */
+export type OtherTripStops =
+  | { state: 'MOVABLE'; stopIds: string[] }
+  | { state: 'LOCKED'; tripIds: string[]; reason: string };
+
+export function splitOtherTripStops(
+  stops: ReadonlyArray<{ id: string; trip_id?: string | null; tripId?: string | null }>,
+  trips: ReadonlyArray<{ id: string; status?: string | null }>,
+): OtherTripStops {
+  const statusOf = new Map(trips.map((t) => [String(t.id), String(t.status ?? '').toUpperCase()]));
+  const movable: string[] = [];
+  const locked = new Set<string>();
+  for (const st of stops) {
+    const tripId = String(st.tripId ?? st.trip_id ?? '');
+    const status = statusOf.get(tripId);
+    if (status === 'PLANNED') movable.push(String(st.id));
+    else if (status === 'CANCELLED' || status === 'COMPLETED') continue;
+    else locked.add(tripId);
+  }
+  if (locked.size) {
+    return {
+      state: 'LOCKED',
+      tripIds: [...locked],
+      reason: 'it is on a trip that is out on the road now, and that stop is the record of the delivery: finish or take it off that trip first (nothing was changed)',
+    };
+  }
+  return { state: 'MOVABLE', stopIds: movable };
+}
+
+/** The stops one predicate names on every trip but `keepTripId` (all trips when null), split by splitOtherTripStops. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function otherTripStops(sb: any, column: string, value: string | number, stopType: string, keepTripId: string | null): Promise<OtherTripStops | { state: 'ERROR'; reason: string }> {
+  const q = sb.from('trip_stops').select('id, trip_id').eq(column, value).eq('stop_type', stopType);
+  const { data: stops, error } = await (keepTripId ? q.neq('trip_id', keepTripId) : q);
+  if (error) return { state: 'ERROR', reason: `the stops on other trips could not be read: ${String((error as { message?: string }).message ?? error).slice(0, 120)}` };
+  const rows = (stops ?? []) as Array<{ id: string; trip_id?: string | null; tripId?: string | null }>;
+  if (!rows.length) return { state: 'MOVABLE', stopIds: [] };
+  const tripIds = [...new Set(rows.map((r) => String(r.tripId ?? r.trip_id ?? '')))];
+  const { data: trips, error: tErr } = await sb.from('trips').select('id, status').in('id', tripIds);
+  if (tErr) return { state: 'ERROR', reason: `the trips the stops are on could not be read: ${String((tErr as { message?: string }).message ?? tErr).slice(0, 120)}` };
+  return splitOtherTripStops(rows, (trips ?? []) as Array<{ id: string; status?: string | null }>);
+}
+
+/** The trip a schedule would land on, read only (the same find rule as scheduleOntoTrip / scheduleAssrOntoTrip), or
+ *  null when a new one would be made. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function targetTripId(sb: any, p: z.infer<typeof scheduleSchema>, legDate: string | null): Promise<string | null> {
+  if (p.tripId) return p.tripId;
+  if (!p.lorryId) return null;
+  const tripDate = dateOrNull(p.tripDate) ?? dateOrNull(p.scheduleDate) ?? dateOrNull(legDate) ?? todayMyt();
+  const { data: found } = await sb.from('trips').select('id').eq('lorry_id', p.lorryId).eq('trip_date', tripDate).neq('status', 'CANCELLED').limit(1);
+  return ((found ?? []) as Array<{ id: string }>)[0]?.id ?? null;
+}
+
+/** BEFORE ANY WRITE (review of #1768): why a schedule cannot move this order or leg off the trip it is on, or null.
+ *  A stop on a trip that is out on the road refuses the whole schedule with a 409; nothing is written. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function tripMoveRefusal(c: any, sb: any, who: { type: 'so' | 'do'; id: string } | { type: 'assr'; caseId: number; stopType: string; legDate: string | null }, p: z.infer<typeof scheduleSchema>): Promise<string | null> {
+  if (who.type === 'assr') {
+    const keep = await targetTripId(sb, p, who.legDate);
+    const r = await otherTripStops(sb, 'assr_case_id', who.caseId, who.stopType, keep);
+    return r.state === 'MOVABLE' ? null : `The leg was not scheduled: ${r.reason}`;
+  }
+  let doId: string | null = null;
+  let legDate: string | null = null;
+  if (who.type === 'do') doId = who.id;
+  else {
+    const { data: soRow } = await sb.from('mfg_sales_orders').select('amended_delivery_date, customer_delivery_date').eq('doc_no', who.id).maybeSingle();
+    const r = (soRow ?? {}) as { amended_delivery_date?: string | null; customer_delivery_date?: string | null };
+    legDate = dateOrNull(p.scheduleDate) ?? dateOrNull(r.amended_delivery_date ?? r.customer_delivery_date ?? null);
+    doId = await latestLiveDoIdForSo(sb, activeCompanyId(c) ?? null, who.id);
+  }
+  const sweep = staleStopSweepFor(doId, null);
+  if (sweep.state !== 'SWEEP') return null;
+  const keep = await targetTripId(sb, p, legDate);
+  const r = await otherTripStops(sb, sweep.column, sweep.value, sweep.stopType, keep);
+  return r.state === 'MOVABLE' ? null : `The order was not scheduled: ${r.reason}`;
 }
 
 /* ──────────────────────────────────────────────────────────────────────────
@@ -2603,6 +2716,17 @@ async function scheduleOntoTrip(
     }
     const tripIdStr = tripId as string;
 
+    /* Before anything is written: the order's stops on other trips. One on a trip
+       that has gone out or is done refuses the re-schedule (see
+       splitOtherTripStops); only stops on PLANNED trips are moved off below. */
+    const sweep = staleStopSweepFor(doId, soId);
+    let movableStopIds: string[] = [];
+    if (sweep.state === 'SWEEP') {
+      const others = await otherTripStops(sb, sweep.column, sweep.value, sweep.stopType, tripIdStr);
+      if (others.state !== 'MOVABLE') return { state: 'FAILED', reason: `the order was not placed on the trip: ${others.reason}` };
+      movableStopIds = others.stopIds;
+    }
+
     /* Append the DELIVERY stop — idempotent: reuse an existing stop for the same
        (trip, do_id|so_id) instead of duplicating on re-schedule. */
     const stopFilter = sb.from('trip_stops').select('id').eq('trip_id', tripIdStr);
@@ -2695,10 +2819,10 @@ async function scheduleOntoTrip(
        document across two lorries is precisely the shape that double-counts, and
        the board's schedule is the single dispatcher of record. Same call #947
        made for ASSR legs. */
-    const sweep = staleStopSweepFor(doId, soId);
-    if (sweep.state === 'SWEEP') {
+    if (sweep.state === 'SWEEP' && movableStopIds.length) {
+      // Only the stops on PLANNED trips found above (by id), never one on a trip that has gone out.
       const { error: staleErr } = await sb.from('trip_stops').delete()
-        .eq(sweep.column, sweep.value).eq('stop_type', sweep.stopType).neq('trip_id', tripIdStr);
+        .eq(sweep.column, sweep.value).eq('stop_type', sweep.stopType).neq('trip_id', tripIdStr).in('id', movableStopIds);
       /* REPORTED, never swallowed. The new stop is written, so the operator sees
          a scheduled job — while the old one is still on another lorry's sheet and
          still in its capacity. That is the exact silence this whole function was
@@ -2831,6 +2955,12 @@ async function scheduleAssrOntoTrip(
     }
     const tripIdStr = tripId as string;
 
+    /* Before anything is written: the leg's stops on other trips. One on a trip
+       that has gone out or is done refuses the re-schedule (splitOtherTripStops);
+       only stops on PLANNED trips are moved off below. */
+    const others = await otherTripStops(sb, 'assr_case_id', caseId, stopType, tripIdStr);
+    if (others.state !== 'MOVABLE') return { state: 'FAILED', reason: `the leg was not placed on the trip: ${others.reason}` };
+
     /* Append the stop — idempotent on (trip, case, stop_type). */
     const { data: existing } = await sb.from('trip_stops').select('id')
       .eq('trip_id', tripIdStr).eq('assr_case_id', caseId).eq('stop_type', stopType).limit(1);
@@ -2872,8 +3002,10 @@ async function scheduleAssrOntoTrip(
        honest. Drop the leg's stops on every other trip so the newest assignment
        is the only one. Scoped to assr_case_id + stop_type, so it can never touch
        an SO/DO stop (their assr_case_id is null) or this case's other legs. */
-    const { error: staleErr } = await sb.from('trip_stops').delete()
-      .eq('assr_case_id', caseId).eq('stop_type', stopType).neq('trip_id', tripIdStr);
+    const { error: staleErr } = others.stopIds.length
+      ? await sb.from('trip_stops').delete()
+        .eq('assr_case_id', caseId).eq('stop_type', stopType).neq('trip_id', tripIdStr).in('id', others.stopIds)
+      : { error: null };
     if (staleErr) {
       return {
         state: 'FAILED',

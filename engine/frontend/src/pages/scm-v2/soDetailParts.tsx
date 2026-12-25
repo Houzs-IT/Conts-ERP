@@ -4,10 +4,12 @@
 import type { ReactNode } from "react";
 import { ArrowLeft, CircleDot, Warehouse } from "lucide-react";
 import { Badge } from "../../components/Badge";
+import { usePageHeaderOffset } from "../../components/usePageHeaderOffset";
 import { isSystemServiceCode, SoSourceChips, SoStockPill } from "../../components/SoSourceChips";
 import { useUpdateSoItemStockStatus } from "../../vendor/scm/lib/sales-order-queries";
 import type { Column } from "../../components/DataTable";
 import type { coverageStateOf } from "../../components/coverage-state";
+import type { LinePhotoSource } from "../../vendor/scm/lib/so-line-photo";
 import { SoLinePhotoStrip } from "../../components/scm-v2/SoLinePhotoStrip";
 import { LineFilesButton } from "../../components/doc-attachments/DocAttachments";
 import { OrderSlipPhoto } from "../../vendor/scm/components/OrderSlipPhoto";
@@ -307,13 +309,18 @@ export function OrderTotalCard({
   header,
   subtotalSen,
   discountSen,
+  totalDiscountSen,
   totalSen,
   title = "Order total",
   statusShown,
 }: {
   header: SoTotalHeader;
   subtotalSen: number;
+  /** Every discount the total takes off: the lines' own and the whole-document one. */
   discountSen: number;
+  /** The whole-document part of `discountSen`. The card prints it as "Total discount" and the rest, the lines', as
+      "Discount" (owner's words, 25 Dec 2026); one "Discount" row showing both read as a line discount. */
+  totalDiscountSen: number;
   totalSen: number;
   /** A quotation's words and status; a sales order uses its own. */
   title?: string;
@@ -327,11 +334,11 @@ export function OrderTotalCard({
   const feeSen = totalSen - (subtotalSen - discountSen);
   const st = statusShown ?? displayStatusFor(header);
   return (
-    <div className="rounded-lg bg-sidebar px-5 py-5 text-sidebar-ink shadow-stone">
-      <div className="font-mono text-[10px] font-semibold uppercase tracking-brand text-sidebar-ink-muted">
+    <div className="rounded-lg border border-border bg-surface px-5 py-5 text-ink shadow-stone">
+      <div className="font-mono text-[10px] font-semibold uppercase tracking-brand text-ink-muted">
         {title}
       </div>
-      <div className="mt-1.5 font-money text-[30px] font-bold leading-none tracking-tight text-white">
+      <div className="mt-1.5 font-money text-[30px] font-bold leading-none tracking-tight text-ink">
         {fmtMoney(totalSen, header.currency)}
       </div>
       <div className="mt-3 flex items-center gap-2">
@@ -344,15 +351,19 @@ export function OrderTotalCard({
                 ? "bg-accent-bright"
                 : st.tone === "error"
                   ? "bg-err"
-                  : "bg-sidebar-ink-muted"
+                  : "bg-ink-muted"
           )}
         />
-        <span className="text-[12.5px] text-sidebar-ink-muted">{st.blurb}</span>
+        <span className="text-[12.5px] text-ink-muted">{st.blurb}</span>
       </div>
 
-      <div className="mt-4 space-y-2 border-t border-white/10 pt-4">
+      <div className="mt-4 space-y-2 border-t border-border-subtle pt-4">
         <TotalLine k="Subtotal" v={fmtMoney(subtotalSen, header.currency)} />
-        <TotalLine k="Discount" v={fmtMoney(discountSen, header.currency)} />
+        {discountSen !== totalDiscountSen && (
+          <TotalLine k="Discount" v={fmtMoney(discountSen - totalDiscountSen, header.currency)} />
+        )}
+        {/* `|| 0`: a sum negated from nothing is -0, which printed as "RM -0.00". */}
+        <TotalLine k="Total discount" v={fmtMoney(totalDiscountSen || 0, header.currency)} />
         {feeSen > 0 && (
           <TotalLine k="Delivery fee" v={fmtMoney(feeSen, header.currency)} />
         )}
@@ -382,17 +393,17 @@ function TotalLine({
     <div className="flex items-center justify-between">
       <span
         className={cn(
-          "text-[12.5px] text-sidebar-ink-muted",
-          strong && "text-white font-semibold"
+          "text-[12.5px] text-ink-muted",
+          strong && "text-ink font-semibold"
         )}
       >
         {k}
       </span>
       <span
         className={cn(
-          "font-money text-[13px] font-semibold text-sidebar-ink",
-          muted && "text-sidebar-ink-muted",
-          strong && "text-[16px] font-bold text-accent-bright"
+          "font-money text-[13px] font-semibold text-ink",
+          muted && "text-ink-muted",
+          strong && "text-[16px] font-bold text-accent-ink"
         )}
       >
         {v}
@@ -417,7 +428,8 @@ function ServiceCompleteButton({ docNo, itemId, done }: { docNo: string; itemId:
 const CONTS_LINE_DATES = [['processing', 'Processing', 'line_processing_date'], ['delivery', 'Delivery', 'line_delivery_date']] as const;
 
 /** The read-only line table's columns; the same set for By item and (narrowed) By area / By category. */
-export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency, status, coverage }: {
+export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency, status, coverage, photoSource = "so" }: {
+  photoSource?: LinePhotoSource;
   docNo: string;
   docId: string | undefined;
   currency: string | undefined;
@@ -430,6 +442,10 @@ export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency,
       label: "Item",
       alwaysVisible: true,
       getValue: (l) => l.item_code,
+      /* Conts filters by the name the row shows (Built-in - Wardrobe), not the code. */
+      getFilterValues: CONTS_LINES_BY_NAME
+        ? (l) => [contsLineIdentity({ code: l.item_code, description: l.description, variant: "" }).primary]
+        : undefined,
       render: (l) => {
         /* Item CODE first, then the variant subtitle; description dropped (owner 2026-07-24) — the shared order-line rule
            (vendor/shared/line-identity.ts, which carries the four-report history
@@ -465,7 +481,8 @@ export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency,
                 / variant trio; this is free text that appears nowhere else on the
                 row), and it WRAPS rather than truncating — a half-shown
                 instruction is worse than none. */}
-            {remark && (
+            {/* Conts reads the remark in its own column, shown by default, so the item cell keeps name + SKU only. */}
+            {remark && !CONTS_LINES_BY_NAME && (
               <div className="mt-1 whitespace-pre-wrap break-words text-[11.5px] italic leading-snug text-ink-secondary">
                 {remark}
               </div>
@@ -540,7 +557,8 @@ export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency,
       ),
     },
     /* Remark as its OWN column — hidden by default because the text already
-       renders under the item above, where it is read. This column exists so the
+       renders under the item above, where it is read (Conts shows it here
+       instead, so it is visible by default there). This column exists so the
        remark is SEARCHABLE, filterable and lands in the CSV export: a `render`
        has no getValue, so without it the instruction is invisible to every one
        of those (the same reason the Stock / Incoming PO pair below carry one). */
@@ -548,7 +566,7 @@ export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency,
       key: "remark",
       label: "Remark",
       width: "220px",
-      defaultHidden: true,
+      defaultHidden: !CONTS_LINES_BY_NAME,
       getValue: (l) => (l.remark ?? "").trim(),
       render: (l) => {
         const remark = (l.remark ?? "").trim();
@@ -574,7 +592,7 @@ export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency,
         <div className="flex flex-nowrap items-center gap-1.5 overflow-hidden">
           {(l.photo_urls ?? []).length > 0 && (
             <SoLinePhotoStrip
-              source="so"
+              source={photoSource}
               docId={docNo}
               itemId={l.id}
               photoKeys={l.photo_urls ?? []}
@@ -625,10 +643,11 @@ export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency,
 // ─── Aside ─────────────────────────────────────────────────────────────────
 
 /** The right-hand cards, the same in view and in edit. */
-export function SoDetailAsideCards({ header, subtotalSen, discountSen, totalSen, slipImageKey, renoMode, nameOf }: {
+export function SoDetailAsideCards({ header, subtotalSen, discountSen, totalDiscountSen, totalSen, slipImageKey, renoMode, nameOf }: {
   header: SoAsideHeader;
   subtotalSen: number;
   discountSen: number;
+  totalDiscountSen: number;
   totalSen: number;
   slipImageKey: string | null;
   renoMode: boolean;
@@ -640,6 +659,7 @@ export function SoDetailAsideCards({ header, subtotalSen, discountSen, totalSen,
             header={header}
             subtotalSen={subtotalSen}
             discountSen={discountSen}
+            totalDiscountSen={totalDiscountSen}
             totalSen={totalSen}
           />
 
@@ -647,7 +667,7 @@ export function SoDetailAsideCards({ header, subtotalSen, discountSen, totalSen,
               is removed from the SO document view for EVERYONE — costing
               moves to the separate Finance "Fulfillment Costing" module.
               The customer-facing OrderTotalCard above (Subtotal / Discount /
-              Total) stays; only cost/margin is gone. */}
+              Total discount / Total) stays; only cost/margin is gone. */}
 
           {/* The customer's handwritten slip, photographed on the phone.
               It lives on the order (slip_image_key, mig 0033) and until
@@ -959,6 +979,7 @@ export function SoDetailHeader({ title, docNo, status, meta, onBack, actions, ch
   /** Beside the status, e.g. the On hold marker. */
   chips?: ReactNode;
 }) {
+  const desktopHeaderRef = usePageHeaderOffset();
   return (
     <>
       <div className="sticky top-0 z-20 -mx-4 -mt-4 bg-sidebar text-sidebar-ink shadow-slab md:hidden">
@@ -986,7 +1007,7 @@ export function SoDetailHeader({ title, docNo, status, meta, onBack, actions, ch
       {/* Nick 2026-07-09 — pinned. TopNavbar sits sticky top-0 z-30 h-12 inside the SAME scrolling <main>, so a naive
           top-0 here parks the title BEHIND it; z-20 stacks above the section cards and below the nav. At lg the chrome
           is the single 52px bar. */}
-      <div className="sticky top-12 lg:top-[52px] z-20 -mx-4 hidden border-b border-border bg-bg/95 px-4 py-4 backdrop-blur-sm sm:-mx-6 sm:px-6 md:block">
+      <div ref={desktopHeaderRef} className="sticky top-12 lg:top-[52px] z-20 -mx-4 hidden border-b border-border bg-bg/95 px-4 py-4 backdrop-blur-sm sm:-mx-6 sm:px-6 md:block">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
             <button

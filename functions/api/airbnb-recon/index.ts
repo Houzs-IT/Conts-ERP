@@ -1,11 +1,12 @@
 import { type Env, all, json, fail, mytToday } from '../../_lib/db';
 import { requireSession, hasColumn } from '../../_lib/auth';
 import { can } from '../../_lib/access';
-import { reconcileMonth, proposeIncomeType, RULES, INCOME_KINDS, type ReconTxn, type Stay } from '../../_lib/airbnbRecon';
+import { reconcileMonth, proposeIncomeType, RULES, INCOME_KINDS, type Line, type ReconTxn, type Recorded, type Stay } from '../../_lib/airbnbRecon';
 import { bulkEligible, checkIncomeType, incomeKey, type Applied } from '../../_lib/airbnbConfirm';
 import { confirmContext, planWith, previewOf } from '../../_lib/airbnbConfirmLoad';
 import { hasIncomeTypes, loadIncomeTypes, type IncomeType } from './income-types';
 import { incomeLockedMonths } from '../../_lib/ownerLocks';
+import { breakdownPayouts, type PayoutTxn } from '../../_lib/airbnbPayouts';
 
 /* Finance > Airbnb reconciliation (chew, 10 Nov 2026; docs/superpowers/plans/2026-11-10-airbnb-reconciliation.md).
    Airbnb's transaction lines for a month, from the uploaded CSVs, matched to the reservations by confirmation code and
@@ -69,15 +70,41 @@ export async function loadMonth(env: Env, month: string, today: string) {
   const codeRows = codes.length
     ? await all<TxnRow>(env, `SELECT ${TXN_COLS} FROM airbnb_transactions WHERE code IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND month <> ?`, JSON.stringify(codes), month)
     : [];
-  return { recon: reconcileMonth(month, [...monthRows, ...codeRows].map(txnOf), stays, today), files, months };
+  // The payouts the system already holds for those bookings (owner workbook lines, one per Airbnb monthly instalment):
+  // a long stay's earlier instalment counts though its month's file is not uploaded (chew, 27 Nov 2026).
+  const recordedRows = codes.length
+    ? await all<{ id: string; code: string; amount: number; date: string | null }>(env, `
+      SELECT b.id, UPPER(TRIM(r.external_ref)) AS code, b.amount, COALESCE(b.received_on::text, b.created_at::text) AS date
+      FROM booking_payments b JOIN reservations r ON r.id = b.reservation_id
+      WHERE b.source = 'owner_workbook' AND b.kind = 'ota_payout' AND b.status = 'received'
+        AND UPPER(TRIM(r.external_ref)) IN (SELECT jsonb_array_elements_text(?::text::jsonb))`, JSON.stringify(codes))
+    : [];
+  const recorded: Recorded[] = recordedRows.map(p => ({ id: p.id, code: p.code, amount: Number(p.amount), date: (p.date ?? '').slice(0, 10) }));
+  return { recon: reconcileMonth(month, [...monthRows, ...codeRows].map(txnOf), stays, today, recorded), files, months };
 }
 
-interface DecisionRow { id: string; code: string; action: string; note: string | null; applied: string | null; confirmed_at: string; confirmed_by: string | null }
-interface RecordedRow { code: string | null; transaction_ids: string | null; type_id: string | null; sub_type_id: string | null; amount: number }
+export interface PayoutRow {
+  id: string; dedupe_key: string; payout_key: string | null; txn_date: string; type: string; code: string | null; guest: string | null;
+  listing: string | null; details: string | null; currency: string | null; amount: number; paid_out: number;
+}
+export interface DecisionRow { id: string; code: string; action: string; note: string | null; applied: string | null; confirmed_at: string; confirmed_by: string | null }
+export interface RecordedRow { code: string | null; transaction_ids: string | null; type_id: string | null; sub_type_id: string | null; amount: number }
 /** A recorded income line's key, as incomeKey gives it for the line it came from. */
-const recordedKey = (r: RecordedRow) => {
+export const recordedKey = (r: RecordedRow) => {
   try { return (JSON.parse(r.transaction_ids ?? '[]') as string[]).join(','); } catch { return ''; }
 };
+
+export const PAYOUT_COLS = 'id, dedupe_key, payout_key, txn_date, type, code, guest, listing, details, currency, amount, paid_out';
+/** Each payout's breakdown (airbnbPayouts.ts), with what finance has decided and the company income it recorded. */
+export function payoutBreakdowns(payoutRows: PayoutRow[], lines: Line[], decisions: Pick<DecisionRow, 'code'>[], recorded: RecordedRow[]) {
+  return breakdownPayouts(payoutRows.map((r): PayoutTxn => ({
+    id: r.id, dedupeKey: r.dedupe_key, payoutKey: r.payout_key, txnDate: r.txn_date, type: r.type, code: r.code, guest: r.guest, listing: r.listing,
+    details: r.details, currency: r.currency, amount: Number(r.amount), paidOut: Number(r.paid_out),
+  })), lines, {
+    decided: new Set(decisions.map(d => d.code)),
+    income: new Map(recorded.flatMap(r => recordedKey(r).split(',').filter(Boolean).map(id => [id, { typeId: r.type_id, subTypeId: r.sub_type_id }] as const))),
+  });
+}
 
 /** GET /api/airbnb-recon?month=YYYY-MM (default last month) — the month's reconciliation, and for step 2: each line's
  *  decision, the type each company income line starts with, what confirming would change (`preview`; for a line to
@@ -94,7 +121,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   // Migration 0259: income types, and company income by type. Until it runs the page only shows, as in step 1.
   const confirmReady = await hasIncomeTypes(env);
 
-  const [{ recon, files, months }, decisions, types, recorded] = await Promise.all([
+  // Migration 0502: each line's payout, for the payouts' breakdown. Until it runs the Bank transfers tab lists them only.
+  const linked = await hasColumn(env, 'airbnb_transactions', 'payout_key');
+  const [{ recon, files, months }, decisions, types, recorded, payoutRows] = await Promise.all([
     loadMonth(env, month, today),
     confirmReady ? all<DecisionRow>(env, `
       SELECT d.id, d.code, d.action, d.note, d.applied, d.confirmed_at, u.full_name AS confirmed_by
@@ -102,6 +131,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     confirmReady ? loadIncomeTypes(env) : Promise.resolve([] as IncomeType[]),
     confirmReady ? all<RecordedRow>(env, `SELECT code, transaction_ids, type_id, sub_type_id, amount FROM airbnb_company_income WHERE month = ?`, month)
       : Promise.resolve([] as RecordedRow[]),
+    linked ? all<PayoutRow>(env, `
+      SELECT ${PAYOUT_COLS} FROM airbnb_transactions WHERE month = ?`, month) : Promise.resolve([] as PayoutRow[]),
   ]);
 
   const decided = new Map(decisions.map(d => [d.code, d]));
@@ -136,6 +167,14 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     return { ...l, income, decision, preview, previewSet, bulk, lockedMonths };
   });
 
+  const breakdown = payoutBreakdowns(payoutRows, recon.lines, decisions, recorded);
+  // Migration 0503: the journal entry made for each payout (journal.ts).
+  const journals = linked && (await hasColumn(env, 'airbnb_payout_journals', 'payout_key'))
+    ? new Map((await all<{ payout_key: string; je_no: string; total_sen: number; posted_at: string }>(env,
+      `SELECT payout_key, je_no, total_sen, posted_at FROM airbnb_payout_journals WHERE month = ?`, month)).map(j => [j.payout_key, j]))
+    : new Map<string, { payout_key: string; je_no: string; total_sen: number; posted_at: string }>();
+  const keyOfPayout = new Map(payoutRows.map(r => [r.id, r.dedupe_key]));
+
   return json({
     ready: true, confirmReady, month, today, mayUpload,
     mayConfirm: confirmReady && can(session, 'airbnbRecon', 'edit'), mayManageTypes: confirmReady && can(session, 'airbnbRecon', 'full'),
@@ -144,7 +183,12 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     files: files.map(f => ({ id: f.id, fileName: f.file_name, lines: Number(f.row_count), added: Number(f.added), duplicates: Number(f.duplicates), uploadedAt: f.uploaded_at, uploadedBy: f.uploaded_by })),
     lines, summary: recon.summary, totals: recon.totals,
     recordedIncome: recorded.map(r => ({ code: r.code, key: recordedKey(r), typeId: r.type_id, subTypeId: r.sub_type_id, amount: Number(r.amount) })),
-    payouts: recon.payouts.map(p => ({ id: p.id, date: p.txnDate, arrivingBy: p.arrivingBy ?? null, details: p.details, referenceCode: p.referenceCode ?? null, paidOut: p.paidOut })),
+    payoutsLinked: linked,
+    payouts: recon.payouts.map(p => ({
+      id: p.id, date: p.txnDate, arrivingBy: p.arrivingBy ?? null, details: p.details, referenceCode: p.referenceCode ?? null, paidOut: p.paidOut,
+      breakdown: breakdown.get(p.id) ?? null,
+      journal: ((j) => (j ? { jeNo: j.je_no, totalSen: Number(j.total_sen), postedAt: j.posted_at } : null))(journals.get(keyOfPayout.get(p.id) ?? '')),
+    })),
     loose: recon.loose.map(t => ({ id: t.id, date: t.txnDate, type: t.type, details: t.details, amount: t.amount })),
   });
 };

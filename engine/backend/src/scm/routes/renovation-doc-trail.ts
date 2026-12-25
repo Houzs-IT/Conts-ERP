@@ -8,6 +8,7 @@ import { supabaseAuth } from '../middleware/auth';
 import { requireActiveCompanyId } from '../lib/companyScope';
 import { soCoverage } from './mfg-sales-orders';
 import { withListMemo } from '../lib/mrp-list-memo';
+import { createStepTimer, serverTimingHeader } from '../lib/step-timer';
 
 export const renovationDocTrail = new Hono<{ Bindings: Env; Variables: Variables }>();
 renovationDocTrail.use('*', supabaseAuth);
@@ -33,13 +34,13 @@ export function stepOf(r: TrailRow): TrailStep {
   }
   if (r.kind === 'production') {
     if (r.done) return { ...base, word: 'Completed', tone: 'done', date: r.done };
-    if (r.started) return { ...base, word: 'In progress, due', tone: 'active', date: r.expected };
-    return { ...base, word: 'Not started, due', tone: 'wait', date: r.expected };
+    if (r.started) return { ...base, word: 'In progress', tone: 'active', date: r.expected };
+    return { ...base, word: 'Not started', tone: 'wait', date: r.expected };
   }
   if (r.kind === 'gr') return { ...base, word: 'Received', tone: 'done', date: r.done };
   if (s === 'DRAFT') return { ...base, word: 'Draft delivery', tone: 'wait', date: r.expected };
   if (r.done) return { ...base, word: 'Delivered', tone: 'done', date: r.done };
-  return { ...base, word: 'Confirmed, due', tone: 'active', date: r.expected };
+  return { ...base, word: 'Confirmed', tone: 'active', date: r.expected };
 }
 
 export const trailOf = (rows: readonly TrailRow[]): TrailStep[] => [...rows]
@@ -67,16 +68,19 @@ export type LineStock = 'stock' | 'po' | 'shortage' | null;
 export interface LineStatus { stock: LineStock; incomingPo: string | null; eta: string | null; steps: TrailStep[] }
 type LineRow = TrailRow & { line: string };
 
+export type LineCover = { source?: string | null; po?: string | null; eta?: string | null };
+export type LineStockStatus = Omit<LineStatus, 'steps'>;
+
+export function lineStockOf(c: LineCover | undefined): LineStockStatus {
+  const source = c?.source === 'stock' || c?.source === 'po' || c?.source === 'shortage' ? c.source : null;
+  return { stock: source, incomingPo: source === 'po' ? c?.po ?? null : null, eta: source === 'po' ? c?.eta ?? null : null };
+}
+
 export function lineStatuses(
-  ids: readonly string[], rows: readonly LineRow[],
-  cover: ReadonlyMap<string, { source?: string | null; po?: string | null; eta?: string | null }>,
+  ids: readonly string[], rows: readonly LineRow[], cover: ReadonlyMap<string, LineCover>,
 ): Record<string, LineStatus> {
   const out: Record<string, LineStatus> = {};
-  for (const id of ids) {
-    const c = cover.get(id);
-    const source = c?.source === 'stock' || c?.source === 'po' || c?.source === 'shortage' ? c.source : null;
-    out[id] = { stock: source, incomingPo: source === 'po' ? c?.po ?? null : null, eta: source === 'po' ? c?.eta ?? null : null, steps: trailOf(rows.filter((r) => r.line === id)) };
-  }
+  for (const id of ids) out[id] = { ...lineStockOf(cover.get(id)), steps: trailOf(rows.filter((r) => r.line === id)) };
   return out;
 }
 
@@ -87,6 +91,8 @@ renovationDocTrail.get('/lines', async (c) => {
   if (!co.ok) return c.json(co.refusal, 409);
   const ids = [...new Set((c.req.query('ids') ?? '').split(',').map((s) => s.trim()).filter((s) => UUID.test(s)))].slice(0, 400);
   if (ids.length === 0) return c.json({ lines: {} });
+  const routeTimer = createStepTimer('route');
+  const mrpTimer = createStepTimer('mrp');
   const { results } = await (c.env.DB as unknown as Db).prepare(
     `WITH ids AS (SELECT unnest(string_to_array(?::text, ',')) AS id)
      SELECT i.so_item_id::text AS line, 'po' AS kind, po.id::text AS id, po.po_number AS no, po.status::text AS status, po.on_hold, po.expected_at::text AS expected, NULL::text AS started, po.received_at::text AS done, s.name AS who
@@ -104,11 +110,23 @@ renovationDocTrail.get('/lines', async (c) => {
        FROM scm.delivery_order_items di JOIN ids ON ids.id = di.so_item_id::text JOIN scm.delivery_orders d ON d.id = di.delivery_order_id
        JOIN scm.mfg_sales_orders so ON so.doc_no = d.so_doc_no AND so.company_id = ?`,
   ).bind(ids.join(','), co.companyId, co.companyId, co.companyId, co.companyId).all<LineRow>();
+  routeTimer.lap('documents');
   // Stock is best effort: when the stock count fails the documents still show.
   /* The picker asks in pages; the whole-company stock count is the same for each page, so it is worked out once and
      reused for a few seconds (as the list screens do) instead of once per page. */
-  const cov = await withListMemo(`doc-trail-lines:${co.companyId}`, () => soCoverage(c, c.get('supabase')));
-  return c.json({ lines: lineStatuses(ids, results ?? [], cov.coverage as ReadonlyMap<string, { source?: string | null; po?: string | null; eta?: string | null }>) });
+  // stock=0: the caller already has each line's stock from its own run of the same plan.
+  if (c.req.query('stock') === '0') {
+    c.header('Server-Timing', serverTimingHeader(routeTimer));
+    return c.json({ lines: lineStatuses(ids, results ?? [], new Map()) });
+  }
+  const mrpRun = { didCompute: false };
+  const cov = await withListMemo(`doc-trail-lines:${co.companyId}`, () => {
+    mrpRun.didCompute = true;
+    return soCoverage(c, c.get('supabase'), null, mrpTimer);
+  });
+  routeTimer.lap(mrpRun.didCompute ? 'mrp' : 'mrp-memo');
+  c.header('Server-Timing', serverTimingHeader(routeTimer, mrpTimer));
+  return c.json({ lines: lineStatuses(ids, results ?? [], cov.coverage as ReadonlyMap<string, LineCover>) });
 });
 
 renovationDocTrail.get('/', async (c) => {

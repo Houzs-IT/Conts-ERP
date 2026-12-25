@@ -4,6 +4,7 @@
 //
 // Run: SESSION_SECRET=<the server's> API_BASE=http://localhost:8788 node scripts/api-checks/qc-polish-2.mjs
 import { call, check, done } from './harness.mjs';
+import { onOfficeTab } from '../../src/lib/maintenanceOrder.ts';
 
 const day = (n) => new Date(Date.now() + 8 * 3600e3 + n * 864e5).toISOString().slice(0, 10);
 const today = day(0);
@@ -90,9 +91,10 @@ const t = trend?.totals ?? {};
 check('income less owner costs is the operator share plus the owners\' share (within top-ups and adjustments)',
   typeof t.statementIncome === 'number' && Math.abs(t.statementIncome - t.ownerCosts - t.managementFees - t.netOwnerPayout) <= Math.abs(t.netOwnerPayout) + 1, JSON.stringify(t));
 
-// 8. The maintenance badge says what it is made of.
+// 8. The maintenance badge counts the jobs waiting for the office (Waiting for office, 0462), not every open job.
 const nav = (await call('GET', '/api/nav/badges')).json;
-check('maintenance badge carries its awaiting-approval part', typeof nav?.maintenanceAwaiting === 'number' && nav.maintenanceAwaiting <= nav.maintenance, JSON.stringify({ m: nav?.maintenance, a: nav?.maintenanceAwaiting }));
+const jobs = (await call('GET', '/api/maintenance/issues')).json?.data ?? [];
+check('maintenance badge is the Waiting for office count', nav?.maintenance === jobs.filter(onOfficeTab).length, JSON.stringify({ m: nav?.maintenance }));
 
 for (const r of [staying, leaving]) if (r) await call('POST', `/api/reservations/${r.id}/cancel`, { reason: 'QC check cleanup' });
 done();

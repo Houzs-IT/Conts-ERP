@@ -3,6 +3,7 @@
    its sub-categories. Same pill look as the Houzs category chips. */
 import type { CatalogGroup } from '../../../vendor/shared/renovation-catalog';
 import { useRenovationCatalog } from '../../../vendor/scm/lib/renovation-catalog-queries';
+import { useVisibleSkuCategories } from '../../../vendor/scm/lib/mfg-products-queries';
 
 /* Phone: one row that scrolls sideways, the cut-off chip at the edge showing there is more,
    instead of three wrapped rows pushing the list off the first screen. */
@@ -10,7 +11,7 @@ const rowClass = 'flex gap-1.5 max-sm:overflow-x-auto max-sm:[scrollbar-width:no
 
 const chipClass = (active: boolean, small = false) =>
   [
-    'shrink-0 whitespace-nowrap rounded-full border font-semibold tracking-wide transition-all duration-150',
+    'shrink-0 whitespace-nowrap rounded-full border font-semibold tracking-wide transition-all duration-150 max-sm:min-h-11',
     small ? 'px-3 py-1 text-[12px]' : 'px-4 py-1.5 text-[13px]',
     active
       ? 'border-primary bg-primary text-white shadow-sm'
@@ -29,14 +30,18 @@ export function CatalogChips({
   onSub: (s: string | null) => void;
 }) {
   const catalog = useRenovationCatalog();
-  const subs = group ? catalog.pickable(group, sub) : [];
+  /* A salesperson on one brand sees only the groups and sub-categories that hold SKUs offered to them. */
+  const visible = useVisibleSkuCategories().data;
+  const limit = visible?.limited ? visible : null;
+  const subs = (group ? catalog.pickable(group, sub) : []).filter((s) => !limit || limit.subs.includes(s.code) || s.code === sub);
+  const groups = catalog.groups.filter((g) => !limit || limit.groups.includes(g.code) || g.code === group);
   return (
     <div className="space-y-2">
       <div role="group" aria-label="Category group" className={rowClass}>
         <button type="button" className={chipClass(group === null)} aria-pressed={group === null} onClick={() => { onGroup(null); onSub(null); }}>
           All
         </button>
-        {catalog.groups.map((g) => (
+        {groups.map((g) => (
           <button
             key={g.code}
             type="button"

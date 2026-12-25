@@ -30,11 +30,13 @@ import { useMfgProducts } from '../../vendor/scm/lib/mfg-products-queries';
 import { variantKeyLabel } from '../../vendor/scm/lib/variant-key-label';
 import {
   useStockTransferDetail,
+  STOCK_TRANSFER_REF,
   useCancelStockTransfer,
   useUpdateStockTransferNotes,
   type StockTransferItemInput,
   type StockTransferStatus,
 } from '../../vendor/scm/lib/stock-queries';
+import { useDocNumberInAddress } from '../../lib/docRef';
 import styles from './SalesOrderDetail.module.css';
 import { PageHeader } from '../../components/Layout';
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
@@ -172,7 +174,7 @@ function EditableTransferLineRow({
           style={{
             textAlign: 'right',
             fontFamily: 'var(--font-mono)',
-            color: isOverdrawn ? 'var(--c-festive-b, #B8331F)' : 'var(--c-ink)',
+            color: isOverdrawn ? 'var(--c-festive-b, var(--c-festive-b))' : 'var(--c-ink)',
           }}
         />
       </td>
@@ -201,7 +203,7 @@ function EditableTransferLineRow({
 }
 
 export const StockTransferDetail = () => {
-  const { id }   = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
@@ -210,7 +212,9 @@ export const StockTransferDetail = () => {
   const [historyOpen, setHistoryOpen] = useState(false);
   const closeHistory = useCallback(() => setHistoryOpen(false), []);
 
-  const detail = useStockTransferDetail(id ?? null);
+  const detail = useStockTransferDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.transfer.id;
+  useDocNumberInAddress(STOCK_TRANSFER_REF, docRef, detail.data);
   const cancel = useCancelStockTransfer();
   const updateNotes = useUpdateStockTransferNotes();
 
@@ -463,6 +467,16 @@ export const StockTransferDetail = () => {
               {isPosted && !editing && (
                 <Button variant="ghost" size="md" onClick={onCancel} disabled={cancel.isPending}>
                   <Ban {...ICON} /> {cancel.isPending ? 'Cancelling…' : 'Cancel'}
+                </Button>
+              )}
+              {status === 'CANCELLED' && detail.data.stockNotBack && (
+                <Button variant="primary" size="md" disabled={cancel.isPending}
+                  title="The cancel did not move all the stock back; this moves the rest"
+                  onClick={() => id && cancel.mutate(id, {
+                    onSuccess: () => detail.refetch(),
+                    onError: (err) => notify({ title: 'Finish cancel failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+                  })}>
+                  <Ban {...ICON} /> {cancel.isPending ? 'Moving stock back…' : 'Finish cancel'}
                 </Button>
               )}
               <Button variant="ghost" size="md" onClick={() => navigate('/scm/stock-transfers')}>

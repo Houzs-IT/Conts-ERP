@@ -2,11 +2,13 @@
    server side is engine/backend/src/scm/routes/doc-attachments.ts: each document answers on its own prefix, so the
    document's own access rules decide who may look and who may add or remove. */
 
+import { humanApiError } from '../../vendor/scm/lib/authed-fetch';
 import { fmtDateTime } from '@2990s/shared';
 import { authedFetch, API_URL } from '../../vendor/scm/lib/authed-fetch';
 import { readAuthPass, readAuthToken } from '../../lib/authToken';
 import { companyHeader } from '../../lib/activeCompany';
 import { prepareImageForUpload } from '../../lib/imagePipeline';
+import { correlatedFetch } from '../../lib/requestCorrelation';
 
 export type DocType =
   | 'quotation' | 'sales_order' | 'variation_order' | 'purchase_order' | 'production_order' | 'delivery_order' | 'goods_received'
@@ -29,6 +31,8 @@ export interface DocFile {
   readOnly: boolean;
   /** For a file carried from upstream: where it is kept, e.g. "Sales order SO-2610-0003". */
   from?: string;
+  /** A file the page adds from another document (a voucher's AP invoice): the document that serves it. */
+  home?: { type: DocType; id: string };
 }
 
 export interface LineFiles { id: string; lineNo: number; sku: string; description: string; files: DocFile[] }
@@ -79,6 +83,9 @@ const base = (type: DocType, id: string) => `${PREFIX[type]}/${encodeURIComponen
 /** The path api.fetchBlobUrl / MediaLightbox stream a file from (its last segment is the file id). */
 export const filesBaseUrl = (type: DocType, id: string) => `/api/scm${base(type, id)}`;
 
+/** Where one file is served from: the document it is kept on when the page added it from there, else the one shown. */
+export const fileBaseUrl = (f: DocFile, type: DocType, id: string) => (f.home ? filesBaseUrl(f.home.type, f.home.id) : filesBaseUrl(type, id));
+
 export const ACCEPT = 'image/*,video/*,application/pdf,.heic,.heif';
 export const MAX_FILE_MB = 25;
 export const MAX_VIDEO_MB = 95;
@@ -102,10 +109,10 @@ export async function listDocFiles(type: DocType, id: string): Promise<DocFilesR
 /** One file's bytes, with the session (the PDFs read photos through this). */
 export async function fetchDocFileBlob(type: DocType, id: string, fileId: string): Promise<Blob> {
   const pass = readAuthPass();
-  const res = await fetch(`${API_URL}${base(type, id)}/${encodeURIComponent(fileId)}`, {
+  const res = await correlatedFetch(`${API_URL}${base(type, id)}/${encodeURIComponent(fileId)}`, {
     headers: { authorization: `Bearer ${readAuthToken()}`, ...(pass ? { 'x-session-pass': pass } : {}), ...companyHeader() },
   });
-  if (!res.ok) throw new Error(`attachment ${res.status}`);
+  if (!res.ok) throw new Error(humanApiError(res.status, await res.text().catch(() => '')));
   return res.blob();
 }
 
@@ -173,7 +180,7 @@ export async function uploadDocFile(
       let json: Record<string, unknown> = {};
       try { json = JSON.parse(xhr.responseText) as Record<string, unknown>; } catch { /* plain text answer */ }
       if (xhr.status >= 200 && xhr.status < 300) resolve(json as unknown as UploadResult);
-      else reject(new Error(String(json.message ?? json.error ?? `Upload failed (${xhr.status}).`)));
+      else reject(new Error(humanApiError(xhr.status, xhr.responseText)));
     };
     xhr.onerror = () => reject(new Error('The upload did not reach the server. Check the connection and try again.'));
     xhr.send(body);

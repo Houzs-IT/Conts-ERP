@@ -63,11 +63,13 @@ vi.mock('../../vendor/scm/lib/payment-voucher-queries', () => ({
     { id: 1, supplier_id: 'sup-1', pv_id: 'pv-old', pv_number: 'PV-2608-777', amount_sen: 80000, applied_sen: 30000, remaining_sen: 50000, created_at: '2026-08-20' },
   ], totalRemainingSen: 50000 }, isLoading: false }),
 }));
-vi.mock('../../lib/idempotency', () => ({ useIdempotencyKey: () => 'idem-1' }));
+vi.mock('../../lib/idempotency', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/idempotency')>()), useIdempotencyKey: () => 'idem-1' }));
 /* The AP invoices (non-stock bills) the picker lists BESIDE the PIs. */
 vi.mock('../../vendor/scm/lib/ap-invoice-queries', () => ({
   useApInvoices: () => ({ data: { rows: [
     { kind: 'API', id: 'api-1', invoiceNumber: '2990-API-2609-001', supplierId: 'sup-1', supplierCode: 'S001', supplierName: 'Foshan Chairs', supplierInvoiceRef: 'RENT-9', invoiceDate: '2026-09-03', dueDate: null, currency: 'MYR', totalSen: 42000, paidSen: 0, outstandingSen: 42000, status: 'POSTED' },
+    /* What owners are owed for a month: paid on the Unit report, so not offered here. */
+    { kind: 'API', id: 'api-own', invoiceNumber: '2990-API-2609-009', supplierId: 'sup-own', supplierCode: 'S009', supplierName: 'Owner Shares', supplierInvoiceRef: 'PS SEP26', invoiceDate: '2026-09-30', dueDate: null, currency: 'MYR', totalSen: 90000, paidSen: 0, outstandingSen: 90000, status: 'POSTED', ownerMonth: '2026-09' },
   ] }, isLoading: false }),
 }));
 /* The company's pay-from bank (BANK_PAY_DEFAULT); unset = the receive bank. */
@@ -102,6 +104,7 @@ vi.mock('../../vendor/scm/lib/suppliers-queries', () => ({
     { id: 'sup-405', code: '405-Z002', name: 'Zhejiang Ju Miao', currency: 'MYR' },
     /* No invoice anywhere — the prepay-only case. */
     { id: 'sup-2', code: 'S002', name: 'Empty Hands Sdn Bhd', currency: 'MYR' },
+    { id: 'sup-own', code: 'S009', name: 'Owner Shares', currency: 'MYR' },
   ], isLoading: false }),
   useSupplierDetail: () => ({ data: { supplier: { id: 'sup-1', currency: 'MYR' } } }),
 }));
@@ -204,6 +207,16 @@ describe('an AP invoice beside the purchase invoices (owner 2026-09-06)', () => 
   });
 });
 
+/* chew, 23 Dec 2026: owners are paid by ticking units on the Unit report, which makes the voucher itself. */
+describe('what owners are owed for a month', () => {
+  test('is named and not offered, also when the address asks for it', () => {
+    draw('/scm/payment-vouchers/new?type=ap&supplier=sup-own&pi=api-own');
+    expect(screen.getByText('2990-API-2609-009 owes owners, unit by unit: tick the units on the Unit report and press Paid there.')).toBeTruthy();
+    expect(screen.queryByLabelText('Pay 2990-API-2609-009 in full')).toBeNull();
+    expect(screen.getByText(/Applying RM 0\.00/)).toBeTruthy();
+  });
+});
+
 /* docs/bugs/0889 — a purchase invoice's Record payment opens this page with
    ?supplier= and ?pi=, because the voucher is the only way a supplier is paid. */
 describe('opened from a purchase invoice', () => {
@@ -231,6 +244,21 @@ describe('opened from a purchase invoice', () => {
   test('an invoice the supplier\'s list does not carry is not ticked', () => {
     draw('/scm/payment-vouchers/new?type=ap&supplier=sup-1&pi=pi-9');
     expect(screen.getByText(/Applying RM 0\.00/)).toBeTruthy();
+  });
+
+  /* Make voucher on a balance request (finance, 10 Dec 2026): its bill ticked for the request's amount, not the bill's. */
+  test('an AP invoice from a payment request is ticked for ?amount=, at most what it owes', async () => {
+    mutateAsync.mockClear();
+    draw('/scm/payment-vouchers/new?type=ap&supplier=sup-1&pi=api-1&amount=15000');
+    expect(screen.getByText(/Applying RM 150\.00/)).toBeTruthy();
+    fireEvent.click(screen.getByText('Create AP Payment'));
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+    expect(mutateAsync.mock.calls[0]![0].allocations).toEqual([{ apInvoiceId: 'api-1', amountSen: 15000 }]);
+  });
+
+  test('an amount over what the bill owes stops at what it owes', () => {
+    draw('/scm/payment-vouchers/new?type=ap&supplier=sup-1&pi=api-1&amount=99999');
+    expect(screen.getByText(/Applying RM 420\.00/)).toBeTruthy();
   });
 
   test('a plain Payment Voucher ignores both', () => {
@@ -767,5 +795,77 @@ describe('each line says what it is for', () => {
     fireEvent.click(screen.getByText('Create AP Payment'));
     await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
     expect(sent().projectId).toBe(7);
+  });
+});
+
+/* Finance splits a claim over projects by adding lines under it; those named no claim, and the claim came to its first
+   line alone (chew, 17 Dec 2026: RM 6,400.72 of Mr Lim's claims became RM 1,719.12). */
+describe('opened from claims: a line added pays what the line above it pays', () => {
+  const claimLine = (staffReceiptId: string, sourceNo: string, amountSen: number, description: string) => ({
+    description, amountSen, department: 'supply', unitId: null, projectId: null, subDepartmentId: 's-dc', accountCode: '900-A002', staffReceiptId, sourceNo,
+  });
+  const open = (...lines: Array<ReturnType<typeof claimLine>>) => {
+    mutateAsync.mockClear();
+    return render(
+      <MemoryRouter initialEntries={[{ pathname: '/scm/payment-vouchers/new', state: { claimsPrefill: { payeeName: 'LIM WEI LIANG', notes: '', sources: lines.map((l) => l.sourceNo), lines } } }]}>
+        <PaymentVoucherNew />
+      </MemoryRouter>,
+    );
+  };
+  const fill = (n: number, rm: string, project: string) => {
+    const amount = screen.getByLabelText(`line ${n} amount`);
+    fireEvent.focus(amount);
+    fireEvent.change(amount, { target: { value: rm } });
+    fireEvent.blur(amount);
+    fireEvent.change(screen.getByLabelText(`Line ${n} project`), { target: { value: project } });
+  };
+  const account = (n: number) => {
+    const box = screen.getByLabelText(`line ${n} amount`).closest('[data-line]')!.querySelector('[data-land] input[role="combobox"]')!;
+    fireEvent.focus(box);
+    fireEvent.mouseDown(screen.getAllByText('900-A002 · Advertisement').at(-1)!);
+    fireEvent.blur(box);
+  };
+  const save = () => fireEvent.click(screen.getByText('Create Voucher').closest('button')!);
+  const sent = () => mutateAsync.mock.calls[0]![0] as { lines: Array<{ amountSen: number; projectId: number | null }>; claimLinks?: Array<{ paymentRequestId: string | null; staffReceiptId: string | null }> };
+  const pays = () => screen.queryAllByLabelText(/^Line \d+ pays$/).map((s) => (s as HTMLSelectElement).selectedOptions[0]!.textContent);
+
+  test('one claim: its added lines are its own, and there is nothing to choose', async () => {
+    open(claimLine('R1', 'CLM-2612-056', 44_330, 'TC-PO-2612-061'));
+    fill(1, '120.00', '7');
+    fireEvent.click(screen.getByLabelText('Add a line below line 1'));
+    account(2);
+    fill(2, '323.30', '8');
+    expect(pays()).toEqual([]);
+    save();
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+    expect(sent().lines.map((l) => [l.amountSen, l.projectId])).toEqual([[12_000, 7], [32_330, null]]);
+    expect(sent().claimLinks).toEqual([{ paymentRequestId: null, staffReceiptId: 'R1' }, { paymentRequestId: null, staffReceiptId: 'R1' }]);
+  });
+
+  test('several: each line says which it pays; one added under a line takes its claim, one at the end the last, and each can be changed', async () => {
+    open(claimLine('R1', 'CLM-2612-056', 44_330, 'TC-PO-2612-061'), claimLine('R2', 'CLM-2612-058', 195_200, 'TC-PO-2612-063'));
+    expect(pays()).toEqual(['Pays CLM-2612-056', 'Pays CLM-2612-058']);
+    fill(1, '120.00', '7');
+    fireEvent.click(screen.getByLabelText('Add a line below line 1'));
+    fill(2, '323.30', '7');
+    fireEvent.keyDown(screen.getByLabelText('line 3 amount'), { key: 'Enter' });
+    fill(4, '10.00', '7');
+    expect(pays()).toEqual(['Pays CLM-2612-056', 'Pays CLM-2612-056', 'Pays CLM-2612-058', 'Pays CLM-2612-058']);
+    /* An amount with no account yet: asked for, never left off the voucher. */
+    save();
+    expect(await screen.findByText("Choose each line's account")).toBeTruthy();
+    expect(mutateAsync).not.toHaveBeenCalled();
+    account(2);
+    account(4);
+    /* The last line is the first claim's after all; a wrong choice goes back. */
+    const last = screen.getByLabelText('Line 4 pays');
+    fireEvent.change(last, { target: { value: 'R1' } });
+    expect(pays()[3]).toBe('Pays CLM-2612-056');
+    fireEvent.change(screen.getByLabelText('Line 3 pays'), { target: { value: 'R1' } });
+    fireEvent.change(screen.getByLabelText('Line 3 pays'), { target: { value: 'R2' } });
+    save();
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+    expect(sent().lines.map((l) => l.amountSen)).toEqual([12_000, 32_330, 195_200, 1_000]);
+    expect(sent().claimLinks?.map((l) => l.staffReceiptId)).toEqual(['R1', 'R1', 'R2', 'R1']);
   });
 });

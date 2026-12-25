@@ -19,6 +19,9 @@ import type { Me } from '../lib/claims';
 import { JobClaimBox } from '../components/ops/JobClaimBox';
 import { todayMyt, buildingName } from '../lib/format';
 import { passKeyStatus, fieldPassKeyDay, type PassKeyDay } from '../lib/passKeyStatus';
+import { useSession } from '../lib/session';
+import { ChoiceChips } from '../components/ChoiceChips';
+import { TASK_CATEGORIES, CHECK_TARGETS } from '../lib/maintenanceTaskTypes';
 
 /* GET /api/field/repairs and /api/field/repairs/:id (functions/api/field/repairs*.ts). No amounts: the server never sends any. */
 interface Repair {
@@ -29,6 +32,8 @@ interface Repair {
   supportRequestedAt?: string | null; supportNote?: string | null;
   beforeCount: number; afterCount: number; documentCount: number;
   windows: { id: string; startsAt: string; endsAt: string; note: string | null; guestStaying: boolean }[];
+  /** Its kind on Maintenance > Job list (0461) and the helper named at Done (0465). */
+  kind?: { id: string; name: string; asksOutsource: boolean; withHelper: boolean } | null; helperName?: string | null;
 }
 interface PoolBuilding { id: string; name: string; open: number }
 interface ListPayload { mine: Repair[]; open: Repair[]; team?: Repair[]; mayPick: boolean; buildings?: PoolBuilding[]; maxLimit?: number }
@@ -70,6 +75,26 @@ interface FileDoc { id: string; kind: string; url: string; fileName: string; byt
 interface Detail {
   job: Repair; mine: boolean; mayPick: boolean; mayDrop?: boolean; media: (MediaItem & { stage: 'before' | 'after' })[]; files: FileDoc[];
   access: { id: string; label: string; instruction: string; code?: string | null }[]; parking?: string | null; notes: { note: string; by: string; at: string; done: boolean }[];
+}
+
+/* GET /api/field/repair-options (stage 5 of the task flow, migration 0465): the kinds a technician may name, never their
+   prices, and the technicians who may help. ready false: before 0465 the phone works as it did. */
+interface PhoneKind { id: string; code: string | null; category: string; name: string; needsCheckTarget: boolean; needsFreeText: boolean; asksOutsource: boolean; withHelper: boolean }
+interface RepairOptions { ready: boolean; kinds: PhoneKind[]; helpers: { id: string; name: string }[] }
+type ReportWay = 'mine' | 'office';
+
+/** A kind from the job list, grouped as Maintenance > Job list groups them. */
+function KindSelect({ kinds, value, onChange }: { kinds: PhoneKind[]; value: string; onChange: (id: string) => void }) {
+  const tr = usePortalText().repairs;
+  return (
+    <select className={cx(INPUT, 'h-11')} value={value} onChange={e => onChange(e.target.value)}>
+      <option value="" disabled>{tr.form.pickOne}</option>
+      {TASK_CATEGORIES.map(c => {
+        const inGroup = kinds.filter(k => k.category === c);
+        return inGroup.length ? <optgroup key={c} label={tr.flow.group[c]}>{inGroup.map(k => <option key={k.id} value={k.id}>{k.name}</option>)}</optgroup> : null;
+      })}
+    </select>
+  );
 }
 
 /** The repair's step in the words of the Maintenance screen (status vocabulary "maintenance"). */
@@ -236,7 +261,11 @@ export default function FieldRepairsPage({ above, linkRepair, onLinked }: { abov
           )}
       {open && <RepairSheet id={open} onClose={() => setOpen(null)} onChanged={reload} onPicked={() => setTab('ongoing')} onDropped={() => { setOpen(null); setTab('all'); }} />}
       {reporting && <ReportSheet onClose={() => setReporting(false)}
-        onDone={() => { setReporting(false); reload(); toast({ tone: 'success', title: tr.problemReported, body: t.jobs.officeHasIt }); }} />}
+        onDone={way => {
+          setReporting(false); reload();
+          if (way === 'mine') { setTab('ongoing'); toast({ tone: 'success', title: tr.flow.sentMine, body: tr.flow.sentMineBody }); }
+          else toast({ tone: 'success', title: way === 'office' ? tr.flow.sentHandOver : tr.problemReported, body: way === 'office' ? tr.flow.sentHandOverBody : t.jobs.officeHasIt });
+        }} />}
     </>
   );
 }
@@ -380,6 +409,15 @@ function RepairSheet({ id, onClose, onChanged, onPicked, onDropped }: { id: stri
   const working = mine && !closed;
   // Whether the person has petty cash: without it, the Claim box offers Direct Claim to Me only.
   const me = useApi<Me>(working ? '/claims/me' : null);
+  // Stage 5 of the task flow (0465), for a technician: what the job was when it has no kind, who helped on a job with a
+  // helper, and Need outsource on a check. Before 0465 the sheet works as it did.
+  const { user } = useSession();
+  const opts = useApi<RepairOptions>(working && user?.role === 'technician' ? '/field/repair-options' : null);
+  const ready = !!opts.data?.ready;
+  const fl = tr.flow;
+  const [kindId, setKindId] = useState('');
+  const [helperId, setHelperId] = useState('');
+  const [outsourcing, setOutsourcing] = useState(false);
 
   // Once the repair has started, the photos being taken are of the finished work.
   const started = !!j?.startedAt;
@@ -455,6 +493,12 @@ function RepairSheet({ id, onClose, onChanged, onPicked, onDropped }: { id: stri
     </div>
   ) : null;
   const hasPhoto = media.length > 0;
+  const needKind = ready && !!j && !j.kind && j.jobType !== 'pass_key';
+  const named = needKind ? opts.data!.kinds.find(k => k.id === kindId) ?? null : null;
+  const withHelper = ready && !!(j?.kind?.withHelper || named?.withHelper);
+  const helpers = opts.data?.helpers ?? [];
+  const mayOutsource = ready && !!j && j.jobType !== 'pass_key' && (!j.kind || j.kind.asksOutsource);
+  const notDoneYet = counts.after === 0 ? tr.needAfter : needKind && !named ? fl.errWhatWasIt : withHelper && !helperId ? fl.errHelper : null;
 
   let footer: ReactNode = null;
   if (j && d.data?.mayPick) {
@@ -494,13 +538,32 @@ function RepairSheet({ id, onClose, onChanged, onPicked, onDropped }: { id: stri
     footer = (
       <div className="flex flex-col gap-2">
         {supportAskedNote}
+        {needKind && (
+          <FormRow label={fl.whatWasIt} hint={fl.whatWasItHint}>
+            <KindSelect kinds={opts.data!.kinds} value={kindId} onChange={v => { setKindId(v); setHelperId(''); }} />
+          </FormRow>
+        )}
+        {withHelper && (helpers.length ? (
+          <FormRow label={fl.helper}>
+            <select className={cx(INPUT, 'h-11')} value={helperId} onChange={e => setHelperId(e.target.value)}>
+              <option value="" disabled>{fl.pickHelper}</option>
+              {helpers.map(h => <option key={h.id} value={h.id}>{h.name}</option>)}
+            </select>
+          </FormRow>
+        ) : <span className="text-meta text-warning">{fl.noHelpers}</span>)}
         <input className={cx(INPUT, 'h-11')} value={doneNote} onChange={e => setDoneNote(e.target.value)} placeholder={tr.whatYouDid} aria-label={tr.whatYouDidLabel} maxLength={1000} />
         <Button size="touch" variant="primary" className="w-full" icon={<Icon name="CircleCheck" size="sm" />} loading={busy === 'end'}
-          disabled={counts.after === 0} disabledReason={tr.needAfter}
-          onClick={() => void act('end', () => api.post(`/maintenance/issues/${id}/end`, { note: doneNote.trim() || undefined }), tr.markedDone, tr.markedDoneBody)}>{tr.markDone}</Button>
+          disabled={!!notDoneYet} disabledReason={notDoneYet ?? undefined}
+          onClick={() => void act('end', () => api.post(`/maintenance/issues/${id}/end`, { note: doneNote.trim() || undefined,
+            ...(named ? { taskTypeId: named.id } : {}), ...(withHelper && helperId ? { helperTechnicianId: helperId } : {}) }), tr.markedDone, tr.markedDoneBody)}>{tr.markDone}</Button>
         {counts.after === 0 && <span className="text-meta text-muted-ink text-center">{tr.needAfterHint}</span>}
-        {!j.supportRequestedAt && (
-          <Button size="touch" variant="secondary" className="w-full" icon={<Icon name="LifeBuoy" size="sm" />} onClick={() => setIsAskingSupport(true)}>{tr.needSupport}</Button>
+        {(mayOutsource || !j.supportRequestedAt) && (
+          <div className={cx('grid gap-2', mayOutsource && !j.supportRequestedAt && 'grid-cols-2')}>
+            {mayOutsource && <Button size="touch" variant="secondary" className="w-full" icon={<Icon name="HardHat" size="sm" />} onClick={() => setOutsourcing(true)}>{fl.needContractor}</Button>}
+            {!j.supportRequestedAt && (
+              <Button size="touch" variant="secondary" className="w-full" icon={<Icon name="LifeBuoy" size="sm" />} onClick={() => setIsAskingSupport(true)}>{tr.needSupport}</Button>
+            )}
+          </div>
         )}
       </div>
     );
@@ -576,7 +639,7 @@ function RepairSheet({ id, onClose, onChanged, onPicked, onDropped }: { id: stri
                   </>
                 ) : (
                   <>
-                    <AttachmentLabel title={tr.media} count={media.length} hint={working && j.startedAt && counts.after === 0 ? tr.atLeastAfter : undefined} />
+                    <AttachmentLabel title={tr.media} count={media.length} hint={working && j.startedAt && !j.endedAt && counts.after === 0 ? tr.atLeastAfter : undefined} />
                     <Segmented label={tr.beforeOrAfter} className="[&>button]:h-11" value={stage} onChange={setStage} options={[
                       { value: 'before', label: <>{tr.before} <span className="text-muted-ink tabular-nums">{counts.before}</span></> },
                       { value: 'after', label: <>{tr.after} <span className="text-muted-ink tabular-nums">{counts.after}</span></> },
@@ -630,11 +693,107 @@ function RepairSheet({ id, onClose, onChanged, onPicked, onDropped }: { id: stri
       </div>
 
       {footer && (
-        <footer className="flex-none bg-card [border-top:1px_solid_var(--color-line)] px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+        <footer className="flex-none max-h-[60dvh] overflow-y-auto bg-card [border-top:1px_solid_var(--color-line)] px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
           <div className="max-w-[560px] mx-auto">{footer}</div>
         </footer>
       )}
+      {outsourcing && j && <OutsourceSheet job={j} onClose={() => setOutsourcing(false)}
+        onSent={n => { setOutsourcing(false); toast({ tone: 'success', title: fl.sentContractor, body: fl.sentContractorBody(n) }); refresh(); }} />}
       {confirm}
+    </div>
+  );
+}
+
+/** The phone's Need outsource (stage 5 of the task flow, migration 0465): the technician's check found work for a
+ *  contractor. He picks the kinds of repair, says what is wrong and adds photos of it; each kind becomes its own job
+ *  waiting for the office to arrange a contractor, with his photos, and his check ends (it counts as done). */
+function OutsourceSheet({ job, onClose, onSent }: { job: Repair; onClose: () => void; onSent: (jobs: number) => void }) {
+  const toast = useToast();
+  const t = usePortalText();
+  const tf = t.repairs.form;
+  const fl = t.repairs.flow;
+  const picked = usePickedMedia();
+  const [f, setF] = useState({ categories: [] as string[], title: '', urgency: 'normal', detail: '' });
+  const [error, setError] = useState<{ categories?: string; title?: string; photos?: string; form?: string }>({});
+  const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+  // Escape closes this sheet only, not the job under it.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key !== 'Escape') return; e.stopPropagation(); if (!busy) onClose(); };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [busy, onClose]);
+  const toggle = (c: string) => {
+    setF(x => ({ ...x, categories: x.categories.includes(c) ? x.categories.filter(v => v !== c) : [...x.categories, c] }));
+    setError(x => ({ ...x, categories: undefined }));
+  };
+
+  async function send() {
+    const bad = { categories: f.categories.length ? undefined : fl.errKinds, title: f.title.trim() ? undefined : fl.errWrong, photos: picked.files.length ? undefined : fl.errPhoto };
+    if (Object.values(bad).some(Boolean)) { setError(bad); return; }
+    setBusy(true); setError({});
+    let ids: string[];
+    try {
+      ids = (await api.post<{ ids: string[] }>(`/maintenance/issues/${job.id}/need-outsource`,
+        { categories: f.categories, title: f.title.trim(), detail: f.detail.trim() || undefined, urgency: f.urgency })).ids;
+    } catch (e) {
+      const fields = e instanceof ApiFailure ? e.fields ?? {} : {};
+      setError({ categories: fields.categories, title: fields.title, form: fields.categories || fields.title ? undefined : errorMessage(e, tf.notSent) });
+      setBusy(false); return;
+    }
+    // The photos go to each new job, so whoever arranges one sees the problem.
+    setSending(true);
+    const failed = await picked.send(placeName(job), ...ids);
+    if (failed.length) toast({ tone: 'warning', title: tf.someNotAdded, body: tf.notAdded(failed.join(', ')) });
+    onSent(ids.length);
+  }
+
+  return (
+    <div role="dialog" aria-modal="true" aria-label={fl.needContractor} className="fixed inset-0 z-[56] bg-page flex flex-col">
+      <header className="flex-none bg-card [border-bottom:1px_solid_var(--color-line)]">
+        <div className="max-w-[560px] mx-auto flex items-center gap-2 px-2 py-2">
+        <button type="button" onClick={onClose} disabled={busy} aria-label={tf.cancel} className="w-11 h-11 grid place-items-center rounded-control cursor-pointer text-ink hover:bg-muted">
+          <Icon name="X" size="nav" />
+        </button>
+        <div className="flex-1 min-w-0">
+          <div className="text-heading font-semibold truncate">{fl.needContractor}</div>
+          <div className="text-meta text-muted-ink truncate">{placeName(job)} · {job.title}</div>
+        </div>
+        </div>
+      </header>
+      <div className="flex-1 overflow-y-auto">
+        <div className="max-w-[560px] mx-auto px-4 py-4 flex flex-col gap-3.5">
+          <p className="m-0 text-copy text-muted-ink">{fl.needContractorHint}</p>
+          <div className="flex flex-col gap-1.5 min-w-0">
+            <span id="outsource-kinds" className="text-meta font-medium text-muted-ink">{fl.kinds}</span>
+            <div role="group" aria-labelledby="outsource-kinds" className="ds-choice">
+              {Object.keys(CATEGORY).map(c => (
+                <button key={c} type="button" aria-pressed={f.categories.includes(c)} onClick={() => toggle(c)}>{wordFor(t.category, c)}</button>
+              ))}
+            </div>
+            {error.categories && <span className="text-meta text-danger">{error.categories}</span>}
+          </div>
+          <FormRow label={fl.wrong} error={error.title}>
+            <input className={cx(INPUT, 'h-11')} value={f.title} onChange={e => { setF(x => ({ ...x, title: e.target.value })); setError(x => ({ ...x, title: undefined })); }} placeholder={fl.wrongPh} maxLength={160} />
+          </FormRow>
+          <FormRow label={tf.urgency}>
+            <select className={cx(INPUT, 'h-11')} value={f.urgency} onChange={e => setF(x => ({ ...x, urgency: e.target.value }))}>
+              <option value="normal">{tf.normal}</option><option value="urgent">{tf.urgent}</option>
+            </select>
+          </FormRow>
+          <FormRow label={tf.details}>
+            <textarea className={TEXTAREA} value={f.detail} onChange={e => setF(x => ({ ...x, detail: e.target.value }))} placeholder={tf.detailsPh} maxLength={2000} />
+          </FormRow>
+          <ProblemPhotos picked={picked} sending={sending} label={fl.photos} />
+          {error.photos && !picked.files.length && <span className="text-meta text-danger">{error.photos}</span>}
+          {error.form && <span className="text-meta text-danger" role="alert">{error.form}</span>}
+        </div>
+      </div>
+      <footer className="flex-none bg-card [border-top:1px_solid_var(--color-line)] px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+        <div className="max-w-[560px] mx-auto">
+          <Button size="touch" variant="primary" className="w-full" icon={<Icon name="Send" size="sm" />} loading={busy} onClick={() => void send()}>{fl.sendContractor}</Button>
+        </div>
+      </footer>
     </div>
   );
 }
@@ -654,35 +813,56 @@ interface UnitName { id: string; unitNumber: string; propertyId: string; propert
 const OTHERS_UNIT = 'others';
 
 /** The office's "Add maintenance job" form on the phone: building, unit, the problem, its category and urgency, and
- *  photos of it. It lands on the Maintenance screen as an open job. */
-function ReportSheet({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+ *  photos of it. It lands on the Maintenance screen as an open job.
+ *  A technician first says who does it (stage 5 of the task flow, migration 0465): "I'll do it" names the job from the
+ *  job list and makes it his at once; "Hand to the office" is the problem as before, and it waits for the office.
+ *  onDone says which way it went (null: the form as before 0465, or a cleaner's). */
+function ReportSheet({ onClose, onDone }: { onClose: () => void; onDone: (way: ReportWay | null) => void }) {
   const units = useApi<{ data: UnitName[] }>('/field/units');
+  const { user } = useSession();
+  const opts = useApi<RepairOptions>(user?.role === 'technician' ? '/field/repair-options' : null);
+  const ready = !!opts.data?.ready;
   const toast = useToast();
   const t = usePortalText();
   const tf = t.repairs.form;
+  const fl = t.repairs.flow;
   const picked = usePickedMedia();
-  const [f, setF] = useState({ building: '', unitId: '', title: '', category: '', urgency: 'normal', detail: '' });
+  const [way, setWay] = useState<ReportWay | ''>('');
+  const [f, setF] = useState({ building: '', unitId: '', title: '', category: '', urgency: 'normal', detail: '', taskTypeId: '', checkTarget: '', words: '' });
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<{ unitId?: string; title?: string; category?: string; detail?: string; form?: string }>({});
+  const [error, setError] = useState<{ unitId?: string; title?: string; category?: string; detail?: string; taskTypeId?: string; checkTarget?: string; words?: string; form?: string }>({});
   const inBuildingJob = f.unitId === OTHERS_UNIT;
+  const mineForm = ready && way === 'mine';
+  const kind = mineForm ? opts.data!.kinds.find(k => k.id === f.taskTypeId) ?? null : null;
+  // A technician's phone waits for the job list before showing the form, so it never changes under his thumb.
+  const waiting = user?.role === 'technician' && !opts.data && !opts.error;
   const all = units.data?.data ?? [];
   const buildings = useMemo(() => [...new Map(all.map(u => [u.propertyId, buildingName(u.propertyName)])).entries()].map(([id, name]) => ({ id, name })), [all]);
   const inBuilding = all.filter(u => u.propertyId === f.building);
   useEffect(() => { if (buildings.length === 1 && !f.building) setF(x => ({ ...x, building: buildings[0].id })); }, [buildings, f.building]);
 
   async function save() {
-    const bad = { unitId: f.unitId ? undefined : tf.errUnit, title: f.title.trim() ? undefined : tf.errTitle, category: f.category ? undefined : tf.errKind,
-      detail: inBuildingJob && !f.detail.trim() ? tf.errWhere : undefined };
+    const where = { unitId: f.unitId ? undefined : tf.errUnit, detail: inBuildingJob && !f.detail.trim() ? tf.errWhere : undefined };
+    const bad = mineForm
+      ? { ...where, taskTypeId: f.taskTypeId ? undefined : fl.errJob, checkTarget: kind?.needsCheckTarget && !f.checkTarget ? fl.errCheck : undefined,
+          words: kind?.needsFreeText && !f.words.trim() ? fl.errWords : undefined }
+      : { ...where, title: f.title.trim() ? undefined : tf.errTitle, category: f.category ? undefined : tf.errKind };
     if (Object.values(bad).some(Boolean)) { setError(bad); return; }
     setBusy(true); setError({});
+    const place = f.unitId === OTHERS_UNIT ? { propertyId: f.building } : { unitId: f.unitId };
+    const body = mineForm
+      ? { ...place, mine: true, taskTypeId: f.taskTypeId, ...(kind?.needsCheckTarget ? { checkTarget: f.checkTarget } : {}),
+          ...(kind?.needsFreeText ? { title: f.words.trim() } : {}), detail: f.detail.trim() || undefined }
+      : { ...place, title: f.title.trim(), detail: f.detail.trim() || undefined, category: f.category, urgency: f.urgency, ...(ready ? { handToOffice: true } : {}) };
     let id: string;
     try {
-      id = (await api.post<{ id: string }>('/maintenance/issues', { ...(f.unitId === OTHERS_UNIT ? { propertyId: f.building } : { unitId: f.unitId }), title: f.title.trim(), detail: f.detail.trim() || undefined, category: f.category, urgency: f.urgency })).id;
+      id = (await api.post<{ id: string }>('/maintenance/issues', body)).id;
     } catch (e) {
       const fields = e instanceof ApiFailure ? e.fields ?? {} : {};
-      setError({ unitId: fields.unitId ?? fields.unitNumber ?? fields.propertyId, title: fields.title, category: fields.category, detail: fields.detail && tf.errWhere,
-        form: fields.title || fields.category || fields.detail ? undefined : errorMessage(e, tf.notSent) });
+      setError({ unitId: fields.unitId ?? fields.unitNumber ?? fields.propertyId, category: fields.category, detail: fields.detail && tf.errWhere,
+        ...(mineForm ? { words: fields.title, taskTypeId: fields.taskTypeId, checkTarget: fields.checkTarget } : { title: fields.title }),
+        form: fields.title || fields.category || fields.detail || fields.taskTypeId || fields.checkTarget ? undefined : errorMessage(e, tf.notSent) });
       setBusy(false); return;
     }
     if (picked.files.length) {
@@ -690,7 +870,7 @@ function ReportSheet({ onClose, onDone }: { onClose: () => void; onDone: () => v
       const failed = await picked.send(f.unitId === OTHERS_UNIT ? buildings.find(b => b.id === f.building)?.name ?? '' : inBuilding.filter(u => u.id === f.unitId).map(u => `${buildingName(u.propertyName)} ${u.unitNumber}`)[0] ?? '', id);
       if (failed.length) toast({ tone: 'warning', title: tf.someNotAdded, body: tf.notAdded(failed.join(', ')) });
     }
-    onDone();
+    onDone(ready ? way || null : null);
   }
 
   return (
@@ -706,6 +886,13 @@ function ReportSheet({ onClose, onDone }: { onClose: () => void; onDone: () => v
       <div className="flex-1 overflow-y-auto">
         <div className="max-w-[560px] mx-auto px-4 py-4 flex flex-col gap-3.5">
           {units.error && <StaleBanner message={units.error} onRetry={units.reload} />}
+          {waiting ? <><Skeleton height={64} /><Skeleton height={64} /></> : <>
+          {ready && (
+            <ChoiceChips label={fl.who} required value={way} onChange={v => { setWay(v); setError({}); }}
+              options={[{ value: 'mine', label: fl.mine }, { value: 'office', label: fl.handOver }]}
+              help={way === 'mine' ? fl.mineHint : way === 'office' ? fl.handOverHint : undefined} />
+          )}
+          {(!ready || way) && <>
           <FormRow label={tf.building}>
             <select className={cx(INPUT, 'h-11')} value={f.building} onChange={e => setF(x => ({ ...x, building: e.target.value, unitId: '' }))}>
               <option value="" disabled>{units.loading ? t.common.loading : tf.pickBuilding}</option>
@@ -719,6 +906,25 @@ function ReportSheet({ onClose, onDone }: { onClose: () => void; onDone: () => v
               <option value={OTHERS_UNIT}>{tf.othersUnit}</option>
             </select>
           </FormRow>
+          {mineForm ? <>
+          <FormRow label={fl.job} error={error.taskTypeId}>
+            <KindSelect kinds={opts.data!.kinds} value={f.taskTypeId}
+              onChange={v => { setF(x => ({ ...x, taskTypeId: v, checkTarget: '', words: '' })); setError(x => ({ ...x, taskTypeId: undefined, checkTarget: undefined, words: undefined })); }} />
+          </FormRow>
+          {kind?.needsCheckTarget && (
+            <FormRow label={fl.checkWhat} error={error.checkTarget}>
+              <select className={cx(INPUT, 'h-11')} value={f.checkTarget} onChange={e => { setF(x => ({ ...x, checkTarget: e.target.value })); setError(x => ({ ...x, checkTarget: undefined })); }}>
+                <option value="" disabled>{tf.pickOne}</option>
+                {CHECK_TARGETS.map(v => <option key={v} value={v}>{wordFor(t.category, v)}</option>)}
+              </select>
+            </FormRow>
+          )}
+          {kind?.needsFreeText && (
+            <FormRow label={fl.words} error={error.words}>
+              <input className={cx(INPUT, 'h-11')} value={f.words} onChange={e => { setF(x => ({ ...x, words: e.target.value })); setError(x => ({ ...x, words: undefined })); }} placeholder={fl.wordsPh} maxLength={160} />
+            </FormRow>
+          )}
+          </> : <>
           <FormRow label={tf.what} error={error.title}>
             <input className={cx(INPUT, 'h-11')} value={f.title} onChange={e => { setF(x => ({ ...x, title: e.target.value })); setError(x => ({ ...x, title: undefined })); }} placeholder={tf.whatPh} maxLength={160} />
           </FormRow>
@@ -735,17 +941,22 @@ function ReportSheet({ onClose, onDone }: { onClose: () => void; onDone: () => v
               </select>
             </FormRow>
           </div>
+          </>}
           <FormRow label={inBuildingJob ? tf.where : tf.details} error={error.detail}>
             <textarea className={TEXTAREA} value={f.detail} onChange={e => { setF(x => ({ ...x, detail: e.target.value })); setError(x => ({ ...x, detail: undefined })); }}
               placeholder={inBuildingJob ? tf.wherePh : tf.detailsPh} maxLength={2000} />
           </FormRow>
           <ProblemPhotos picked={picked} sending={sending} />
+          </>}
+          </>}
           {error.form && <span className="text-meta text-danger" role="alert">{error.form}</span>}
         </div>
       </div>
-      <footer className="flex-none bg-card [border-top:1px_solid_var(--color-line)] px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
-        <div className="max-w-[560px] mx-auto"><Button size="touch" variant="primary" className="w-full" loading={busy} onClick={() => void save()}>{tf.send}</Button></div>
-      </footer>
+      {!waiting && (!ready || way) && (
+        <footer className="flex-none bg-card [border-top:1px_solid_var(--color-line)] px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+          <div className="max-w-[560px] mx-auto"><Button size="touch" variant="primary" className="w-full" loading={busy} onClick={() => void save()}>{mineForm ? fl.sendMine : tf.send}</Button></div>
+        </footer>
+      )}
     </div>
   );
 }

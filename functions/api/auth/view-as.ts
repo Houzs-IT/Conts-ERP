@@ -1,6 +1,6 @@
 import { type Env, all, one, run, json, fail, audit, nowIso } from '../../_lib/db';
 import { readSession, readCookie, signSession, cookie, clearCookie, sessionLimits, securitySettings, type Session } from '../../_lib/auth';
-import { doorFor, homeFor } from '../../_lib/door';
+import { hasViewAsHere, homeFor } from '../../_lib/door';
 import { placeOf } from '../../_lib/userSide';
 import { roleForKind, isKind, isSide, type DepartmentKind, type Side } from '../../_lib/access';
 
@@ -22,7 +22,7 @@ const readOrigin = (request: Request) => (request.headers.get('cookie') ?? '').m
 interface Who { current: Session; origin: Session }
 
 async function who(request: Request, env: Env): Promise<Who | null> {
-  if (env.VIEW_AS !== 'staging' || doorFor(request) !== 'any') return null;
+  if (!hasViewAsHere(env, request)) return null;
   const current = await readSession(env.SESSION_SECRET, readCookie(request));
   if (!current) return null;
   const origin = await readSession(env.SESSION_SECRET, readOrigin(request)) ?? current;

@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from 'react';
 import { type Department } from '../../conts/department';
 import { nextLineSub, SubDepartmentSelect } from '../../conts/SubDepartmentSelect';
 import { ProjectPicker, UnitPicker } from '../../conts/Pickers';
-import { X } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { AddLineButton } from '../../vendor/scm/components/AddLineButton';
 import type { Account } from '../../vendor/scm/lib/accounting-queries';
@@ -22,6 +22,7 @@ import {
   useExtractBills, fileToBase64, PV_FILE_ACCEPT, type BillExtraction, type VendorMemory, type PvFilePayload,
 } from '../../vendor/scm/lib/payment-voucher-queries';
 import { AccountSelect } from '../../vendor/scm/components/AccountSelect';
+import { LineTableHead, useLineColumns, type LineColumn } from '../../vendor/scm/components/ResizableColumns';
 import { useSaveHotkey, SAVE_HOTKEY_HINT } from '../../vendor/scm/lib/use-save-hotkey';
 import { upperFill } from '../../vendor/scm/lib/ocr-fill';
 import { SearchCombo } from '../../vendor/scm/components/SearchCombo';
@@ -117,6 +118,18 @@ const th: React.CSSProperties = {
 const td: React.CSSProperties = { padding: '6px 8px', verticalAlign: 'middle' };
 const right: React.CSSProperties = { textAlign: 'right', fontFamily: 'var(--font-mono)' };
 const iconBtn: React.CSSProperties = { border: 'none', background: 'none', cursor: 'pointer', color: 'var(--fg-muted)', padding: 2 };
+/* The line table's columns, in px; the person drags them wider or narrower (chew, 25 Nov 2026: description too small). */
+/* The line columns: each person drags them into their own order and widths, kept on their account (chew, 25 Nov 2026).
+   The defaults add up to 850 with the actions, which fits the New AP invoice window. */
+const LINE_COLS: readonly LineColumn[] = [
+  { key: 'account', label: 'Account', width: 190 },
+  { key: 'description', label: 'Description', width: 190 },
+  { key: 'amount', label: 'Amount (RM)', width: 100, align: 'right' },
+  { key: 'department', label: 'Department', width: 115 },
+  { key: 'project', label: 'Project', width: 110 },
+  { key: 'unit', label: 'Unit', width: 95 },
+];
+const ACTIONS_W = 50;
 
 export const ApInvoiceForm = ({
   mode, initial, suppliers, suppliersLoading = false, lineAccounts, posted = false, paidSen = 0, saving, onSubmit, onCancel,
@@ -147,6 +160,15 @@ export const ApInvoiceForm = ({
   /* The bill's own project (chew, 18 Nov 2026: set it once and every line takes it): choosing it fills every line and
      each line added after; a line may still name another. */
   const [billProject, setBillProject] = useState<number | null>(() => sharedProject(initial.lines));
+  /* Apply to all (chew, 30 Nov 2026): one account set on every line at once; a line may still be changed after. */
+  const [billAccount, setBillAccount] = useState(() => {
+    const codes = new Set(initial.lines.map((l) => l.debitAccountCode));
+    return codes.size === 1 ? [...codes][0]! : '';
+  });
+  const chooseBillAccount = (code: string) => {
+    setBillAccount(code);
+    if (code) setV((prev) => ({ ...prev, lines: prev.lines.map((l) => ({ ...l, debitAccountCode: code })) }));
+  };
   const chooseBillProject = (id: number | null) => {
     setBillProject(id);
     setV((prev) => ({ ...prev, lines: prev.lines.map((l) => ({ ...l, projectId: id })) }));
@@ -163,14 +185,28 @@ export const ApInvoiceForm = ({
     el?.focus();
     setLandOn(null);
   }, [landOn, v.lines]);
-  const addLine = (land: boolean) => {
+  /* A line goes at the end, or right below `afterRid` (chew, 25 Nov 2026: add a line between lines); it takes the
+     department of the line above it. */
+  const addLine = (land: boolean, afterRid?: number) => {
     setV((prev) => {
       const rid = nextRid(prev.lines);
       if (land) setLandOn(rid);
-      const above = nextLineSub(prev.lines.map((x) => ({ department: x.department, subDepartmentId: x.subDepartmentId ?? null })));
-      return { ...prev, lines: [...prev.lines, { ...emptyLine(rid, above.department, above.subDepartmentId), projectId: billProject }] };
+      const at = afterRid == null ? prev.lines.length : prev.lines.findIndex((x) => x.rid === afterRid) + 1;
+      const upTo = prev.lines.slice(0, at > 0 ? at : prev.lines.length);
+      const above = nextLineSub(upTo.map((x) => ({ department: x.department, subDepartmentId: x.subDepartmentId ?? null })));
+      const line = { ...emptyLine(rid, above.department, above.subDepartmentId), projectId: billProject };
+      const lines = [...prev.lines];
+      lines.splice(at > 0 ? at : lines.length, 0, line);
+      return { ...prev, lines };
     });
   };
+  /* The line the cursor is in: Insert adds the new line right below it. */
+  const lineOfFocus = (target: EventTarget | null): number | undefined => {
+    const tr = target instanceof Element ? target.closest('tr[data-line]') : null;
+    const rid = tr ? Number(tr.getAttribute('data-line')) : NaN;
+    return Number.isFinite(rid) ? rid : undefined;
+  };
+  const cols = useLineColumns('conts:ap-invoice-lines', LINE_COLS);
   const removeLine = (rid: number) => setV((prev) => (prev.lines.length > 1 ? { ...prev, lines: prev.lines.filter((l) => l.rid !== rid) } : prev));
   const hopFrom = (rid: number) => {
     const i = v.lines.findIndex((l) => l.rid === rid);
@@ -307,6 +343,13 @@ export const ApInvoiceForm = ({
         <ProjectPicker inputClass={styles.fieldInput} ariaLabel="Bill project" placeholder="No project — or choose per line"
           value={billProject} onChange={chooseBillProject} />
       </label>
+      {v.lines.length > 1 && (
+        <label className={styles.field} style={{ maxWidth: 420 }}>
+          <span className={styles.fieldLabel}>Account (apply to all lines)</span>
+          <AccountSelect accounts={lineAccounts} value={billAccount} className={styles.fieldInput} ariaLabel="Account for every line"
+            placeholder="One account for every line — or choose per line" onChange={chooseBillAccount} />
+        </label>
+      )}
       <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center', fontSize: 'var(--fs-13)' }}>
         <input type="checkbox" checked={v.provisional === true} onChange={(e) => set({ provisional: e.target.checked })} aria-label="Quotation, no formal invoice yet" />
         Quotation (no formal invoice yet)
@@ -315,71 +358,58 @@ export const ApInvoiceForm = ({
 
       {/* The lines, in the owner's order: account number, description, amount.
           Insert anywhere in the table adds a line and lands on it. */}
-      <table ref={tableRef} style={{ width: '100%', borderCollapse: 'collapse' }}
-        onKeyDown={(e) => { if (e.key === 'Insert') { e.preventDefault(); addLine(true); } }}>
-        <thead>
-          <tr>
-            <th style={{ ...th, width: '34%' }}>Account</th>
-            <th style={th}>Description</th>
-            <th style={{ ...th, textAlign: 'right', width: 150 }}>Amount (RM)</th>
-            <th style={{ ...th, width: 150 }}>Department</th>
-            <th style={{ ...th, width: 180 }}>Project</th>
-            <th style={{ ...th, width: 160 }}>Unit</th>
-            <th style={{ ...th, width: 36 }} />
-          </tr>
-        </thead>
+      <div style={{ overflowX: 'auto' }}>
+      <table ref={tableRef} style={{ width: cols.total + ACTIONS_W, minWidth: '100%', tableLayout: 'fixed', borderCollapse: 'collapse' }}
+        onKeyDown={(e) => { if (e.key === 'Insert') { e.preventDefault(); addLine(true, lineOfFocus(e.target)); } }}>
+        <LineTableHead columns={cols} thStyle={th} extra={ACTIONS_W} />
         <tbody>
-          {v.lines.map((l) => (
-            <tr key={l.rid} data-line={l.rid}>
-              <td style={td}>
-                <AccountSelect accounts={lineAccounts} value={l.debitAccountCode} className={styles.fieldInput}
-                  onChange={(code) => patchLine(l.rid, { debitAccountCode: code })} placeholder="— account this line charges —" />
-              </td>
-              <td style={td}>
-                <input className={styles.fieldInput} style={{ width: '100%' }} placeholder="Description" value={l.description} aria-label={`line ${l.rid} description`}
-                  onChange={(e) => patchLine(l.rid, { description: e.target.value })} />
-              </td>
-              <td style={td}>
-                <MoneyInput bare valueSen={l.amountSen} inputClassName={styles.fieldInput} selectOnFocus aria-label={`line ${l.rid} amount`}
-                  placeholder="0.00" style={{ width: '100%' }}
-                  onCommit={(sen) => patchLine(l.rid, { amountSen: sen ?? 0 })}
-                  onKeyDown={(e) => { if (e.key === 'Enter') hopFrom(l.rid); }} />
-              </td>
-              <td style={td}>
-                <SubDepartmentSelect className={styles.fieldInput} style={{ width: '100%' }} label={`line ${l.rid} department`}
-                  value={{ department: l.department, subDepartmentId: l.subDepartmentId ?? null }} onChange={(v) => patchLine(l.rid, v)} />
-              </td>
-              <td style={td}>
-                <ProjectPicker inputClass={styles.fieldInput} ariaLabel={`line ${l.rid} project`} placeholder="No project"
-                  value={l.projectId ?? null} onChange={(id) => patchLine(l.rid, { projectId: id })} />
-              </td>
-              <td style={td}>
-                <UnitPicker inputClass={styles.fieldInput} ariaLabel={`line ${l.rid} unit`} placeholder="No unit"
-                  value={l.unitId ?? null} onChange={(id) => patchLine(l.rid, { unitId: id })} />
-              </td>
-              <td style={td}>
-                {v.lines.length > 1 && (
-                  <button type="button" aria-label={`remove line ${l.rid}`} onClick={() => removeLine(l.rid)} style={iconBtn}>
-                    <X size={14} strokeWidth={1.75} />
+          {v.lines.map((l) => {
+            const cell: Record<string, React.ReactNode> = {
+              account: <AccountSelect accounts={lineAccounts} value={l.debitAccountCode} className={styles.fieldInput}
+                onChange={(code) => patchLine(l.rid, { debitAccountCode: code })} placeholder="— account this line charges —" />,
+              description: <input className={styles.fieldInput} style={{ width: '100%' }} placeholder="Description" value={l.description} aria-label={`line ${l.rid} description`}
+                onChange={(e) => patchLine(l.rid, { description: e.target.value })} />,
+              amount: <MoneyInput bare valueSen={l.amountSen} inputClassName={styles.fieldInput} selectOnFocus aria-label={`line ${l.rid} amount`}
+                placeholder="0.00" style={{ width: '100%' }}
+                onCommit={(sen) => patchLine(l.rid, { amountSen: sen ?? 0 })}
+                onKeyDown={(e) => { if (e.key === 'Enter') hopFrom(l.rid); }} />,
+              department: <SubDepartmentSelect className={styles.fieldInput} style={{ width: '100%' }} label={`line ${l.rid} department`}
+                value={{ department: l.department, subDepartmentId: l.subDepartmentId ?? null }} onChange={(v) => patchLine(l.rid, v)} />,
+              project: <ProjectPicker inputClass={styles.fieldInput} ariaLabel={`line ${l.rid} project`} placeholder="No project"
+                value={l.projectId ?? null} onChange={(id) => patchLine(l.rid, { projectId: id })} />,
+              unit: <UnitPicker inputClass={styles.fieldInput} ariaLabel={`line ${l.rid} unit`} placeholder="No unit"
+                value={l.unitId ?? null} onChange={(id) => patchLine(l.rid, { unitId: id })} />,
+            };
+            return (
+              <tr key={l.rid} data-line={l.rid}>
+                {cols.cols.map((c) => <td key={c.key} style={td}>{cell[c.key]}</td>)}
+                <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                  <button type="button" aria-label={`add a line below line ${l.rid}`} title="Add a line below" onClick={() => addLine(true, l.rid)} style={iconBtn}>
+                    <Plus size={14} strokeWidth={1.75} />
                   </button>
-                )}
-              </td>
-            </tr>
-          ))}
+                  {v.lines.length > 1 && (
+                    <button type="button" aria-label={`remove line ${l.rid}`} onClick={() => removeLine(l.rid)} style={iconBtn}>
+                      <X size={14} strokeWidth={1.75} />
+                    </button>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
         <tfoot>
           <tr style={{ borderTop: '1px solid var(--border-weak, #e3e1da)' }}>
-            <td colSpan={2} style={td}>
-              <AddLineButton variant="ghost" onClick={() => addLine(true)} />
-              <span style={{ ...soft, marginLeft: 'var(--space-3)' }}>Insert adds a line · Enter on an amount moves down</span>
+            <td colSpan={cols.cols.length + 1} style={td}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+                <AddLineButton variant="ghost" onClick={() => addLine(true)} />
+                <span style={soft}>Insert or + adds a line below · drag a heading to move it, its edge to resize</span>
+                <span style={{ ...right, marginLeft: 'auto', fontWeight: 700, color: belowPaid ? 'var(--c-festive-b, #B8331F)' : undefined }}>Total {fmtSen(total)}</span>
+              </div>
             </td>
-            <td style={{ ...td, ...right, fontWeight: 700, color: belowPaid ? 'var(--c-festive-b, #B8331F)' : undefined }}>Total {fmtSen(total)}</td>
-            <td />
-            <td />
-            <td />
           </tr>
         </tfoot>
       </table>
+      </div>
 
       <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'flex-end', alignItems: 'center' }}>
         {belowPaid && <span style={{ fontSize: 'var(--fs-12)', color: 'var(--c-festive-b, #B8331F)' }}>The total cannot fall below the {fmtSen(paidSen)} already paid.</span>}

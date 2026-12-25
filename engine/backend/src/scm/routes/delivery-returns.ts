@@ -12,6 +12,9 @@
 //
 // Mounted at '/delivery-returns' in apps/api/src/index.ts.
 
+import { DR_SEARCH_COLS, pageRange, parseReturnListPage, returnSearchOr } from '../lib/return-list-page';
+import { readStatusCounts } from '../lib/status-counts';
+import { readStatusMoney } from '../lib/status-money';
 import { Hono, type Context } from 'hono';
 import { normalizePhone } from '../shared/phone';
 import { buildVariantSummary } from '../shared';
@@ -20,7 +23,9 @@ import type { Env, Variables } from '../env';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   crossCompanySourceRefusal,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
+import { DELIVERY_RETURN_DOC, resolveDocId } from '../lib/doc-ref';
 import { stampDoLineSoRefs } from '../lib/so-ref-lookup';
+import { deliveryOrderIdsForSoDocNos, inArm, projectTextBySoDocNo, soDocNosByProject } from '../lib/so-ref-search';
 import { isMigratedNoStock, type MigratedFlagRow } from '../lib/migrated-no-stock';
 import { writeMovements, defaultWarehouseId } from '../lib/inventory-movements';
 import { assertLinkedLineItemsMatch } from '../lib/line-link-item-identity';
@@ -568,8 +573,8 @@ async function resyncInventoryForReturn(sb: any, deliveryReturnId: string, perfo
     await reconcileUncostedAfterIn(sb, writes, performedBy);
     /* Returned-stock level changed → re-walk SO allocation. Best-effort. */
     try {
-      const { recomputeSoStockAllocation } = await import('../lib/so-stock-allocation');
-      await recomputeSoStockAllocation(sb);
+      const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
+      await queueAllocationRecompute(sb, 'post-dr-resync');
     } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-dr-resync failed:', e); }
   }
   /* DR 3B — the return qty just changed (line edited / deleted / cancelled), so
@@ -765,6 +770,59 @@ function buildItemRow(
 }
 
 // ── List ────────────────────────────────────────────────────────────────
+/* The list's tab chips (FE STATUS_TONE buckets) as the delivery_return_status labels each holds. */
+const DR_STATUS_BUCKETS: Readonly<Record<string, string[] | undefined>> = {
+  draft: [],
+  open: ['PENDING', 'RECEIVED'],
+  inspected: ['INSPECTED'],
+  refunded: ['REFUNDED', 'CREDIT_NOTED'],
+  cancelled: ['REJECTED', 'CANCELLED'],
+};
+
+type StatusNarrowable = {
+  in(column: string, values: string[]): StatusNarrowable;
+  is(column: string, value: null): StatusNarrowable;
+  or(filters: string): StatusNarrowable;
+};
+
+/* The enum has no DRAFT label, so an empty bucket matches no row: `in` with a label the enum lacks would error. */
+function inStatuses<Q>(builder: Q, statuses: string[]): Q {
+  const narrowable = builder as unknown as StatusNarrowable;
+  return (statuses.length > 0 ? narrowable.in('status', statuses) : narrowable.is('id', null)) as unknown as Q;
+}
+
+/* The tab counts (scope + company only, like the SI list) and the three tiles over the tab + search the page shows. */
+async function readDrListSummary(
+  sb: Context<{ Bindings: Env; Variables: Variables }>['var']['supabase'],
+  c: Context<{ Bindings: Env; Variables: Variables }>,
+  scopeIds: string[] | null,
+  narrowed: <Q>(builder: Q) => Q,
+): Promise<{ statusCounts: Record<string, number>; summary: { refundSen: number; pendingCount: number; refundedCount: number } } | { error: string }> {
+  const noStatus = { status: null };
+  const headCount = () => filterDeliveryReturnList(sb.from('delivery_returns').select('id', { count: 'exact', head: true }), noStatus, c, scopeIds);
+  const bucketNames = Object.keys(DR_STATUS_BUCKETS);
+  const [allCount, ...bucketCounts] = await Promise.all([
+    headCount(),
+    ...bucketNames.map((name) => inStatuses(headCount(), DR_STATUS_BUCKETS[name] ?? [])),
+  ]);
+  const counted = readStatusCounts({ all: allCount, ...Object.fromEntries(bucketNames.map((name, i) => [name, bucketCounts[i]])) });
+  if (!counted.ok) return { error: counted.reason };
+  const shownHeadCount = () => narrowed(headCount());
+  const [pendingOpen, pendingInspected, refunded, money] = await Promise.all([
+    inStatuses(shownHeadCount(), DR_STATUS_BUCKETS.open ?? []),
+    inStatuses(shownHeadCount(), DR_STATUS_BUCKETS.inspected ?? []),
+    inStatuses(shownHeadCount(), DR_STATUS_BUCKETS.refunded ?? []),
+    readStatusMoney((select) => narrowed(filterDeliveryReturnList(sb.from('delivery_returns').select(select), noStatus, c, scopeIds)), 'local_total_sen', DR_STATUS_BUCKETS as Record<string, string[]>),
+  ]);
+  const shown = readStatusCounts({ pendingOpen, pendingInspected, refunded });
+  if (!shown.ok) return { error: shown.reason };
+  if (money === undefined) return { error: 'refund total could not be read' };
+  return {
+    statusCounts: counted.counts,
+    summary: { refundSen: money.all, pendingCount: shown.counts.pendingOpen + shown.counts.pendingInspected, refundedCount: shown.counts.refunded },
+  };
+}
+
 export async function deliveryReturnListHandler(c: Context<{ Bindings: Env; Variables: Variables }>) {
   const sb = c.get('supabase');
   /* Row-level visibility scope — the SAME rule and the SAME source of truth as
@@ -785,18 +843,52 @@ export async function deliveryReturnListHandler(c: Context<{ Bindings: Env; Vari
   /* The screen read — the list's filter + order, shared with GET /export/rows
      (lib/delivery-return-list-read.ts), capped at 500. */
   const filters = readDeliveryReturnListFilters((k) => c.req.query(k));
-  const { data, error } = await orderDeliveryReturnList(
-    filterDeliveryReturnList(sb.from('delivery_returns').select(HEADER), filters, c, scopeIds),
-  ).limit(500);
+  /* ?page= asks for one page with its total, searched on the server (lib/return-list-page.ts); the phone list reads it. */
+  const paged = parseReturnListPage((k) => c.req.query(k));
+  const bucketStatuses = paged ? DR_STATUS_BUCKETS[String(c.req.query('bucket') ?? '')] : undefined;
+  let searchOr: string | null = null;
+  if (paged) {
+    searchOr = returnSearchOr(DR_SEARCH_COLS, paged.q);
+    /* A return is also found by its order's project (owner, 24 Nov 2026); a failed lookup only drops that arm. */
+    let projectDoIds: string[] = [];
+    if (searchOr) {
+      try {
+        projectDoIds = await deliveryOrderIdsForSoDocNos(sb, c, await soDocNosByProject(sb, c, paged.q));
+      } catch (e) {
+        console.warn('[delivery-returns] project search skipped', e instanceof Error ? e.message : e);
+      }
+      searchOr = [searchOr, ...inArm('delivery_order_id', projectDoIds)].join(',');
+    }
+  }
+  /* The tab and the search, on every read of the filtered set: the page, its total and its tiles. */
+  const narrowed = <Q>(builder: Q): Q => {
+    const withBucket = bucketStatuses ? inStatuses(builder, bucketStatuses) : builder;
+    return searchOr ? (withBucket as unknown as StatusNarrowable).or(searchOr) as unknown as Q : withBucket;
+  };
+  const q = narrowed(filterDeliveryReturnList(sb.from('delivery_returns').select(HEADER, paged ? { count: 'exact' } : undefined), filters, c, scopeIds));
+  const ordered = orderDeliveryReturnList(q);
+  const { data, error, count } = await (paged ? ordered.range(...pageRange(paged)) : ordered.limit(500));
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const rows = (data ?? []) as unknown as Array<DrLineHeader & Record<string, unknown>>;
   /* The SO number and the book's Agent spelling are ancillary: a failed read
      leaves them blank and must not 500 the list (the export refuses instead). */
   await stampDrListSoDocNo(sb, c, rows);
+  /* The order's project, for the list search. Search help only: a failed read leaves it blank. */
+  try {
+    const projectBySo = await projectTextBySoDocNo(sb, c, rows.map((row) => String(row.so_doc_no ?? '')));
+    for (const row of rows) row.so_project = projectBySo.get(String(row.so_doc_no ?? '')) ?? null;
+  } catch (e) {
+    console.warn('[delivery-returns] project names skipped', e instanceof Error ? e.message : e);
+  }
   await stampDrListBookSpellings(sb, c, rows);
   gateDrListFinance(rows, canViewScmFinance(c));
   const attached = await attachDeliveryReturnLines(sb, c, rows);
   if (attached.error !== null) return c.json({ error: 'load_failed', reason: attached.error }, 500);
+  if (paged) {
+    const tiles = c.req.query('summary') === '1' ? await readDrListSummary(sb, c, scopeIds, narrowed) : null;
+    if (tiles && 'error' in tiles) return c.json({ error: 'summary_failed', reason: tiles.error }, 500);
+    return c.json({ deliveryReturns: attached.rows, total: count ?? attached.rows.length, page: paged.page, pageSize: paged.pageSize, ...(tiles ?? {}) });
+  }
   return c.json({ deliveryReturns: attached.rows });
 }
 deliveryReturns.get('/', deliveryReturnListHandler);
@@ -845,7 +937,10 @@ deliveryReturns.get('/returnable-do-lines', async (c) => {
 
 // ── Detail ──────────────────────────────────────────────────────────────
 deliveryReturns.get('/:id', async (c) => {
-  const sb = c.get('supabase'); const id = c.req.param('id');
+  const sb = c.get('supabase');
+  const resolved = await resolveDocId(DELIVERY_RETURN_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
   const [h, i] = await Promise.all([
     scopeToCompany(sb.from('delivery_returns').select(HEADER).eq('id', id), c).maybeSingle(),
     sb.from('delivery_return_items').select(ITEM).eq('delivery_return_id', id).order('created_at'),
@@ -1199,8 +1294,8 @@ deliveryReturns.post('/', async (c) => {
   /* B2C SO auto-allocation — returned goods re-enter stock; another customer's
      pending SO might now be fulfillable. Best-effort. */
   try {
-    const { recomputeSoStockAllocation } = await import('../lib/so-stock-allocation');
-    await recomputeSoStockAllocation(sb);
+    const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
+    await queueAllocationRecompute(sb, 'post-dr');
   } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-dr failed:', e); }
 
   /* DR 3B (Wei Siang 2026-06-01) — returned goods mean the SO is no longer
@@ -1844,9 +1939,12 @@ export const patchDeliveryReturnStatusHandler = async (c: any) => {
     }
     data = updated as { id: string; status: string };
   } else {
+    /* Compare-and-set on the status read above, so a late RECEIVED / INSPECTED cannot bring back a return that a
+       cancel (and its stock reversal) already took out. */
     const { data: updated, error } = await scopeToCompanyId(sb.from('delivery_returns')
-      .update(ts).eq('id', id), co.companyId).select('id, status').single();
+      .update(ts).eq('id', id), co.companyId).eq('status', prevStatus).select('id, status').maybeSingle();
     if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
+    if (!updated) return c.json({ error: 'status_changed', reason: 'This return just changed. Reload it and try again.' }, 409);
     data = updated as { id: string; status: string };
   }
 
@@ -1874,8 +1972,8 @@ export const patchDeliveryReturnStatusHandler = async (c: any) => {
     /* DR cancel pulled stock back out → other READY SOs that relied on it may
        now regress to PENDING. Re-walk allocation. Best-effort. */
     try {
-      const { recomputeSoStockAllocation } = await import('../lib/so-stock-allocation');
-      await recomputeSoStockAllocation(sb);
+      const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
+      await queueAllocationRecompute(sb, 'post-dr-cancel');
     } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-dr-cancel failed:', e); }
   }
 

@@ -118,7 +118,7 @@ const GROUPS: { key: GroupKey; label: string; icon: string; audience: Audience; 
   { key: 'owner_finance',   label: 'Owner statements and payouts',icon: 'Receipt',      audience: 'owner',   desc: 'Money leaving for the owner.' },
   { key: 'owner_approvals', label: 'Owner approvals and blocks',  icon: 'BadgeCheck',   audience: 'owner',   desc: 'Decisions and disruptions an owner should see.' },
   { key: 'ops_alerts',      label: 'Operations alerts',           icon: 'Bell',         audience: 'staff',   desc: 'Internal nudges that keep the day on track.' },
-  { key: 'field',           label: 'Field app',                   icon: 'Smartphone',   audience: 'field',   desc: 'Push to cleaners and technicians. Never financial.' },
+  { key: 'field',           label: 'Field app',                   icon: 'Smartphone',   audience: 'field',   desc: 'Cleaners and technicians see these when they open the app. Never financial.' },
   { key: 'account',         label: 'Account and security',        icon: 'ShieldCheck',  audience: 'account', desc: 'Sign-in and account safety.' },
 ];
 
@@ -266,17 +266,17 @@ const FALLBACK: Payload = {
 
     // Field app
     { id: 'field.task_assigned', name: 'Job assigned', template: 'field.task_assigned', group: 'field',
-      trigger: 'task.assignee_id set', timing: 'Immediate', channels: ['Push'],
+      trigger: 'task.assignee_id set', timing: 'Immediate', channels: ['In-app'],
       needs: 'Unit, due time, address. No financials',
       preview: 'New cleaning job: {unit}, due {dueTime}. Address {address}. Access {accessInstruction}.',
       delivery: 'transactional', quietHours: 'always', isActive: true },
     { id: 'field.task_reassigned', name: 'Job reassigned', template: 'field.task_reassigned', group: 'field',
-      trigger: 'assignee changed away', timing: 'Immediate', channels: ['Push'],
+      trigger: 'assignee changed away', timing: 'Immediate', channels: ['In-app'],
       needs: 'Removes it from their list',
       preview: '{unit} on {dueDate} has been reassigned. It has been removed from your list.',
       delivery: 'transactional', quietHours: 'always', isActive: true },
     { id: 'field.schedule_changed', name: 'Schedule changed', template: 'field.schedule_changed', group: 'field',
-      trigger: 'task.due_at moved', timing: 'Immediate', channels: ['Push'],
+      trigger: 'task.due_at moved', timing: 'Immediate', channels: ['In-app'],
       needs: 'Old and new time stated',
       preview: 'Schedule change: the {unit} cleaning job moved from {oldTime} to {newTime}.',
       delivery: 'transactional', quietHours: 'always', isActive: false },

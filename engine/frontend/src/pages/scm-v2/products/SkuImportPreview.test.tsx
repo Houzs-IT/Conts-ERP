@@ -5,7 +5,7 @@ import { describeSkuChange, planSummary, SkuImportPreview } from './SkuImportPre
 describe('the Import SKUs preview', () => {
   it('says each change as old → new, prices in RM', () => {
     expect(describeSkuChange({ field: 'base_price_sen', from: 10000, to: 12550 })).toBe('Base price: RM 100.00 → RM 125.50');
-    expect(describeSkuChange({ field: 'uom', from: 'LOT', to: 'SQFT' })).toBe('Unit: LOT → SQFT');
+    expect(describeSkuChange({ field: 'uom', from: 'LOT', to: 'SQFT' })).toBe('UOM: LOT → SQFT');
     expect(describeSkuChange({ field: 'description', from: null, to: '柜子' })).toBe('Description: (blank) → 柜子');
     expect(describeSkuChange({ field: 'status', from: 'ACTIVE', to: 'INACTIVE' })).toBe('Status: Active → Inactive');
   });

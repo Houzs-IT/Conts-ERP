@@ -1,11 +1,12 @@
 // The Purchase Order hooks of suppliers-queries.ts, cloned for /production-orders (owner, 4 Nov 2026). Own query keys,
 // so nothing here refreshes or reads a real PO's cache.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { poListParams, type PoListFilterParams } from './po-list-export';
 import { writeFailed, writeFailedAs } from './mutation-error';
 import { idempotentInit } from '../../../lib/idempotency';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
+import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 import type { Currency, MaterialKind, PoHeaderRow, PoItemRow, PoStatus } from './suppliers-queries';
 export type { PoHeaderRow, PoItemRow } from './suppliers-queries';
 
@@ -104,16 +105,16 @@ export function useEnrichedPoListRows<T>(rows: T[], _enabled: boolean): T[] {
   return rows;
 }
 
-export function useProductionOrderDetail(id: string | null) {
-  return useQuery({
-    queryKey: ['production-order-detail', id],
-    queryFn: () => authedFetch<{ purchaseOrder: PoHeaderRow; items: PoItemRow[] }>(`/production-orders/${id}`),
-    enabled: Boolean(id),
-    staleTime: 30_000,
-    retry: retryUnlessClientError,
-    retryDelay: 800,
-  });
-}
+type ProductionOrderDetail = { purchaseOrder: PoHeaderRow; items: PoItemRow[] };
+export const PRODUCTION_ORDER_REF: DocRefSpec<ProductionOrderDetail> = {
+  detailKey: (recordId) => ['production-order-detail', recordId],
+  refKey: (docNumber) => ['production-order-ref', docNumber],
+  fetchDetail: (ref) => authedFetch<ProductionOrderDetail>(`/production-orders/${encodeURIComponent(ref)}`),
+  recordIdOf: (detail) => String(detail.purchaseOrder.id),
+  docNumberOf: (detail) => detail.purchaseOrder.po_number,
+  pagePath: (ref) => `/scm/production-orders/${encodeURIComponent(ref)}`,
+};
+export const useProductionOrderDetail = (ref: string | null) => useDocByRef(PRODUCTION_ORDER_REF, ref);
 
 /* Plain (non-hook) fetch of a Production Order's full detail, for loops like batch print —
    same shape + cache key as useProductionOrderDetail. */
@@ -183,6 +184,7 @@ export type OutstandingSoItem = {
   processingDate:   string | null;
   salesLocation:    string | null;
   lineDeliveryDate: string | null;
+  remark?:          string | null;
   /* Commander 2026-05-28 — the SKU's MAIN supplier (null when unbound, i.e.
      the line can't be converted to a Production Order until it's assigned a supplier). */
   mainSupplierCode: string | null;
@@ -190,6 +192,10 @@ export type OutstandingSoItem = {
   /** The order's raw reference pair (resolve with soRefOfCamelStamp). */
   soRef?: string | null;
   soCustomerSoNo?: string | null;
+  /** The order's project (scm.mfg_sales_orders.project_id -> public.projects), as the PO picker reads it. */
+  projectId?: number | null;
+  projectCode?: string | null;
+  projectName?: string | null;
 };
 
 export function useOutstandingSoItems() {
@@ -437,6 +443,7 @@ export function useCreateProductionOrder() {
       productionTimeDays?: string;
       productionTimeHours?: string;
       planStart?: string;
+      projectId?: number;
       /** Over-convert override (owner 2026-07-24). SO-sourced lines are capped at
           the source SO line's remaining qty (409 qty_exceeds_remaining); set this
           after the operator confirms to raise a Production Order beyond what the SO still needs.
@@ -703,7 +710,18 @@ const refreshOrder = (qc: ReturnType<typeof useQueryClient>, id: string) => {
   void qc.invalidateQueries({ queryKey: ['production-order-detail', id] });
   void qc.invalidateQueries({ queryKey: ['production-orders'] });
   void qc.invalidateQueries({ queryKey: ['production-orders-paged'] });
+  // Start and Return stock move stock and the order's SO lines; on-hand screens read ['inventory'].
+  void qc.invalidateQueries({ queryKey: ['inventory'] });
 };
+/* Complete raises a GRN and a DO and delivers it through plain requests, outside react-query, so nothing refreshed
+   those documents, stock or the sales order until a reload. Call after Complete, whether it finished or stopped. */
+export function refreshAfterComplete(qc: ReturnType<typeof useQueryClient>, id: string): void {
+  refreshOrder(qc, id);
+  for (const k of ['grns', 'grn-detail', 'mfg-delivery-orders', 'mfg-delivery-order-detail', 'mfg-sales-orders',
+    'mfg-sales-order-detail', 'renovation-doc-trail', 'so-line-status']) {
+    void qc.invalidateQueries({ queryKey: [k] });
+  }
+}
 const orderPost = <T,>(path: string, method = 'POST') => (body: unknown) =>
   authedFetch<T>(`/production-orders/${path}`, { method, body: JSON.stringify(body) });
 
@@ -717,7 +735,8 @@ export function useStartProduction(id: string) {
 export function useRequestMore(id: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: { itemCode: string; qty: number; neededBy: string | null }) => orderPost<{ ok: true; short: boolean }>(`${id}/request-more`)(body),
+    mutationFn: ({ key, ...body }: { itemCode: string; qty: number; neededBy: string | null; key?: string }) =>
+      authedFetch<{ ok: true; short: boolean }>(`/production-orders/${id}/request-more`, idempotentInit(key, { method: 'POST', body: JSON.stringify(body) })),
     onSuccess: () => refreshOrder(qc, id),
   });
 }
@@ -773,11 +792,26 @@ export function useMaterialStatus(id: string) {
     retry: retryUnlessClientError,
   });
 }
-export function useRawSkus(enabled: boolean) {
+export type RawSkuSupplier = { code: string; name: string | null; sku?: string | null };
+export type RawSkuRow = { code: string; name: string | null; uom: string | null; suppliers: RawSkuSupplier[] };
+export type RawSkuPage = { skus: RawSkuRow[]; total: number; more: boolean };
+export function useRawSkus(enabled: boolean, searchTerm = '') {
+  const term = searchTerm.trim();
   return useQuery({
-    queryKey: ['production-raw-skus'],
+    queryKey: ['production-raw-skus', term],
     enabled,
-    queryFn: () => authedFetch<{ skus: Array<{ code: string; name: string | null; uom: string | null }> }>(`/production-orders/raw-skus`).then((r) => r.skus),
+    queryFn: () => authedFetch<RawSkuPage>(`/production-orders/raw-skus?${new URLSearchParams(term ? { q: term } : {})}`),
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+    retry: retryUnlessClientError,
+  });
+}
+export function useRawSkusByCode(codes: readonly string[]) {
+  const wanted = [...new Set(codes)].sort();
+  return useQuery({
+    queryKey: ['production-raw-skus', 'codes', wanted.join('|')],
+    enabled: wanted.length > 0,
+    queryFn: () => authedFetch<RawSkuPage>(`/production-orders/raw-skus?${new URLSearchParams(wanted.map((code) => ['codes', code]))}`).then((page) => page.skus),
     staleTime: 60_000,
     retry: retryUnlessClientError,
   });
@@ -901,6 +935,26 @@ export function useProductionHoursAction(id: string) {
 
 /** MRP's Proceed PO for raw materials. A repeat press finds nothing left to order and answers total 0. */
 export const createMaterialPos = ({ idempotencyKey, ...body }: {
-  idempotencyKey?: string; picks: Array<{ materialId: string; qty: number; supplierId: string | null }>; mode: 'combined' | 'per-so'; expectedAt?: string;
+  idempotencyKey?: string; picks: Array<{ materialId: string; qty: number; supplierId: string | null }>; mode: 'combined' | 'per-so'; expectedAt?: string; asDraft?: boolean;
 }) => authedFetch<{ total: number; created: Array<{ id: string; poNumber: string }>; alreadyOrdered?: boolean }>(
   `/production-orders/material-pos`, idempotentInit(idempotencyKey, { method: 'POST', body: JSON.stringify(body) }));
+
+/** Purchase Orders > Transfer from Production Order: raw materials of open orders still to be bought. */
+export type MaterialToOrder = {
+  materialId: string; productionOrderId: string; productionOrderNo: string;
+  projectId: number | null; projectCode: string | null; projectName: string | null; soDocNos: string[];
+  itemCode: string; description: string | null; uom: string | null;
+  qtyNeeded: number; qtyOrdered: number; qtyToOrder: number;
+  processingDate: string | null; deliveryDate: string | null;
+  mainSupplierId: string | null; mainSupplierCode: string | null; mainSupplierName: string | null;
+  warehouseCode: string | null;
+};
+export const MATERIALS_TO_ORDER_KEY = ['production-orders', 'materials-to-order'] as const;
+export function useMaterialsToOrder() {
+  return useQuery({
+    queryKey: MATERIALS_TO_ORDER_KEY,
+    queryFn: () => authedFetch<{ rows: MaterialToOrder[] }>('/production-orders/materials-to-order').then((r) => r.rows),
+    staleTime: 0,
+    retry: retryUnlessClientError,
+  });
+}

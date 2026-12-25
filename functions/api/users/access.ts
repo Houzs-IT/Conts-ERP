@@ -2,6 +2,7 @@ import { type Env, json, fail, run, audit, nowIso, transaction } from '../../_li
 import { requireSession } from '../../_lib/auth';
 import { type Setting, forgetRules } from '../../_lib/access';
 import { loadDepartments, loadRuleBook, parseRuleChanges, permissionBody, ruleKeyLabel } from '../../_lib/accessRules';
+import { pushEngineRights } from '../../_lib/engineAccessEnd';
 
 /** GET /api/users/access -> the department and position rules: every area and category, every department with its
  *  positions, and the stored rules. A key missing from `rules` means inherit (area) or not set (category). */
@@ -58,5 +59,6 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
     }
   });
   forgetRules();
+  await pushEngineRights(env);
   return json(await permissionBody(env, true));
 };

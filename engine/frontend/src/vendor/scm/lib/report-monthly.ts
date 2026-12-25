@@ -54,9 +54,13 @@ export const monthBefore = (ym: string, back: number): string => {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`;
 };
 
-/** `count` months ending at `latest`, NEWEST FIRST — the owner's column order. */
-export const monthsBack = (latest: string, count: number): string[] =>
-  Array.from({ length: Math.max(1, count) }, (_, i) => monthBefore(latest, i));
+/** `count` months ending at `latest`, NEWEST FIRST — the owner's column order.
+    Conts: `start`, the day the books start (YYYY-MM-DD), leaves out the months
+    that end before it: the day before it holds the opening entry, a whole
+    year's figures on one date. The latest month always stays. */
+export const monthsBack = (latest: string, count: number, start: string | null = null): string[] =>
+  Array.from({ length: Math.max(1, count) }, (_, i) => monthBefore(latest, i))
+    .filter((ym, i) => i === 0 || !start || monthEnd(ym) >= start);
 
 /** A month as the app writes dates — MM/YYYY (no month names on the desktop
     app, the owner's own rule; dd/mm/yyyy everywhere else). */
@@ -66,13 +70,15 @@ export const monthLabel = (ym: string): string => {
 };
 
 /** The columns of a monthly view: the cumulative range first (unless the
-    report has none — the balance sheet), then the months newest → oldest. */
-export const monthColumns = (latest: string, count: number, withCumulative: boolean): MonthColumn[] => {
-  const months = monthsBack(latest, count);
+    report has none — the balance sheet), then the months newest → oldest.
+    `start` as in monthsBack; a month the books start in is read from that day. */
+export const monthColumns = (latest: string, count: number, withCumulative: boolean, start: string | null = null): MonthColumn[] => {
+  const months = monthsBack(latest, count, start);
   const oldest = months[months.length - 1]!;
-  const cols: MonthColumn[] = months.map((ym) => ({ key: ym, label: monthLabel(ym), from: monthStartOf(ym), to: monthEnd(ym), cumulative: false }));
+  const from = (ym: string): string => (start && start > monthStartOf(ym) && start <= monthEnd(ym) ? start : monthStartOf(ym));
+  const cols: MonthColumn[] = months.map((ym) => ({ key: ym, label: monthLabel(ym), from: from(ym), to: monthEnd(ym), cumulative: false }));
   if (withCumulative) {
-    cols.unshift({ key: 'cumulative', label: `Cumulative ${monthLabel(oldest)} – ${monthLabel(latest)}`, from: monthStartOf(oldest), to: monthEnd(latest), cumulative: true });
+    cols.unshift({ key: 'cumulative', label: `Cumulative ${monthLabel(oldest)} – ${monthLabel(latest)}`, from: from(oldest), to: monthEnd(latest), cumulative: true });
   }
   return cols;
 };

@@ -8,7 +8,7 @@ import { fmtAmt } from "../lib/scm";
 import { useQueryClient } from "@tanstack/react-query";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { useNotify } from "../vendor/scm/components/NotifyDialog"; import { notifySaveProblems } from "../vendor/scm/components/SaveProblemsList";
-import { usePrompt } from "../vendor/scm/components/PromptDialog"; import { CancelRequestPanel } from "../vendor/scm/components/CancelRequestPanel"; import { useCancelRequestAction } from "../pages/scm-v2/use-cancel-request-action"; import { WrongApproverFlagButton } from "../pages/scm-v2/WrongApproverFlagButton";
+import { usePrompt } from "../vendor/scm/components/PromptDialog"; import { CancelRequestPanel } from "../vendor/scm/components/CancelRequestPanel"; import { useSoCancelAction } from "../pages/scm-v2/use-so-cancel-action"; import { WrongApproverFlagButton } from "../pages/scm-v2/WrongApproverFlagButton";
 import { fetchScanSlipImageBlobUrl } from "../vendor/scm/lib/slip"; import { fairLabel } from "../vendor/scm/lib/fair-options-queries"; import { linkedEvent, type LinkedFair } from "../components/fairPick";
 import { MobileLinePhotos } from "./MobileLinePhotos";
 import { useStaff, usePickableStaff } from "../vendor/scm/lib/admin-queries";
@@ -29,6 +29,9 @@ import {
   type SoAuditFieldChange,
 } from "../vendor/scm/lib/sales-order-queries";
 import { overlaySoLineCoverage } from "../vendor/scm/lib/so-coverage-overlay";
+import { useConfirmRenovationDraft } from "../conts/useConfirmRenovationDraft";
+import { useSoInfoLists } from "../pages/projects/renovation/customerPropertyApi";
+import { soPromoLines } from "../lib/renovation/api";
 import { buildVariantSummary } from "../vendor/shared/variant-summary";
 import { formatPhone } from "../vendor/shared/phone";
 import { orderLineIdentity } from "@2990s/shared";
@@ -78,6 +81,9 @@ import { PrintPreviewModal, usePrintPreview } from "../components/scm-v2/PrintPr
 import type { PdfAction } from "../vendor/scm/lib/pdf-common";
 import { amendmentPrintedStatus, soAmendmentToPdfInput } from "../vendor/scm/lib/amendment-pdf-map";
 import { useStaffLookup } from "../hooks/useStaffLookup";
+import { MobileAmendmentHistory } from "./MobileAmendmentHistory";
+import { useSoAmendmentsForOrder } from "../vendor/scm/lib/so-amendment-queries";
+import { soAmendmentHistoryRowOf } from "../vendor/scm/lib/amendment-history-rows";
 import {
   buildAmendmentDecisionHistory,
   isRejectDecision,
@@ -94,6 +100,8 @@ import { MobileLineRemark } from "./MobileLineRemark";
 import "./mobile.css";
 
 import { isFocLine } from '../vendor/scm/lib/foc-line';
+import { formLineOf, qtyText } from '../vendor/scm/lib/so-line-measure';
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL } from '../lib/addressLineCopy';
 /* Shapes are the subset of the /mfg-sales-orders/:docNo + /:docNo/payments
    responses the mobile detail screen reads. The backend camelCases nothing —
    these are the raw snake_case columns. */
@@ -192,6 +200,10 @@ type SoItem = {
   uom: string | null;
   qty: number | null;
   unit_price_sen: number | null;
+  /* A line sold by size (owner, 2 Dec 2026): shown as rate x size, e.g. RM 20.00 x 12.5 SQFT. */
+  measure?: string | number | null;
+  measure_uom?: string | null;
+  measure_rate_sen?: number | null;
   /* Per-line discount (mfg_sales_order_items.discount_sen). Desktop SO detail
      shows it in the "Disc" column; without it a discounted line silently hid the
      discount on mobile and an FOC line read "RM 0.00 ×qty" with no marker. */
@@ -297,7 +309,8 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
   const sendAmendment = useSendAmendment();
   const rejectAmendment = useRejectAmendment();
   const withdrawAmendment = useWithdrawAmendment();
-  const updateStatus = useUpdateMfgSalesOrderStatus(); const requestCancel = useCancelRequestAction("so"); // cancel = request + two approvals (owner 2026-09-08)
+  const confirmRenovationDraft = useConfirmRenovationDraft();
+  const updateStatus = useUpdateMfgSalesOrderStatus(); const { cancelSo } = useSoCancelAction();
   const deleteDraft = useDeleteMfgSalesOrder();
 
   /* Reads route through the SHARED vendored hooks (vendor/scm/lib/
@@ -306,6 +319,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
      invalidate ['mfg-sales-order-detail'] + ['mfg-sales-orders', docNo,
      'payments'] and those invalidations now reach this screen too. */
   const detail = useMfgSalesOrderDetail(docNo);
+  const amendmentsQ = useSoAmendmentsForOrder(docNo);
   /* The live Stock / Incoming PO / READY-source fields are NOT in GET /:docNo
      (it returns coverage_po null since docs/bugs/0592); they come from this
      second call, overlaid below with the SAME function the desktop uses. The
@@ -366,7 +380,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
     }
     try {
       const { generateSalesOrderPdf } = await import("../vendor/scm/lib/sales-order-pdf");
-      await generateSalesOrderPdf(h as never, items as never, payments as never, action, []);
+      await generateSalesOrderPdf(h as never, items as never, payments as never, action, [], { promoLines: await soPromoLines(h) });
     } catch (e) {
       void notifyTop({ title: "Couldn't generate the PDF", body: e instanceof Error ? e.message : "Please try again." });
     }
@@ -398,6 +412,14 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
     } finally {
       setBusy(false);
     }
+  };
+
+  /* Conts: a renovation order confirmed is a contract and there is no way back, so it is asked first (21 Dec 2026). */
+  const isRenovation = useSoInfoLists().data?.ready === true;
+  const confirmDraft = async () => {
+    if (!h || busy) return;
+    if (isRenovation && !(await confirmRenovationDraft(h))) return;
+    await setStatus("CONFIRMED");
   };
 
   /* Discard draft (owner 2026-07-20) — hard-deletes a junk DRAFT (esp. a bad
@@ -1048,8 +1070,8 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
                 postcode ?? address4; State = customer_state; Country =
                 customer_country. Individually em-dashed when blank. */}
             <div className="card"><div className="card-h"><span className="card-t">Delivery address</span></div><div className="card-b">
-              <RoField label="Address line 1" value={val(h.address1)} />
-              <RoField label="Address line 2" value={val(h.address2)} />
+              <RoField label={ADDRESS_LINE_1_LABEL} value={val(h.address1)} />
+              <RoField label={ADDRESS_LINE_2_LABEL} value={val(h.address2)} />
               <div style={{ display: "flex", gap: 9 }}>
                 <div style={{ flex: 1, minWidth: 0 }}><RoField label="City" value={val(h.city ?? h.address3)} /></div>
                 <div style={{ flex: 1, minWidth: 0 }}><RoField label="Postcode" value={val(h.postcode ?? h.address4)} mono /></div>
@@ -1137,7 +1159,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
                     {/* Unit price × qty — the per-unit price was missing on mobile,
                         so a discounted / FOC line was indistinguishable from a
                         full-price one. */}
-                    <div className="money" style={{ fontSize: 11, color: "var(--mut)" }}>RM {rm(it.unit_price_sen ?? 0)} {"×"}{it.qty ?? 0}</div>
+                    <div className="money" style={{ fontSize: 11, color: "var(--mut)" }}>RM {rm(formLineOf(it).unitPriceSen)} {"×"}{qtyText(it)}</div>
                     {isFoc ? (
                       <span style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: ".3px", color: "#a16a2e", background: "#f6ecd9", border: "1px solid #e6d3ad", borderRadius: 5, padding: "1px 5px" }}>FOC</span>
                     ) : discountSen > 0 ? (
@@ -1233,6 +1255,8 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
                 historyOpen-mounted HistoryPanel). */}
             <HistoryCard docNo={docNo} />
 
+            <MobileAmendmentHistory rows={(amendmentsQ.data ?? []).map(soAmendmentHistoryRowOf)} isLoading={amendmentsQ.isLoading} error={amendmentsQ.error} />
+
             {/* Confirm-gate refusals arrive as a bullet-per-reason list
                 (humanApiError renders validation_failed problems one per
                 line) — pre-line keeps the list readable; a single-line error
@@ -1294,7 +1318,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
             <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
               <div style={{ display: "flex", gap: 9 }}>
                 <button className="btn-ghost" style={{ flex: 1, opacity: busy || migratedLocked ? 0.55 : 1 }} disabled={busy || migratedLocked} onClick={() => onEdit?.(docNo)}>Edit Draft</button>
-                <button className="btn" style={{ flex: 1.3, opacity: busy || migratedLocked ? 0.55 : 1 }} disabled={busy || migratedLocked} onClick={() => setStatus("CONFIRMED")}>{busy ? "Working…" : "Create Sales Order"}</button>
+                <button className="btn" style={{ flex: 1.3, opacity: busy || migratedLocked ? 0.55 : 1 }} disabled={busy || migratedLocked} onClick={() => void confirmDraft()}>{busy ? "Working…" : "Create Sales Order"}</button>
               </div>
               {onAddLine && <button className="btn-ghost" style={{ opacity: busy || migratedLocked ? 0.55 : 1 }} disabled={busy || migratedLocked} onClick={() => onAddLine(docNo)}>+ {ADD_LINE_LABEL}</button>}
               {/* Discard draft — the escape hatch for a junk draft (esp. a bad
@@ -1321,7 +1345,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
                 {/* Cancel — only on in-flight statuses (not SHIPPED+ / INVOICED /
                     CLOSED), matching the desktop's cancellableStatuses. */}
                 {canCancel ? (
-                  <button className="btn-danger" style={{ flex: 1, opacity: busy ? 0.55 : 1 }} disabled={busy} onClick={() => void requestCancel(docNo, docNo)}>{busy ? "Working…" : "Request cancel"}</button>
+                  <button className="btn-danger" style={{ flex: 1, opacity: busy ? 0.55 : 1 }} disabled={busy} onClick={() => void cancelSo(docNo, h.status)}>{busy ? "Working…" : "Cancel order"}</button>
                 ) : (
                   <div style={{ flex: 1, textAlign: "center", fontSize: 11, color: "var(--mut2)", alignSelf: "center" }}>Items locked</div>
                 )}

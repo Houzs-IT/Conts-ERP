@@ -33,7 +33,8 @@
 // supplierDeliveryDate2/3/4 on create + item add/update.
 // ----------------------------------------------------------------------------
 
-import { Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { PO_LINE_CONTROL, PO_LINE_IDENTITY_GRID, PO_LINE_PRICING_GRID, PoLineCardBody, PoLineCardFrame, PoLineCategoryBadge, PoLineField, PoLineHeader, PoLineRemoveButton } from './PoLineCardShell';
 import type { MfgProductRow, MaintenanceConfig, SpecialAddonRow } from '../lib/mfg-products-queries';
 import { useModelAllowedOptionsByCode, mfgCategoryLabel } from '../lib/mfg-products-queries';
 import { SpecialOrders } from './SpecialOrders';
@@ -51,9 +52,9 @@ import { SearchableSelect } from './SearchableSelect';
 import { SoLineBinderSelect } from './SoLineBinderSelect';
 import styles from '../../../pages/scm-v2/SalesOrderDetail.module.css';
 import { DateField } from "./DateField";
-import { showsVariantEditor } from '../lib/variant-editor-groups';
+import { extraFabricCodesOf, purchaseLineVariantCategory, showsVariantEditor } from '../lib/variant-editor-groups';
+import { CurtainExtraFabrics } from './CurtainExtraFabrics';
 
-const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
 const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => {
   const v = centi ?? 0;
@@ -86,6 +87,10 @@ export type PoLineDraft = {
   qty: number;
   unitPriceSen: number;
   discountSen?: number;
+  /** Conts — the total typed in the line's Total box, which a new qty keeps, and the sen of the discount that even it
+      out (conts/poLineTotal.ts). Not saved: the PO keeps qty, price and discount. */
+  totalSen?: number | null;
+  roundingSen?: number;
   deliveryDate?: string;
   /* Supplier-revised per-line delivery dates (migration 0180). All optional;
      the supplier pushes the date back. The EFFECTIVE line date readers use =
@@ -107,6 +112,8 @@ export type PoLineDraft = {
       editable on the PO detail grid so a hand-typed line can be bound to the
       Sales Order line it is actually buying for. Null = stock replenishment. */
   soItemId?: string | null;
+  /** Conts — the project chosen on the line; null follows the PO (conts/PoLineProjectField.tsx). */
+  projectId?: number | null;
 };
 
 /** Factory for a fresh blank PO line draft. */
@@ -148,6 +155,8 @@ export const PoLineCard = ({
   soLinkOptions,
   soLinkBinder,
   showRemarks = false,
+  projectBox = null,
+  totalBox = null,
   photos = null,
 }: {
   index: number;
@@ -223,8 +232,15 @@ export const PoLineCard = ({
       in BOTH its add-item and update-item payloads. On today's tree that is
       the Purchase Order detail. */
   showRemarks?: boolean;
+  /** Conts — the line's Project box (conts/PoLineProjectField.tsx), a render slot like the photo rail: it sits beside the
+      Remarks on a row of their own. Only for a parent that saves `projectId`, as with the Remarks box. */
+  projectBox?: React.ReactNode;
+  /** Conts — the line's Total box (conts/PoLineTotalField.tsx), a render slot beside the Discount. Only for a parent that
+      prices the line from it (conts/poLineTotal.ts withTotal), as the PO editor does. */
+  totalBox?: React.ReactNode;
 }) => {
   const l = line;
+  const showProject = Boolean(projectBox);
   /* Per-Model allowed_options for this line's SKU — the SAME by-code source
      SoLineCard reads, so a PO variant dropdown offers ONLY what the SKU's Model
      permits (owner 2026-07-15 "not a backdoor"). Null for legacy/unknown codes
@@ -234,7 +250,8 @@ export const PoLineCard = ({
   const categoryLabel = l.category?.toUpperCase() ?? 'UNSET';
   // PR #135 — only sofa / bedframe carry a variant editor (mattress size +
   // branding are encoded in the SKU code itself).
-  const showVariants = showsVariantEditor(l.category) && Boolean(maint);
+  const variantCategory = purchaseLineVariantCategory(l.category, allSkus.find((sku) => sku.code === l.itemCode));
+  const showVariants = showsVariantEditor(variantCategory) && Boolean(maint);
   /* THE SPECIAL ORDER IS NOT A BEDFRAME/SOFA FEATURE. Owner 2026-09-10, after
      the field opened on the Sales Order: 「你确定是 CS order 有而已，还是全部吗？
      我们的包括 DO 等等，全部都是要带过去的哦…POGR 是不是也是要能看得到这些数据？」
@@ -258,112 +275,52 @@ export const PoLineCard = ({
   // T12 — identity (code/SKU/description) + variants lock for GRN-sourced PI
   // lines; the whole card's `disabled` (locked doc) still wins over everything.
   const identityLocked = disabled || identityReadOnly;
+  const curtainFabricOptions = (selectedCode: string): { value: string; label: string }[] =>
+    fabrics.filter((fabric) => fabric.is_active !== false || fabric.fabric_code === selectedCode)
+      .sort((a, b) => byText(fabricOptionLabel(a), fabricOptionLabel(b)))
+      .map((fabric) => ({ value: fabric.fabric_code, label: fabricOptionLabel(fabric) }));
   const pickable = pickableBindings(bindings, allSkus);
 
-  return (
-    <div
-      style={{
-        background: 'var(--c-paper)',
-        border: '1px solid var(--line)',
-        borderRadius: 'var(--radius-lg)',
-        padding: 'var(--space-4)',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 'var(--space-3)',
-      }}
+  const [isCollapsed, setIsCollapsed] = useState(false);
+  const soLinkBadge = l.soItemId ? (
+    <span
+      title="Bound to a Sales Order line, so this PO can be resolved as that line's incoming supply."
+      className="shrink-0 rounded-full bg-primary-soft px-2 py-0.5 text-[length:var(--fs-11)] font-bold tracking-wider text-primary-ink"
     >
-      {/* Card header — Line N · category badge · line total · remove */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-3)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-          <span style={{
-            fontFamily: 'var(--font-button)',
-            fontSize: 'var(--fs-12)',
-            fontWeight: 700,
-            letterSpacing: '0.10em',
-            color: 'var(--fg-muted)',
-          }}>
-            LINE {index + 1}
-          </span>
-          {l.category && (
-            <span style={{
-              fontFamily: 'var(--font-button)',
-              fontSize: 'var(--fs-11)',
-              fontWeight: 700,
-              letterSpacing: '0.10em',
-              padding: '2px 8px',
-              borderRadius: 'var(--radius-pill)',
-              background: 'rgba(166, 71, 30, 0.12)',
-              color: 'var(--c-burnt)',
-            }}>
-              {categoryLabel}
-            </span>
-          )}
-          {/* The stored SO link, stated on the card itself. A PO line that
-              carries one is what lets a shipment bind its incoming batch; a
-              line without one silently loses the drop-ship offer, so the
-              difference has to be visible while the line is being edited. */}
-          {l.soItemId ? (
-            <span
-              title="Bound to a Sales Order line — this PO can be resolved as that line's incoming supply."
-              style={{
-                fontFamily: 'var(--font-button)',
-                fontSize: 'var(--fs-11)',
-                fontWeight: 700,
-                letterSpacing: '0.10em',
-                padding: '2px 8px',
-                borderRadius: 'var(--radius-pill)',
-                background: 'rgba(22, 105, 95, 0.12)',
-                color: 'var(--c-pine, #0c3f39)',
-              }}
-            >
-              SO LINKED
-            </span>
-          ) : soLinkOptions && soLinkOptions.length > 0 ? (
-            <span
-              title="A matching Sales Order line is still short of supply. Bind it below so the drop-ship offer and the incoming-PO match can find it."
-              style={{
-                fontFamily: 'var(--font-button)',
-                fontSize: 'var(--fs-11)',
-                fontWeight: 700,
-                letterSpacing: '0.10em',
-                padding: '2px 8px',
-                borderRadius: 'var(--radius-pill)',
-                border: '1px dashed var(--line)',
-                color: 'var(--fg-muted)',
-              }}
-            >
-              NOT LINKED
-            </span>
-          ) : null}
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
-          <span className={styles.previewPrice}>{fmtRm(lineTotalSen, currency)}</span>
-          {!disabled && (
-            <button
-              type="button"
-              onClick={onRemove}
-              title="Remove line"
-              style={{
-                background: 'transparent',
-                border: 'none',
-                cursor: 'pointer',
-                color: 'var(--c-festive-b, #B8331F)',
-                padding: 4,
-                display: 'inline-flex',
-              }}
-            >
-              <Trash2 {...ICON} />
-            </button>
-          )}
-        </div>
-      </div>
+      SO LINKED
+    </span>
+  ) : soLinkOptions && soLinkOptions.length > 0 ? (
+    <span
+      title="A matching Sales Order line is still short of supply. Bind it below so the drop-ship offer and the incoming-PO match can find it."
+      className="shrink-0 rounded-full border border-dashed border-border px-2 py-0.5 text-[length:var(--fs-11)] font-bold tracking-wider text-ink-muted"
+    >
+      NOT LINKED
+    </span>
+  ) : null;
 
-      {/* Identity row — Internal code + Supplier SKU side by side. T12: when
-          hidePoFields (PI) the Supplier SKU column is dropped, so the code spans
-          the row alone. */}
-      <div className={hidePoFields ? undefined : styles.formGrid2}>
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>Item Code (Internal)</span>
+  return (
+    <PoLineCardFrame
+      header={
+        <PoLineHeader
+          lineNumber={index + 1}
+          isCollapsed={isCollapsed}
+          onToggleCollapsed={() => setIsCollapsed((wasCollapsed) => !wasCollapsed)}
+          badges={<>{l.category && <PoLineCategoryBadge label={categoryLabel} />}{soLinkBadge}</>}
+          summary={{
+            itemCode: l.itemCode,
+            description: l.materialName,
+            qty: l.qty,
+            unitPriceLabel: fmtRm(l.unitPriceSen, currency),
+          }}
+          totalLabel={fmtRm(lineTotalSen, currency)}
+          removeButton={disabled ? null : <PoLineRemoveButton lineNumber={index + 1} onRemove={onRemove} />}
+        />
+      }
+    >
+      {!isCollapsed && (
+      <PoLineCardBody>
+      <div className={PO_LINE_IDENTITY_GRID}>
+        <PoLineField label="Item Code" className={hidePoFields ? 'lg:col-span-6' : 'lg:col-span-3'}>
           <input
             type="text"
             list={`bindings-${l.rid}`}
@@ -371,14 +328,10 @@ export const PoLineCard = ({
             disabled={identityLocked}
             onChange={(e) => {
               const code = e.target.value;
-              // Bound match wins (autofills supplier SKU + price).
               const match = supplierId
                 ? pickable.find((b) => b.item_code === code)
                 : undefined;
               if (match) { onPickBinding(match); return; }
-              // No binding (no supplier yet, OR supplier has no binding for this
-              // code) → one-off line: pull name + category from the master SKU
-              // list so the row isn't left blank.
               const sku = allSkus.find((p) => p.code === code);
               onChange({
                 itemCode: code,
@@ -386,17 +339,13 @@ export const PoLineCard = ({
                 bindingId: undefined,
                 category: sku?.category.toLowerCase() ?? l.category,
               });
-              // Reverse supplier lookup only matters before a supplier is chosen.
               if (!supplierId) onPendingItemPick(code || null);
             }}
             placeholder="Type or pick our internal SKU…"
-            className={styles.fieldInput}
+            className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
             style={{ fontFamily: 'var(--font-mono)' }}
           />
           <datalist id={`bindings-${l.rid}`}>
-            {/* Only show bound SKUs when the supplier actually HAS bindings;
-                otherwise fall back to the full catalogue so the picker is never
-                dead. */}
             {supplierId && pickable.length > 0
               ? [...pickable].sort((a, b) => byText(a.material_name, b.material_name)).map((b) => (
                   <option key={b.id} value={b.item_code}>
@@ -410,15 +359,9 @@ export const PoLineCard = ({
                 ))
             }
           </datalist>
-        </label>
-        {/* T12 — Supplier SKU is a PO-only field; hidden on the PI card. */}
+        </PoLineField>
         {!hidePoFields && (
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>Supplier SKU</span>
-          {/* Bi-directional picker: typing/picking a supplier_sku reverse-fills
-              the matching binding's internal itemCode + name + price.
-              Requires a supplier picked first (we only know which bindings to
-              search). */}
+        <PoLineField label="Supplier SKU" className="lg:col-span-3">
           <input
             type="text"
             list={`supplier-skus-${l.rid}`}
@@ -440,7 +383,7 @@ export const PoLineCard = ({
             placeholder={supplierId
               ? 'Type or pick supplier’s code…'
               : 'Pick a supplier first to enable picker'}
-            className={styles.fieldInput}
+            className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
             style={{ fontFamily: 'var(--font-mono)' }}
           />
           <datalist id={`supplier-skus-${l.rid}`}>
@@ -450,33 +393,40 @@ export const PoLineCard = ({
               </option>
             ))}
           </datalist>
-        </label>
+        </PoLineField>
         )}
+        <PoLineField label="Description" className="sm:col-span-2 lg:col-span-6">
+          <input
+            type="text"
+            value={l.materialName}
+            disabled={identityLocked}
+            onChange={(changeEvent) => onChange({ materialName: changeEvent.target.value })}
+            placeholder="(auto-filled if bound, editable for one-off purchases)"
+            className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
+          />
+        </PoLineField>
       </div>
-
       {/* Source Sales Order line — OPTIONAL by design. A genuine stock
           replenishment PO has no SO and must stay valid, so the empty option is
           first and is the default. Only lines still short of supply for THIS
           SKU are offered (the parent filters); the server re-checks company,
           cancellation and SKU match and refuses a mismatch. */}
       {soLinkBinder && !soLinkOptions && !hidePoFields && (
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>Source Sales Order line (optional)</span>
+        <PoLineField label="Source Sales Order line (optional)">
           <SoLineBinderSelect
-            className={styles.fieldSelect}
+            className={`${styles.fieldSelect} ${PO_LINE_CONTROL}`}
             itemCode={l.itemCode}
             value={l.soItemId ?? null}
             linkedLabel={soLinkBinder.linkedLabel}
             disabled={disabled}
             onChange={(v) => onChange({ soItemId: v })}
           />
-        </label>
+        </PoLineField>
       )}
       {soLinkOptions && !hidePoFields && (
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>Source Sales Order line (optional)</span>
+        <PoLineField label="Source Sales Order line (optional)">
           <SearchableSelect
-            className={styles.fieldSelect}
+            className={`${styles.fieldSelect} ${PO_LINE_CONTROL}`}
             value={l.soItemId ?? ''}
             disabled={disabled}
             onChange={(v) => onChange({ soItemId: v || null })}
@@ -487,43 +437,7 @@ export const PoLineCard = ({
               ...soLinkOptions,
             ]}
           />
-        </label>
-      )}
-
-      {/* Description — full width */}
-      <label className={styles.field}>
-        <span className={styles.fieldLabel}>Description</span>
-        <input
-          type="text"
-          value={l.materialName}
-          disabled={identityLocked}
-          onChange={(e) => onChange({ materialName: e.target.value })}
-          placeholder="(auto-filled if bound — editable for one-off purchases)"
-          className={styles.fieldInput}
-        />
-      </label>
-
-      {/* Remarks — full width, opt-in via showRemarks. The PO twin of SoLineCard's "Type remarks…" box
-          (owner 2026-09-04: 「SO line 和 PO line 的 remarks」). Writes
-          purchase_order_items.notes, which is where the AutoCount migration
-          parked the book's own Description 2 — 923 of 1,117 migrated
-          company-1 PO lines already carry it (measured 2026-09-04) and nothing
-          on this screen could show it. NOT gated by identityLocked: a GRN-sourced PI line freezes
-          its identity and variants, but a note is not identity, and locking the
-          only readable copy of the customer's spec text behind a GRN would
-          re-hide what this field exists to surface. */}
-      {showRemarks && (
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>Remarks</span>
-          <input
-            type="text"
-            value={l.notes ?? ''}
-            disabled={disabled}
-            onChange={(e) => onChange({ notes: e.target.value })}
-            placeholder="Type remarks…"
-            className={styles.fieldInput}
-          />
-        </label>
+        </PoLineField>
       )}
 
       {/* SPECIAL ORDER for the categories with no variant grid — mattress,
@@ -564,8 +478,40 @@ export const PoLineCard = ({
             color: 'var(--fg-muted)',
             marginBottom: 'var(--space-2)',
           }}>
-            {mfgCategoryLabel(l.category)} Variants
+            {mfgCategoryLabel(variantCategory)} Variants
           </div>
+
+          {variantCategory === 'curtain' && (
+            <div className={styles.formGrid4}>
+              <label className={styles.field}>
+                <span className={styles.fieldLabel}>Fabric 1</span>
+                <SearchableSelect
+                  className={styles.fieldSelect}
+                  value={String(l.variants.fabricCode ?? '')}
+                  disabled={identityLocked}
+                  onChange={(fabricCode) => onSetVariant('fabricCode', fabricCode)}
+                  options={curtainFabricOptions(String(l.variants.fabricCode ?? ''))}
+                />
+              </label>
+              <CurtainExtraFabrics
+                codes={extraFabricCodesOf(l.variants)}
+                isDisabled={identityLocked}
+                onChangeCodes={(codes) => onSetVariant('extraFabricCodes', codes)}
+                renderPicker={(code, onPick, label) => (
+                  <label className={styles.field}>
+                    <span className={styles.fieldLabel}>{label}</span>
+                    <SearchableSelect
+                      className={styles.fieldSelect}
+                      value={code}
+                      disabled={identityLocked}
+                      onChange={onPick}
+                      options={curtainFabricOptions(code)}
+                    />
+                  </label>
+                )}
+              />
+            </div>
+          )}
 
           {/* BEDFRAME — Fabrics · Gaps · Divan · Leg (dropdowns) + Special Orders.
               Total Height is AUTO-COMPUTED (Divan + Leg + Gap) in the parent's
@@ -676,67 +622,56 @@ export const PoLineCard = ({
         </div>
       )}
 
-      {/* Pricing row — Qty · Unit Price · Discount · Delivery · Ship-to. T12: on
-          the PI card (hidePoFields) Delivery + Ship-to are dropped, so the row
-          collapses to 3 columns. */}
-      <div className={styles.formGrid4} style={{ gridTemplateColumns: hidePoFields ? 'repeat(3, 1fr)' : 'repeat(5, 1fr)' }}>
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>Qty</span>
+      <div className={PO_LINE_PRICING_GRID}>
+        <PoLineField label="Qty" className={hidePoFields ? 'lg:col-span-4' : 'lg:col-span-1'}>
           <NumberInput
             value={l.qty}
             sign="unsigned"
             decimal={false}
             disabled={disabled}
             onValueChange={(n) => onChange({ qty: n ?? 0 })}
-            className={styles.fieldInput}
+            className={`${styles.fieldInput} ${PO_LINE_CONTROL} tabular-nums`}
             style={{ textAlign: 'right' }}
           />
-        </label>
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>Unit Price ({currency})</span>
-          {/* MoneyInput — free typing, no mid-keystroke reformat. Manual edit
-              wins: flag priceTouched so the parent's supplier-price auto-fill
-              stops overwriting this line. */}
+        </PoLineField>
+        <PoLineField label={`Unit Price (${currency})`} className={hidePoFields ? 'lg:col-span-4' : showProject && !totalBox ? 'lg:col-span-3' : 'lg:col-span-2'}>
           <MoneyInput
             bare
             valueSen={l.unitPriceSen}
             disabled={disabled}
             onCommit={(sen) => onChange({ unitPriceSen: sen ?? 0, priceTouched: true })}
-            inputClassName={styles.fieldInput}
+            inputClassName={`${styles.fieldInput} ${PO_LINE_CONTROL} tabular-nums`}
             selectOnFocus
           />
-        </label>
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>Discount ({currency})</span>
+        </PoLineField>
+        <PoLineField label={`Discount (${currency})`} className={hidePoFields ? 'lg:col-span-4' : 'lg:col-span-2'}>
           <DiscountInput
             bare
             valueSen={l.discountSen ?? 0}
             baseSen={l.qty * l.unitPriceSen}
             disabled={disabled}
             onCommit={(sen) => onChange({ discountSen: sen ?? 0 })}
-            inputClassName={styles.fieldInput}
+            inputClassName={`${styles.fieldInput} ${PO_LINE_CONTROL} tabular-nums`}
             selectOnFocus
             currency={currency}
           />
-        </label>
-        {/* T12 — Delivery + Ship-to are PO-only; hidden on the PI card. */}
+        </PoLineField>
+        {totalBox}
         {!hidePoFields && (
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>Delivery Date</span>
+        <PoLineField label="Delivery Date" className={showProject && !totalBox ? 'lg:col-span-3' : 'lg:col-span-2'}>
           <DateField
             fullWidth
             value={l.deliveryDate ?? ''}
             disabled={disabled}
             onChange={(iso) => onChange({ deliveryDate: iso })}
-            className={styles.fieldInput}
+            className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
           />
-        </label>
+        </PoLineField>
         )}
         {!hidePoFields && (
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>Ship-to Location</span>
+        <PoLineField label="Ship-to" className={showRemarks || totalBox ? 'col-span-2 lg:col-span-3' : 'col-span-2 lg:col-span-5'}>
           <SearchableSelect
-            className={styles.fieldInput}
+            className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
             value={l.warehouseId ?? ''}
             disabled={disabled}
             onChange={(v) => onChange({ warehouseId: v })}
@@ -745,7 +680,20 @@ export const PoLineCard = ({
               ...sortByText(warehouses).map((w) => ({ value: w.id, label: w.code })),
             ]}
           />
-        </label>
+        </PoLineField>
+        )}
+        {projectBox}
+        {showRemarks && (
+        <PoLineField label="Remarks" className={hidePoFields ? 'col-span-2 lg:col-span-12' : showProject ? 'col-span-2 lg:col-span-7' : 'col-span-2 lg:col-span-2'}>
+          <input
+            type="text"
+            value={l.notes ?? ''}
+            disabled={disabled}
+            onChange={(changeEvent) => onChange({ notes: changeEvent.target.value })}
+            placeholder="Type remarks…"
+            className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
+          />
+        </PoLineField>
         )}
       </div>
 
@@ -754,37 +702,34 @@ export const PoLineCard = ({
           downstream (MRP / GRN / on-time). All optional. T12: PO-only — hidden
           on the PI card. Seeded + persisted by PurchaseOrderNew/Detail. */}
       {!hidePoFields && (
-      <div className={styles.formGrid4} style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>Supplier Date 2</span>
+      <div className={PO_LINE_PRICING_GRID}>
+        <PoLineField label="Supplier Date 2" className="lg:col-span-2">
           <DateField
             fullWidth
             value={l.supplierDeliveryDate2 ?? ''}
             disabled={disabled}
             onChange={(iso) => onChange({ supplierDeliveryDate2: iso })}
-            className={styles.fieldInput}
+            className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
           />
-        </label>
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>Supplier Date 3</span>
+        </PoLineField>
+        <PoLineField label="Supplier Date 3" className="lg:col-span-2">
           <DateField
             fullWidth
             value={l.supplierDeliveryDate3 ?? ''}
             disabled={disabled}
             onChange={(iso) => onChange({ supplierDeliveryDate3: iso })}
-            className={styles.fieldInput}
+            className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
           />
-        </label>
-        <label className={styles.field}>
-          <span className={styles.fieldLabel}>Supplier Date 4</span>
+        </PoLineField>
+        <PoLineField label="Supplier Date 4" className="lg:col-span-2">
           <DateField
             fullWidth
             value={l.supplierDeliveryDate4 ?? ''}
             disabled={disabled}
             onChange={(iso) => onChange({ supplierDeliveryDate4: iso })}
-            className={styles.fieldInput}
+            className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
           />
-        </label>
+        </PoLineField>
       </div>
       )}
 
@@ -792,6 +737,8 @@ export const PoLineCard = ({
           the operator tabs through, and because a rail above the dates would
           push the thing they came here to edit below the fold. */}
       {photos}
-    </div>
+      </PoLineCardBody>
+      )}
+    </PoLineCardFrame>
   );
 };

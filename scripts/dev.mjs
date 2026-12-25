@@ -62,7 +62,7 @@ const apps = [
     '-b', `SCM_ENGINE_API=http://localhost:${engineApiPort}`, '-b', `SCM_ENGINE_SITE=http://localhost:${screensPort}`, '-b', `SCM_ENGINE_SSO_SECRET=${sso}`, '-b', 'DB_SEARCH_PATH=pos', ...staging],
     hyperdrive],
   ['engine', 'engine/backend', [...wrangler('engine/backend'), 'dev', '--port', String(engineApiPort), '--inspector-port', engineInspector,
-    '--var', `CONTS_SSO_SECRET:${sso}`, '--var', `PUBLIC_APP_URL:http://localhost:${osPort}`,
+    '--var', `CONTS_SSO_SECRET:${sso}`, '--var', `PUBLIC_APP_URL:http://localhost:${osPort}`, '--var', 'CORS_ALLOW_LOCALHOST:true',
     ...(serviceKey ? ['--var', `SUPABASE_URL:https://${PROJECTS[target]}.supabase.co`, '--var', `SUPABASE_SERVICE_ROLE_KEY:${serviceKey}`] : [])],
     hyperdrive],
   ['screens', 'engine/frontend', [bin('engine/frontend', 'vite', 'bin/vite.js'), '--port', String(screensPort), '--strictPort'],

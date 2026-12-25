@@ -12,12 +12,14 @@ import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../hooks/useToast';
 import { refusalOf, useRenoMutation } from '../../lib/renovation/api';
 import {
-  createPackage, KIND_LONG, NO_AREA, nextPackageCode, savePackage, usePackage, type PackageKind, type PackageSection, type PackageStatus,
+  duplicatePackage, KIND_LABEL, KIND_LONG, kindHasAreas, NO_AREA, savePackage, usePackage, type PackageKind, type PackageSection, type PackageStatus,
 } from '../../lib/renovation/renovationPackagesApi';
 import { Card, ErrorBanner, Field, fmtDate, inputCls, StatusPill } from './shared';
-import { AddAreaBar, emptyArea, PackageAddSearch, PackageLinesTable, withoutBlankLines } from './RenovationPackageLines';
+import { AddAreaBar, emptyArea, PackageAddSearch, PackageLinesTable, withNoAreaGroup, withoutBlankLines } from './RenovationPackageLines';
 import { KindPill, PackageStatusPill } from './renovationPackageParts';
 import { cn } from '../../lib/utils';
+import { useFormDraft } from '../../lib/formDraft';
+import { FormDraftBar } from '../../components/FormDraftBar';
 
 type Tab = 'lines' | 'used' | 'history';
 
@@ -43,9 +45,22 @@ export function RenovationPackageEditor(): ReactElement {
     const p = pq.data;
     if (!p) return;
     setKind(p.kind); setCode(p.code); setName(p.name); setBuilding(p.building); setUnitType(p.unitType); setSalesNote(p.salesNote);
-    setSections(p.sections); setDirty(false);
+    setSections(p.kind === 'PACKAGE_KIT' ? withNoAreaGroup(p.sections) : p.sections); setDirty(false);
   }, [pq.data]);
   const run = useRenoMutation(async (fn: () => Promise<unknown>) => fn());
+  /* Unsaved changes kept in this browser (lib/formDraft.ts) and offered back after a reload; a draft from before
+     the package was saved again says so. */
+  const draftValue = { kind, code, name, building, unitType, salesNote, sections };
+  const draft = useFormDraft('package-edit', id, draftValue, {
+    enabled: !!pq.data && canEdit,
+    meaningful: dirty,
+    version: pq.data?.updatedAt ? Date.parse(pq.data.updatedAt) || null : null,
+  });
+  const restoreDraft = (v: typeof draftValue) => {
+    setKind(v.kind); setCode(v.code); setName(v.name); setBuilding(v.building); setUnitType(v.unitType); setSalesNote(v.salesNote);
+    if (Array.isArray(v.sections)) setSections(v.sections);
+    setDirty(true);
+  };
   if (pq.isLoading || !pq.data) return <div className="p-8 text-center text-[13px] text-ink-muted">{pq.error ? refusalOf(pq.error).message : 'Loading package…'}</div>;
   const p = pq.data;
   const mark = () => setDirty(true);
@@ -54,16 +69,16 @@ export function RenovationPackageEditor(): ReactElement {
     setError(null);
     try { await run.mutateAsync(fn); if (ok) toast.success(ok); return true; } catch (e) { setError(refusalOf(e).message); return false; }
   };
-  const save = () => act(() => savePackage(p.id, { ...head, sections: withoutBlankLines(sections).filter((s) => s.lines.length > 0 || s.heading.trim()) }), `${code} saved.`).then((ok) => { if (ok) setDirty(false); });
+  const save = () => act(() => savePackage(p.id, { ...head, sections: withoutBlankLines(sections).filter((s) => s.lines.length > 0 || s.heading.trim()) }), `${code} saved.`).then((ok) => { if (ok) { setDirty(false); draft.clear(); } });
   const setStatus = (status: PackageStatus) => {
     if (dirty) { setError('Save your changes first.'); return; }
     void act(() => savePackage(p.id, { status }), status === 'ACTIVE' ? `${p.code} is active.` : status === 'INACTIVE' ? `${p.code} is inactive: it no longer shows in the sales order search.` : undefined);
   };
   const duplicate = async () => {
+    if (dirty) { setError('Save your changes first: the copy is made from the saved package.'); return; }
     setError(null);
     try {
-      const { code: next } = await nextPackageCode(kind);
-      const r = await createPackage({ ...head, code: next, name: `${name.trim()} (copy)`, status: 'DRAFT', sections: withoutBlankLines(sections) });
+      const r = await duplicatePackage(p.id);
       toast.success(`Copied to ${r.code} (draft).`);
       navigate(`/scm/renovation/packages/${r.id}`);
     } catch (e) { setError(refusalOf(e).message); }
@@ -84,19 +99,20 @@ export function RenovationPackageEditor(): ReactElement {
           </div>
         )} />
       <ErrorBanner error={error} onClose={() => setError(null)} />
+      <FormDraftBar draft={draft} onRestore={restoreDraft} staleText="This package changed after your draft; restoring will overwrite those changes." />
       <Card>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
           <Field label="Code"><input className={cn(inputCls, 'font-mono uppercase')} disabled={!canEdit} value={code} onChange={(e) => { setCode(e.target.value.toUpperCase()); mark(); }} /></Field>
           <Field label="Name" className="lg:col-span-3"><input className={inputCls} disabled={!canEdit} value={name} onChange={(e) => { setName(e.target.value); mark(); }} /></Field>
-          <Field label="Type" className="lg:col-span-2"><select className={inputCls} disabled={!canEdit} value={kind} onChange={(e) => { setKind(e.target.value as PackageKind); mark(); }}>
-            <option value="PACKAGE">{KIND_LONG.PACKAGE}</option><option value="KIT">{KIND_LONG.KIT}</option></select></Field>
+          <Field label="Type" className="lg:col-span-2"><select className={inputCls} disabled={!canEdit} value={kind} onChange={(event) => { const nextKind = event.target.value as PackageKind; setKind(nextKind); if (nextKind === 'PACKAGE_KIT') setSections(withNoAreaGroup(sections)); mark(); }}>
+            <option value="PACKAGE">{KIND_LONG.PACKAGE}</option><option value="KIT">{KIND_LONG.KIT}</option><option value="PACKAGE_KIT">{KIND_LONG.PACKAGE_KIT}</option></select></Field>
           <Field label="Building (optional)"><input className={inputCls} disabled={!canEdit} value={building} onChange={(e) => { setBuilding(e.target.value); mark(); }} /></Field>
           <Field label="Unit type (optional)"><input className={inputCls} disabled={!canEdit} value={unitType} onChange={(e) => { setUnitType(e.target.value); mark(); }} /></Field>
           <Field label="Note for sales (optional)" className="lg:col-span-4"><input className={inputCls} disabled={!canEdit} value={salesNote} onChange={(e) => { setSalesNote(e.target.value); mark(); }} /></Field>
         </div>
       </Card>
 
-      <div role="tablist" className="flex gap-1 border-b border-border">
+      <div role="tablist" className="flex gap-1 w-fit max-w-full rounded-lg border border-border bg-surface px-1">
         {([['lines', 'Lines'], ['used', `Used in ${p.usedIn.length}`], ['history', 'History']] as Array<[Tab, string]>).map(([k, label]) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
             className={cn('-mb-px border-b-2 px-3 py-2 text-[13px] font-semibold', tab === k ? 'border-primary text-primary' : 'border-transparent text-ink-secondary hover:text-ink')}>{label}</button>
@@ -105,11 +121,11 @@ export function RenovationPackageEditor(): ReactElement {
 
       {tab === 'lines' && (
         <div className="overflow-hidden rounded-xl border border-border bg-surface">
-          <PackageLinesTable sections={sections} disabled={!canEdit} showAreas={kind === 'PACKAGE' || sections.length > 1 || Boolean(sections[0]?.heading)}
+          <PackageLinesTable sections={sections} disabled={!canEdit} showAreas={kindHasAreas(kind) || sections.length > 1 || Boolean(sections[0]?.heading)}
             onChange={(s) => { setSections(s); mark(); }} />
           {canEdit && (
             <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle px-3 py-2">
-              {kind === 'PACKAGE' && <AddAreaBar existing={sections.map((s) => s.heading)} onAdd={addArea} />}
+              {kindHasAreas(kind) && <AddAreaBar existing={sections.map((s) => s.heading)} onAdd={addArea} />}
               <Button variant="secondary" className="h-8" icon={<Plus size={13} />} onClick={() => { if (sections.length === 0) setSections([emptyArea('')]); setAdding(0); }}>Add product or kit</Button>
             </div>
           )}
@@ -132,7 +148,7 @@ export function RenovationPackageEditor(): ReactElement {
                     <td className="px-3"><StatusPill status={u.status} /></td>
                   </tr>
                 ))}
-                {p.usedIn.length === 0 && <tr><td colSpan={6} className="px-3 py-6 text-center text-ink-muted">No sales order has taken this {kind === 'KIT' ? 'kit' : 'package'} yet.</td></tr>}
+                {p.usedIn.length === 0 && <tr><td colSpan={6} className="px-3 py-6 text-center text-ink-muted">No sales order has taken this {KIND_LABEL[kind].toLowerCase()} yet.</td></tr>}
               </tbody>
             </table>
           </div>

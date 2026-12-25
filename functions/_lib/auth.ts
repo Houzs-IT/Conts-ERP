@@ -108,7 +108,7 @@ export function twoStepRequired(settings: SecuritySettings, who: { role: string;
  *  once that browser has signed out. */
 export async function sessionState(env: Env, userId: string, sid?: string): Promise<{
   settings: SecuritySettings;
-  user: { role: string; side: Side; departmentId: string | null; positionId: string | null; extraDepartmentIds: string[]; kind: DepartmentKind | null; active: boolean; fullName: string; revokedAt: number; twoFactorOn: boolean; sessionLive: boolean; mustChangePassword: boolean } | null;
+  user: { role: string; side: Side; departmentId: string | null; positionId: string | null; extraDepartmentIds: string[]; kind: DepartmentKind | null; active: boolean; fullName: string; email: string; revokedAt: number; twoFactorOn: boolean; sessionLive: boolean; mustChangePassword: boolean } | null;
 }> {
   const [revokedCol, totpCol, sessions, sideCol, withRoles] = await Promise.all([
     hasColumn(env, 'users', 'sessions_revoked_at'), hasColumn(env, 'users', 'totp_enabled_at'), sid ? sessionTable(env) : false,
@@ -123,23 +123,76 @@ export async function sessionState(env: Env, userId: string, sid?: string): Prom
       || '|' || users.must_change_password::text || '|' || ${sideCol ? (withRoles ? sideWithRolesSql('users', 'd') : sideSql('users', 'd')) : "COALESCE(d.side, 'both')"}
       || '|' || COALESCE(users.department_id, '') || '|' || COALESCE(users.position_id, '') || '|' || COALESCE(d.kind, '')
       || '|' || ${withRoles ? "COALESCE((SELECT string_agg(DISTINCT p.department_id, ',') FROM user_roles r JOIN positions p ON p.id = r.position_id WHERE r.user_id = users.id), '')" : "''"}
-      || '|' || users.full_name FROM users LEFT JOIN departments d ON d.id = users.department_id WHERE users.id = ?`, ...(sessions ? [sid, userId] : [userId]));
+      || '|' || users.email || '|' || users.full_name FROM users LEFT JOIN departments d ON d.id = users.department_id WHERE users.id = ?`, ...(sessions ? [sid, userId] : [userId]));
   const u = rows.find(r => r.key === '~user');
-  const [role, active, revoked, totp, live, mustChange, side, departmentId, positionId, kind, extra, ...name] = (u?.value ?? '').split('|');
+  const [role, active, revoked, totp, live, mustChange, side, departmentId, positionId, kind, extra, email, ...name] = (u?.value ?? '').split('|');
   return {
     settings: parseSecurity(rows.filter(r => r.key !== '~user')),
-    user: u ? { role, side: isSide(side) ? side : 'both', departmentId: departmentId || null, positionId: positionId || null, extraDepartmentIds: extra ? extra.split(',') : [], kind: isKind(kind) ? kind : null, active: active === '1', fullName: name.join('|'), revokedAt: revoked ? Date.parse(revoked) : 0, twoFactorOn: totp === '1', sessionLive: live !== '0', mustChangePassword: mustChange !== '0' } : null,
+    user: u ? { role, side: isSide(side) ? side : 'both', departmentId: departmentId || null, positionId: positionId || null, extraDepartmentIds: extra ? extra.split(',') : [], kind: isKind(kind) ? kind : null, active: active === '1', fullName: name.join('|'), email: email ?? '', revokedAt: revoked ? Date.parse(revoked) : 0, twoFactorOn: totp === '1', sessionLive: live !== '0', mustChangePassword: mustChange !== '0' } : null,
   };
 }
 
 /** Ends every session this person has open: the middleware refuses any cookie signed before this moment, and
  *  (migration 0106) their signed-in browser rows go, except `keep` (the browser asking, for "sign out the others").
+ *  The AI apps they connected end with them (migration 0378): a sign-in to the ERP is a sign-in, whatever holds it, so
+ *  every caller of this function closes them too and none has to remember to.
  *  False when the database has neither migration 0055 nor 0106, so the caller can say so instead of failing. */
 export async function revokeSessions(env: Env, userId: string, keep?: string): Promise<boolean> {
   const [stamp, table] = await Promise.all([hasColumn(env, 'users', 'sessions_revoked_at'), sessionTable(env)]);
   if (stamp) await run(env, 'UPDATE users SET sessions_revoked_at = ? WHERE id = ?', nowIso(), userId);
   if (table) await run(env, 'DELETE FROM user_sessions WHERE user_id = ? AND id <> ?', userId, keep ?? '');
+  await endAiConnections(env, userId);
   return stamp || table;
+}
+
+/** Every AI app connection of one person, and any sign-in code an AI app has not used yet. */
+async function endAiConnections(env: Env, userId: string): Promise<void> {
+  if (!(await hasColumn(env, 'mcp_tokens', 'id'))) return;
+  await run(env, 'UPDATE mcp_oauth_codes SET used = 1 WHERE user_id = ? AND used = 0', userId);
+  await run(env, 'UPDATE mcp_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', nowIso(), userId);
+}
+
+/** After someone changed their own password, or asked to sign out everywhere else: every other session and AI app ends,
+ *  and the browser asking carries on with the cookie this returns (signed after the stamp). Null when the database has
+ *  neither migration 0055 nor 0106. */
+export async function keepOnlyThisSession(env: Env, request: Request, session: Session): Promise<string | null> {
+  if (!(await revokeSessions(env, session.userId, session.sid))) return null;
+  await new Promise(r => setTimeout(r, 2));
+  const { ttlHours, absoluteDays } = sessionLimits(await securitySettings(env), session.role);
+  const { userId, email, role, side, departmentId, positionId, kind, fullName, sid, short } = session;
+  const token = await signSession(env.SESSION_SECRET, { userId, email, role, side, departmentId, positionId, kind, fullName, sid, short }, ttlHours, absoluteDays);
+  return cookie(request, token, ttlHours * 3600);
+}
+
+/** Every reset link sent before stops working. Called wherever a password is set or a sign-in email changes: a link in
+ *  an old inbox must not open the account afterwards. */
+export async function cancelResetLinks(env: Env, userId: string): Promise<void> {
+  await run(env, 'UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL', nowIso(), userId);
+}
+
+const RESET_LINKS_PER_WINDOW = 3;
+const RESET_LINK_WINDOW_MS = 15 * 60_000;
+
+export async function hasReachedResetLinkLimit(env: Env, userId: string): Promise<boolean> {
+  const recent = await one<{ n: number }>(env,
+    'SELECT COUNT(*) AS n FROM password_reset_tokens WHERE user_id = ? AND created_at > ?', userId, new Date(Date.now() - RESET_LINK_WINDOW_MS).toISOString());
+  return Number(recent?.n ?? 0) >= RESET_LINKS_PER_WINDOW;
+}
+
+async function resetMailText(env: Env, userId: string, link: string): Promise<{ subject: string; body: string }> {
+  const account = await hasColumn(env, 'users', 'employee_id')
+    ? await one<{ full_name: string; employee_id: string | null }>(env, 'SELECT full_name, employee_id FROM users WHERE id = ?', userId)
+    : null;
+  if (account?.employee_id) {
+    return {
+      subject: 'Choose a new PIN for The Conts app',
+      body: `Hi ${account.full_name},\n\nYou asked for a new PIN for employee ID ${account.employee_id}.\n\nChoose a new PIN:\n${link}\n\nThe link works once and expires in 60 minutes. If you did not ask for this, ignore this email. Your PIN has not changed.`,
+    };
+  }
+  return {
+    subject: 'Reset your Conts ERP password',
+    body: `Use this link to choose a new password:\n\n${link}\n\nThe link expires in 60 minutes. If you did not ask for this, you can ignore this email.`,
+  };
 }
 
 /** Emails a one-hour, single-use reset link. Only the token's hash is stored; the token itself leaves the server
@@ -155,8 +208,7 @@ export async function sendPasswordReset(env: Env, origin: string, user: { id: st
     template: 'account.password_reset',
     recipient: user.email,
     channel: 'email',
-    subject: 'Reset your Conts ERP password',
-    body: `Use this link to choose a new password:\n\n${origin}/reset-password?token=${token}\n\nThe link expires in 60 minutes. If you did not ask for this, you can ignore this email.`,
+    ...await resetMailText(env, user.id, `${origin}/reset-password?token=${token}`),
     // Keyed by the token, not the user: notify()'s dedup collapses same-hour
     // calls sharing a template+entity, and a fresh "resend" makes a genuinely
     // new token each time — keying on user.id would silently drop every resend
@@ -182,7 +234,9 @@ export function sessionLimits(settings: SecuritySettings, role: string) {
 /** `departmentId`, `positionId`, `kind`: where the account sits (migration 0145) and its department's kind, which decides the
  *  hidden role. Read live like the role and side, so moving someone applies on their next request; absent on a cookie
  *  signed before the departments shipped, or on an owner, who has no department. */
-export interface Session { userId: string; email: string; role: string; side?: Side; departmentId?: string | null; positionId?: string | null; kind?: DepartmentKind | null; fullName: string; iat: number; sid?: string; manage?: boolean; picked?: Level | null;
+export interface Session { userId: string; email: string; role: string; side?: Side; departmentId?: string | null; positionId?: string | null; kind?: DepartmentKind | null; fullName: string; iat: number; sid?: string;
+  /** Signed in without "Keep me signed in": the cookie goes when the browser closes, and ends after 12 hours. */
+  short?: boolean; manage?: boolean; picked?: Level | null;
   /** Every area's level for this person (levelsFor), set by requireSession and never stored in the cookie. */
   levels?: Record<string, Level> }
 
@@ -194,14 +248,17 @@ async function hmac(secret: string, data: string) {
   return btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+/** The longest a sign-in without "Keep me signed in" lasts. */
+const SHORT_SESSION_DAYS = 0.5;
+
 /** `iat` defaults to now (a fresh sign-in); the session middleware passes the original
  *  `iat` back in when it slides an existing session's idle deadline forward, so the
  *  absolute cap always counts from first login, never from the latest request. */
 export async function signSession(
-  secret: string, s: { userId: string; email: string; role: string; side?: Side; departmentId?: string | null; positionId?: string | null; kind?: DepartmentKind | null; fullName: string; sid?: string },
+  secret: string, s: { userId: string; email: string; role: string; side?: Side; departmentId?: string | null; positionId?: string | null; kind?: DepartmentKind | null; fullName: string; sid?: string; short?: boolean },
   ttlHours: number, absoluteDays: number, iat = Date.now(),
 ) {
-  const exp = Math.min(Date.now() + ttlHours * 36e5, iat + absoluteDays * 864e5);
+  const exp = Math.min(Date.now() + ttlHours * 36e5, iat + (s.short ? SHORT_SESSION_DAYS : absoluteDays) * 864e5);
   const body = btoa(JSON.stringify({ ...s, iat, exp })).replace(/=+$/, '');
   return `${body}.${await hmac(secret, body)}`;
 }
@@ -225,7 +282,7 @@ export async function readSession(secret: string, token: string | null): Promise
   try {
     const p = JSON.parse(atob(body));
     if (!p.exp || p.exp < Date.now()) return null;
-    return { userId: p.userId, email: p.email, role: p.role, fullName: p.fullName, iat: p.iat ?? Date.now(), ...(typeof p.sid === 'string' ? { sid: p.sid } : {}), ...(isSide(p.side) ? { side: p.side } : {}),
+    return { userId: p.userId, email: p.email, role: p.role, fullName: p.fullName, iat: p.iat ?? Date.now(), ...(p.short === true ? { short: true } : {}), ...(typeof p.sid === 'string' ? { sid: p.sid } : {}), ...(isSide(p.side) ? { side: p.side } : {}),
       ...(typeof p.departmentId === 'string' ? { departmentId: p.departmentId } : {}), ...(typeof p.positionId === 'string' ? { positionId: p.positionId } : {}), ...(isKind(p.kind) ? { kind: p.kind } : {}) };
   } catch { return null; }
 }
@@ -239,11 +296,17 @@ function isSecure(request: Request) {
   return new URL(request.url).protocol === 'https:';
 }
 
+function isShort(token: string): boolean {
+  try { return JSON.parse(atob(token.split('.')[0])).short === true; } catch { return false; }
+}
+
 /** `maxAgeSeconds` is only the browser's own hint to drop the cookie — the server is the
  *  real authority via the `exp`/`iat` checked in readSession. Pass the idle TTL in seconds. */
 export function cookie(request: Request, token: string, maxAgeSeconds: number) {
   const secure = isSecure(request) ? ' Secure;' : '';
-  return `tc_session=${token}; Path=/; HttpOnly;${secure} SameSite=Lax; Max-Age=${maxAgeSeconds}`;
+  // No Max-Age: the browser drops the cookie when it closes.
+  const age = isShort(token) ? '' : `; Max-Age=${maxAgeSeconds}`;
+  return `tc_session=${token}; Path=/; HttpOnly;${secure} SameSite=Lax${age}`;
 }
 
 export function clearCookie(request: Request) {
@@ -257,21 +320,47 @@ export function readCookie(req: Request) {
   return m ? m[1] : null;
 }
 
-/** PBKDF2-SHA256, 100k iterations. Same scheme as houzs-erp so hashes port across. */
-export async function hashPassword(password: string, saltHex?: string) {
-  const salt = saltHex
-    ? Uint8Array.from(saltHex.match(/.{2}/g)!.map(b => parseInt(b, 16)))
-    : crypto.getRandomValues(new Uint8Array(16));
-  const key = await crypto.subtle.importKey('raw', ENC.encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' }, key, 256);
-  const hex = (b: Uint8Array) => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
-  return `pbkdf2$100000$${hex(salt)}$${hex(new Uint8Array(bits))}`;
+/**
+ * Passwords and PINs: PBKDF2-SHA256 with a salt each. The runtime takes at most 100,000 iterations in one call, so the
+ * work is done in rounds, each round's result being the next one's key. Two stored forms, both accepted:
+ *   pbkdf2$100000$<salt>$<hash>     one round: what every account had until 26 Dec 2026, and what the scripts still write
+ *   pbkdf2$6x100000$<salt>$<hash>   six rounds: every password and PIN set since
+ * An old one stays as it is until its owner next changes it (rewriting it at sign-in would lock those people out if this
+ * release had to be taken back).
+ */
+const ROUND_ITERATIONS = 100000;
+const ROUNDS = 6;
+const OLD_FORM = `pbkdf2$${ROUND_ITERATIONS}`;
+const NEW_FORM = `pbkdf2$${ROUNDS}x${ROUND_ITERATIONS}`;
+const toHex = (b: Uint8Array) => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+
+/** The result after the first round and after the last. */
+async function stretch(password: string, salt: Uint8Array<ArrayBuffer>): Promise<{ first: string; last: string }> {
+  let material: BufferSource = ENC.encode(password);
+  let first = '', last = '';
+  for (let i = 0; i < ROUNDS; i++) {
+    const key: CryptoKey = await crypto.subtle.importKey('raw', material, 'PBKDF2', false, ['deriveBits']);
+    const bits: Uint8Array<ArrayBuffer> = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: ROUND_ITERATIONS, hash: 'SHA-256' }, key, 256));
+    material = bits;
+    last = toHex(bits);
+    if (i === 0) first = last;
+  }
+  return { first, last };
 }
 
-export async function verifyPassword(password: string, stored: string) {
-  const [, , saltHex] = stored.split('$');
-  if (!saltHex) return false;
-  return (await hashPassword(password, saltHex)) === stored;
+export async function hashPassword(password: string) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  return `${NEW_FORM}$${toHex(salt)}$${(await stretch(password, salt)).last}`;
+}
+
+/** Whether the password fits. The same work is done whatever is stored, null (no such account) included, so how long a
+ *  refusal takes does not say whether the account exists: a sign-in passes null rather than skip the call. */
+export async function verifyPassword(password: string, stored: string | null | undefined) {
+  const m = /^(pbkdf2\$(?:6x)?100000)\$((?:[0-9a-f]{2})+)\$([0-9a-f]{64})$/.exec(stored ?? '');
+  const salt = Uint8Array.from((m?.[2] ?? '00'.repeat(16)).match(/.{2}/g)!.map(b => parseInt(b, 16)));
+  const { first, last } = await stretch(password, salt);
+  const right = timingSafeEqualStr(m?.[1] === OLD_FORM ? first : last, m?.[3] ?? '0'.repeat(64));
+  return !!m && right;
 }
 
 /** Guard for every non-public endpoint. 401 unauthenticated, 403 not permitted. */

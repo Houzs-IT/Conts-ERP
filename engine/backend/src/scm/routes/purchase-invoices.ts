@@ -37,6 +37,7 @@ import { readStatusCounts } from '../lib/status-counts';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY,
   isCrossCompanySource, crossCompanyConversionBlocked } from '../lib/companyScope';
+import { PURCHASE_INVOICE_DOC, resolveDocId } from '../lib/doc-ref';
 import { todayMyt } from '../lib/my-time';
 import { recordEntityAudit, diffFields, compactChanges, fieldChange, statusChange } from '../lib/entity-audit';
 import { PI_LINE_AUDIT_FIELDS, PI_LINE_AUDIT_SELECT } from '../lib/entity-audit-fields';
@@ -46,8 +47,12 @@ import { enqueueConvert, recordParentlessCreate, enqueueCancel, enqueueEdit, ret
 import { sourceGrnIdsForPi } from '../lib/convert-parent';
 import { refuseMigratedSources, receiptMustMirrorAutoCount } from '../lib/migrated-chain';
 import { MIGRATED_RECEIPTS_NOT_INVOICED_IN_AUTOCOUNT } from '../lib/migrated-receipts-not-invoiced.generated';
-import { attachGrnLineFacts, withPoPriceSnapshot } from '../lib/pi-po-price'; import { loadOutstandingGrnLines } from '../lib/outstanding-grn-lines';
+import { attachGrnLineFacts, withPoPriceSnapshot } from '../lib/pi-po-price';
+import { autocountPiFor, type AutocountPiView } from '../../acc/autocount-pi-lines';
+import { parseDocPageQuery, readDocPage } from '../lib/doc-batch-page';
+import { billableGrnBase, grnSearchMatches, makeDocBatchReader } from '../lib/purchase-picker-docs'; import { loadOutstandingGrnLines } from '../lib/outstanding-grn-lines';
 import { refuseWithoutWriting } from '../lib/no-write-refusal';
+import { duplicateBillRefusal, findDuplicateSupplierBill } from '../lib/duplicate-supplier-bill';
 /* The create's refusal bodies and the two rules its exits follow (2026-08-19). */
 import { insertFailed, loadFailed, rollbackPi, committedAnyway } from '../lib/pi-create-refusals';
 /* Extracted 2026-08-17 to make room for the guards in this file. Mechanical
@@ -435,7 +440,39 @@ purchaseInvoices.get('/', async (c) => {
    2026-05-28, same class as the PO-from-SO shadowing.) */
 purchaseInvoices.get('/outstanding-grn-items', async (c) => {
   const sb = c.get('supabase');
-  const loaded = await loadOutstandingGrnLines({ sb, scopeQuery: (q) => scopeToCompany(q, c) });
+  const inHouseId = await inHouseSupplierId(sb, c);
+  const isBillable = (i: { supplierId: string; itemCode: string; supplierCode: string }): boolean =>
+    i.supplierId !== inHouseId && !isCustomerGoods(i.itemCode, i.supplierCode);
+
+  /* ?limit= asks for ONE PAGE (lib/doc-batch-page.ts, audit 20 Nov 2026): a few billable notes at a time, newest
+     number first, searched on the server, each batch loaded by the same reader as the whole list. */
+  const paged = c.req.query('grnIds') ? null : parseDocPageQuery(c.req.query());
+  if (paged) {
+    const scopeQuery = <Q,>(q: Q): Q => scopeToCompany(q, c);
+    const matches = paged.q ? await grnSearchMatches(sb, scopeQuery, paged.q) : null;
+    if (matches?.error) return c.json({ error: 'load_failed', reason: matches.error }, 500);
+    const reader = makeDocBatchReader({ base: billableGrnBase(sb, scopeQuery), numberCol: 'grn_number', q: paged.q, matches });
+    const page = await readDocPage({
+      limit: paged.limit,
+      cursor: paged.cursor,
+      readBatch: reader.read,
+      linesFor: async (docs) => {
+        const noteIds = docs.map((d) => reader.idOf.get(d)).filter((x): x is string => !!x);
+        const got = await loadOutstandingGrnLines({ sb, scopeQuery, noteIds });
+        if (got.error !== null) return { lines: [], error: got.error };
+        return { lines: got.items.filter(isBillable), error: null };
+      },
+      docOf: (l) => l.grnDocNo,
+    });
+    if (page.error !== null) return c.json({ error: 'load_failed', reason: page.error }, 500);
+    await enrichLinesWithFabricSupplierCode(sb, c, page.lines);
+    return c.json({ items: page.lines, nextCursor: page.nextCursor, pageSize: paged.limit, truncated: false });
+  }
+
+  /* ?grnIds= (a GRN's "Transfer to Purchase Invoice"): those notes only, still company-scoped and still only the
+     ones with something left to bill. */
+  const grnIds = [...new Set((c.req.query('grnIds') ?? '').split(',').map((s) => s.trim()).filter(Boolean))].slice(0, 200);
+  const loaded = await loadOutstandingGrnLines({ sb, scopeQuery: (q) => scopeToCompany(q, c), noteIds: grnIds.length > 0 ? grnIds : undefined });
   if (loaded.error !== null) return c.json({ error: 'load_failed', reason: loaded.error }, 500);
 
   /* Owner 2026-08-06 — re-resolve each line's SUPPLIER fabric code from the
@@ -448,8 +485,7 @@ purchaseInvoices.get('/outstanding-grn-items', async (c) => {
      fail-soft. */
   /* Nobody bills for the customer's own goods or for the in-house team's work, so their receipts are not waiting for an
      invoice (owner, 6 Nov 2026). */
-  const inHouse = await inHouseSupplierId(sb, c);
-  const billable = loaded.items.filter((i) => i.supplierId !== inHouse && !isCustomerGoods(i.itemCode, i.supplierCode));
+  const billable = loaded.items.filter(isBillable);
   await enrichLinesWithFabricSupplierCode(sb, c, billable);
 
   return c.json({ items: billable, truncated: loaded.truncated });
@@ -467,7 +503,10 @@ purchaseInvoices.get('/payable', async (c) => {
 });
 
 purchaseInvoices.get('/:id', async (c) => {
-  const sb = c.get('supabase'); const id = c.req.param('id');
+  const sb = c.get('supabase');
+  const resolved = await resolveDocId(PURCHASE_INVOICE_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
   const [h, i] = await Promise.all([
     /* grn embed (owner 2026-07-23: "PI need show Do number") — the source GRN's
        doc no + the supplier's delivery-note ref surface on the PI detail. */
@@ -567,7 +606,14 @@ purchaseInvoices.get('/:id', async (c) => {
   // "BF-01 (PC151-01)" — same READ enrichment as the SO/PO/DO/SI details
   // (owner 2026-07-24). ONE batched query; fail-soft.
   await enrichLinesWithFabricSupplierCode(sb, c, items);
-  return c.json({ purchaseInvoice: h.data, items, customerDos, sourceGrns });
+  /* Conts: an opening bill shows the AutoCount PI it is the balance of, line by line, view only (migration 0370). */
+  let autocountPi: AutocountPiView | null = null;
+  {
+    const { data: link } = await scopeToCompany(sb.from('purchase_invoices').select('company_id, opening_balance, autocount_pi_no').eq('id', id), c).maybeSingle();
+    const l = link as { company_id?: number; opening_balance?: boolean | null; autocount_pi_no?: string | null } | null;
+    if (l?.opening_balance && l.autocount_pi_no) autocountPi = await autocountPiFor(sb, Number(l.company_id), l.autocount_pi_no);
+  }
+  return c.json({ purchaseInvoice: h.data, items, customerDos, sourceGrns, autocountPi });
 });
 
 // ── Linked docs (Smart Buttons fan-out) ─────────────────────────────
@@ -809,6 +855,16 @@ purchaseInvoices.post('/', async (c) => {
   {
     const rateGuard = await assertForeignRatePostable(sb, { currency: piCurrency, operatorRate: body.exchangeRate, docLabel: 'purchase invoice' });
     if (!rateGuard.ok) return refuseWithoutWriting(c, rateGuard.body, 422);
+  }
+  /* One supplier bill is owed once (ported from Houzs): a live invoice of this supplier with the same bill number
+     refuses, naming it. */
+  {
+    const companyId = activeCompanyId(c);
+    if (companyId != null) {
+      const dup = await findDuplicateSupplierBill(sb, 'purchase_invoices', { companyId, supplierId: String(body.supplierId), ref: body.supplierInvoiceRef, excludeId: null, quotation: null });
+      if (!dup.ok) return refuseWithoutWriting(c, { error: 'lookup_failed', reason: dup.reason }, 500);
+      if (dup.duplicate) return refuseWithoutWriting(c, duplicateBillRefusal(body.supplierInvoiceRef, dup.duplicate), 409);
+    }
   }
   const { data: header, error: hErr } = await insertWithDocNoRetry<{ id: string; invoice_number: string }>(
     () => nextNum(sb, 'PI', c),
@@ -1638,6 +1694,20 @@ purchaseInvoices.patch('/:id', async (c) => {
   // currency is normalised to upper-case like POST does.
   if (updates.currency !== undefined) updates.currency = normalizeCurrency(updates.currency);
   const sb = c.get('supabase');
+  /* One supplier bill is owed once (ported from Houzs): moving this invoice onto a bill number its supplier already has
+     live refuses. */
+  if (updates.supplier_invoice_ref !== undefined || updates.supplier_id !== undefined) {
+    const { data: cur, error: curErr } = await scopeToCompany(sb.from('purchase_invoices').select('supplier_id, supplier_invoice_ref, company_id').eq('id', id), c).maybeSingle();
+    if (curErr) return c.json({ error: 'lookup_failed', reason: curErr.message }, 500);
+    const row = (cur ?? {}) as { supplier_id?: string | null; supplier_invoice_ref?: string | null; company_id?: number | null };
+    const ref = updates.supplier_invoice_ref !== undefined ? updates.supplier_invoice_ref : row.supplier_invoice_ref;
+    const supplierId = String((updates.supplier_id !== undefined ? updates.supplier_id : row.supplier_id) ?? '');
+    if (row.company_id != null) {
+      const dup = await findDuplicateSupplierBill(sb, 'purchase_invoices', { companyId: Number(row.company_id), supplierId, ref, excludeId: id, quotation: null });
+      if (!dup.ok) return c.json({ error: 'lookup_failed', reason: dup.reason }, 500);
+      if (dup.duplicate) return c.json(duplicateBillRefusal(ref, dup.duplicate), 409);
+    }
+  }
 
   /* The BEFORE half of every from->to pair. Also supplies the invoice number and
      company for the audit row, which the update's RETURNING gives us only after
@@ -1915,6 +1985,53 @@ purchaseInvoices.patch('/:id/items/:itemId', async (c) => {
      its GL. */
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
+
+  /* What a line books to and says (chew, 2 Dec 2026: 我要什么阶段都可以改): its account and its description change at any
+     stage, on a paid invoice too; never its money (qty, price, discount), which a paid invoice keeps. A cancelled or an
+     opening invoice stays as it is. An account changed on an invoice already in the books re-posts its entry. */
+  const TEXT_ONLY = new Set(['accountCode', 'description']);
+  if (Object.keys(it).length > 0 && Object.keys(it).every((k) => TEXT_ONLY.has(k))) {
+    const held = await piLocked(sb, piId);
+    if (held && held.error !== 'pi_locked') return c.json(held, 409);
+    const { data: wasRow } = await scopeToCompanyId(sb.from('purchase_invoice_items')
+      .select(PI_LINE_AUDIT_SELECT).eq('id', itemId).eq('purchase_invoice_id', piId), co.companyId).maybeSingle();
+    if (!wasRow) return c.json(NOT_THIS_COMPANY, 404);
+    const was = wasRow as unknown as Record<string, unknown>;
+    const patch: Record<string, unknown> = {};
+    if (it.description !== undefined) patch.description = it.description == null || String(it.description).trim() === '' ? null : String(it.description);
+    if (it.accountCode !== undefined) {
+      const code = String(it.accountCode ?? '').trim();
+      if (!code && !String(was.item_code ?? '').trim()) return c.json({ error: 'line_needs_item_or_account', reason: 'Choose an item or an account.' }, 400);
+      if (code) {
+        const { data: known, error: knownErr } = await sb.from('accounts').select('account_code, is_active').eq('company_id', co.companyId).eq('account_code', code).maybeSingle();
+        if (knownErr) return c.json({ error: 'load_failed', reason: knownErr.message }, 500);
+        if (!known || (known as { is_active?: boolean | null }).is_active === false) return c.json({ error: 'unknown_account', reason: `${code} is not an active account in the chart.` }, 400);
+        const leafErr = await requireLeafAccount(c, co.companyId, code);
+        if (leafErr) return leafErr;
+      }
+      patch.account_code = code || null;
+    }
+    const auditPatch: Record<string, unknown> = {};
+    for (const [camel, snake] of PI_LINE_AUDIT_FIELDS) if (patch[snake] !== undefined) auditPatch[camel] = patch[snake];
+    const lineChanges = diffFields(was, auditPatch, PI_LINE_AUDIT_FIELDS);
+    if (lineChanges.length === 0) return c.json({ ok: true, changed: 0 });
+    const { error: upErr } = await scopeToCompanyId(sb.from('purchase_invoice_items').update(patch).eq('id', itemId).eq('purchase_invoice_id', piId), co.companyId);
+    if (upErr) return c.json({ error: 'update_failed', reason: upErr.message }, 500);
+    const meta = await loadPiAuditMeta(sb, piId);
+    await recordEntityAudit(sb, {
+      entityType: 'PURCHASE_INVOICE', entityId: piId, entityDocNo: meta.docNo, action: 'UPDATE', actor: c.get('houzsUser'),
+      companyId: meta.companyId ?? co.companyId, statusSnapshot: meta.status,
+      note: `Line edited: ${String(was.item_code ?? itemId)}`, fieldChanges: lineChanges,
+    });
+    if (patch.account_code !== undefined && String(patch.account_code ?? '') !== String(was.account_code ?? '')) {
+      try {
+        const { data: h } = await sb.from('purchase_invoices').select('invoice_number').eq('id', piId).maybeSingle();
+        if (h) await resyncPiAccounting(sb, (h as { invoice_number: string }).invoice_number, { force: true });
+      } catch (e) { /* eslint-disable-next-line no-console */ console.error('[pi-accounting] post-account-edit resync failed:', e); }
+    }
+    await queueAcPiEdit(c, piId);
+    return c.json({ ok: true, changed: lineChanges.length });
+  }
 
   // PI edit-lock: a paid / cancelled PI is read-only.
   const lock = await piLocked(sb, piId);

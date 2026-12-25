@@ -18,7 +18,7 @@
    removed, including the last one. */
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { Context } from 'hono';
-import { canWriteScmConfig } from '../lib/houzs-perms';
+import { canEditSku } from '../lib/houzs-perms';
 import { NOT_THIS_COMPANY, requireActiveCompanyId, scopeToCompanyId } from '../lib/companyScope';
 import { baseKeyOf, deleteThumbFor, putOptionalThumb } from '../../services/photoThumbs';
 import type { Env, Variables } from '../env';
@@ -122,7 +122,7 @@ export const listMfgProductPhotosHandler = async (c: AppContext) => {
 };
 
 export const uploadMfgProductPhotoHandler = async (c: AppContext) => {
-  if (!canWriteScmConfig(c)) return c.json({ error: 'forbidden' }, 403);
+  if (!canEditSku(c)) return c.json({ error: 'forbidden' }, 403);
   if (!c.env.SO_ITEM_PHOTOS) return c.json({ error: 'photo_bucket_not_configured' }, 500);
   const sb = c.get('supabase');
   const id = c.req.param('id') as string;
@@ -176,7 +176,7 @@ export const uploadMfgProductPhotoHandler = async (c: AppContext) => {
 };
 
 export const deleteMfgProductPhotoHandler = async (c: AppContext) => {
-  if (!canWriteScmConfig(c)) return c.json({ error: 'forbidden' }, 403);
+  if (!canEditSku(c)) return c.json({ error: 'forbidden' }, 403);
   const sb = c.get('supabase');
   const id = c.req.param('id') as string;
   const photoId = c.req.param('photoId') as string;
@@ -211,7 +211,7 @@ export const deleteMfgProductPhotoHandler = async (c: AppContext) => {
 };
 
 export const patchMfgProductPhotoHandler = async (c: AppContext) => {
-  if (!canWriteScmConfig(c)) return c.json({ error: 'forbidden' }, 403);
+  if (!canEditSku(c)) return c.json({ error: 'forbidden' }, 403);
   let body: Record<string, unknown>;
   try { body = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }
   const sb = c.get('supabase');

@@ -20,6 +20,7 @@ import { authedFetch } from './authed-fetch';
 import { idempotentInit } from '../../../lib/idempotency';
 import { writeFailed, writeFailedAs, reportInBandFailure } from './mutation-error';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
+import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 
 /* ═══════════════════════════════════════════════════════════════════════════
    INVENTORY — movements / balances / adjustment / breakdown / buckets
@@ -313,6 +314,8 @@ export type StockTransferLine = {
 export type StockTransferDetail = {
   transfer: StockTransferRow;
   lines: StockTransferLine[];
+  /** A cancelled transfer whose stock did not all come back; Finish cancel re-runs the reversal (PR #1126 D24). */
+  stockNotBack?: boolean;
 };
 
 export type StockTransferListFilters = {
@@ -342,16 +345,15 @@ export function useStockTransfers(opts?: StockTransferListFilters) {
   });
 }
 
-export function useStockTransferDetail(id: string | null) {
-  return useQuery({
-    queryKey: ['stock-transfers', id],
-    queryFn: () =>
-      authedFetch<StockTransferDetail>(`/stock-transfers/${encodeURIComponent(id ?? '')}`),
-    enabled: Boolean(id),
-    staleTime: 15_000,
-    retry: retryUnlessClientError,
-  });
-}
+export const STOCK_TRANSFER_REF: DocRefSpec<StockTransferDetail> = {
+  detailKey: (recordId) => ['stock-transfers', recordId],
+  refKey: (docNumber) => ['stock-transfer-ref', docNumber],
+  fetchDetail: (ref) => authedFetch<StockTransferDetail>(`/stock-transfers/${encodeURIComponent(ref)}`),
+  recordIdOf: (detail) => String(detail.transfer.id),
+  docNumberOf: (detail) => detail.transfer.transfer_no,
+  pagePath: (ref) => `/scm/stock-transfers/${encodeURIComponent(ref)}`,
+};
+export const useStockTransferDetail = (ref: string | null) => useDocByRef(STOCK_TRANSFER_REF, ref);
 
 export type StockTransferItemInput = {
   itemCode: string;
@@ -586,16 +588,15 @@ export function useStockTakes(opts?: StockTakeListFilters) {
   });
 }
 
-export function useStockTakeDetail(id: string | null) {
-  return useQuery({
-    queryKey: ['stock-takes', id],
-    queryFn: () =>
-      authedFetch<StockTakeDetail>(`/stock-takes/${encodeURIComponent(id ?? '')}`),
-    enabled: Boolean(id),
-    staleTime: 15_000,
-    retry: retryUnlessClientError,
-  });
-}
+export const STOCK_TAKE_REF: DocRefSpec<StockTakeDetail> = {
+  detailKey: (recordId) => ['stock-takes', recordId],
+  refKey: (docNumber) => ['stock-take-ref', docNumber],
+  fetchDetail: (ref) => authedFetch<StockTakeDetail>(`/stock-takes/${encodeURIComponent(ref)}`),
+  recordIdOf: (detail) => String(detail.take.id),
+  docNumberOf: (detail) => detail.take.take_no,
+  pagePath: (ref) => `/scm/stock-takes/${encodeURIComponent(ref)}`,
+};
+export const useStockTakeDetail = (ref: string | null) => useDocByRef(STOCK_TAKE_REF, ref);
 
 export type CreateStockTakeInput = {
   warehouseId: string;

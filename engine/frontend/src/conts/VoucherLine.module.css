@@ -10,7 +10,7 @@
 
 .row {
   display: grid;
-  grid-template-columns: max-content minmax(130px, 1.1fr) minmax(160px, 1.4fr) minmax(130px, 1.6fr) minmax(110px, 0.8fr) 96px 28px;
+  grid-template-columns: max-content minmax(130px, 1.1fr) minmax(160px, 1.4fr) minmax(130px, 1.6fr) minmax(110px, 0.8fr) 96px 56px;
   gap: var(--space-3);
   align-items: end;
   background: var(--c-paper);
@@ -78,8 +78,27 @@
   color: var(--fg-muted);
 }
 
+/* The request or claim a line pays, under its description: quiet until it is pointed at. */
+.pays {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+.pays:hover, .pays:focus { border-color: var(--line, rgba(34, 31, 32, 0.2)); }
+
 /* In the line's grid the tag sits level with the inputs beside it. */
 .row .tag { margin-bottom: 6px; }
+
+/* With what it pays under the description, a line's fields sit level from the top instead. */
+.row:has(.pays) { align-items: start; }
+.row:has(.pays) .remove { margin-top: 16px; }
 
 /* A narrower card: For on its own row, then three columns. */
 @container (max-width: 1040px) {

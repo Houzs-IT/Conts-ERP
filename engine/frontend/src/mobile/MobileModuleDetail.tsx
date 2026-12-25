@@ -1,6 +1,6 @@
 import { rmFromText } from "../lib/money";
-import { useMemo, useState } from "react";
-import { siDepositAppliedSen, siOutstandingSen } from "../vendor/scm/lib/si-outstanding";
+import { useMemo, useState, type ReactElement } from "react";
+import { siCreditNotesSen, siDepositAppliedSen, siOutstandingSen } from "../vendor/scm/lib/si-outstanding";
 import { offersRecordPayment, piPaymentHint } from "./doc-payment";
 import { visibleFields, canOperateDeliveryOrders, canOperateSalesInvoices } from "../auth/salesAccess";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -37,6 +37,7 @@ import { PAYMENT_METHOD_CODES, PAYMENT_METHOD_DEFAULT_LABELS } from "../vendor/s
 import { PrintPreviewModal, usePrintPreview } from "../components/scm-v2/PrintPreviewModal";
 import type { PdfAction } from "../vendor/scm/lib/pdf-common";
 import { humaniseStatusKey, statusLabel, type StatusDocType } from "../vendor/scm/lib/status-pill";
+import { PROPERTY_OS_SIGN_IN, signsInThroughPropertyOs } from "../pages/team/useMemberSignIn";
 import "./mobile.css";
 
 // ---------------------------------------------------------------------------
@@ -414,11 +415,13 @@ const DOC_MODULES: Record<string, DocMap> = {
     ],
     stats: (h) => {
       const depositSen = siDepositAppliedSen(h); // own stat, never folded into Paid
-      const bal = siOutstandingSen(Number(h.total_sen ?? h.local_total_sen ?? 0), Number(h.paid_sen ?? 0), depositSen);
+      const creditSen = siCreditNotesSen(h); // credit notes knocked off it — their own stat too
+      const bal = siOutstandingSen(Number(h.total_sen ?? h.local_total_sen ?? 0), Number(h.paid_sen ?? 0), depositSen, creditSen);
       return [
         ["Total", money(h.total_sen ?? h.local_total_sen), "var(--ink)"],
         ["Paid", money(h.paid_sen), "#2f8a5b"],
         ...(depositSen > 0 ? [["SO deposit", money(depositSen), "#2f8a5b"] as [string, string, string]] : []),
+        ...(creditSen > 0 ? [["Credit notes", money(creditSen), "#2f8a5b"] as [string, string, string]] : []),
         ["Balance", money(bal), bal > 0 ? "#a16a2e" : "var(--ink)"],
       ];
     },
@@ -485,7 +488,7 @@ const DOC_MODULES: Record<string, DocMap> = {
     status: (h) => h.status, statusDoc: "po",
     meta: (h) => [
       ["PO Date", dmy(h.po_date)],
-      ["Expected", dmy(h.expected_at)],
+      ["Delivery date", dmy(h.expected_at)],
       ["Supplier", firstOf(nested(h.supplier)?.code)],
       ["Contact", firstOf(nested(h.supplier)?.contact_person, nested(h.supplier)?.phone)],
       ["Currency", firstOf(h.currency)],
@@ -1140,7 +1143,7 @@ function PaymentSheet({ id, header, onClose, onDone }: {
   const notify = useNotify();
   const total = Number(header?.total_sen ?? header?.local_total_sen ?? 0);
   const paid = Number(header?.paid_sen ?? 0);
-  const balance = siOutstandingSen(total, paid, siDepositAppliedSen(header));
+  const balance = siOutstandingSen(total, paid, siDepositAppliedSen(header), siCreditNotesSen(header));
 
   const [amount, setAmount] = useState(() => (balance > 0 ? (balance / 100).toFixed(2) : ""));
   const [method, setMethod] = useState("cash");
@@ -1388,7 +1391,21 @@ const COVERAGE_TYPE: Record<string, "po" | "grn" | "pi"> = {
   "purchase-invoices": "pi",
 };
 
-function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav }: { map: DocMap; row: any; moduleKey: string; onBack: () => void; onEdit?: () => void; onPOD?: () => void; flowNav?: FlowNav }) {
+const PURCHASE_ORDER_MODULE_KEY = "mfg-purchase-orders";
+
+function PoAmendmentHistory({ poId, onOpen }: { poId: string; onOpen: (row: AmendmentHistoryRow) => void }): ReactElement {
+  const amendmentsQuery = usePoAmendmentsForOrder(poId);
+  return (
+    <MobileAmendmentHistory
+      rows={(amendmentsQuery.data ?? []).map(poAmendmentHistoryRowOf)}
+      isLoading={amendmentsQuery.isLoading}
+      error={amendmentsQuery.error}
+      onOpen={onOpen}
+    />
+  );
+}
+
+function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, onOpenPoAmendment }: { map: DocMap; row: unknown; moduleKey: string; onBack: () => void; onEdit?: () => void; onPOD?: () => void; flowNav?: FlowNav; onOpenPoAmendment: (row: AmendmentHistoryRow) => void }) {
   const id = docId(row);
   const qc = useQueryClient();
   const detailNotify = useNotify();
@@ -1603,6 +1620,7 @@ function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav }:
             {!isLoading && !error && id && <MobileAddLine moduleKey={moduleKey} docId={id} header={header} onAdded={invalidate} />}
           </div>
         )}
+        {!!id && moduleKey === PURCHASE_ORDER_MODULE_KEY && <PoAmendmentHistory poId={id} onOpen={onOpenPoAmendment} />}
       </div>
       {/* Collected on the ORDER — desktop parity (DeliveryOrderDetailV2's aside
           card). Read-only on both surfaces: the order is the one place a
@@ -1726,7 +1744,8 @@ function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
   const { can } = useAuth();
   const notify = useNotify();
   const confirm = useConfirm();
-  const [busy, setBusy] = useState<null | "reset" | "resend">(null);
+  const [busy, setBusy] = useState<null | "reset" | "resend" | "two-step">(null);
+  const [twoStepOn, setTwoStepOn] = useState(!!row?.totp_enabled);
   const id = s(row?.id);
   const email = s(row?.email);
   const status = String(row?.status ?? "").toLowerCase();
@@ -1790,6 +1809,22 @@ function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
     }
   };
 
+  // For a lost authenticator, as on the desktop Team screen.
+  const resetTwoStep = async () => {
+    if (!(await confirm({ title: "Reset two-step sign-in?", body: `Use this when ${email} lost their phone. Their authenticator code and backup codes stop working, and they sign in with their password alone until they set it up again.`, confirmLabel: "Reset" }))) return;
+    setBusy("two-step");
+    try {
+      await api.post(`/api/users/${id}/totp/disable`);
+      setTwoStepOn(false);
+      await notify({ title: "Two-step sign-in is off", body: `${email} can sign in with their password.` });
+      onDone();
+    } catch (e) {
+      await notify({ title: "Couldn't reset", body: e instanceof Error ? e.message : "Please try again." });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const isInvited = status === "invited";
   return (
     <>
@@ -1799,9 +1834,16 @@ function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
           <button className="btn" disabled={busy !== null} onClick={resendInvite} style={{ opacity: busy !== null ? 0.6 : 1 }}>
             {busy === "resend" ? "Working…" : "Resend invitation"}
           </button>
+        ) : signsInThroughPropertyOs(row ?? {}) ? (
+          <div style={{ fontSize: 12.5, color: "var(--mut)" }}>{PROPERTY_OS_SIGN_IN}</div>
         ) : (
           <button className="btn" disabled={busy !== null} onClick={resetPassword} style={{ opacity: busy !== null ? 0.6 : 1 }}>
             {busy === "reset" ? "Working…" : "Reset password"}
+          </button>
+        )}
+        {twoStepOn && (
+          <button className="btn" disabled={busy !== null} onClick={resetTwoStep} style={{ opacity: busy !== null ? 0.6 : 1 }}>
+            {busy === "two-step" ? "Working…" : "Reset two-step sign-in"}
           </button>
         )}
       </div>
@@ -1945,8 +1987,9 @@ function SimpleDetail({ moduleKey, row, title, onBack, onEdit }: { moduleKey: st
 // Public entry — routes by moduleKey to the document or the simple detail.
 // ---------------------------------------------------------------------------
 
-export function MobileModuleDetail({ moduleKey, row, title, onBack, onPOD, onEdit, flowNav }: {
+export function MobileModuleDetail({ moduleKey, row, title, onBack, onPOD, onEdit, flowNav, onOpenPoAmendment }: {
   moduleKey: string; row: any; title: string; onBack: () => void; onPOD?: () => void;
+  onOpenPoAmendment: (row: AmendmentHistoryRow) => void;
   /** Wired by the parent when the module's form supports edit (updatePath).
    *  The header "Edit" button calls this. MobileApp passes the current row's
    *  id + the module's FormSchema through to MobileModuleForm. */
@@ -1964,10 +2007,13 @@ export function MobileModuleDetail({ moduleKey, row, title, onBack, onPOD, onEdi
   // modules (Sales/Purchase Returns, Purchase Invoices) get a status action bar
   // driven off the list row's id + status.
   if (doc) {
-    return <DocumentDetail map={doc} row={row} moduleKey={moduleKey} onBack={onBack} onEdit={editHandler} onPOD={onPOD} flowNav={flowNav} />;
+    return <DocumentDetail map={doc} row={row} moduleKey={moduleKey} onBack={onBack} onEdit={editHandler} onPOD={onPOD} flowNav={flowNav} onOpenPoAmendment={onOpenPoAmendment} />;
   }
   return <SimpleDetail moduleKey={moduleKey} row={row} title={title} onBack={onBack} onEdit={editHandler} />;
 }
 
 import { DateField } from "../vendor/scm/components/DateField";
 import { MobileCollectedOnOrder } from "./MobileCollectedOnOrder";
+import { MobileAmendmentHistory } from "./MobileAmendmentHistory";
+import { usePoAmendmentsForOrder } from "../vendor/scm/lib/po-amendment-queries";
+import { poAmendmentHistoryRowOf, type AmendmentHistoryRow } from "../vendor/scm/lib/amendment-history-rows";

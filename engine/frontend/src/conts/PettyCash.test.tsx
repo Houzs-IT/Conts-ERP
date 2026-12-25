@@ -21,6 +21,10 @@ const request: PaymentRequest = {
 };
 /* Staff claims paid back by finance, listed on Payment requests beside the requests (chew, 16 Nov 2026). */
 let claims: Receipt[] = [];
+/* The formal invoices owed or sent (chew, 18 Dec 2026). */
+let formal: { requests: PaymentRequest[]; receipts: Receipt[] } = { requests: [], receipts: [] };
+/** What reading them again gives; null when that fails. */
+let claimsNow: Receipt[] | null = null;
 let requests: PaymentRequest[] | null = null;
 const claim = (status: Receipt["status"]): Receipt => ({
   id: "R1", receiptNo: "CLM-2611-001", submitterUserId: "u5", submitterName: "Jiaxin", floatId: null, spendDate: "2026-11-08", amountSen: 10090,
@@ -33,9 +37,10 @@ vi.mock("./subDepartmentQueries", () => ({ useSubDepartments: () => ({ data: { s
 vi.mock("./claimsQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./claimsQueries")>()),
   useFloats: () => ({ data: { floats, totals: { floatSen: 150000, balanceSen: 13000, waitingCheckSen: 4500 } }, isLoading: false, isError: false, refetch: vi.fn() }),
-  useFinanceReceipts: () => ({ data: { receipts: claims }, isLoading: false, isError: false }),
+  useFinanceReceipts: () => ({ data: { receipts: claims }, isLoading: false, isError: false, refetch: async () => ({ data: { receipts: claimsNow ?? claims }, isError: !claimsNow }) }),
   useOverrides: () => ({ data: { overrides: [] } }),
   usePaymentRequests: () => ({ data: { requests: requests ?? [request] }, isLoading: false, isError: false }),
+  useFormalInvoices: () => ({ data: formal, isLoading: false, isError: false }),
   useFinanceAction: () => ({ mutateAsync: act, isPending: false }),
 }));
 vi.mock("./ClaimsParts", async (importOriginal) => ({
@@ -97,6 +102,45 @@ describe("Payment requests", () => {
     await waitFor(() => expect(promptFn).toHaveBeenCalled());
     expect(act).not.toHaveBeenCalled();
   });
+  /* finance, 24 Dec 2026: PRQ-2612-553, asked at RM 1,139.45 before the float went up to RM 2,000. */
+  const topUp: PaymentRequest = { ...request, id: "Q9", requestNo: "PRQ-2612-553", type: "PAYMENT", supplierId: null, payeeName: "FONG", amountSen: 113945,
+    topUp: { floatId: "F1", departmentName: "Property Management", accountCode: "315-0070", floatSen: 200000, balanceSen: -13945, toPaySen: 213945 } };
+  it("a petty cash top-up shows what the float needs now; Make voucher asks the bank and makes the float's own top-up", async () => {
+    act.mockClear(); chooseFn.mockClear();
+    requests = [topUp];
+    const At = () => <div>{`at ${useLocation().pathname}`}</div>;
+    render(<MemoryRouter initialEntries={["/r"]}><Routes><Route path="/r" element={<PaymentRequests />} /><Route path="/scm/payment-vouchers/:id" element={<At />} /></Routes></MemoryRouter>);
+    expect(screen.getByText("RM 2,139.45")).toBeTruthy();
+    expect(screen.getByText("RM 1,139.45").parentElement?.textContent).toBe("Asked for RM 1,139.45");
+    expect(screen.queryByText("Make AP invoice")).toBeNull();
+    fireEvent.click(screen.getByText("Make voucher"));
+    expect(await screen.findByText("at /scm/payment-vouchers/PV1")).toBeTruthy();
+    expect((chooseFn.mock.calls[0]![0] as unknown as { body: string }).body).toContain("Balance now: −RM 139.45\nTo pay FONG: RM 2,139.45");
+    expect(act).toHaveBeenCalledWith({ path: "/accounting/payment-requests/Q9/voucher", body: { bankAccountCode: "310-0010" }, method: "POST" });
+    requests = null;
+  });
+  it("a top-up: no bank chosen makes nothing; a full float says so; ticked with another it is not put on one voucher", async () => {
+    act.mockClear(); chooseFn.mockClear();
+    chooseFn.mockResolvedValueOnce(null);
+    requests = [topUp];
+    const a = render(<MemoryRouter><PaymentRequests /></MemoryRouter>);
+    fireEvent.click(screen.getByText("Make voucher"));
+    await waitFor(() => expect(chooseFn).toHaveBeenCalledTimes(1));
+    a.unmount();
+    requests = [{ ...topUp, topUp: { ...topUp.topUp!, balanceSen: 200000, toPaySen: 0 } }];
+    const b = render(<MemoryRouter><PaymentRequests /></MemoryRouter>);
+    fireEvent.click(screen.getByText("Make voucher"));
+    expect((await screen.findByRole("alert")).textContent).toContain("nothing to top up");
+    b.unmount();
+    requests = [topUp, request];
+    render(<MemoryRouter><PaymentRequests /></MemoryRouter>);
+    for (const box of screen.getAllByRole("checkbox").slice(-2)) fireEvent.click(box);
+    expect((screen.getByText("Make one voucher").closest("button") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Pay the petty cash top-up on its own.")).toBeTruthy();
+    expect(chooseFn).toHaveBeenCalledTimes(1);
+    expect(act).not.toHaveBeenCalled();
+    requests = null;
+  });
   it("Make voucher opens the New voucher form filled in from the request, the account left to choose (chew, 16 Nov 2026)", async () => {
     act.mockClear();
     const Probe = () => { const st = useLocation().state as { claimsPrefill?: { payeeName: string; lines: Array<{ paymentRequestId: string; amountSen: number }> } } | null; return <div>{`opened ${st?.claimsPrefill?.payeeName} ${st?.claimsPrefill?.lines.map((l) => `${l.paymentRequestId}:${l.amountSen}`).join(",")}`}</div>; };
@@ -105,18 +149,37 @@ describe("Payment requests", () => {
     expect(await screen.findByText("opened ACE Q1:500000")).toBeTruthy();
     expect(act).not.toHaveBeenCalled();
   });
-  it("a staff claim is on the list too: checked first, then paid by voucher with the requests (chew, 16 Nov 2026)", async () => {
+  it("a staff claim is on the Claims tab, apart from the requests, paid by voucher; no Check first (chew, 16 and 30 Nov 2026; 3 Dec 2026)", async () => {
     claims = [claim("HANDED_IN")];
     const { unmount } = render(<MemoryRouter><PaymentRequests /></MemoryRouter>);
+    expect(screen.queryByText("CLM-2611-001")).toBeNull();
+    expect(screen.getByText("PRQ-2610-001")).toBeTruthy();
+    fireEvent.click(screen.getByText(/^Claims/));
     expect(screen.getByText("CLM-2611-001")).toBeTruthy();
-    expect(screen.getByText("Check")).toBeTruthy();
+    expect(screen.queryByText("PRQ-2610-001")).toBeNull();
+    expect(screen.queryByText("Check")).toBeNull();
+    expect(screen.getByText("Waiting for a voucher")).toBeTruthy();
     expect(screen.getAllByText("Make voucher")).toHaveLength(1);
+    expect(screen.queryByText("Make AP invoice")).toBeNull();
     unmount();
     claims = [claim("CHECKED")];
     const Probe = () => { const st = useLocation().state as { claimsPrefill?: { lines: Array<{ staffReceiptId?: string; accountCode?: string | null }> } } | null; return <div>{`opened ${st?.claimsPrefill?.lines.map((l) => `${l.staffReceiptId}:${l.accountCode}`).join(",")}`}</div>; };
-    render(<MemoryRouter initialEntries={["/r"]}><Routes><Route path="/r" element={<PaymentRequests />} /><Route path="/scm/payment-vouchers/new" element={<Probe />} /></Routes></MemoryRouter>);
-    fireEvent.click(screen.getAllByText("Make voucher").at(-1)!);
+    /* ?tab=claims (Finance's To do: staff claims) opens on the Claims tab. */
+    render(<MemoryRouter initialEntries={["/r?tab=claims"]}><Routes><Route path="/r" element={<PaymentRequests />} /><Route path="/scm/payment-vouchers/new" element={<Probe />} /></Routes></MemoryRouter>);
+    fireEvent.click(screen.getByText("Make voucher"));
     expect(await screen.findByText("opened R1:906-0000")).toBeTruthy();
+    claims = [];
+  });
+  it("a claim on a PO is read again before its voucher, for the project the PO was given since (chew, 16 Dec 2026)", async () => {
+    const handedIn: Receipt = { ...claim("HANDED_IN"), poNumber: "TC-PO-2612-093" };
+    claims = [handedIn];
+    const Probe = () => { const st = useLocation().state as { claimsPrefill?: { lines: Array<{ projectId?: number | null }> } } | null; return <div>{`opened for ${st?.claimsPrefill?.lines.map((l) => l.projectId).join(",")}`}</div>; };
+    render(<MemoryRouter initialEntries={["/r?tab=claims"]}><Routes><Route path="/r" element={<PaymentRequests />} /><Route path="/scm/payment-vouchers/new" element={<Probe />} /></Routes></MemoryRouter>);
+    fireEvent.click(screen.getByText("Make voucher"));
+    expect((await screen.findByRole("alert")).textContent).toBe("The claims could not be read again. Please try again.");
+    claimsNow = [{ ...handedIn, lines: [{ ...handedIn.lines[0]!, projectId: 7 }] }];
+    fireEvent.click(screen.getByText("Make voucher"));
+    expect(await screen.findByText("opened for 7")).toBeTruthy();
     claims = [];
   });
   it("a utility request is paid by voucher against its accrual, never an AP invoice (chew, 16 Nov 2026)", async () => {
@@ -143,5 +206,59 @@ describe("Payment requests", () => {
     render(<MemoryRouter><PaymentRequests /></MemoryRouter>);
     expect(screen.queryByText("Make voucher")).toBeNull();
     full = true;
+  });
+});
+
+describe("Formal invoices (chew, 18 Dec 2026)", () => {
+  const paid: PaymentRequest = { ...request, id: "Q2", requestNo: "PRQ-2612-002", type: "PAYMENT", status: "PAID", owesFormalInvoice: false,
+    apInvoice: { id: "B2", invoiceNumber: "HCAPI-2612-002", status: "PAID", provisional: true, totalSen: 500000, paidSen: 500000 },
+    formalInvoice: { state: "OWED", note: null, at: null, by: null, auto: true } };
+  const sent: Receipt = { ...claim("CHECKED"), id: "R9", receiptNo: "PC-2612-009", floatId: "F2", floatName: "Cleaning", bank: null,
+    files: [{ id: "f1", fileName: "receipt.jpg", mime: "image/jpeg" }, { id: "f2", fileName: "invoice.pdf", mime: "application/pdf", officialDoc: true }],
+    formalInvoice: { state: "RECEIVED", note: "The tax invoice", at: "2026-12-17T03:00:00Z", by: "Jiaxin", auto: false } };
+  const routes = (path: string) => render(
+    <MemoryRouter initialEntries={[path]}><Routes><Route path="/r" element={<PaymentRequests />} /><Route path="/scm/payment-requests/:kind/:id" element={<PaymentRequestDetail />} /></Routes></MemoryRouter>,
+  );
+
+  it("the tab lists every one still open, sent ones first, petty cash too; double-click opens it", async () => {
+    formal = { requests: [paid], receipts: [sent] };
+    routes("/r");
+    fireEvent.click(screen.getByText(/^Formal invoices/));
+    expect(screen.queryByText("Show")).toBeNull();
+    const rows = screen.getAllByRole("row").slice(1).map((r) => r.textContent);
+    expect(rows[0]).toContain("PC-2612-009");
+    expect(rows[0]).toContain("Petty cash · Cleaning");
+    expect(rows[0]).toContain("Sent 17 Dec 2026: check it");
+    expect(rows[0]).toContain("Asked for: The tax invoice");
+    expect(rows[1]).toContain("PRQ-2612-002");
+    expect(rows[1]).toContain("Owed (paid on a quotation)");
+    expect(screen.getByTitle("invoice.pdf (formal invoice)")).toBeTruthy();
+    fireEvent.doubleClick(screen.getByText("PC-2612-009"));
+    expect(await screen.findByRole("heading", { name: "PC-2612-009" })).toBeTruthy();
+    expect(screen.getByText("Sent by Jiaxin on 17 Dec 2026: in Documents.")).toBeTruthy();
+    act.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Formal invoice OK" }));
+    await waitFor(() => expect(act).toHaveBeenCalledWith({ path: "/accounting/petty-cash/receipts/R9/formal-invoice", body: { action: "checked" } }));
+    formal = { requests: [], receipts: [] };
+  });
+
+  it("finance marks a request with no formal invoice, saying what is wanted; one sent is asked for again only with a reason", async () => {
+    requests = [request];
+    routes("/scm/payment-requests/r/Q1");
+    act.mockClear();
+    promptFn.mockResolvedValueOnce("The tax invoice from ACE");
+    fireEvent.click(await screen.findByRole("button", { name: "No formal invoice" }));
+    await waitFor(() => expect(act).toHaveBeenCalledWith({ path: "/accounting/payment-requests/Q1/formal-invoice", body: { action: "owed", note: "The tax invoice from ACE" } }));
+    requests = null;
+  });
+
+  it("one owed on a quotation is replaced on its AP invoice, or accepted; it cannot be taken back", async () => {
+    requests = [paid];
+    routes("/scm/payment-requests/r/Q2");
+    expect(await screen.findByText("Owed: HCAPI-2612-002 is still a quotation, paid in full.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Replace the quotation HCAPI-2612-002 with it" }).getAttribute("href")).toBe("/scm/ap-invoices?open=B2");
+    expect(screen.queryByRole("button", { name: "Take back" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Formal invoice OK" })).toBeTruthy();
+    requests = null;
   });
 });

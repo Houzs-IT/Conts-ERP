@@ -19,6 +19,15 @@ import type { DocType } from '../../components/doc-attachments/docAttachmentsApi
 import type { PackageHit } from '../../lib/renovation/renovationPackagesApi';
 import { PackageHits, usePackageSearch } from './renovationPackagePick';
 import { PkgMark } from './renovationPackageParts';
+import { useOptionalAuth } from '../../auth/AuthContext';
+import { canViewProductCost } from '../../auth/salesAccess';
+
+/** Whether this person sees what we pay for a product: the line's unit cost, its supplier and the picker's cost. Sales do
+    not (owner, 27 Nov 2026). Outside a session (a component rendered on its own) it stays as it was. */
+function useSeesCost(): boolean {
+  const auth = useOptionalAuth();
+  return auth ? canViewProductCost(auth.user) : true;
+}
 
 /** Packages in the product search (owner, 20 Nov 2026): given, the search also offers active packages and kits. */
 export type PickPackage = (h: PackageHit, sectionIndex: number, lineIndex: number) => void;
@@ -67,11 +76,13 @@ function move<T>(arr: T[], i: number, d: -1 | 1): T[] {
 
 const KIND_LABEL: Record<RenoLineKind, string> = { ITEM: 'Item', CHILD: 'Add-on', DETAIL: 'Dimension', TEXT: 'Text' };
 
-export function ProductPicker({ value, onPick, disabled, onPickPackage, packageKind }: {
+export function ProductPicker({ value, onPick, disabled, onPickPackage, packageKind, tall }: {
   value: string | null; onPick: (p: ProductPick) => void; disabled?: boolean; onPickPackage?: (h: PackageHit) => void;
+  tall?: boolean;
   /** Offer only packages of this kind (a package's own lines can take a kit, never a whole package). */
   packageKind?: PackageHit['kind'];
 }) {
+  const seesCost = useSeesCost();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [rows, setRows] = useState<ProductPick[]>([]);
@@ -87,7 +98,8 @@ export function ProductPicker({ value, onPick, disabled, onPickPackage, packageK
     const place = () => {
       const r = ref.current?.getBoundingClientRect();
       if (!r) return;
-      const up = window.innerHeight - r.bottom < 340 && r.top > window.innerHeight - r.bottom;
+      /* Open upward only when the whole list fits above (phone landscape: it would start off screen). */
+      const up = window.innerHeight - r.bottom < 340 && r.top > window.innerHeight - r.bottom && r.top > 340;
       setPos({ left: Math.max(8, Math.min(r.left, window.innerWidth - 348)), top: up ? r.top - 4 : r.bottom + 4, up });
     };
     place();
@@ -117,7 +129,7 @@ export function ProductPicker({ value, onPick, disabled, onPickPackage, packageK
     <div ref={ref} className="relative">
       <button
         type="button" disabled={disabled} onClick={() => setOpen((o) => !o)}
-        className={cn('flex h-8 w-full items-center gap-1 rounded border px-1.5 text-left text-[11.5px] font-semibold', value ? 'border-border bg-surface-2 text-primary-ink' : 'border-dashed border-err/50 text-err', disabled && 'opacity-70')}
+        className={cn('flex w-full items-center gap-1 rounded border px-1.5 text-left font-semibold', tall ? 'h-11 text-[13px] lg:h-8 lg:text-[11.5px]' : 'h-8 text-[11.5px]', value ? 'border-border bg-surface-2 text-primary-ink' : 'border-dashed border-err/50 text-err', disabled && 'opacity-70')}
         title={value ? `Product ${value}` : 'Pick the product for this line'}
       >
         <Search size={12} className="shrink-0" />
@@ -126,7 +138,7 @@ export function ProductPicker({ value, onPick, disabled, onPickPackage, packageK
       {open && pos && createPortal(
         <div ref={panelRef} style={{ position: 'fixed', left: pos.left, top: pos.top, transform: pos.up ? 'translateY(-100%)' : undefined }}
           className="z-[1000] w-[340px] max-w-[85vw] rounded-lg border border-border bg-surface p-2 shadow-lg">
-          <input autoFocus className={`${inputCls} w-full`} placeholder="Search code or name (RN- for generic works)" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input autoFocus className={cn(tall ? inputCls.replace('text-[13px]', 'text-[16px] lg:text-[13px]') : inputCls, 'w-full')} placeholder="Search code or name (RN- for generic works)" value={q} onChange={(e) => setQ(e.target.value)} />
           <div className={cn('mt-2 overflow-auto', onPickPackage ? 'max-h-80' : 'max-h-64')}>
             {onPickPackage && <PackageHits hits={packageHits} onPick={(h) => { setOpen(false); onPickPackage(h); }} />}
             {onPickPackage && packageHits.length > 0 && rows.length > 0 && <div className="px-2 pt-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-ink-muted">SKUs</div>}
@@ -136,7 +148,7 @@ export function ProductPicker({ value, onPick, disabled, onPickPackage, packageK
               <button key={p.code} type="button" onClick={() => { onPick(p); setOpen(false); }}
                 className="flex w-full flex-col rounded px-2 py-1.5 text-left hover:bg-primary-soft">
                 <span className="text-[12.5px] font-semibold text-ink">{p.code} <span className="font-normal text-ink-secondary">{p.name}</span></span>
-                <span className="text-[11px] text-ink-muted">{[p.group, p.subCategory, p.supplierName, p.costSen ? `cost ${rm(p.costSen)}` : null].filter(Boolean).join(' · ')}</span>
+                <span className="text-[11px] text-ink-muted">{[p.group, p.subCategory, seesCost ? p.supplierName : null, seesCost && p.costSen ? `cost ${rm(p.costSen)}` : null].filter(Boolean).join(' · ')}</span>
               </button>
             ))}
           </div>
@@ -294,13 +306,7 @@ function LineRow(p: LineProps) {
           </div>
         </td>
         <td className="w-[112px] py-1">{priced && <ProductPicker value={line.itemCode} onPick={pick} disabled={disabled} onPickPackage={p.onPickPackage} />}</td>
-        <td className="w-[52px] py-1">{priced && <input aria-label="Qty" inputMode="numeric" className={cn(cellInputCls, 'text-center tabular-nums')} disabled={disabled || Boolean(line.measure)} value={line.qty} onFocus={selectAllOnFocus}
-          onKeyDown={(e) => {
-            if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-            e.preventDefault();
-            p.onChange({ qty: e.key === 'ArrowUp' ? line.qty + 1 : Math.max(1, line.qty - 1) });
-          }}
-          onChange={(e) => p.onChange({ qty: Math.max(0, Math.trunc(Number(e.target.value) || 0)) })} />}</td>
+        <td className="w-[52px] py-1">{priced && <WholeQtyInput className={cn(cellInputCls, 'text-center tabular-nums')} disabled={disabled || Boolean(line.measure)} value={line.qty} onChange={(qty) => p.onChange({ qty })} arrows />}</td>
         <td className="w-[128px] py-1">{priced && <MeasureInput line={line} onChange={p.onChange} disabled={disabled} />}</td>
         <td className="w-[92px] py-1">{priced && !inLumpSum && <MoneyInput blankZero className={cellInputCls} ariaLabel="Unit price" value={line.unitPriceSen} disabled={disabled} onChange={(v) => p.onChange({ unitPriceSen: v ?? 0 })} />}</td>
         <td className="w-[56px] py-1">{priced && !inLumpSum && <PercentInput className={cellInputCls} ariaLabel="Discount %" value={line.discountBp} disabled={disabled} onChange={(bp) => p.onChange({ discountBp: bp })} />}</td>
@@ -356,7 +362,7 @@ function LineCard(p: LineProps) {
               <button type="button" aria-label="Decrease qty" className="w-8 flex-none rounded border border-border text-base font-bold disabled:opacity-40"
                 disabled={disabled || Boolean(line.measure) || line.qty <= 1}
                 onClick={() => p.onChange({ qty: Math.max(1, line.qty - 1) })}>{'−'}</button>
-              <input aria-label="Qty" inputMode="numeric" className={cn(inputCls, 'min-w-0 flex-1 text-center')} disabled={disabled || Boolean(line.measure)} value={line.qty} onFocus={selectAllOnFocus} onChange={(e) => p.onChange({ qty: Math.max(0, Math.trunc(Number(e.target.value) || 0)) })} />
+              <WholeQtyInput className={cn(inputCls, 'min-w-0 flex-1 text-center')} disabled={disabled || Boolean(line.measure)} value={line.qty} onChange={(qty) => p.onChange({ qty })} />
               <button type="button" aria-label="Increase qty" className="w-8 flex-none rounded border border-border text-base font-bold disabled:opacity-40"
                 disabled={disabled || Boolean(line.measure)}
                 onClick={() => p.onChange({ qty: line.qty + 1 })}>{'+'}</button>
@@ -474,7 +480,7 @@ export function SectionCard({ section, index, count, disabled, showCost, onChang
 /** "Generate rooms from layout": the document's layout, or why there is none. */
 export type RoomLayout = { label: string; bedrooms: number; bathrooms: number } | { missing: string };
 
-export function DocEditor({ sections, onChange, disabled, showCost = true, allowLumpSum = true, roomLayout, files, onPickPackage, packageCodes }: {
+export function DocEditor({ sections, onChange, disabled, showCost: showCostAsked, allowLumpSum = true, roomLayout, files, onPickPackage, packageCodes }: {
   sections: DocSection[]; onChange: (s: DocSection[]) => void; disabled?: boolean; showCost?: boolean; allowLumpSum?: boolean;
   /** Given (the VO's Add part): the product search also offers packages and kits; the picked one opens its confirm dialog. */
   onPickPackage?: PickPackage;
@@ -485,6 +491,8 @@ export function DocEditor({ sections, onChange, disabled, showCost = true, allow
   /** Omitted: no button (templates, VOs). Given: the button, disabled with the hint when there is no layout. */
   roomLayout?: RoomLayout;
 }) {
+  const seesCost = useSeesCost();
+  const showCost = (showCostAsked ?? true) && seesCost;
   const sq = useSuppliers({ status: 'ACTIVE' });
   const suppliers = useMemo(() => (sq.data ?? []).map((s) => ({ id: s.id, code: s.code, name: s.name })), [sq.data]);
   const [roomNote, setRoomNote] = useState<string | null>(null);
@@ -514,7 +522,7 @@ export function DocEditor({ sections, onChange, disabled, showCost = true, allow
           {!layout && <span className="text-[12px] text-ink-muted">{(roomLayout as { missing: string }).missing}</span>}
           <button type="button" onClick={generateRooms} disabled={!layout}
             title={layout ? `${layout.label}: Living hall, ${layout.bedrooms} bedroom(s), ${layout.bathrooms} bathroom(s), Common area` : undefined}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-[12px] font-semibold text-ink-secondary hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50">
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 max-sm:h-11 text-[12px] font-semibold text-ink-secondary hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50">
             <LayoutGrid size={14} /> Generate rooms from layout
           </button>
         </div>
@@ -534,5 +542,32 @@ export function DocEditor({ sections, onChange, disabled, showCost = true, allow
         </button>
       )}
     </div>
+  );
+}
+
+/** Whole-piece qty box. It keeps its own typed text so a cleared box stays empty instead of
+ *  showing a 0 that cannot be deleted, and it stops at a dot so "2.5" is never read as 25
+ *  (CONTS-0149). A measured size goes in the Measure box, not here. */
+function WholeQtyInput(props: { value: number; onChange: (qty: number) => void; className: string; disabled?: boolean; arrows?: boolean }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [refused, setRefused] = useState(false);
+  return (
+    <input aria-label="Qty" inputMode="numeric" className={props.className} disabled={props.disabled}
+      value={draft ?? String(props.value)} onFocus={selectAllOnFocus}
+      title={refused ? 'Whole numbers only. For a size like 2.5 FT, type it in the Measure box.' : undefined}
+      onKeyDown={(e) => {
+        if (!props.arrows || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+        e.preventDefault();
+        setDraft(null);
+        props.onChange(e.key === 'ArrowUp' ? props.value + 1 : Math.max(1, props.value - 1));
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setRefused(raw.includes('.'));
+        const text = raw.split('.')[0].replace(/\D/g, '');
+        setDraft(text);
+        if (text !== '') props.onChange(Number(text));
+      }}
+      onBlur={() => { setDraft(null); setRefused(false); }} />
   );
 }

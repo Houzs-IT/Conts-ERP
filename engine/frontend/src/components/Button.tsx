@@ -20,7 +20,7 @@ const VARIANTS: Record<Variant, string> = {
     "bg-primary text-white hover:bg-primary-ink border border-primary shadow-sm disabled:bg-primary/40 disabled:border-primary/40",
   secondary:
     "bg-surface border border-border text-ink hover:bg-surface-dim hover:border-border-strong disabled:opacity-50",
-  ghost: "bg-transparent text-ink-secondary hover:text-ink hover:bg-surface-dim",
+  ghost: "border border-transparent bg-transparent text-ink-secondary hover:text-ink hover:bg-surface-dim",
   danger:
     "bg-surface border border-err/40 text-err hover:bg-err/5 hover:border-err disabled:opacity-50",
 };
@@ -29,8 +29,9 @@ export function Button({ variant = "primary", icon, className, children, ...rest
   return (
     <button
       {...rest}
+      data-variant={variant}
       className={cn(
-        "inline-flex h-9 items-center justify-center gap-1.5 rounded-md px-4 text-[13px] font-semibold tracking-wide transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-150 ease-out enabled:active:scale-[0.96]",
+        "inline-flex h-9 items-center justify-center gap-1.5 rounded-md px-4 max-sm:h-11 text-[13px] font-semibold tracking-wide transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-150 ease-out enabled:active:scale-[0.96]",
         VARIANTS[variant],
         className
       )}
@@ -86,7 +87,7 @@ export function IconButton({
     <button
       {...rest}
       className={cn(
-        "flex shrink-0 items-center justify-center border transition-all duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-px active:translate-y-0 disabled:pointer-events-none disabled:opacity-45 [&>svg]:stroke-[1.75]",
+        "flex shrink-0 items-center justify-center border transition-[transform,background-color,border-color,color,box-shadow,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-px active:translate-y-0 disabled:pointer-events-none disabled:opacity-45 [&>svg]:stroke-[1.75]",
         ICON_BUTTON_SIZES[size],
         ICON_BUTTON_VARIANTS[variant],
         className

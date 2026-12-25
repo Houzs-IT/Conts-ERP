@@ -13,6 +13,9 @@
 //   PATCH  /purchase-returns/:id/cancel     — → CANCELLED (if not completed)
 // ----------------------------------------------------------------------------
 
+import { PR_SEARCH_COLS, pageRange, parseReturnListPage, returnSearchOr } from '../lib/return-list-page';
+import { SUPPLIER_MATCH_MAX } from '../lib/doc-batch-page';
+import { escapeForOr } from '../lib/postgrest-search';
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
@@ -20,6 +23,7 @@ import { qtyCapRefusal } from '../lib/qty-cap';
 import { dateOrNull, coerceEmptyDates } from '../lib/date-coerce';
 import { writeMovements, reverseMovements, defaultWarehouseId } from '../lib/inventory-movements';
 import { readGrnSiteFlag, siteReceivedGrnIds } from '../lib/renovation-site-receipt';
+import { catalogServiceCodes } from '../lib/service-line-guard';
 import { reconcileUncostedAfterIn } from '../lib/oversell-retrocost';
 import { mintMonthlyDocNo, insertWithDocNoRetry } from '../lib/doc-no';
 import { todayMyt } from '../lib/my-time';
@@ -38,6 +42,7 @@ import { unlinkedEditRefusal, unlinkedScanRefusal } from '../lib/unlinked-line-e
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY,
   isCrossCompanySource, crossCompanyConversionBlocked } from '../lib/companyScope';
+import { PURCHASE_RETURN_DOC, resolveDocId } from '../lib/doc-ref';
 import {
   checkStockAvailability,
   shortStockResponse,
@@ -192,12 +197,24 @@ async function adjustGrnReturnedQty(sb: any, grnItemId: string, _delta?: number)
 export async function purchaseReturnListHandler(c: Context<{ Bindings: Env; Variables: Variables }>) {
   const sb = c.get('supabase');
   const filters = readPurchaseReturnListFilters((k) => c.req.query(k));
-  const { data, error } = await orderPurchaseReturnList(
-    filterPurchaseReturnList(sb.from('purchase_returns').select(PR_LIST_SELECT), filters, c),
-  ).limit(300);
+  /* ?page= asks for one page with its total, searched on the server (lib/return-list-page.ts); the phone list reads it.
+     The supplier is matched by name or code through its ids. */
+  const paged = parseReturnListPage((k) => c.req.query(k));
+  let q = filterPurchaseReturnList(sb.from('purchase_returns').select(PR_LIST_SELECT, paged ? { count: 'exact' } : undefined), filters, c);
+  if (paged?.q) {
+    const s = escapeForOr(paged.q);
+    const sup = await scopeToCompany(sb.from('suppliers').select('id'), c)
+      .or(`name.ilike.%${s}%,code.ilike.%${s}%`).order('id').limit(SUPPLIER_MATCH_MAX);
+    if (sup.error) return c.json({ error: 'load_failed', reason: sup.error.message }, 500);
+    const or = returnSearchOr(PR_SEARCH_COLS, paged.q, ((sup.data ?? []) as Array<{ id: string }>).map((r) => r.id));
+    if (or) q = q.or(or);
+  }
+  const ordered = orderPurchaseReturnList(q);
+  const { data, error, count } = await (paged ? ordered.range(...pageRange(paged)) : ordered.limit(300));
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const attached = await attachPurchaseReturnLines(sb, c, (data ?? []) as unknown as PrLineHeader[]);
   if (attached.error !== null) return c.json({ error: 'load_failed', reason: attached.error }, 500);
+  if (paged) return c.json({ purchaseReturns: attached.rows, total: count ?? attached.rows.length, page: paged.page, pageSize: paged.pageSize });
   return c.json({ purchaseReturns: attached.rows });
 }
 purchaseReturns.get('/', purchaseReturnListHandler);
@@ -285,7 +302,10 @@ purchaseReturns.get('/returnable-grn-lines', async (c) => {
 });
 
 purchaseReturns.get('/:id', async (c) => {
-  const sb = c.get('supabase'); const id = c.req.param('id');
+  const sb = c.get('supabase');
+  const resolved = await resolveDocId(PURCHASE_RETURN_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
   const [h, i] = await Promise.all([
     scopeToCompany(sb.from('purchase_returns')
       .select(`${HEADER}, supplier:suppliers(id, code, name, contact_person, phone, email, address), purchase_order:purchase_orders(id, po_number), grn:grns(id, grn_number)`)
@@ -499,9 +519,12 @@ async function writePurchaseReturnMovements(sb: any, prId: string, returnNumber:
      moves for this return and the caller is told (fails closed). */
   const siteGrns = await siteReceivedGrnIds(sb, [...lineGrnId.values()].filter((x): x is string => !!x));
   if (siteGrns === null) return [`OUT ${returnNumber}: not written, could not tell whether the source receipt was taken on site`];
+  // A Conts service line (installation, cleaning ...) never entered stock either (owner, 28 Nov 2026).
+  const catalogService = await catalogServiceCodes(sb, prCompanyId, itemList.map((it) => it.item_code));
   const movements = itemList
     .filter((it) => it.qty_returned > 0)
     .filter((it) => !siteGrns.has(lineGrnId.get(it.id) ?? ''))
+    .filter((it) => !catalogService.has(it.item_code))
     .map((it) => {
       const warehouseId = lineWh.get(it.id) ?? null;
       if (!warehouseId) return null;
@@ -535,8 +558,8 @@ async function writePurchaseReturnMovements(sb: any, prId: string, returnNumber:
     /* PR post = stock OUT to supplier → other READY SOs that needed it may
        regress. Re-walk SO allocation. Best-effort. */
     try {
-      const { recomputeSoStockAllocation } = await import('../lib/so-stock-allocation');
-      await recomputeSoStockAllocation(sb);
+      const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
+      await queueAllocationRecompute(sb, 'post-pr-post');
     } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-pr-post failed:', e); }
   }
   return movementErrors;
@@ -581,9 +604,10 @@ async function checkPrStockAvailability(
     for (const r of (giRows ?? []) as Array<{ id: string; grn_id: string }>) giToGrn.set(r.id, r.grn_id);
   }
   const siteGrns = await siteReceivedGrnIds(sb, [...giToGrn.values(), ...(headerGrnId ? [headerGrnId] : [])]);
-  const active = siteGrns
+  const catalogService = await catalogServiceCodes(sb, companyId, requested.map((l) => l.item_code));
+  const active = (siteGrns
     ? requested.filter((l) => !siteGrns.has((l.grn_item_id ? giToGrn.get(l.grn_item_id) : null) ?? headerGrnId ?? ''))
-    : requested;
+    : requested).filter((l) => !catalogService.has(l.item_code));
   if (active.length === 0) return [];
   const lineWh = await resolvePrLineWarehouses(
     sb, active.map((l) => ({ id: l.id, grn_item_id: l.grn_item_id ?? null })), headerGrnId, companyId,
@@ -635,6 +659,7 @@ async function writePrLineDeltaMovement(
   },
 ): Promise<string[]> {
   if (!args.deltaQty) return [];
+  if ((await catalogServiceCodes(sb, args.companyId, [args.line.item_code])).has(args.line.item_code)) return [];
   /* SITE RECEIPT guard, as in writePurchaseReturnMovements: no stock behind the
      source line, so no delta either. */
   {
@@ -756,8 +781,8 @@ async function writePrLineDeltaMovement(
        lot to reconcile against when the IN was refused. */
     await reconcileUncostedAfterIn(sb, deltaRows, args.userId);
     try {
-      const { recomputeSoStockAllocation } = await import('../lib/so-stock-allocation');
-      await recomputeSoStockAllocation(sb);
+      const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
+      await queueAllocationRecompute(sb, 'post-pr-line-delta');
     } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-pr-line-delta failed:', e); }
     return [];
   } catch (e) {
@@ -1509,8 +1534,8 @@ export const cancelPurchaseReturnHandler = async (c: any) => {
     if (rev.reversed > 0) {
       /* PR cancel reversed stock IN → may unlock PENDING SOs. Re-walk. */
       try {
-        const { recomputeSoStockAllocation } = await import('../lib/so-stock-allocation');
-        await recomputeSoStockAllocation(sb);
+        const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
+        await queueAllocationRecompute(sb, 'post-pr-cancel');
       } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-pr-cancel failed:', e); }
     }
   } catch { /* best-effort: never un-cancel on a movement failure */ }

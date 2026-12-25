@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { derivePoGrnCoverage } from "../src/scm/routes/document-flow";
+import { derivePoGrnCoverage, GRN_LINE_LINK_COLUMNS } from "../src/scm/routes/document-flow";
 
 // The Relationship Map used to hang a PO's GRN nodes off grns.purchase_order_id
 // (the header FK). A supplier multi-receive (grns POST /from-po-items) bundles
@@ -50,5 +50,13 @@ describe("derivePoGrnCoverage — a PO's GRNs come from its lines, not the heade
   test("no receiving line yields no coverage (the header FK draws its own fallback edge)", () => {
     const cov = derivePoGrnCoverage(new Map([["a1", { poId: "poA", qty: 1 }]]), []);
     expect(cov.size).toBe(0);
+  });
+});
+
+describe("the GRN line read asks only for columns grn_items has", () => {
+  test("received quantity is read from qty_accepted, never a bare qty column", () => {
+    const columns = GRN_LINE_LINK_COLUMNS.split(",").map((column) => column.trim());
+    expect(columns).toContain("qty:qty_accepted");
+    expect(columns).not.toContain("qty");
   });
 });

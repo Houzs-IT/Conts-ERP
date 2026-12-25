@@ -4,7 +4,7 @@
 import { fetchPrintBundle } from "../../lib/printDocumentPdf";
 import type { PdfAction } from "../../vendor/scm/lib/pdf-common";
 import type { SoPdfBrand, SoPdfContract } from "../../vendor/scm/lib/sales-order-pdf";
-import type { SoPrintRooms } from "../../vendor/scm/lib/so-print-rooms";
+import { newPageRooms, type SoPrintRooms } from "../../vendor/scm/lib/so-print-rooms";
 import { renoGet, type BrandProfile, type ContractView } from "../../lib/renovation/api";
 import { soInfoApi } from "../projects/renovation/customerPropertyApi";
 import { projectDatesText } from "../projects/renovation/customerPropertyModel";
@@ -38,6 +38,7 @@ const pdfText = (t: string): string => t.replace(/—/g, "-");
     which print in place of the unit price and discount (owner, 17 Nov 2026). */
 export interface SoPdfLayout {
   rooms?: SoPrintRooms;
+  roomsAreSections?: boolean;
   /** Line ids in the order a screen shows them; the PDF lists each section's lines in it. */
   itemOrder?: string[];
   timetable?: Record<string, { orderOn: string | null; deliverOn: string | null }>;
@@ -52,20 +53,25 @@ export async function downloadSoPdf(docNo: string, renovation: boolean | null, a
   ]);
   const dates = projectDatesText(info.project, "so");
   let contract: SoPdfContract | undefined;
+  let view: ContractView | undefined;
   if (renovation ?? (bundle.header as { so_kind?: string | null }).so_kind === "RENOVATION") {
-    const view = await renoGet<ContractView>(`/sales-orders/${encodeURIComponent(docNo)}`);
-    contract = soPdfContract(view, brands.find((b) => b.brandId === view.header.brandId));
+    const contractView = await renoGet<ContractView>(`/sales-orders/${encodeURIComponent(docNo)}`);
+    view = contractView;
+    contract = soPdfContract(contractView, brands.find((b) => b.brandId === contractView.header.brandId));
   }
+  const rooms = layout?.rooms ?? (info.roomSections.length > 0 ? { order: info.roomSections, byItem: info.itemRooms } : undefined);
+  const breakBefore = layout?.rooms && !layout.roomsAreSections ? [] : newPageRooms(view?.sections ?? []);
   const rank = new Map((layout?.itemOrder ?? []).map((id, i) => [id, i]));
   const ordered = layout?.itemOrder ? [...(bundle.items as Array<{ id: string }>)].sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9)) : bundle.items;
   /* The timetable lists only the lines the tab shows: a credit note's money line has no dates to plan (owner, 18 Nov 2026). */
   const items = layout?.timetable && layout.itemOrder ? (ordered as Array<{ id: string }>).filter((it) => rank.has(it.id)) : ordered;
   await generateSalesOrderPdf(bundle.header as never, items as never, (bundle.payments ?? []) as never, action, (bundle.pwpCodes ?? []) as never, {
-    rooms: layout?.rooms ?? (info.roomSections.length > 0 ? { order: info.roomSections, byItem: info.itemRooms } : undefined),
+    rooms: rooms && breakBefore.length > 0 ? { ...rooms, breakBefore } : rooms,
     timetable: layout?.timetable,
     ...(layout?.timetable ? { docTitle: "TIMETABLE" } : {}),
     projectDates: { start: pdfText(dates.start), end: pdfText(dates.end) },
     contract,
+    promoLines: view?.header.promoLines,
     brand: pickedSoBrand(brands, (bundle.header as { branding?: string | null }).branding),
   });
 }

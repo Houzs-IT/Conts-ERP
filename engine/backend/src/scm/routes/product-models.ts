@@ -26,6 +26,7 @@ import { z } from 'zod';
 import { createClient } from '@supabase/supabase-js';
 import { supabaseAuth } from '../middleware/auth';
 import { findModelUsage, usageCheckFailedBody } from '../lib/sku-usage';
+import { skusAreNeverDeleted } from '../lib/sku-never-deleted';
 import { activeCompanyId, stampCompany, scopeToCompany,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
 import { canWriteScmConfig, canViewScmProductCost } from '../lib/houzs-perms';
@@ -34,10 +35,12 @@ import { todayMyt } from '../lib/my-time';
 import { baseKeyOf, deleteThumbFor, putOptionalThumb } from '../../services/photoThumbs';
 import type { Env, Variables } from '../env';
 import { pgrestIn } from '../lib/pgrest-in-list';
+import { paginateAll } from '../lib/paginate-all';
 import { variantCategoryOf } from '../lib/renovation-flow-rules';
 import { categorySwapAllowed } from '../shared/category-swap';
 import { moveModelCategory } from '../lib/model-category-move';
 import { MFG_PRODUCT_CATEGORIES } from './mfg-products';
+import { primaryPhotosFor } from './mfg-product-photos';
 import { loadCategoryGroups } from './renovation-catalog-settings';
 import { categoriesInGroup } from '../shared/renovation-catalog';
 
@@ -193,11 +196,14 @@ export const listProductModelsHandler = async (c: Context<{ Bindings: Env; Varia
   const supabase = c.get('supabase');
   const category = c.req.query('category');
 
-  let q = scopeToCompany(supabase.from('product_models').select(COLS), c).order('category').order('model_code');
-  if (category && (await knownCategory(c, category))) {
-    q = q.in('category', categoriesInGroup(category));
-  }
-  const { data, error } = await q;
+  /* Paged: the catalogue passed 1,000 Models (1,927 on 21 Nov 2026), and one PostgREST read stops at 1,000, so "All"
+     in the supplier mapping picker silently lost every Model sorting after that (all of RAW, part of WORKS). */
+  const inGroup = category && (await knownCategory(c, category)) ? categoriesInGroup(category) : null;
+  const { data, error } = await paginateAll((from, to) => {
+    let q = scopeToCompany(supabase.from('product_models').select(COLS), c).order('category').order('model_code').order('id');
+    if (inGroup) q = q.in('category', inGroup);
+    return q.range(from, to);
+  });
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const rows = (data ?? []) as Array<Record<string, unknown> & { id: string }>;
 
@@ -210,13 +216,16 @@ export const listProductModelsHandler = async (c: Context<{ Bindings: Env; Varia
   // a single id column is cheaper than a per-model count roundtrip.
   const counts = new Map<string, number>();
   if (rows.length > 0) {
-    let cq = supabase.from('mfg_products').select('model_id').not('model_id', 'is', null);
-    // Scope to the models we're returning so a category filter doesn't pull
-    // the whole table (and so the count query stays bounded).
-    cq = cq.in('model_id', rows.map((m) => m.id));
-    const { data: skuRows } = await cq;
+    /* The company's SKUs' model ids, paged, tallied for the returned Models. Listing every returned Model id in an
+       `in` filter stopped working once there were ~2,000 of them (the URL grew past what the gateway takes), and the
+       error was swallowed into "0 SKUs" on every row. */
+    const wanted = new Set(rows.map((m) => m.id));
+    const { data: skuRows } = await paginateAll((from, to) =>
+      scopeToCompany(supabase.from('mfg_products').select('id, model_id').not('model_id', 'is', null), c)
+        .order('id').range(from, to),
+    );
     for (const r of (skuRows ?? []) as Array<{ model_id: string | null }>) {
-      if (r.model_id) counts.set(r.model_id, (counts.get(r.model_id) ?? 0) + 1);
+      if (r.model_id && wanted.has(r.model_id)) counts.set(r.model_id, (counts.get(r.model_id) ?? 0) + 1);
     }
   }
   const models = rows.map((m) => ({ ...m, sku_count: counts.get(m.id) ?? 0 }));
@@ -343,7 +352,7 @@ productModels.get('/by-code-batch', async (c) => {
 
   const { data: skus, error: skuErr } = await pgrestIn(supabase
     .from('mfg_products')
-    .select('code, model_id, category, sub_category'), 'code', codes)
+    .select('id, code, model_id, category, sub_category, uom'), 'code', codes)
     .eq('company_id', activeCompanyId(c));
   if (skuErr) {
     // Parity with the single route: a missing relation degrades to "no Model"
@@ -356,13 +365,17 @@ productModels.get('/by-code-batch', async (c) => {
   // every line as Model-less and silently unrestrict its dropdowns.
   if (!skus) return c.json({ error: 'load_failed', reason: 'mfg_products read returned no rows' }, 500);
 
-  const skuByCode = new Map<string, { modelId: string | null; category: string | null }>();
+  const skuByCode = new Map<string, { productId: string | null; modelId: string | null; category: string | null; uom: string | null }>();
   for (const r of skus as Array<Record<string, unknown>>) {
     if (r.code == null) continue;
     // Dual-read camelCase / snake_case for the FK column, as the single route does.
     const modelId = r.modelId ?? r.model_id ?? null;
     skuByCode.set(String(r.code), {
+      productId: r.id != null ? String(r.id) : null,
       modelId: modelId != null ? String(modelId) : null,
+      /* The SKU's unit now: a quotation line keeps the unit it was picked with, so a SKU moved to FT after that is
+         read from here (staff, 24 Dec 2026). */
+      uom: r.uom != null ? String(r.uom) : null,
       category: variantCategoryOf(
         r.category != null ? String(r.category) : null,
         (r.subCategory ?? r.sub_category) != null ? String(r.subCategory ?? r.sub_category) : null,
@@ -391,17 +404,28 @@ productModels.get('/by-code-batch', async (c) => {
     }
   }
 
-  const results: Record<string, { allowedOptions: unknown; category: string | null }> = {};
+  const productIds = [...skuByCode.values()].map((sku) => sku.productId).filter((productId): productId is string => productId !== null);
+  const skuPhotos = await primaryPhotosFor(supabase, productIds, Number(activeCompanyId(c)));
+  const photoThumbUrlOf = (productId: string | null): string | null => {
+    if (!productId || !skuPhotos.ok) return null;
+    const photo = skuPhotos.byProduct.get(productId);
+    return photo ? photo.thumbUrl ?? photo.url : null;
+  };
+
+  const results: Record<string, { allowedOptions: unknown; category: string | null; photoThumbUrl?: string | null; uom?: string | null }> = {};
   for (const code of codes) {
     const sku = skuByCode.get(code);
     if (!sku) { results[code] = { allowedOptions: null, category: null }; continue; }
-    if (!sku.modelId) { results[code] = { allowedOptions: null, category: sku.category }; continue; }
+    const photoThumbUrl = photoThumbUrlOf(sku.productId);
+    if (!sku.modelId) { results[code] = { allowedOptions: null, category: sku.category, photoThumbUrl, uom: sku.uom }; continue; }
     // A model_id resolving to no row is a dangling FK. The single route returns
     // null for it (maybeSingle -> null, no error); keep the two contracts
     // identical rather than inventing a different answer here.
     results[code] = {
       allowedOptions: allowedByModelId.has(sku.modelId) ? allowedByModelId.get(sku.modelId) : null,
       category: sku.category,
+      photoThumbUrl,
+      uom: sku.uom,
     };
   }
   return c.json({ results });
@@ -1074,9 +1098,14 @@ productModels.delete('/:id', async (c) => {
   if (!co.ok) return c.json(co.refusal, 409);
   const { data: exists } = await scopeToCompanyId(supabase.from('product_models').select('id').eq('id', id), co.companyId).maybeSingle();
   if (!exists) return c.json(NOT_THIS_COMPANY, 404);
-  // (C) Wei Siang 2026-06-08 — lock USED models. If any SKU under this model has
-  // been sold / ordered / moved in stock, block the delete: removing it would
-  // orphan live order lines. Unused models (setup-phase typos) stay deletable.
+  /* A model with SKUs goes only with them, and a SKU is never deleted here (lib/sku-never-deleted). */
+  if (await skusAreNeverDeleted(c.env)) {
+    const { count, error: countErr } = await supabase.from('mfg_products').select('id', { count: 'exact', head: true }).eq('model_id', id);
+    if (countErr) return c.json(usageCheckFailedBody('model', countErr.message), 409);
+    if ((count ?? 0) > 0) return c.json({ error: 'model_has_skus', reason: `This model has ${count} SKU(s). A SKU cannot be deleted: make them inactive instead.` }, 409);
+  }
+  // Lock USED models: if findSkuUsage finds any SKU under this model on a
+  // document it checks, block the delete. Unused models stay deletable.
   const used = await findModelUsage(supabase, id);
   /* A probe that could not run is NOT "unused" — see sku-usage.ts. */
   if (!used.ok) return c.json(usageCheckFailedBody('model', used.reason), 409);

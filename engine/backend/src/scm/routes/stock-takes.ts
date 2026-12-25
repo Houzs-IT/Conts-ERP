@@ -49,6 +49,7 @@ import { paginateAll, chunkIn } from '../lib/paginate-all';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
 import { assertWarehouseInCompany } from '../lib/ref-in-company';
+import { STOCK_TAKE_DOC, resolveDocId } from '../lib/doc-ref';
 import { recordEntityAudit, compactChanges, fieldChange, statusChange, assertAuditWritable, auditUnavailableBody, type FieldChange } from '../lib/entity-audit';
 import { resolveForcedUnitCostSen, type LotCostRow } from '../shared';
 import { categoriesInGroup } from '../shared/renovation-catalog';
@@ -371,7 +372,9 @@ const estimateUnitCosts = async (
    bare Hono app with a fake PostgREST client). */
 export const getStockTakeDetailHandler = async (c: any) => {
   const sb = c.get('supabase');
-  const id = c.req.param('id');
+  const resolved = await resolveDocId(STOCK_TAKE_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
 
   const [headerRes, linesRes] = await Promise.all([
     scopeToCompany(sb.from('stock_takes')
@@ -1122,8 +1125,8 @@ stockTakes.patch('/:id/reverse', async (c) => {
   /* Stock changed back — re-walk SO stock allocation (mirrors the post path,
      and like it runs before the placement-only rack work). */
   try {
-    const { recomputeSoStockAllocation } = await import('../lib/so-stock-allocation');
-    await recomputeSoStockAllocation(sb);
+    const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
+    await queueAllocationRecompute(sb, 'reverse-stock-take');
   } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] reverse-stock-take failed:', e); }
 
   /* Racks back too: the post moved the counted goods onto the racks the
@@ -1461,8 +1464,8 @@ export const postStockTakeHandler = async (c: any) => {
      the rack moves: it matters to stock, the racks are placement only, and the
      Worker's subrequest budget is spent in order. */
   try {
-    const { recomputeSoStockAllocation } = await import('../lib/so-stock-allocation');
-    await recomputeSoStockAllocation(sb);
+    const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
+    await queueAllocationRecompute(sb, 'post-stock-take');
   } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-stock-take failed:', e); }
 
   /* Round 2 (owner 2026-10-06): the goods go on the racks the counter wrote.

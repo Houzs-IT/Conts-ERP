@@ -20,6 +20,7 @@
    "123400". */
 
 import type { AuditLabelDictionary } from '../../components/audit/audit-labels';
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL } from '../../lib/addressLineCopy';
 
 /* Shared by all four: every document line carries the same commercial columns,
    and spelling them out four times is how two of them end up disagreeing. */
@@ -45,7 +46,7 @@ const CUSTOMER_FIELDS: Record<string, string> = {
   debtorCode: 'Customer code', debtorName: 'Customer', agent: 'Agent',
   salesLocation: 'Sales location', ref: 'Ref No.', poDocNo: 'Customer PO no',
   venue: 'Venue', venueId: 'Venue', branding: 'Branding',
-  address1: 'Address line 1', address2: 'Address line 2',
+  address1: ADDRESS_LINE_1_LABEL, address2: ADDRESS_LINE_2_LABEL,
   city: 'City', state: 'State', postcode: 'Postcode', phone: 'Phone',
   email: 'Email', customerType: 'Customer type',
   customerState: 'Customer state', customerCountry: 'Customer country',
@@ -74,9 +75,9 @@ const PO_ACTIONS: Record<string, string> = {
 
 const PO_FIELDS: Record<string, string> = {
   ...LINE_FIELDS,
-  status: 'Status', poDate: 'PO date', expectedAt: 'Expected date',
+  status: 'Status', poDate: 'PO date', expectedAt: 'Expected date', expectedAsap: 'Expected ASAP',
   currency: 'Currency', notes: 'Remark', supplierId: 'Supplier',
-  purchaseLocationId: 'Purchase location',
+  purchaseLocationId: 'Purchase location', project: 'Project',
   supplierDeliveryDate2: 'Supplier delivery date 2',
   supplierDeliveryDate3: 'Supplier delivery date 3',
   supplierDeliveryDate4: 'Supplier delivery date 4',

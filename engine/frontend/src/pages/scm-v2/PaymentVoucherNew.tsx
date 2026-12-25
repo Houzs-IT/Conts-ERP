@@ -22,12 +22,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { departmentOf } from '../../conts/department';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { Save, Trash2, X } from 'lucide-react';
+import { Plus, Save, Trash2, X } from 'lucide-react';
+import { LineTableHead, useLineColumns, type LineColumn } from '../../vendor/scm/components/ResizableColumns';
 import { Button } from '@2990s/design-system';
 import { AddLineButton } from '../../vendor/scm/components/AddLineButton';
 import { useCreatePaymentVoucher, usePaymentVoucherDetail, useSupplierAdvances, usePvReservations, NO_RESERVATIONS, useExtractBills, useUploadPvFile, useRefundSource, fileToBase64, type BillExtraction, type VendorMemory, type PvFilePayload } from '../../vendor/scm/lib/payment-voucher-queries';
 import { takePvFiles } from '../../vendor/scm/lib/pv-file-handoff';
-import { useIdempotencyKey } from '../../lib/idempotency';
+import { sendWithContentKey, unansweredSaveQuestion, useContentBoundIdempotencyKey } from '../../lib/idempotency';
+import { useFormDraft } from '../../lib/formDraft';
+import { FormDraftBar } from '../../components/FormDraftBar';
+import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { useAccounts, useAccountRoles, postableAccounts, type Account } from '../../vendor/scm/lib/accounting-queries';
 import { useSaveHotkey, SAVE_HOTKEY_HINT } from '../../vendor/scm/lib/use-save-hotkey';
 import { upperFill } from '../../vendor/scm/lib/ocr-fill';
@@ -50,13 +54,32 @@ import { resolveFxRate, deriveRateFromMyrPaid } from './fx-rate';
 
 import { fmtMoneySen } from '../../vendor/shared/format';
 import { ProjectLimitField } from '../../conts/ProjectLimitField';
+import { UnitPicker } from '../../conts/Pickers';
+import { newTabAddress } from '../../conts/embed';
 import {
-  DepartmentTag, LineSubSelect, LineTarget, lineDepartment, missingTarget, purposeOfNew, purposeOfSaved, purposePayload,
-  repurpose, useProjectSides, voucherLineCss, type PurposeDraft,
+  DepartmentTag, LinePaysSelect, LineSubSelect, LineTarget, claimLinksOf, lineDepartment, missingAccount, missingTarget, paidByLines, purposeOfNew, purposeOfSaved, purposePayload,
+  repurpose, useProjectSides, voucherLineCss, type LinePays, type PurposeDraft,
 } from '../../conts/VoucherLineFor';
 import { useSubDepartments } from '../../conts/subDepartmentQueries';
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
+/* The voucher's lines as one table with one heading row (chew, 25 Nov 2026), each person's column order and widths kept
+   on their account. A narrow card keeps one card per line (LINE_TABLE_MIN). */
+const PV_LINE_COLS: readonly LineColumn[] = [
+  { key: 'department', label: 'Department *', width: 170 },
+  { key: 'for', label: 'Paid for', width: 160 },
+  { key: 'account', label: 'Account (debit) *', width: 220 },
+  { key: 'description', label: 'Description', width: 240 },
+  { key: 'amount', label: 'Amount (MYR)', width: 120, align: 'right' },
+  { key: 'tag', label: 'Dept', width: 90 },
+];
+const PV_ACTIONS_W = 60;
+const LINE_TABLE_MIN = 900;
+const lineTh: React.CSSProperties = {
+  padding: '6px 8px', textAlign: 'left', fontSize: 'var(--fs-11)', fontWeight: 600, letterSpacing: '0.04em',
+  textTransform: 'uppercase', color: 'var(--fg-muted)', borderBottom: '1px solid var(--border-weak, #e3e1da)', whiteSpace: 'nowrap',
+};
+const lineTd: React.CSSProperties = { padding: '6px 8px', verticalAlign: 'middle', borderBottom: '1px solid var(--border-weak, #e3e1da)' };
 
 const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => {
   const v = centi ?? 0;
@@ -75,6 +98,8 @@ type DraftLine = PurposeDraft & {
   description:      string;
   debitAccountCode: string;
   amountSen:      number;
+  /** The payment request or claim it pays (conts/combined-voucher.ts), on a form opened from them. */
+  pays?:            LinePays;
 };
 
 /** Conts (chew, 16 Nov 2026): Make voucher on payment requests opens this form filled in (location.state). */
@@ -83,16 +108,22 @@ export type ClaimsPrefill = {
   lines: Array<{ description: string; amountSen: number; department: string; unitId: string | null; projectId: number | null; subDepartmentId: string | null;
     /** Its account when it has one already (a staff claim, set when checked). */
     accountCode?: string | null;
-    paymentRequestId?: string | null; staffReceiptId?: string | null }>;
+    paymentRequestId?: string | null; staffReceiptId?: string | null;
+    /** The number of the request or claim it pays. */
+    sourceNo: string }>;
 };
 
-const newLine = (purpose: PurposeDraft = purposeOfNew([])): DraftLine => ({
+const newLine = (purpose: PurposeDraft = purposeOfNew([]), pays?: LinePays): DraftLine => ({
   rid:              `l${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
   description:      '',
   debitAccountCode: '',
   amountSen:      0,
   ...purpose,
+  ...(pays ? { pays } : {}),
 });
+/* A new line is for what the line above was for, and pays what it pays: finance splits a claim over projects by adding
+   lines under it. */
+const lineUnder = (above: readonly DraftLine[]): DraftLine => newLine(purposeOfNew(above), above.at(-1)?.pays);
 
 /* One outstanding-PI row in the "Apply to PI" picker, with the amount the
    operator chooses to apply (centi, MYR). */
@@ -127,15 +158,15 @@ export const PaymentVoucherNew = () => {
      the one Dr AR line is the system's. No payee typed, no lines, no PIs. */
   const isRefund = searchParams.get('type') === 'refund';
   const create   = useCreatePaymentVoucher();
-  /* One key for the one voucher this page is open to raise (lib/idempotency.ts).
-     Minted once by useState's lazy init: stable across re-renders and across a
-     re-press after a stalled submit. Like GrnNew (which carries the full
+  /* One key per voucher CONTENT (lib/idempotency.ts createContentBoundKey): stable across a re-press of the same
+     voucher after a stalled submit, released when the server refuses it, so the corrected voucher is a new request
+     instead of a replay of the refusal (audit 20 Nov 2026, item 20). Like GrnNew (which carries the full
      reasoning) this page shows a dialog instead of navigating, so the mount can
      outlive the document; the same trade applies and lands the same way — the
      lines are not reset on success, so a re-press submits the SAME voucher and
      replay is the right answer, and the dialog names the FIRST pvNumber rather
      than failing silently. */
-  const idemKey  = useIdempotencyKey();
+  const pvKeys   = useContentBoundIdempotencyKey();
   const saving   = create.isPending;
 
   const accountsQ = useAccounts();
@@ -176,6 +207,10 @@ export const PaymentVoucherNew = () => {
   const [notes, setNotes]                         = useState<string>('');
   // Conts (finance phase 1.5; SOP 3.4): an AP payment's one project (from its bills), for its limit.
   const [projectId, setProjectId]                 = useState<number | null>(null);
+  /* Conts (3 Dec 2026): or the unit it pays for instead — a unit or a project, not both, as on a voucher line. */
+  const [unitId, setUnitId]                       = useState<string | null>(null);
+  const pickProject = (p: number | null) => { setProjectId(p); if (p != null) setUnitId(null); };
+  const pickUnit = (u: string | null) => { setUnitId(u); if (u) setProjectId(null); };
 
   /* Internal transfer INSIDE the PV (GL redesign item 10, owner: 不能直接在
      pv 那边开转账就好吗) — same document, same Draft→Checked→Approved chain,
@@ -250,13 +285,16 @@ export const PaymentVoucherNew = () => {
     if (st?.claimsPrefill) {
       const pre = st.claimsPrefill;
       const drafted = pre.lines.map((l) => ({
-        ...newLine(purposeOfSaved({ department: departmentOf(l.department), unitId: l.unitId, projectId: l.projectId, subDepartmentId: l.subDepartmentId })),
+        ...newLine(
+          purposeOfSaved({ department: departmentOf(l.department), unitId: l.unitId, projectId: l.projectId, subDepartmentId: l.subDepartmentId }),
+          { no: l.sourceNo, paymentRequestId: l.paymentRequestId ?? null, staffReceiptId: l.staffReceiptId ?? null },
+        ),
         description: l.description, amountSen: l.amountSen, debitAccountCode: l.accountCode ?? '',
       }));
       setPayeeName(pre.payeeName);
       setNotes(pre.notes);
       setLines(drafted);
-      setClaimLinks(Object.fromEntries(drafted.map((d, i) => [d.rid, { paymentRequestId: pre.lines[i]!.paymentRequestId ?? null, staffReceiptId: pre.lines[i]!.staffReceiptId ?? null }])));
+      setPaying(paidByLines(drafted.map((d) => d.pays)));
       setScanNote(`From ${pre.sources.join(', ')} — choose each line's account, then save.`);
     }
     if (st?.billPrefill) {
@@ -313,8 +351,10 @@ export const PaymentVoucherNew = () => {
      supplier's currency (below). */
   const [currencyOverride, setCurrencyOverride]   = useState<string | null>(null);
   const [lines, setLines]                         = useState<DraftLine[]>([newLine()]);
-  /* Conts: each line opened from a payment request or claim, by line, what it pays (conts/combined-voucher.ts). */
-  const [claimLinks, setClaimLinks]               = useState<Record<string, { paymentRequestId: string | null; staffReceiptId: string | null }>>({});
+  /* Apply to all (chew, 30 Nov 2026: a claim over 12 units is one account): set on every line at once, each still changeable. */
+  const [allAccount, setAllAccount]               = useState('');
+  /* Conts: the payment requests and claims it was opened for, for each line to choose from (LinePaysSelect). */
+  const [paying, setPaying]                       = useState<LinePays[]>([]);
   /* Each Project line's project: its funding and side set the line's tag before the save. */
   const sideOf = useProjectSides();
   /* Each line's sub-department (SOP 1.1; chew 4 Nov 2026). */
@@ -416,8 +456,7 @@ export const PaymentVoucherNew = () => {
   /* A line's For, unit or project changed: what no longer applies goes, and the department follows. */
   const setPurpose = (rid: string, patch: Partial<Pick<PurposeDraft, 'lineFor' | 'unitId' | 'projectId' | 'subDepartmentId'>>) =>
     setLines((prev) => prev.map((l) => (l.rid === rid ? repurpose(l, patch, sideOf, subs) : l)));
-  /* A new line is for what the line above was for. */
-  const addLine  = () => setLines((prev) => [...prev, newLine(purposeOfNew(prev))]);
+  const addLine  = () => setLines((prev) => [...prev, lineUnder(prev)]);
   /* Insert adds a line and LANDS on its account (owner 2026-09-06: 按 Ins 直接
      加然后直接跳到那一行去输入资料 — the AP invoice's manners, here too);
      Enter on an amount hops to the next line's account, adding one when
@@ -429,15 +468,29 @@ export const PaymentVoucherNew = () => {
     document.querySelector<HTMLInputElement>(`[data-line="${landOn}"] [data-land] input[role="combobox"]`)?.focus();
     setLandOn(null);
   }, [landOn, lines]);
-  const addLineAndLand = () => {
-    const l = newLine(purposeOfNew(lines));
-    setLines((prev) => [...prev, l]);
+  /* At the end, or right below `afterRid` (chew, 25 Nov 2026: add a line between lines), for what the line above is for. */
+  const addLineAndLand = (afterRid?: string) => {
+    const at = afterRid == null ? lines.length : lines.findIndex((x) => x.rid === afterRid) + 1;
+    const pos = at > 0 ? at : lines.length;
+    const l = lineUnder(lines.slice(0, pos));
+    setLines((prev) => { const next = [...prev]; next.splice(Math.min(pos, next.length), 0, l); return next; });
     setLandOn(l.rid);
   };
   const hopFrom = (rid: string) => {
     const next = lines.at(lines.findIndex((l) => l.rid === rid) + 1);
     if (next) setLandOn(next.rid); else addLineAndLand();
   };
+  /* The lines' table, or a card per line when the space is narrow (a phone). */
+  const lineCols = useLineColumns('conts:pv-lines', PV_LINE_COLS);
+  const linesBox = useRef<HTMLDivElement>(null);
+  const [linesWide, setLinesWide] = useState(true);
+  useEffect(() => {
+    const el = linesBox.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => { const box = entries.at(0); if (box) setLinesWide(box.contentRect.width >= LINE_TABLE_MIN); });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const linesTotalSen = useMemo(() => lines.reduce((s, l) => s + l.amountSen, 0), [lines]);
 
@@ -501,13 +554,31 @@ export const PaymentVoucherNew = () => {
   /* The supplier's open AP INVOICES (non-stock bills) list beside the PIs —
      the owner's 我想要两个都看到 — same tick, same partial, same clamp. */
   const apListQ = useApInvoices('API');
-  const outstandingApiRows = useMemo(() => {
+  const openApiRows = useMemo(() => {
     if (!applyToPi) return [];
     return (apListQ.data?.rows ?? []).filter((r) =>
       String(r.supplierId ?? '') === supplierId
       && (r.status === 'POSTED' || r.status === 'PARTIALLY_PAID')
       && r.outstandingSen - (reserved.byApInvoice[r.id] ?? 0) > 0);
   }, [applyToPi, apListQ.data, supplierId, reserved]);
+  /* What owners are owed for a month is paid unit by unit, with Paid on the Unit report (chew, 23 Dec 2026): named here,
+     not offered. */
+  const outstandingApiRows = useMemo(() => openApiRows.filter((r) => !r.ownerMonth), [openApiRows]);
+  const ownersBills = openApiRows.filter((r) => r.ownerMonth).map((r) => r.invoiceNumber);
+
+  /* ?pi= naming an AP invoice (Make voucher on a payment request paid through its bill; finance, 10 Dec 2026): ticked
+     once for ?amount=, what the request asks, at most what the bill still owes; with no amount, in full. */
+  const amountParam = isAp ? Number(searchParams.get('amount')) : NaN;
+  const apiTicked = useRef(false);
+  useEffect(() => {
+    if (!piParam || apiTicked.current) return;
+    const row = outstandingApiRows.find((r) => r.id === piParam);
+    if (!row) return;
+    apiTicked.current = true;
+    const left = row.outstandingSen - (reserved.byApInvoice[piParam] ?? 0);
+    const want = Number.isFinite(amountParam) && amountParam > 0 ? Math.min(amountParam, left) : left;
+    setAllocAmounts((prev) => ({ ...prev, [piParam]: want }));
+  }, [piParam, outstandingApiRows, reserved, amountParam]);
 
   const allocations: PiAlloc[] = useMemo(() => {
     const fromPis: PiAlloc[] = outstandingPiRows.map((r) => {
@@ -549,6 +620,50 @@ export const PaymentVoucherNew = () => {
      AP debit, and on post the server records it as this supplier's advance. */
   const [advanceSen, setAdvanceSen] = useState<number>(0);
   useEffect(() => { setAdvanceSen(0); }, [supplierId]);
+
+  /* Unsaved fields kept in this browser (lib/formDraft.ts), offered back after a reload. Not for a voucher opened
+     from payment requests, a scanned bill or Copy as new: those carry links and files a draft cannot hold, and the
+     source fills the form again anyway. */
+  const [draftAllowed] = useState(() => {
+    const st = location.state as { billPrefill?: unknown; claimsPrefill?: unknown } | null;
+    return !copyFrom && !st?.billPrefill && !st?.claimsPrefill;
+  });
+  const draftValue = {
+    payeeName, supplierId, creditAccountCode, voucherDate, notes, projectId, unitId,
+    isTransfer, toAccountCode, transferAmount,
+    exchangeRate, rateSource, myrPaidSen, currencyOverride,
+    lines, allocAmounts, advanceSen,
+    refundType, refundDocInput, refundDocNo, refundAmountSen,
+  };
+  const draft = useFormDraft('pv-new', isRefund ? 'refund' : isAp ? 'ap' : 'pv', draftValue, {
+    enabled: draftAllowed,
+    meaningful: !!payeeName.trim() || !!supplierId || !!refundDocNo || lines.some((l) => l.amountSen > 0 || !!l.description.trim()) || !!transferAmount,
+    keys: pvKeys,
+  });
+  /* Changing the supplier wipes its invoice amounts and prepay (the effects above), so a restored supplier's
+     amounts are put back once that wipe has run. */
+  const restoredAlloc = useRef<{ supplierId: string; allocAmounts: Record<string, number>; advanceSen: number } | null>(null);
+  useEffect(() => {
+    const r = restoredAlloc.current;
+    if (!r || r.supplierId !== supplierId) return;
+    restoredAlloc.current = null;
+    setAllocAmounts(r.allocAmounts);
+    setAdvanceSen(r.advanceSen);
+  }, [supplierId]);
+  const restoreDraft = (v: typeof draftValue) => {
+    setPayeeName(v.payeeName); setCreditAccountCode(v.creditAccountCode); setVoucherDate(v.voucherDate);
+    setNotes(v.notes); setProjectId(v.projectId); setUnitId(v.unitId ?? null);
+    setIsTransfer(v.isTransfer); setToAccountCode(v.toAccountCode); setTransferAmount(v.transferAmount);
+    setCurrencyOverride(v.currencyOverride); setRateSource(v.rateSource); setExchangeRate(v.exchangeRate); setMyrPaidSen(v.myrPaidSen);
+    if (Array.isArray(v.lines) && v.lines.length > 0) setLines(v.lines);
+    setRefundType(v.refundType); setRefundDocInput(v.refundDocInput); setRefundDocNo(v.refundDocNo); setRefundAmountSen(v.refundAmountSen);
+    if (v.supplierId === supplierId) {
+      setAllocAmounts(v.allocAmounts); setAdvanceSen(v.advanceSen);
+    } else {
+      restoredAlloc.current = { supplierId: v.supplierId, allocAmounts: v.allocAmounts, advanceSen: v.advanceSen };
+      setSupplierId(v.supplierId);
+    }
+  };
   /* What this supplier is ALREADY owed from earlier prepayments — informational
      here; the knock-off lives on the voucher that holds the advance. */
   const advancesQ = useSupplierAdvances(isAp && supplierId ? supplierId : null);
@@ -606,11 +721,9 @@ export const PaymentVoucherNew = () => {
     if (isAp && !supplierId) { setDialog({ title: 'Pick a supplier', body: 'An AP Payment settles a supplier — choose whose invoices this pays.' }); return; }
     if (isAp && totalSen === 0) { setDialog({ title: 'Nothing to pay yet', body: 'Tick an invoice, type a partial amount, or enter a prepay figure.' }); return; }
     if (!isAp && realLines.length === 0) { setDialog({ title: 'Add at least one line', body: 'Each line needs a debit account and an amount > 0.' }); return; }
-    /* A line from a payment request is paid only with its account: none is left out by mistake. */
-    if (!isAp && lines.some((l) => claimLinks[l.rid] && l.amountSen > 0 && !l.debitAccountCode)) { setDialog({ title: 'Choose each line\'s account', body: 'Every line from the payment requests needs its account.' }); return; }
     if (!isAp) {
       /* A Unit line names its unit, a Project line its project. */
-      const missing = missingTarget(lines.map((l, i) => ({ ...l, n: i + 1 })).filter((l) => l.debitAccountCode && l.amountSen > 0));
+      const missing = missingAccount(lines) ?? missingTarget(lines.map((l, i) => ({ ...l, n: i + 1 })).filter((l) => l.debitAccountCode && l.amountSen > 0));
       if (missing) { setDialog(missing); return; }
     }
     }
@@ -629,6 +742,7 @@ export const PaymentVoucherNew = () => {
           advanceSen > 0 ? `prepay ${(advanceSen / 100).toFixed(2)}` : null,
         ].filter(Boolean).join(' + ') + ` — ${payeeName.trim()}`,
         debitAccountCode: apAccountCode, amountSen: totalSen,
+        ...(unitId ? { unitId } : {}),
       }]
       : realLines.map((l) => ({
         description:      l.description || undefined,
@@ -643,8 +757,7 @@ export const PaymentVoucherNew = () => {
           : { piId: a.piId, amountSen: a.amountSen }))
       : [];
     try {
-      const res = await create.mutateAsync({
-        idempotencyKey:    idemKey,
+      const payload = {
         payeeName:         isRefund ? (refundSrc?.customer.name ?? refundSrc?.docNo ?? '') : transferMode ? transferPayee : payeeName.trim(),
         supplierId:        transferMode || isRefund ? null : (supplierId || null),
         purpose,
@@ -663,10 +776,16 @@ export const PaymentVoucherNew = () => {
         lines: sendLines,
         ...(sendAllocations.length > 0 ? { allocations: sendAllocations } : {}),
         /* What each line pays, when opened from payment requests or claims. */
-        ...(!isAp && !transferMode && !isRefund && Object.keys(claimLinks).length > 0
-          ? { claimLinks: realLines.map((l) => claimLinks[l.rid] ?? { paymentRequestId: null, staffReceiptId: null }) }
-          : {}),
-      });
+        ...(!isAp && !transferMode && !isRefund ? claimLinksOf(realLines) : {}),
+      };
+      const sent = await sendWithContentKey(
+        pvKeys, payload,
+        () => serviceConfirm(unansweredSaveQuestion('voucher', 'Finance > Payment Vouchers')),
+        (idempotencyKey) => create.mutateAsync({ ...payload, idempotencyKey }),
+      );
+      if (!sent.sent) return;
+      const res = sent.value;
+      draft.clear();
       /* Attach the scanned bill AFTER the voucher exists — sequentially, so
          sort_no (= print order) is the scan order. A failed upload never
          un-saves the voucher: the dialog says which files still need adding
@@ -705,7 +824,7 @@ export const PaymentVoucherNew = () => {
 
   return (
     <div className="space-y-4">
-      <PageHeader back
+      <PageHeader back="/scm/payment-vouchers"
         eyebrow="Finance"
         title={isRefund ? 'New customer refund' : isAp ? 'New AP payment' : 'New payment voucher'}
         actions={
@@ -721,6 +840,8 @@ export const PaymentVoucherNew = () => {
           </div>
         }
       />
+
+      <FormDraftBar draft={draft} onRestore={restoreDraft} />
 
       <section className={styles.card}>
         <div className={styles.cardHeader}><h2 className={styles.cardTitle}>Header</h2></div>
@@ -796,13 +917,21 @@ export const PaymentVoucherNew = () => {
               />
             </label>
             {isAp && (
-              <ProjectLimitField projectId={projectId} onChange={setProjectId} amountSen={totalSen}
+              <ProjectLimitField projectId={projectId} onChange={pickProject} amountSen={totalSen}
                 fieldClass={styles.field} labelClass={styles.fieldLabel} inputClass={styles.fieldInput} />
             )}
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Notes</span>
               <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Internal notes" className={styles.fieldInput} rows={2} style={{ resize: 'vertical', minHeight: 60 }} />
             </label>
+            {/* Under Project: the unit it pays for instead (a unit or a project, not both). */}
+            {isAp && (
+              <div className={styles.field} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <span className={styles.fieldLabel}>Unit</span>
+                <UnitPicker value={unitId} onChange={pickUnit} inputClass={styles.fieldInput}
+                  placeholder="None, or the unit this pays for" />
+              </div>
+            )}
 
             {/* Multi-currency (Phase 1-A). Currency defaults to the linked
                 supplier's currency (MYR = strict no-op, rate field hidden); a
@@ -984,10 +1113,67 @@ export const PaymentVoucherNew = () => {
               Description · Amount · tag. Account, then description, then
               amount stays the owner's typing order (2026-09-08), the same the
               AP invoice and Other Debtor bill keep; Tab follows the DOM. */}
+          {lines.length > 1 && (
+            <label className={styles.field} style={{ maxWidth: 420 }}>
+              <span className={styles.fieldLabel}>Account (apply to all lines)</span>
+              <AccountSelect accounts={accounts} value={allAccount} ariaLabel="Account for every line" className={styles.fieldInput}
+                placeholder="One account for every line — or choose per line"
+                onChange={(v) => { setAllAccount(v); if (v) setLines((ls) => ls.map((x) => ({ ...x, debitAccountCode: v }))); }} />
+            </label>
+          )}
+          <div ref={linesBox}>
+          {linesWide ? (
+            <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: lineCols.total + PV_ACTIONS_W, minWidth: '100%', tableLayout: 'fixed', borderCollapse: 'collapse' }}>
+              <LineTableHead columns={lineCols} thStyle={lineTh} extra={PV_ACTIONS_W} />
+              <tbody>
+                {lines.map((l, idx) => {
+                  const cell: Record<string, React.ReactNode> = {
+                    department: <LineSubSelect n={idx + 1} line={l} subs={subs} className={styles.fieldInput} onChange={(id) => setPurpose(l.rid, { subDepartmentId: id })} />,
+                    for: <LineTarget n={idx + 1} line={l} subs={subs} inputClass={styles.fieldInput}
+                      onUnit={(u) => setPurpose(l.rid, { unitId: u })} onProject={(p) => setPurpose(l.rid, { projectId: p })} />,
+                    account: <span data-land style={{ display: 'block' }}><AccountSelect accounts={accounts} value={l.debitAccountCode} ariaLabel="Account (Debit) *"
+                      onChange={(v) => setLine(l.rid, { debitAccountCode: v })} className={styles.fieldInput}
+                      placeholder={accountsQ.isLoading ? 'Loading accounts…' : '— Expense / charge account —'} /></span>,
+                    description: <>
+                      <input type="text" value={l.description} onChange={(e) => setLine(l.rid, { description: e.target.value })}
+                        aria-label={`line ${idx + 1} description`} placeholder="e.g. Sea freight — Shenzhen → Klang" className={styles.fieldInput} style={{ width: '100%' }} />
+                      <LinePaysSelect n={idx + 1} pays={l.pays} from={paying} onChange={(pays) => setLine(l.rid, { pays })} />
+                    </>,
+                    amount: <MoneyInput bare valueSen={l.amountSen} aria-label={`line ${idx + 1} amount`}
+                      onCommit={(sen) => setLine(l.rid, { amountSen: sen ?? 0 })}
+                      onKeyDown={(e) => { if (e.key === 'Enter') hopFrom(l.rid); }}
+                      inputClassName={styles.fieldInput} selectOnFocus />,
+                    tag: <DepartmentTag n={idx + 1} department={lineDepartment(l, sideOf(l.projectId))} />,
+                  };
+                  /* With what it pays under the description, the fields sit level from the top. */
+                  const td: React.CSSProperties = paying.length > 1 ? { ...lineTd, verticalAlign: 'top' } : lineTd;
+                  return (
+                    <tr key={l.rid} data-line={l.rid} onKeyDown={(e) => { if (e.key === 'Insert') { e.preventDefault(); addLineAndLand(l.rid); } }}>
+                      {lineCols.cols.map((c) => <td key={c.key} style={td}>{cell[c.key]}</td>)}
+                      <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                        <button type="button" onClick={() => addLineAndLand(l.rid)} title="Add a line below" aria-label={`Add a line below line ${idx + 1}`}
+                          style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--fg-muted)', padding: 4, display: 'inline-flex' }}>
+                          <Plus {...SM_ICON} />
+                        </button>
+                        {lines.length > 1 && (
+                          <button type="button" onClick={() => dropLine(l.rid)} title="Remove line" aria-label={`Remove line ${idx + 1}`}
+                            style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--c-festive-b, #B8331F)', padding: 4, display: 'inline-flex' }}>
+                            <Trash2 {...SM_ICON} />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            </div>
+          ) : (
           <div className={voucherLineCss.lines}>
           {lines.map((l, idx) => (
             <div key={l.rid} data-line={l.rid} className={voucherLineCss.row}
-              onKeyDown={(e) => { if (e.key === 'Insert') { e.preventDefault(); addLineAndLand(); } }}>
+              onKeyDown={(e) => { if (e.key === 'Insert') { e.preventDefault(); addLineAndLand(l.rid); } }}>
               <div className={`${voucherLineCss.cell} ${voucherLineCss.forCell}`}>
                 <span className={styles.fieldLabel}>Line {idx + 1} · Department *</span>
                 <LineSubSelect n={idx + 1} line={l} subs={subs} className={styles.fieldInput} onChange={(id) => setPurpose(l.rid, { subDepartmentId: id })} />
@@ -1007,11 +1193,14 @@ export const PaymentVoucherNew = () => {
                   placeholder={accountsQ.isLoading ? 'Loading accounts…' : '— Expense / charge account —'}
                 />
               </label>
-              <label className={voucherLineCss.cell}>
-                <span className={styles.fieldLabel}>Description</span>
-                <input type="text" value={l.description} onChange={(e) => setLine(l.rid, { description: e.target.value })}
-                  placeholder="e.g. Sea freight — Shenzhen → Klang" className={styles.fieldInput} />
-              </label>
+              <div className={voucherLineCss.cell}>
+                <label className={voucherLineCss.cell}>
+                  <span className={styles.fieldLabel}>Description</span>
+                  <input type="text" value={l.description} onChange={(e) => setLine(l.rid, { description: e.target.value })}
+                    placeholder="e.g. Sea freight — Shenzhen → Klang" className={styles.fieldInput} />
+                </label>
+                <LinePaysSelect n={idx + 1} pays={l.pays} from={paying} onChange={(pays) => setLine(l.rid, { pays })} />
+              </div>
               <label className={voucherLineCss.cell}>
                 <span className={styles.fieldLabel}>Amount (MYR)</span>
                 <MoneyInput bare valueSen={l.amountSen} aria-label={`line ${idx + 1} amount`}
@@ -1024,6 +1213,10 @@ export const PaymentVoucherNew = () => {
                 <DepartmentTag n={idx + 1} department={lineDepartment(l, sideOf(l.projectId))} />
               </div>
               <div className={voucherLineCss.remove}>
+                <button type="button" onClick={() => addLineAndLand(l.rid)} title="Add a line below" aria-label={`Add a line below line ${idx + 1}`}
+                  style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--fg-muted)', padding: 4, display: 'inline-flex' }}>
+                  <Plus {...SM_ICON} />
+                </button>
                 {lines.length > 1 && (
                   <button type="button" onClick={() => dropLine(l.rid)} title="Remove line" aria-label={`Remove line ${idx + 1}`}
                     style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--c-festive-b, #B8331F)', padding: 4, display: 'inline-flex' }}>
@@ -1035,6 +1228,8 @@ export const PaymentVoucherNew = () => {
           ))}
           </div>
 
+          )}
+          </div>
           <AddLineButton variant="block" onClick={addLine} />
         </div>
       </section>
@@ -1067,6 +1262,11 @@ export const PaymentVoucherNew = () => {
                     to hide behind this empty-list sentence — exactly when a
                     prepay is the whole point (owner 2026-09-06: AP payment 时
                     如何 advance pay). */}
+                {ownersBills.length > 0 && (
+                  <p style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-13)' }}>
+                    {ownersBills.join(', ')} {ownersBills.length === 1 ? 'owes' : 'owe'} owners, unit by unit: tick the units on the Unit report and press Paid there.
+                  </p>
+                )}
                 {allocations.length === 0 ? (
                   <p style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-13)' }}>This supplier has no outstanding invoices — a prepay below still books as their advance.</p>
                 ) : (
@@ -1101,7 +1301,14 @@ export const PaymentVoucherNew = () => {
                           />
                         </td>
                         <td style={{ padding: '6px 8px', fontFamily: 'var(--font-mono)' }}>
-                          {a.invoiceNumber}
+                          {/* Opens the bill to read before paying it (finance, 14 Dec 2026: "when i want to issue a new AP
+                              payment, i cant view the PI"). A new tab, so the payment being keyed here is not lost. */}
+                          <a href={a.kind === 'API'
+                              ? newTabAddress(`/scm/ap-invoices?open=${encodeURIComponent(a.piId)}`, '/finance/ap-invoices')
+                              : newTabAddress(`/scm/purchase-invoices/${encodeURIComponent(a.piId)}`, '/procurement/purchase-invoices')}
+                            target="_blank" rel="noopener" title={`Open ${a.invoiceNumber} in a new tab`} style={{ color: 'var(--c-orange)' }}>
+                            {a.invoiceNumber}
+                          </a>
                           {a.kind === 'API' && (
                             <span style={{ marginLeft: 6, fontSize: 'var(--fs-11)', fontFamily: 'inherit', color: 'var(--fg-muted)' }} title="AP invoice — a non-stock supplier bill">AP</span>
                           )}

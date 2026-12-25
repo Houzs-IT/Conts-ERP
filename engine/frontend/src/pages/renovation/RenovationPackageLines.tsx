@@ -3,7 +3,8 @@
    be dropped into another area. Products and kits are added through the same SKU search as the sales order. A package
    holds no price, so nothing here is typed as money, and no cost or margin is shown. */
 
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { NumberInput } from '../../vendor/scm/components/NumberInput';
+import { Fragment, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, GripVertical, Plus, Search, X } from 'lucide-react';
 import { searchProducts, type DocLine, type ProductPick } from '../../lib/renovation/api';
 import { expandPackage, NO_AREA, searchPackages, type PackageHit, type PackageLine, type PackageSection } from '../../lib/renovation/renovationPackagesApi';
@@ -11,13 +12,21 @@ import { blankLine, ProductPicker } from './DocEditor';
 import { inputCls, rm } from './shared';
 import { DaysInput, dayCell, KindPill } from './renovationPackageParts';
 import { cn } from '../../lib/utils';
+import { hasVariantPickers, RenovationVariantPicker } from '../../vendor/scm/components/renovationVariantPicker';
+import { variantCategoryOf } from '../../vendor/scm/lib/renovationVariantCategory';
+
+const REMARK_MAX_LENGTH = 500;
 
 export function emptyArea(heading = ''): PackageSection {
   return { heading, bandColor: null, lumpSumSen: null, pageBreakBefore: false, lines: [] };
 }
 
+export function withNoAreaGroup(sections: PackageSection[]): PackageSection[] {
+  return sections.some((section) => !section.heading.trim()) ? sections : [...sections, emptyArea('')];
+}
+
 export function lineFromProduct(p: ProductPick, qty = 1): PackageLine {
-  return { ...blankLine('ITEM'), itemCode: p.code, description: p.name, uom: p.uom ?? 'UNIT', qty, skuName: p.name, skuPriceSen: p.sellPriceSen, skuActive: true };
+  return { ...blankLine('ITEM'), itemCode: p.code, description: p.name, uom: p.uom ?? 'UNIT', qty, skuName: p.name, skuPriceSen: p.sellPriceSen, skuActive: true, skuCategory: variantCategoryOf(p.category, p.subCategory).toLowerCase() };
 }
 
 /** A kit's lines, ready to drop into an area: products, quantities and SLA days, no price. */
@@ -138,7 +147,7 @@ export function PackageLinesTable({ sections, onChange, disabled, showAreas, sho
     const base = sections.length ? sections : [emptyArea('')];
     onChange(base.map((s, i) => (i !== a ? s : { ...s, lines: [...s.lines, blankLine('ITEM') as PackageLine] })));
   };
-  const pickSku = (a: number, l: number, p: ProductPick) => setLine(a, l, { ...lineFromProduct(p, sections[a].lines[l].qty || 1), processingAfterDays: sections[a].lines[l].processingAfterDays, deliveryAfterDays: sections[a].lines[l].deliveryAfterDays });
+  const pickSku = (a: number, l: number, p: ProductPick) => setLine(a, l, { ...lineFromProduct(p, sections[a].lines[l].qty || 1), processingAfterDays: sections[a].lines[l].processingAfterDays, deliveryAfterDays: sections[a].lines[l].deliveryAfterDays, remark: sections[a].lines[l].remark });
   const pickKit = (a: number, l: number, h: PackageHit) => void linesOfKit(h.id).then((ls) => {
     const { sections: ss, onChange: change } = live.current;
     change(ss.map((s, i) => (i !== a ? s : { ...s, lines: [...s.lines.slice(0, l), ...ls, ...s.lines.slice(l + 1)] })));
@@ -209,7 +218,8 @@ export function PackageLinesTable({ sections, onChange, disabled, showAreas, sho
                 </tr>
               )}
               {s.lines.map((l, i) => (
-                <tr key={i} data-drop={`line:${a}:${i}`} className={cn('border-t border-border-subtle', drag?.kind === 'line' && drag.a === a && drag.l === i && 'opacity-40',
+                <Fragment key={i}>
+                <tr data-drop={`line:${a}:${i}`} className={cn('border-t border-border-subtle', drag?.kind === 'line' && drag.a === a && drag.l === i && 'opacity-40',
                   over === `line:${a}:${i}` && 'border-t-2 border-t-primary')}>
                   <td className="pl-2">{grip({ kind: 'line', a, l: i })}</td>
                   <td className="w-[132px] py-1.5 pr-2 font-mono text-[12px] font-semibold text-ink">{priced(l) && !disabled
@@ -219,8 +229,8 @@ export function PackageLinesTable({ sections, onChange, disabled, showAreas, sho
                     <span className={cn(l.kind === 'CHILD' && 'pl-3')}>{l.description || l.skuName || (isBlankLine(l) ? <span className="text-ink-muted">Pick a product or kit</span> : null)}</span>
                     {l.skuActive === false && <span className="ml-1 text-[11px] text-err">not in SKU Master</span>}
                   </td>
-                  <td className="text-right">{priced(l) && <input aria-label="Qty" type="number" min={1} inputMode="numeric" disabled={disabled} className={dayCell}
-                    value={l.qty} onChange={(e) => setLine(a, i, { qty: Math.max(1, Math.trunc(Number(e.target.value) || 1)) })} />}</td>
+                  <td className="text-right">{priced(l) && <NumberInput aria-label="Qty" sign="unsigned" decimal={false} disabled={disabled} className={dayCell}
+                    value={l.qty} onValueChange={(n) => { if (n != null && n >= 1) setLine(a, i, { qty: n }); }} />}</td>
                   <td className="text-right tabular-nums text-ink-muted">{priced(l) ? rm(l.skuPriceSen ?? null) : ''}</td>
                   <td className="text-right tabular-nums">{priced(l) ? rm((l.skuPriceSen ?? 0) * l.qty) : ''}</td>
                   {showSla && <td className="text-right">{priced(l) && <DaysInput label="Order after days" disabled={disabled} value={l.processingAfterDays} onChange={(v) => setLine(a, i, { processingAfterDays: v })} />}</td>}
@@ -235,6 +245,24 @@ export function PackageLinesTable({ sections, onChange, disabled, showAreas, sho
                     )}
                   </td>
                 </tr>
+                {priced(l) && !isBlankLine(l) && (
+                  <tr className="bg-surface-2/40">
+                    <td />
+                    <td colSpan={cols - 1} className="pb-2 pr-2">
+                      <fieldset disabled={disabled} className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0 lg:flex-row lg:items-start">
+                        {l.itemCode && hasVariantPickers(l.skuCategory) && (
+                          <div className="min-w-0 flex-1 rounded-lg border border-border bg-surface p-2">
+                            <RenovationVariantPicker category={l.skuCategory ?? ''} itemCode={l.itemCode} variants={l.variants ?? {}}
+                              onPatch={(patch) => setLine(a, i, { variants: { ...(l.variants ?? {}), ...patch } })} />
+                          </div>
+                        )}
+                        <textarea aria-label={`Remarks for ${l.itemCode ?? 'line'}`} rows={2} maxLength={REMARK_MAX_LENGTH} placeholder="Type remarks…"
+                          className={cn(inputCls, 'h-auto min-h-11 min-w-0 flex-1 py-2')} value={l.remark ?? ''} onChange={(e) => setLine(a, i, { remark: e.target.value })} />
+                      </fieldset>
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
               {s.lines.length === 0 && <tr data-drop={`area:${a}`} className="border-t border-border-subtle"><td /><td colSpan={cols - 1} className="py-3 text-[12px] text-ink-muted">No lines in this area yet.</td></tr>}
             </AreaRows>

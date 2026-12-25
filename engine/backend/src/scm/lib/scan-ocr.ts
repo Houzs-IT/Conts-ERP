@@ -10,7 +10,7 @@
 // per-document prompt + normaliser live in each scanner's own module.
 // ---------------------------------------------------------------------------
 
-export const CLAUDE_MODEL = 'claude-sonnet-4-6';
+export const CLAUDE_MODEL = 'claude-sonnet-5-5';
 export const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 

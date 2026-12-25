@@ -36,6 +36,7 @@ import {
   useProductionOrderDetail,
 } from '../../vendor/scm/lib/production-order-queries';
 import { DataGridCompat, type GridColumn } from '../../components/DataGridCompat';
+import { PROJECT_GROUP, PROJECT_GROUP_KEY, projectCustomerHeading } from '../../lib/projectCustomerHeading';
 import { useIdempotencyKey } from '../../lib/idempotency';
 import { readScmHandoff } from '../../lib/scmHandoffStorage';
 import { ActionResultDialog } from '../../vendor/scm/components/ActionResultDialog';
@@ -314,6 +315,13 @@ export const ProductionOrderFromSo = () => {
       sortFn: (a, b) => soRefOfCamelStamp(a).localeCompare(soRefOfCamelStamp(b)),
     },
     {
+      /* Hidden: the grid groups on it, as on the PO picker (owner, 24 Nov 2026). */
+      key: PROJECT_GROUP_KEY, label: 'Project - customer', defaultHidden: true, sortable: false,
+      accessor: (r) => projectCustomerHeading(r.projectName || r.projectCode, r.debtorName),
+      groupValue: (r) => projectCustomerHeading(r.projectName || r.projectCode, r.debtorName),
+      searchValue: (r) => [r.projectCode, r.projectName, r.debtorName].filter(Boolean).join(' '),
+    },
+    {
       key: 'debtorName', label: 'Customer', width: 180, sortable: true, groupable: true,
       accessor: (r) => r.debtorName ?? '—',
       searchValue: (r) => r.debtorName ?? '',
@@ -333,7 +341,7 @@ export const ProductionOrderFromSo = () => {
       accessor: (r) =>
         r.mainSupplierCode
           ? <span>{r.mainSupplierCode}{r.mainSupplierName ? ` · ${r.mainSupplierName}` : ''}</span>
-          : <span className={styles.muted} style={{ color: 'var(--c-festive-b, #B8331F)' }}>— none —</span>,
+          : <span className={styles.muted} style={{ color: 'var(--c-festive-b, var(--c-festive-b))' }}>— none —</span>,
       searchValue: (r) => `${r.mainSupplierCode ?? ''} ${r.mainSupplierName ?? ''}`.trim(),
       groupValue: (r) => r.mainSupplierName ?? r.mainSupplierCode ?? '(none)',
     },
@@ -367,6 +375,12 @@ export const ProductionOrderFromSo = () => {
         );
       },
       searchValue: (r) => r.description ?? '',
+    },
+    {
+      key: 'remark', label: 'Remark', width: 220, sortable: true,
+      accessor: (r) => r.remark || '—',
+      searchValue: (r) => r.remark ?? '',
+      sortFn: (a, b) => (a.remark ?? '').localeCompare(b.remark ?? ''),
     },
     {
       key: 'lineStatus', label: 'Stock & orders', width: 320, sortable: false,
@@ -588,7 +602,8 @@ export const ProductionOrderFromSo = () => {
         columns={columns}
         storageKey={STORAGE_KEY}
         rowKey={(r) => r.soItemId}
-        searchPlaceholder="Search SO, customer, item…"
+        groupBy={PROJECT_GROUP}
+        searchPlaceholder="Search SO, project, customer, item…"
         /* Commander 2026-05-28 — click anywhere on a row to toggle its pick
            (the checkbox is just a visual). */
         onRowClick={(r) => togglePick(r.soItemId, r.remainingQty)}

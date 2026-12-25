@@ -1,14 +1,33 @@
 import { type Env, all, one, run, audit, nowIso } from './db';
 import type { Session } from './auth';
-import { isPeriodLocked } from './expenses';
+import { isPeriodLocked, isExpenseLocked } from './expenses';
 import { hasCleanPrices, cleanAmounts } from './cleaningPrices';
+import { monthLabel } from './stageLocks';
+import { rmText } from './format';
 import { hasJobInvoices } from './jobProfit';
 import { rentalOnly } from './unitPurpose';
 import { jobPlaceJoin } from './maintenance';
 import { syncPassKeyJobs } from './passKeyJobs';
+import { TASK_DAY_SQL } from './reviews';
+import { hasColumn } from './auth';
+import { payerOf } from '../../src/lib/cleanPayer';
+import { isUniqueViolation } from './accessRules';
 
 export const CLEAN_KINDS = ['turnover', 'deep_clean', 'light_clean'] as const;
 export const CLEAN_KINDS_SQL = `('turnover','deep_clean','light_clean')`;
+
+/** Whether a cleaning job keeps who pays for it (tasks.charge_to, migration 0455): until then every clean is the owner's. */
+export const hasTaskPayer = (env: Env) => hasColumn(env, 'tasks', 'charge_to');
+
+/** The cleaning costs on unit `unit` with no job, dated on any of `days` (SQL expressions). One stands in for a finished
+ *  clean of that day: the clean is already charged, so it is never charged again. In practice these are the owner
+ *  workbook's cleans (imported with no job, each dated on the clean's own day). A second JOB the same day is a second
+ *  clean and is charged too (owner, 24 Nov 2026). A cleaner's or vendor's invoice (0127) is The Conts' cost, not a
+ *  charge to the unit, so it never stands in for one. `invoices`: hasJobInvoices(env). */
+export const chargedWithoutJobSql = (unit: string, days: string[], invoices: boolean) =>
+  `SELECT w.amount, w.incurred_on FROM expenses w WHERE w.unit_id = ${unit} AND w.category = 'cleaning' AND w.task_id IS NULL`
+  + `${invoices ? ' AND w.invoice_task_id IS NULL AND w.invoice_maintenance_id IS NULL' : ''} AND w.incurred_on IN (${days.join(', ')})`;
+
 export const CLEANING_CANCELLED = 'cleaning.cancel';
 export const cleaningNotCancelledSql = (reservationIdSql: string): string =>
   `NOT EXISTS (SELECT 1 FROM audit_log l WHERE l.entity_table = 'reservations' AND l.entity_id = ${reservationIdSql} AND l.action = '${CLEANING_CANCELLED}')`;
@@ -66,10 +85,13 @@ export async function cleanPrice(env: Env, unitId: string, kind: string): Promis
   return { amount: Number.isInteger(def) && def >= 0 ? def : deep ? 13800 : 8000, source: 'default' };
 }
 
-/** Charges a finished clean to its unit once (category cleaning, owner pays), dated the day it was finished (today,
- *  unless `day` says otherwise): that date decides the month and the owner statement it lands on. Skipped when the
- *  clean already has an expense, when the unit already carries a cleaning expense that day (the owner workbook import
- *  records cleans too), or when that month's statement is final. Never throws: the clean is already finished. */
+/** Charges a finished clean to its unit once (category cleaning), dated the day it was finished (today, unless `day` says
+ *  otherwise): that date decides the month and the owner statement it lands on. Paid by whoever the job names (Paid by on
+ *  the job, migration 0455): the owner, else The Conts, whose charge stays on the unit's costs as the record and never
+ *  reaches the owner statement. Skipped when the
+ *  clean already has an expense, when the unit already carries a cleaning expense with no job that day or on the
+ *  clean's own day (the owner workbook import records cleans too: chargedWithoutJobSql), or when that month's statement
+ *  is final. Never throws: the clean is already finished. */
 export async function chargeClean(env: Env, session: Session, task: { id: string; unit_id: string; kind: string; title: string }, day = mytToday()):
   Promise<{ amount: number; created: boolean; reason: string | null; rolledTo?: string | null }> {
   try {
@@ -87,26 +109,116 @@ export async function chargeClean(env: Env, session: Session, task: { id: string
     }
     const existing = await one<{ amount: number }>(env, `SELECT amount FROM expenses WHERE task_id = ? LIMIT 1`, task.id);
     if (existing) return { amount: Number(existing.amount), created: false, reason: 'already charged' };
-    // A cleaner's or vendor's invoice (0127) is The Conts' cost, not a charge to the unit, so it never stands in for one.
-    const invoices = (await hasJobInvoices(env)) ? ' AND invoice_task_id IS NULL AND invoice_maintenance_id IS NULL' : '';
-    const sameDay = await one<{ amount: number }>(env, `SELECT amount FROM expenses WHERE unit_id = ? AND category = 'cleaning' AND incurred_on = ?${invoices} LIMIT 1`, task.unit_id, day);
-    if (sameDay) return { amount: Number(sameDay.amount), created: false, reason: 'a clean is already charged on this unit today' };
+    /* Only an IMPORTED clean (the owner workbook's, with no job) stands in for this one: a second job the same day is a
+       second clean and is charged too (owner, 24 Nov 2026). Looked for on the day charged and on the clean's own day:
+       the workbook dated each clean on its own day, and 68 October cleans were only closed on 2 Nov, so a charge dated
+       the day the job was closed would have charged their owners twice (3 Dec 2026). */
+    const sameDay = await one<{ amount: number; incurred_on: string }>(env,
+      `${chargedWithoutJobSql('?', ['?', `(SELECT ${TASK_DAY_SQL('t')} FROM tasks t WHERE t.id = ?)`], await hasJobInvoices(env))} LIMIT 1`,
+      task.unit_id, day, task.id);
+    if (sameDay) return { amount: Number(sameDay.amount), created: false,
+      reason: sameDay.incurred_on === day ? 'a clean is already charged on this unit today' : 'a clean is already charged on this unit on the day of this clean' };
     const price = set ?? await cleanPrice(env, task.unit_id, task.kind);
     if (await isPeriodLocked(env, task.unit_id, day)) return { amount: price.amount, created: false, reason: "this month's owner statement is already final" };
     if (price.amount <= 0) return { amount: 0, created: false, reason: 'no price' };
+    const chargeTo = (await hasTaskPayer(env)) ? payerOf((await one<{ charge_to: string | null }>(env, 'SELECT charge_to FROM tasks WHERE id = ?', task.id))?.charge_to) : 'owner';
     const id = crypto.randomUUID();
-    // A month whose deductions are locked (owner statement close) takes no new cost: the charge goes on the next open
-    // month (the expenses trigger, migration 0303), as a late bill.
-    const row = await one<{ deduct_month: string }>(env, `
-      INSERT INTO expenses (id, unit_id, task_id, category, description, amount, currency, incurred_on, charge_to, created_by, created_at)
-      VALUES (?, ?, ?, 'cleaning', ?, ?, 'MYR', ?, 'owner', ?, ?) RETURNING deduct_month`,
-      id, task.unit_id, task.id, task.kind === 'deep_clean' ? 'Deep clean' : 'Basic clean', price.amount, day, session.userId, nowIso());
-    await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.create', entityTable: 'expenses', entityId: id, after: { unitId: task.unit_id, taskId: task.id, category: 'cleaning', amount: price.amount, source: price.source } });
+    // A month whose deductions are locked (owner statement close) takes no new owner cost: the charge goes on the next
+    // open month (the expenses trigger, migration 0303), as a late bill. One The Conts pays stays in its own month.
+    let row: { deduct_month: string } | null;
+    try {
+      row = await one<{ deduct_month: string }>(env, `
+        INSERT INTO expenses (id, unit_id, task_id, category, description, amount, currency, incurred_on, charge_to, created_by, created_at)
+        VALUES (?, ?, ?, 'cleaning', ?, ?, 'MYR', ?, ?, ?, ?) RETURNING deduct_month`,
+        id, task.unit_id, task.id, chargeLabel(task.kind), price.amount, day, chargeTo, session.userId, nowIso());
+    } catch (e) {
+      // Another caller charged this job between the look-up above and this insert (one cleaning charge per job, 0468).
+      if (!isUniqueViolation(e)) throw e;
+      const won = await one<{ amount: number }>(env, `SELECT amount FROM expenses WHERE task_id = ? AND category = 'cleaning' LIMIT 1`, task.id);
+      return { amount: Number(won?.amount ?? price.amount), created: false, reason: 'already charged' };
+    }
+    await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.create', entityTable: 'expenses', entityId: id, after: { unitId: task.unit_id, taskId: task.id, category: 'cleaning', amount: price.amount, source: price.source, chargeTo } });
     return { amount: price.amount, created: true, reason: null, rolledTo: row && row.deduct_month !== day.slice(0, 7) ? row.deduct_month : null };
   } catch (e) {
     await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.clean_charge_failed', entityTable: 'tasks', entityId: task.id, after: { error: e instanceof Error ? e.message : String(e) } }).catch(() => {});
     return { amount: 0, created: false, reason: 'the charge could not be saved' };
   }
+}
+
+/** How a clean's charge to its unit reads: a light clean is charged as a basic one. */
+export const chargeLabel = (kind: string): string => (kind === 'deep_clean' ? 'Deep clean' : 'Basic clean');
+const CHARGE_LABELS = new Set(['Basic clean', 'Deep clean']);
+
+/** A clean's figures once it is another type, and the charge that follows them (priceForKind). */
+export interface KindPrice {
+  /** What the job keeps: the owner charge and the cleaner's pay (sen), both null for a clean priced when it is finished. */
+  amount: number | null;
+  cleanerPay: number | null;
+  /** The price-list item of the new type, when prices come from the service list (0127). */
+  itemId?: string | null;
+  was: { amount: number | null; cleanerPay: number | null };
+  /** The clean's charge to its unit, when its amount or wording changes. */
+  charge: { id: string; unitId: string; deductMonth: string; category: string; chargeTo: string;
+    was: { amount: number; description: string | null }; now: { amount: number; description: string | null } } | null;
+}
+
+/** A clean whose type changes is priced as the new type (chew, 7 Dec 2026: "从dc变bs，从bs变dc，价钱也要跟着更新"): its
+ *  charge to the unit, the cleaner's pay and its price-list item become what chargeClean would have set had it been
+ *  that type when finished, the price list on the clean's own day. A charge still worded as the type ("Basic clean",
+ *  "Deep clean") takes the new type's word; one typed by hand keeps its wording. A clean neither finished nor charged
+ *  keeps no figures: it is priced when it is finished, by the type it has then. Null for an external job (its amount is
+ *  its own) and before migration 0126. Refused (a sentence) when the charge would change and the owner statement that
+ *  deducts it is final. A month whose Cleaning is locked keeps its locked figure and the difference goes to the next
+ *  open month, as with any change to a cost (PATCH /api/expenses/:id). Reads only: the caller writes it. */
+export async function priceForKind(env: Env, taskId: string, kind: string): Promise<KindPrice | { refused: string } | null> {
+  if (!(await hasCleanPrices(env))) return null;
+  const t = await one<{ unit_id: string | null; state: string; amount: number | null; cleaner_pay: number | null; day_at: string }>(env,
+    'SELECT unit_id, state, amount, cleaner_pay, COALESCE(scheduled_for, due_at, created_at) AS day_at FROM tasks WHERE id = ?', taskId);
+  if (!t?.unit_id) return null;
+  const was = { amount: t.amount == null ? null : Number(t.amount), cleanerPay: t.cleaner_pay == null ? null : Number(t.cleaner_pay) };
+  const p = await cleanAmounts(env, t.unit_id, kind, t.day_at);
+  const item = p.itemId !== undefined ? { itemId: p.itemId } : {};
+  const c = await one<{ id: string; unit_id: string; amount: number; description: string | null; deduct_month: string; category: string; charge_to: string }>(env,
+    `SELECT id, unit_id, amount, description, deduct_month, category, charge_to FROM expenses WHERE task_id = ? AND category = 'cleaning' ORDER BY created_at LIMIT 1`, taskId);
+  if (!c && t.state !== 'resolved') return { amount: null, cleanerPay: null, ...item, was, charge: null };
+  const out: KindPrice = { amount: p.external, cleanerPay: p.internal, ...item, was, charge: null };
+  if (!c) return out;
+  // As chargeClean: the price list's figure, else the old pricing. Read before the type is written, so this clean's own
+  // charge is not taken as the unit's last clean of the new type.
+  const amount = p.external ?? (await cleanPrice(env, t.unit_id, kind)).amount;
+  const description = c.description != null && CHARGE_LABELS.has(c.description) ? chargeLabel(kind) : c.description;
+  if (Number(c.amount) === amount && description === c.description) return out;
+  if (await isExpenseLocked(env, { unit_id: c.unit_id, deduct_month: c.deduct_month })) {
+    return { refused: `The owner statement for ${monthLabel(c.deduct_month)} is final, so this clean's charge of ${rmText(Number(c.amount))} cannot change. The type stays as it was.` };
+  }
+  out.charge = { id: c.id, unitId: c.unit_id, deductMonth: c.deduct_month, category: c.category, chargeTo: c.charge_to,
+    was: { amount: Number(c.amount), description: c.description }, now: { amount, description } };
+  return out;
+}
+
+/** The job's columns that priceForKind's answer sets, with what its history records. `typedAmount`: an amount sent in the
+ *  same request, which wins over the new type's. */
+export function kindPriceColumns(kp: KindPrice, typedAmount: boolean) {
+  const sets: string[] = [], args: unknown[] = [], before: Record<string, unknown> = {}, after: Record<string, unknown> = {};
+  if (!typedAmount) {
+    sets.push('amount = ?'); args.push(kp.amount);
+    if (kp.amount !== kp.was.amount) { before.amount = kp.was.amount; after.amount = kp.amount; }
+  }
+  sets.push('cleaner_pay = ?'); args.push(kp.cleanerPay);
+  if (kp.cleanerPay !== kp.was.cleanerPay) { before.cleanerPay = kp.was.cleanerPay; after.cleanerPay = kp.cleanerPay; }
+  if (kp.itemId !== undefined) { sets.push('service_item_id = ?'); args.push(kp.itemId); }
+  return { sets, args, before, after };
+}
+
+/** Writes the charge that follows a clean's new type (priceForKind), with its line in the charge's history. */
+export async function writeKindCharge(env: Env, actor: { userId: string; fullName: string }, taskId: string,
+  charge: NonNullable<KindPrice['charge']>, source?: string): Promise<void> {
+  await run(env, 'UPDATE expenses SET amount = ?, description = ? WHERE id = ?', charge.now.amount, charge.now.description, charge.id);
+  await audit(env, {
+    actorId: actor.userId, actorLabel: actor.fullName, action: 'expense.update', entityTable: 'expenses', entityId: charge.id,
+    before: { amount: charge.was.amount, description: charge.was.description },
+    after: { amount: charge.now.amount, description: charge.now.description, taskId, reason: 'cleaning type changed' }, source,
+  });
 }
 
 /** A stay's start or end as an instant: day + HH:MM in Malaysia. */

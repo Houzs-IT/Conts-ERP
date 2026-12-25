@@ -60,8 +60,12 @@ export const BROWSER_STORAGE_KEY_REGISTRY: readonly StorageKeyRegistration[] = [
   // a successful save. Keyed by record + revision (vo:<id>,
   // quotation:<id>:<rev>, quotation-desk:<id>:<rev>); never applied by itself.
   { id: "renovation-form-drafts", classification: "DRAFT_UI", storage: ["localStorage"], keyFamily: "conts:reno-draft:(vo:<id>|quotation:<id>:<rev>|quotation-desk:<id>:<rev>)", matches: prefix("conts:reno-draft:") },
+  // Unsaved create/edit form drafts (SO / DO / SI / PI / PV / Production Order new, PO edit, Package editor;
+  // lib/formDraft.ts): offered back as "Restore unsaved draft?" after a reload. 7 days, cleared on save or Discard.
+  { id: "form-drafts", classification: "DRAFT_UI", storage: ["localStorage"], keyFamily: "conts:form-draft:u<user>:c<company>:<form>:<id|new>", matches: prefix("conts:form-draft:") },
   { id: "payment-retry-handoffs", classification: "DRAFT_UI", storage: ["localStorage"], keyFamily: "houzs:scm-handoff:v<version>:(so|si)PaymentRetry:u<user>:c<company>:<document>", matches: (key) => /^houzs:scm-handoff:v\d+:(?:so|si)PaymentRetry:u\d+:c\d+:.+$/.test(key) },
   { id: "scm-handoffs", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "houzs:scm-handoff:v<version>:<registered non-payment handoff>", matches: (key) => SCM_TRANSIENT_KEYS.has(key) },
+  { id: "projects-board-cache", classification: "CACHE", storage: ["localStorage"], keyFamily: "board-cache:v1:<name>:u<user>:c<company>", matches: (key) => /^board-cache:v1:.+:u\d+:c\d+$/.test(key) },
   { id: "query-snapshots", classification: "CACHE", storage: ["localStorage"], keyFamily: "houzs-rq-snapshot:<build>:<session>:<company>", matches: prefix("houzs-rq-snapshot:") },
   { id: "chunk-recovery", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "chunk-recovered-at", matches: exact("chunk-recovered-at") },
   { id: "chunk-action-reload", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "chunk-action-reload (cooldown for the print-action stale-chunk reload)", matches: exact("chunk-action-reload") },
@@ -69,8 +73,14 @@ export const BROWSER_STORAGE_KEY_REGISTRY: readonly StorageKeyRegistration[] = [
   { id: "workspace-tabs", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "houzs.workspaceTabs.v1 (per-window strip; blob records its {user,company} owner)", matches: exact("houzs.workspaceTabs.v1") },
   { id: "scm-list-return", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "houzs.scmListReturn.v1 (per-section last filtered list URL, for detail Back)", matches: exact("houzs.scmListReturn.v1") },
   { id: "back-trail", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "conts.backTrail.v1 (the pages this tab opened, in order, for Back to the page a record was opened from)", matches: exact("conts.backTrail.v1") },
+  { id: "list-memory", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "conts.listMemory.v1 (each list's search, filters and tab, kept when a record is opened and closed; hooks/useListMemory)", matches: exact("conts.listMemory.v1") },
+  { id: "renovation-quotations-list-view", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "renovation-quotations.list-view (the Quotations list search and status pill, kept when a quotation is opened and closed)", matches: exact("renovation-quotations.list-view") },
   { id: "scm-list-focus", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "conts.scmListFocus.v1 (per-section row last opened from a list, scrolled back to on return)", matches: exact("conts.scmListFocus.v1") },
   { id: "assr-list-filter", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "houzs.assrListFilter.v1 (per-tab Service Cases search + stage, for detail Back)", matches: exact("houzs.assrListFilter.v1") },
+  // Brought over with Houzs's bank reconciliation (14 Dec 2026): where a page was scrolled, and what it had ticked, when a
+  // document was opened from it, given back once on return. Ids and document numbers only, no identity data.
+  { id: "return-scroll", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "houzs.returnScroll.v1 (where a page was scrolled when a document was opened from it, per address, taken once on return; last 20, 30 minutes)", matches: exact("houzs.returnScroll.v1") },
+  { id: "return-picks", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "houzs.returnPicks.v1 (what a page had ticked when a document was opened from it, per address, taken once on return; last 20, 30 minutes)", matches: exact("houzs.returnPicks.v1") }, // gitleaks:allow — a sessionStorage key's name, not a credential
   // Owner 2026-08-24: "i want make it my filter didnt close until i manually
   // clear filter or close erp then filter will auto clear". Session-scoped for
   // exactly that reason — it survives opening a project and coming back, and
@@ -91,6 +101,8 @@ export const BROWSER_STORAGE_KEY_REGISTRY: readonly StorageKeyRegistration[] = [
   { id: "identity-preferences", classification: "IDENTITY_PREF", storage: ["localStorage"], keyFamily: "<approved preference base>:u<user>:c<company>", matches: identityPreference },
   { id: "beta-last-project", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "beta:lastProject", matches: exact("beta:lastProject") },
   { id: "renovation-quotations-view", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "renovation-quotations-view", matches: exact("renovation-quotations-view") },
+  // Issue PO from a petty cash receipt (#1695): the stock location finance last picked for that float's POs.
+  { id: "po-from-receipt-location", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "conts.poFromReceipt.location.<floatId>", matches: prefix("conts.poFromReceipt.location.") },
   { id: "pwa-dismissals", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "pwa:<surface>:dismissed-at", matches: prefix("pwa:") },
   // Native-app opt-ins, per DEVICE and per install. Currently just the
   // biometric-session flag (native:biometric-session) that gates unlocking a
@@ -170,6 +182,7 @@ export const PRODUCTION_STORAGE_CALLERS = [
   // presentation only and no longer touches storage.
   "components/useAnnouncementBanner.ts",
   "hooks/useIdentityPreference.ts",
+  "hooks/useListMemory.ts",
   "hooks/useLocalStorage.ts",
   "hooks/usePendingReminder.ts",
   "hooks/useStickyFilters.ts",
@@ -197,6 +210,7 @@ export const PRODUCTION_STORAGE_CALLERS = [
   // keys; read, write and remove, never a whole-store clear. Reviewed with
   // the Hookka form-draft port (2026-11-11).
   "lib/renovation/renovationFormDraft.ts",
+  "lib/returnScroll.ts",
   "lib/assrListFilter.ts",
   "lib/scmHandoffStorage.ts",
   "lib/scmListReturn.ts",
@@ -222,10 +236,15 @@ export const PRODUCTION_STORAGE_CALLERS = [
   // next. Reviewed with the announcements redesign.
   "pages/announcements/ComposerModal.tsx",
   "pages/renovation/QuotationsList.tsx",
+  // Projects list last answer (11 Nov 2026, addf83fa): board-cache:v1:<name>:u<user>:c<company>,
+  // a CACHE of the server's board rows so the list shows at once; keyed by
+  // user and company through storageIdentity, replaced by the server's answer.
+  "pages/renovation-beta/boardCache.ts",
   "pages/renovation-beta/renovationBetaBoardApi.ts",
   "pages/renovation-beta/renovationPoColumns.ts",
   "pages/scm-v2/ProductModels.tsx",
   "pages/scm-v2/SoFromProducts.tsx",
   "pages/scm-v2/SupplierDetail.tsx",
+  "pages/scm-v2/receiptPoAutofill.ts",
   "vendor/scm/components/dataGridLayoutStorage.ts",
 ] as const;

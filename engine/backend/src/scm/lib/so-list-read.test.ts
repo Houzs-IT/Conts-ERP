@@ -4,7 +4,7 @@
 //   1. Behaviour, over the fake PostgREST: the tab, the search (phone included),
 //      the date window, the second-level `f` rows and the company all narrow the
 //      read.
-//   2. Wiring, in the routeSource idiom of tests/mineBoardViewAllTier.test.ts:
+//   2. Wiring, read from the route source:
 //      the list handler builds its PAGE and its MONEY STRIP through the same
 //      `header` — the money strip used to carry its own copy of the search term
 //      without the phone arm, so a phone search counted the right orders and
@@ -46,6 +46,25 @@ describe('the Sales Order list predicate set', () => {
   it('finds an order by the customer phone typed with punctuation', async () => {
     const rows = [so({ doc_no: 'A', phone: '60123456789' }), so({ doc_no: 'B', phone: '60190000000' })];
     expect(await docNos(rows, params({ q: '012-345 6789' }))).toEqual(['A']);
+  });
+
+  it('finds an order by its project code, which lives on the project, not the order', async () => {
+    const rows = [so({ doc_no: 'A' }), so({ doc_no: 'B' }), so({ doc_no: 'C', company_id: 2 })];
+    const sb = fakeSb({
+      mfg_sales_orders_with_payment_totals: rows,
+      mfg_sales_order_payments: [],
+      projects: [{ id: 7, code: 'TC-2611-ZEN' }, { id: 8, code: 'TC-2611-OAK' }],
+      mfg_sales_orders: [
+        { doc_no: 'A', company_id: 1, project_id: 7 },
+        { doc_no: 'B', company_id: 1, project_id: 8 },
+        { doc_no: 'C', company_id: 2, project_id: 7 },
+      ],
+    });
+    const c = { get: (k: string) => (k === 'companyId' ? 1 : undefined) };
+    const read = await prepareSoListRead(sb, c, params({ q: '2611-zen' }), null, null, new Date());
+    if (!read.ok) throw new Error(JSON.stringify(read.body));
+    const { data } = (await read.header(sb.from('mfg_sales_orders_with_payment_totals').select('doc_no'))) as { data: Row[] };
+    expect(data.map((r) => String(r.doc_no))).toEqual(['A']);
   });
 
   it('applies a second-level filter row and the company', async () => {

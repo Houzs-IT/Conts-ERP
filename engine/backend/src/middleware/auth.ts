@@ -2,7 +2,17 @@ import type { MiddlewareHandler } from "hono";
 import type { Env } from "../types";
 import { getUserBySession, timingSafeEqualStr, type AuthUser, mintSessionPass } from "../services/auth";
 import { tryPassAuth } from "../services/session-pass";
+// Conts: the Dream Crafter AI Connector's read-only door (src/conts/mcp).
+import { MCP_TOKEN_PREFIX } from "../conts/mcp/store";
+import { classifyPath } from "../conts/mcp/access";
+import { MCP_INNER_HEADER, isMcpInner, recallVerified } from "../conts/mcp/inner";
+import { mcpIdentity, type McpIdentity } from "../conts/mcp/identity";
+import { MCP_PERMIT_HEADER, sha256Hex, takeWritePermit, writePermitDecision } from "../conts/mcp/write/permit";
+import { offered } from "../conts/mcp/write/flow";
+import { WRITE_CATALOG } from "../conts/mcp/write-conts/catalog.generated";
 import { hasPermission } from "../services/permissions";
+// The AI Connector write catalog reads back what each gate checks (lib/gate-tags.ts); request handling never does.
+import { tagGate } from "../lib/gate-tags";
 import { isSalesDirectorUser, isSalesUser, isDirectorUser } from "../services/pmsAccess";
 import {
   fullAccessMap,
@@ -13,6 +23,16 @@ import {
 // Legacy "service" user — used when a request authenticates with the
 // shared DASHBOARD_API_KEY env var (cron jobs, internal tooling). Has
 // the wildcard permission, so it can hit anything.
+/** A fixed service key: DASHBOARD_API_KEY or CONNECT_SERVICE_TOKEN, each signing in as user 0 with "*". Honoured only
+ *  when SERVICE_KEYS_ENABLED is "true". */
+export function isServiceKey(env: { SERVICE_KEYS_ENABLED?: string; DASHBOARD_API_KEY?: string; CONNECT_SERVICE_TOKEN?: string }, token: string): boolean {
+  if ((env.SERVICE_KEYS_ENABLED ?? "").trim().toLowerCase() !== "true" || !token) return false;
+  return Boolean(
+    (env.DASHBOARD_API_KEY && timingSafeEqualStr(token, env.DASHBOARD_API_KEY)) ||
+      (env.CONNECT_SERVICE_TOKEN && timingSafeEqualStr(token, env.CONNECT_SERVICE_TOKEN)),
+  );
+}
+
 const SERVICE_USER: AuthUser = {
   id: 0,
   email: "service@local",
@@ -134,16 +154,48 @@ export const auth: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
     return c.json({ error: "Your session has expired. Please sign in again." }, 401);
   }
 
-  // Service-tier access. DASHBOARD_API_KEY = legacy shared key (tooling/cron);
+  // Conts: a Dream Crafter AI Connector token (src/conts/mcp) works only on the connector's own in-process call: any GET,
+  // or the ONE write confirm_action is making right now with a single-use permit for exactly this person, method, path
+  // and body (src/conts/mcp/write/permit.ts). Everything else stays 403, so the token is never an API credential.
+  if (token.startsWith(MCP_TOKEN_PREFIX)) {
+    const method = c.req.method.toUpperCase();
+    const innerOk = isMcpInner(c.req.header(MCP_INNER_HEADER));
+    const reading = method === "GET" || method === "HEAD";
+    // Security review 1: the connector never sends a percent-encoded path; Hono would decode it past the blocklist.
+    if (new URL(c.req.url).pathname.includes("%")) return c.json({ error: "Invalid path." }, 400);
+    // Review of #1712: the connector's path list again, on the path this call actually landed on (a Request resolves
+    // "/./" before routing). src/conts/mcp/fence.ts does the same for routes mounted before this middleware.
+    const landed = classifyPath(new URL(c.req.url).pathname);
+    if (!landed.ok) return c.json({ error: landed.reason }, 403);
+    if (!innerOk || (!reading && !c.req.header(MCP_PERMIT_HEADER))) {
+      return c.json({ error: "AI Connector tokens only work through the connector: reading, or a change the person confirmed." }, 403);
+    }
+    const id = recallVerified<McpIdentity>(token, Date.now()) ?? (await mcpIdentity(c.env, token));
+    if (!id) return c.json({ error: "Your session has expired. Please sign in again." }, 401);
+    if (!reading) {
+      const permit = takeWritePermit(c.req.header(MCP_PERMIT_HEADER));
+      const bodyText = await c.req.raw.clone().text();
+      const bodyHash = await sha256Hex(bodyText);
+      let body: unknown;
+      try { body = bodyText ? JSON.parse(bodyText) : undefined; } catch { body = undefined; }
+      const decision = writePermitDecision({ method, path: new URL(c.req.url).pathname, innerOk, permit, userId: id.user.id, bodyHash, now: Date.now(), catalog: WRITE_CATALOG, offered, body });
+      if (decision !== "write") return c.json({ error: "This change was not confirmed through the AI connector." }, 403);
+    }
+    c.set("authPath", "session-db");
+    c.set("user", id.user);
+    c.set("userId", id.user.id);
+    c.set("sessionOrigin", undefined);
+    await next();
+    return;
+  }
+
+  // Service-tier access, only with SERVICE_KEYS_ENABLED = "true". DASHBOARD_API_KEY = legacy shared key (tooling/cron);
   // CONNECT_SERVICE_TOKEN = dedicated key for Houzs Connect's org sync, so that
   // integration has its own credential and the legacy key never needs rotating.
   // No session row exists, so `sessionOrigin` is deliberately left unset: these
   // are trusted backend callers, never a POS tablet, and must keep pricing
   // freely.
-  if (
-    (c.env.DASHBOARD_API_KEY && timingSafeEqualStr(token, c.env.DASHBOARD_API_KEY)) ||
-    (c.env.CONNECT_SERVICE_TOKEN && timingSafeEqualStr(token, c.env.CONNECT_SERVICE_TOKEN))
-  ) {
+  if (isServiceKey(c.env, token)) {
     c.set("user", SERVICE_USER);
     c.set("userId", (SERVICE_USER as any).id ?? null);
     await next();
@@ -216,7 +268,7 @@ export const auth: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
  *   app.post("/", requirePermission("users.manage"), async (c) => {...})
  */
 export function requirePermission(perm: string): MiddlewareHandler<{ Bindings: Env }> {
-  return async (c, next) => {
+  return tagGate(async (c, next) => {
     const user = c.get("user");
     if (!user) return c.json({ error: "Your session has expired. Please sign in again." }, 401);
     // Fast path: O(1) Set lookup. Falls back to the array form for
@@ -227,7 +279,7 @@ export function requirePermission(perm: string): MiddlewareHandler<{ Bindings: E
       return c.json({ error: "You don't have permission to do that." }, 403);
     }
     await next();
-  };
+  }, { kind: "perm", any: [perm] });
 }
 
 /**
@@ -246,7 +298,7 @@ export function requirePermission(perm: string): MiddlewareHandler<{ Bindings: E
 export function requirePermissionOrSalesDirector(
   perm: string,
 ): MiddlewareHandler<{ Bindings: Env }> {
-  return async (c, next) => {
+  return tagGate(async (c, next) => {
     const user = c.get("user");
     if (!user) return c.json({ error: "Your session has expired. Please sign in again." }, 401);
     const granted = user.permissions_set ?? user.permissions;
@@ -255,7 +307,7 @@ export function requirePermissionOrSalesDirector(
       return;
     }
     return c.json({ error: "You don't have permission to do that." }, 403);
-  };
+  }, { kind: "perm", any: [perm, "(Sales Director)"] });
 }
 
 /**
@@ -270,7 +322,7 @@ export function requirePermissionOrSalesDirector(
 export function requirePermissionOrSalesView(
   perm: string,
 ): MiddlewareHandler<{ Bindings: Env }> {
-  return async (c, next) => {
+  return tagGate(async (c, next) => {
     const user = c.get("user");
     if (!user) return c.json({ error: "Your session has expired. Please sign in again." }, 401);
     const granted = user.permissions_set ?? user.permissions;
@@ -279,7 +331,7 @@ export function requirePermissionOrSalesView(
       return;
     }
     return c.json({ error: "You don't have permission to do that." }, 403);
-  };
+  }, { kind: "perm", any: [perm, "(sales or director)"] });
 }
 
 /**
@@ -347,7 +399,7 @@ export function requirePageAccessOrSalesView(
  *     handler);
  */
 export function requireAnyPermission(perms: string[]): MiddlewareHandler<{ Bindings: Env }> {
-  return async (c, next) => {
+  return tagGate(async (c, next) => {
     const user = c.get("user");
     if (!user) return c.json({ error: "Your session has expired. Please sign in again." }, 401);
     const granted = user.permissions_set ?? user.permissions;
@@ -358,7 +410,7 @@ export function requireAnyPermission(perms: string[]): MiddlewareHandler<{ Bindi
       );
     }
     await next();
-  };
+  }, { kind: "perm", any: perms });
 }
 
 /**
@@ -447,6 +499,7 @@ export const requireScmAccess: MiddlewareHandler<{ Bindings: Env }> = async (c, 
     403,
   );
 };
+tagGate(requireScmAccess, { kind: "scm" });
 
 /**
  * Per-page access gate. Reads `user.page_access[pageKey]` and compares
@@ -468,7 +521,7 @@ export function requirePageAccess(
   pageKey: string,
   minLevel: AccessLevel = "partial",
 ): MiddlewareHandler<{ Bindings: Env }> {
-  return async (c, next) => {
+  return tagGate(async (c, next) => {
     const user = c.get("user");
     if (!user) return c.json({ error: "Your session has expired. Please sign in again." }, 401);
     const granted = user.permissions_set ?? user.permissions;
@@ -486,7 +539,7 @@ export function requirePageAccess(
     }
     c.set("access_level", level);
     await next();
-  };
+  }, { kind: "page", key: pageKey, level: minLevel });
 }
 
 /** A read that more than one page shows: any one of the pages (at partial or more), or any one of the permission

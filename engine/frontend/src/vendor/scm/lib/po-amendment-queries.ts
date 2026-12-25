@@ -46,6 +46,7 @@ export type PoAmendmentRow = {
   rejected_at?: string | null;
   edited_at?: string | null;
   edit_count?: number | null;
+  source_so_amendment_no?: string | number | null;
 };
 
 /* PO amendment line — new_* carries the requested value, old_snapshot the value
@@ -167,6 +168,16 @@ export const usePoAmendments = () => useQuery({
   retryDelay: 800,
 });
 
+export const usePoAmendmentsForOrder = (poId: string | undefined) => useQuery({
+  queryKey: ['po-amendments', 'by-po', poId],
+  queryFn: () => authedFetch<{ amendments: PoAmendmentRow[] }>(`/po-amendments?poId=${encodeURIComponent(poId ?? '')}`),
+  select: (response): PoAmendmentRow[] => [...response.amendments].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? '')),
+  enabled: Boolean(poId),
+  staleTime: 30_000,
+  retry: retryUnlessClientError,
+  retryDelay: 800,
+});
+
 /* ── Detail ────────────────────────────────────────────────────────────── */
 export const usePoAmendmentDetail = (id: string | null) => useQuery({
   queryKey: ['po-amendment-detail', id],
@@ -192,7 +203,7 @@ export const useCreatePoAmendment = () => {
       headerChanges?: PoAmendmentHeaderChanges;
       lines: CreatePoAmendmentLine[];
     }) =>
-      authedFetch<{ amendment: PoAmendmentRow }>(
+      authedFetch<{ amendment: PoAmendmentRow; applyError?: { reason?: string; message?: string; error?: string } }>(
         `/po-amendments`,
         idempotentInit(idempotencyKey, { method: 'POST', body: JSON.stringify(body) }),
       ),

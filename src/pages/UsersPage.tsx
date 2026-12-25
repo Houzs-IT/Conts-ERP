@@ -32,6 +32,7 @@ import { RowActions, type RowAction } from '../components/RowActions';
 import { deliveryToast } from '../lib/emailDelivery';
 import Icon from '../components/Icon';
 import { hasRealEmail } from '../lib/pin';
+import { isFieldRole } from '../lib/fieldRoles';
 
 /* ------------------------------------------------------------------ *
  * Users and roles — three tabs (routes.json → SYSTEM → UsersPage):
@@ -69,8 +70,6 @@ interface Row {
 }
 interface Payload { data: Row[]; generatedAt: string; rolesField?: boolean }
 
-/** The departments and positions come from the managed list (Permissions > Departments and positions), so nothing is typed
- *  here. Cleaners and technicians are not offered: they are added on HR > Employees. */
 const departmentNote = (d: Department | undefined): string | null => (d ? KIND_NOTE[d.kind] ?? null : null);
 
 type CompanyFilter = 'all' | Company;
@@ -97,24 +96,31 @@ const FALLBACK: Payload = {
   ],
 };
 
+/** An account that was invited and never signed in: the invitation can be sent again or cancelled. */
+const neverSignedIn = (u: Row): boolean => u.mustChangePassword && !u.lastLoginAt;
+
 /** Invited but never signed in is a distinct state from active — an account on
  *  a temporary password is a security item, not a neutral one. Owners are portal
  *  users, never part of the staff account states. */
 function status(u: Row): { label: string; tone: Tone } {
   if (!u.isActive) return { label: 'Inactive', tone: 'neutral' };
   if (u.isLocked) return { label: 'Locked', tone: 'critical' };
-  if (u.role === 'owner') return { label: 'Portal only', tone: 'neutral' };
+  if (u.role === 'owner') return neverSignedIn(u) ? { label: 'Has not signed in yet', tone: 'warning' } : { label: 'Portal only', tone: 'neutral' };
   if (u.mustChangePassword && !u.lastLoginAt) return { label: 'Invited', tone: 'warning' };
   return { label: 'Active', tone: 'success' };
 }
 
-const isInvited = (u: Row) => status(u).label === 'Invited';
+const isFieldLogin = (u: Pick<Row, 'role'>): boolean => isFieldRole(u.role);
+// A locked invitee still counts: they need the invitation, and sending it again unlocks them. Owners are not staff invitees.
+const isInvited = (u: Row) => u.isActive && neverSignedIn(u) && u.role !== 'owner' && !isFieldLogin(u);
 /** "7 active, 7 invited, 2 switched off": the same states as the table's Status column, so the numbers add up. */
 function accountsBreakdown(rows: Row[]) {
   const by = (label: string) => rows.filter(r => status(r).label === label).length;
-  return ([['Active', 'active'], ['Invited', 'invited'], ['Locked', 'locked'], ['Inactive', 'switched off'], ['Portal only', 'owner logins']] as const)
+  return ([['Active', 'active'], ['Invited', 'invited'], ['Locked', 'locked'], ['Inactive', 'switched off'], ['Portal only', 'owner logins'], ['Has not signed in yet', 'owner invitations not used']] as const)
     .map(([label, word]) => [by(label), word] as const).filter(([n]) => n > 0).map(([n, word]) => `${count(n)} ${word}`).join(', ');
 }
+const SIGNED_OUT_NOTE = 'They have been signed out on every device. When they sign in with this, they must choose their own password before they can do anything else.';
+const FIRST_PIN_NOTE = 'Give this to them in person. On the field app they sign in with the employee ID and this PIN, then choose their own PIN.';
 const NO_MAIL_INVITE = 'To get them in now, use Reset password in their row menu and pass the temporary password on yourself.';
 
 /** When the newest invitation went out, and a Resend button for management. */
@@ -188,6 +194,12 @@ export default function UsersPage() {
   const departmentById = useMemo(() => new Map(departments.map(d => [d.id, d])), [departments]);
   // A row from before the managed list has only the text, so it is matched by name.
   const departmentOfRow = useMemo(() => (u: Row) => (u.departmentId ? departmentById.get(u.departmentId) : undefined) ?? departments.find(x => x.name === u.department), [departmentById, departments]);
+  const deskDepartments = useMemo(() => departments.filter(d => !isFieldKind(d.kind)), [departments]);
+  const editDepartmentsOf = (u: Row): Department[] => {
+    if (!isFieldLogin(u)) return deskDepartments;
+    const ownDepartment = departmentOfRow(u);
+    return ownDepartment ? [ownDepartment] : [];
+  };
   const positionById = useMemo(() => new Map(departments.flatMap(d => d.positions.map(p => [p.id, { position: p, department: d }] as const))), [departments]);
   const extraPlacesOf = useMemo(() => (u: Row) => (u.extraRoles ?? []).flatMap(r => {
     const hit = positionById.get(r.positionId);
@@ -276,11 +288,13 @@ export default function UsersPage() {
   const [departmentId, setDepartmentId] = useState('');
   const [positionId, setPositionId] = useState('');
   const [side, setSide] = useState<UserSide>('conts');
+  const [invitePhone, setInvitePhone] = useState('');
+  const inviteIsField = !!departmentId && isFieldKind(departmentById.get(departmentId)?.kind ?? 'staff');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [lastTempPassword, setLastTempPassword] = useState<{ name: string; password: string } | null>(null);
 
   function resetInvite() {
-    setInviteOpen(false); setFullName(''); setEmail('');
+    setInviteOpen(false); setFullName(''); setEmail(''); setInvitePhone('');
     setManagerId(''); setDepartmentId(''); setPositionId(''); setSide('conts'); setFieldErrors({}); setBusy(false);
   }
 
@@ -289,14 +303,23 @@ export default function UsersPage() {
     if (busy) return;
     const errs: Record<string, string> = {};
     if (!fullName.trim()) errs.fullName = 'Enter a full name.';
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) errs.email = 'Enter a valid work email.';
-    if (rows.some(r => r.email.toLowerCase() === email.trim().toLowerCase())) errs.email = 'That email already has an account.';
+    if (inviteIsField) {
+      const phoneErr = phoneProblem(invitePhone);
+      if (phoneErr) errs.phone = phoneErr;
+    } else {
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) errs.email = 'Enter a valid work email.';
+      if (rows.some(r => r.email.toLowerCase() === email.trim().toLowerCase())) errs.email = 'That email already has an account.';
+    }
     if (!departmentId) errs.departmentId = 'Pick a department.';
     const positionProblem = positionProblemOf(departmentById.get(departmentId), positionId);
     if (positionProblem) errs.positionId = positionProblem;
     if (Object.keys(errs).length) { setFieldErrors(errs); return; }
 
     setBusy(true); setFieldErrors({});
+    if (inviteIsField) {
+      await submitFieldPerson();
+      return;
+    }
     try {
       const res = await api.post<{ id: string; delivery: string; reason?: string }>('/users', {
         fullName: fullName.trim(), email: email.trim(), side, departmentId, positionId: positionId || null, managerId: managerId || null,
@@ -309,6 +332,23 @@ export default function UsersPage() {
     } catch (err) {
       if (err instanceof ApiFailure && err.fields) setFieldErrors(err.fields);
       toast({ tone: 'critical', title: 'The invitation was not sent.', body: errorMessage(err, 'Try again in a moment.') });
+      setBusy(false);
+    }
+  }
+
+  async function submitFieldPerson() {
+    const name = fullName.trim();
+    try {
+      const addedLogin = await api.post<{ userId: string; employeeId: string; pin: string }>('/users', {
+        fullName: name, phone: invitePhone.trim() || null, departmentId, positionId, managerId: managerId || null,
+      });
+      toast({ tone: 'success', title: `${name} added.`, body: 'They are on HR > Employees too. Pass on the employee ID and PIN below.' });
+      setTempShown({ name, email: addedLogin.employeeId, password: addedLogin.pin, note: FIRST_PIN_NOTE });
+      reload();
+      resetInvite();
+    } catch (err) {
+      if (err instanceof ApiFailure && err.fields) setFieldErrors(err.fields);
+      toast({ tone: 'critical', title: `${name} was not added.`, body: errorMessage(err, 'Try again in a moment.') });
       setBusy(false);
     }
   }
@@ -368,7 +408,7 @@ export default function UsersPage() {
   // once, it is shown here once to be passed on, and it is dropped from memory when this box closes.
   // See functions/api/users/[id]/security.ts.
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null);
-  const [tempShown, setTempShown] = useState<{ name: string; email: string; password: string } | null>(null);
+  const [tempShown, setTempShown] = useState<{ name: string; email: string; password: string; note: string } | null>(null);
 
   function confirmResend(u: Row) {
     setConfirm({
@@ -445,30 +485,33 @@ export default function UsersPage() {
   actionsRef.current = u => actionsFor(u);
   function actionsFor(u: Row): RowAction[] {
     const self = u.id === me?.id;
-    const invited = status(u).label === 'Invited';
+    const invited = neverSignedIn(u);
     // Only management may change an account (functions/api/users/[id].ts); others read the list.
     if (!canManage) return [];
     const items: RowAction[] = [{ key: 'edit', label: 'Edit user info', icon: 'Pencil', run: () => openEdit(u) }];
-    if (u.isActive && invited) items.push({ key: 'invite', label: 'Resend invitation', icon: 'Send', run: () => confirmResend(u) });
-    if (u.isActive && !invited) items.push({ key: 'reset', label: 'Email a password reset link', icon: 'Mail', run: () => setConfirm({
+    const field = isFieldLogin(u);
+    if (u.isActive && invited && !field) items.push({ key: 'invite', label: 'Resend invitation', icon: 'Send', run: () => confirmResend(u) });
+    if (u.isActive && !invited && !field) items.push({ key: 'reset', label: 'Email a password reset link', icon: 'Mail', run: () => setConfirm({
       title: `Send ${personName(u.fullName)} a password reset link?`,
       body: 'They get an email with a link to choose a new password. It works once and expires in 60 minutes. Their current password keeps working until they use it.',
       meta: `Sent to ${u.email}`, confirmLabel: 'Send link', busyLabel: 'Sending…',
       onConfirm: () => act(u, security(u, 'reset_email'), `Reset link sent to ${u.email}.`),
     }) });
-    if (u.isActive && !invited) items.push({ key: 'link', label: 'Get a reset link to pass on', icon: 'Link', run: () => makeResetLink(u) });
-    if (u.isActive && !self) items.push({ key: 'temp', label: 'Reset password', icon: 'KeyRound', run: () => setConfirm({
-      title: `Reset ${personName(u.fullName)}'s password?`,
-      body: 'Their current password stops working and they are signed out on every device now. You get a temporary password to give them; when they sign in with it, they must choose their own before they can do anything else.',
+    // Never for another management account (owner, 24 Nov 2026; reset-link.ts refuses it too).
+    if (u.isActive && !invited && !field && u.role !== 'management') items.push({ key: 'link', label: 'Get a reset link to pass on', icon: 'Link', run: () => makeResetLink(u) });
+    // Nor a temporary password (users/[id]/security.ts refuses it): they use the emailed link.
+    if (u.isActive && !self && u.role !== 'management') items.push({ key: 'temp', label: field ? 'Reset PIN' : 'Reset password', icon: 'KeyRound', run: () => setConfirm({
+      title: `Reset ${personName(u.fullName)}'s ${field ? 'PIN' : 'password'}?`,
+      body: 'Their current password stops working and they are signed out on every device now, connected AI apps included. You get a temporary password to give them; when they sign in with it, they must choose their own before they can do anything else.',
       confirmLabel: 'Reset and sign out', busyLabel: 'Resetting…', danger: true,
       onConfirm: () => act(u, async () => {
         const res = await api.post<{ tempPassword: string }>(`/users/${u.id}/security`, { action: 'temp_password' });
-        setTempShown({ name: personName(u.fullName), email: hasRealEmail(u.email) ? u.email : u.employeeId ?? u.email, password: res.tempPassword });
+        setTempShown({ name: personName(u.fullName), email: hasRealEmail(u.email) ? u.email : u.employeeId ?? u.email, password: res.tempPassword, note: SIGNED_OUT_NOTE });
       }, `${personName(u.fullName)}'s password was reset.`, 'They have been signed out on every device.'),
     }) });
     if (!self) items.push({ key: 'revoke', label: 'Sign out everywhere', icon: 'LogOut', run: () => setConfirm({
       title: `Sign ${personName(u.fullName)} out everywhere?`,
-      body: 'Ends their sessions on every phone and computer straight away. Their password does not change, so they can sign in again. Use this for a lost phone or a shared computer.',
+      body: 'Ends their sessions on every phone and computer straight away, and disconnects their AI apps. Their password does not change, so they can sign in again. Use this for a lost phone or a shared computer.',
       confirmLabel: 'Sign out everywhere', busyLabel: 'Signing out…', danger: true,
       onConfirm: () => act(u, security(u, 'revoke_sessions'), `${personName(u.fullName)} has been signed out on every device.`),
     }) });
@@ -496,8 +539,14 @@ export default function UsersPage() {
       confirmLabel: 'Switch on', busyLabel: 'Saving…',
       onConfirm: () => act(u, setActive(u, true), `${personName(u.fullName)}'s account is switched back on.`),
     }) });
+    if (!self && neverSignedIn(u) && !field) items.push({ key: 'cancel', label: 'Cancel invitation', icon: 'Trash2', danger: true, run: () => setConfirm({
+      title: `Cancel ${personName(u.fullName)}'s invitation?`,
+      body: 'The account is removed and the email is free to invite again. Use this when the wrong person or the wrong address was invited.',
+      meta: u.email, confirmLabel: 'Cancel invitation', busyLabel: 'Removing…', danger: true,
+      onConfirm: () => act(u, () => api.del(`/users/${u.id}`), `${personName(u.fullName)}'s invitation is cancelled.`),
+    }) });
     // Grouped like the menu reads: account first, then sign-in security, then what locks the person out.
-    const groupOf = (a: RowAction): string => (a.key === 'off' ? 'Danger zone' : ACCOUNT_KEYS.has(a.key) ? 'Account' : 'Security');
+    const groupOf = (a: RowAction): string => (a.key === 'off' || a.key === 'cancel' ? 'Danger zone' : ACCOUNT_KEYS.has(a.key) ? 'Account' : 'Security');
     const order = ['Account', 'Security', 'Danger zone'];
     return items.map(a => ({ ...a, group: groupOf(a) })).sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
   }
@@ -511,10 +560,10 @@ export default function UsersPage() {
     if (!editing || busy) return;
     const errs: { fullName?: string; email?: string; phone?: string; positionId?: string } = {};
     if (!editName.trim()) errs.fullName = 'Enter a name.';
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(editEmail)) errs.email = 'Enter a valid email address.';
-    // Only owners have a phone here; staff are invited without one, so their edit form matches.
+    const editingField = isFieldLogin(editing);
+    if (!editingField && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(editEmail)) errs.email = 'Enter a valid email address.';
     const isOwner = editing.role === 'owner';
-    const phoneErr = isOwner ? phoneProblem(editPhone) : null;
+    const phoneErr = isOwner || editingField ? phoneProblem(editPhone) : null;
     if (phoneErr) errs.phone = phoneErr;
     const positionProblem = isOwner ? null : positionProblemOf(departmentById.get(editDepartmentId), editPositionId);
     if (positionProblem) errs.positionId = positionProblem;
@@ -527,17 +576,21 @@ export default function UsersPage() {
     const editedPosition = editedDept?.positions.find(p => p.id === editPositionId);
     const placeChanged = !isOwner && (editDepartmentId !== (departmentOfRow(editing)?.id ?? '') || editPositionId !== (editing.positionId ?? '') || editSide !== mainSideOf(editing)) || editExtrasChanged;
     const extraPositionIds = editTakesExtras ? editExtras.filter(id => id !== editPositionId) : [];
-    const patch = {
-      managerId: editManager || null, isActive: editActive,
-      fullName: editName.trim(), email: editEmail.trim().toLowerCase(),
-      ...(isOwner ? { phone: editPhone.trim() || null } : { side: editSide, departmentId: editDepartmentId, positionId: editPositionId || null }),
-      ...(!isOwner && data?.rolesField ? { extraPositionIds } : {}),
-    };
+    const patch = editingField
+      ? { managerId: editManager || null, isActive: editActive, fullName: editName.trim(), phone: editPhone.trim() || null, positionId: editPositionId || null }
+      : {
+        managerId: editManager || null, isActive: editActive,
+        fullName: editName.trim(), ...(isOwner ? {} : { email: editEmail.trim().toLowerCase() }),
+        ...(isOwner ? { phone: editPhone.trim() || null } : { side: editSide, departmentId: editDepartmentId, positionId: editPositionId || null }),
+        ...(!isOwner && data?.rolesField ? { extraPositionIds } : {}),
+      };
     try {
       await api.patch(`/users/${editing.id}`, patch);
       setEdits(m => ({ ...m, [editing.id]: {
-        ...m[editing.id], managerId: patch.managerId, isActive: patch.isActive, fullName: patch.fullName, email: patch.email,
-        ...(isOwner ? { phone: editPhone.trim() || null } : { side: editSide, departmentId: editDepartmentId, positionId: editPositionId || null, department: editedDept?.name ?? null, position: editedPosition?.name ?? null }),
+        ...m[editing.id], managerId: patch.managerId, isActive: patch.isActive, fullName: patch.fullName,
+        ...(editingField || isOwner ? {} : { email: editEmail.trim().toLowerCase() }),
+        ...(isOwner || editingField ? { phone: editPhone.trim() || null } : {}),
+        ...(isOwner ? {} : { side: editSide, departmentId: editDepartmentId, positionId: editPositionId || null, department: editedDept?.name ?? null, position: editedPosition?.name ?? null }),
         ...(!isOwner && data?.rolesField ? { extraRoles: extraPositionIds.flatMap(id => { const hit = positionById.get(id); return hit ? [{ positionId: id, departmentId: hit.department.id }] : []; }) } : {}),
       } }));
       toast({
@@ -659,7 +712,7 @@ export default function UsersPage() {
           toolbar={<Segmented label="Company" options={companyFilterOptions} value={companyFilter} onChange={setCompanyFilter} />}
           filtered={companyFilter !== 'all'} onClearFilters={() => setCompanyFilter('all')}
           loading={loading} error={error} onRetry={reload} onRowClick={u => setViewingId(u.id)}
-          pageSize={0} noun={['account', 'accounts']} exportName="users"
+          pageSize={0} noun={['account', 'accounts']} exportName="users" defaultSort="name:asc"
           header={
             <div className="py-3 px-[22px] max-md:px-4 [border-bottom:1px_solid_var(--color-line)] text-meta text-muted-ink">
               Department and position set what a person can do. The reporting line is separate: see the organisation chart.
@@ -715,26 +768,30 @@ export default function UsersPage() {
       {/* ------------------------------ Invite modal ------------------------------ */}
       {inviteOpen && (
         <Modal
-          title="Invite a new user"
-          sub="They are emailed a temporary password and must set their own on first sign-in."
+          title={inviteIsField ? 'Add a cleaner or technician' : 'Invite a new user'}
+          sub={inviteIsField
+            ? 'They sign in to the field app with an employee ID and a PIN, shown once after you add them.'
+            : 'They are emailed a temporary password and must set their own on first sign-in.'}
           onClose={resetInvite}
           footer={
             <>
               <Button variant="secondary" size="sm" onClick={resetInvite} disabled={busy}>Cancel</Button>
-              <Button variant="primary" size="sm" type="submit" form="invite-form" loading={busy}>Send invitation</Button>
+              <Button variant="primary" size="sm" type="submit" form="invite-form" loading={busy}>{inviteIsField ? 'Add and get PIN' : 'Send invitation'}</Button>
             </>
           }
         >
           <form id="invite-form" onSubmit={submitInvite} className="flex flex-col gap-4">
             <Field label="Full name" value={fullName} onChange={e => setFullName(e.target.value)} placeholder="Jane Tan" error={fieldErrors.fullName} />
-            <Field label="Work email" type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="jane@theconts.com" error={fieldErrors.email} />
+            {inviteIsField
+              ? <PhoneInput label="Phone" value={invitePhone} onChange={setInvitePhone} error={fieldErrors.phone} />
+              : <Field label="Work email" type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="jane@theconts.com" error={fieldErrors.email} />}
             <PlaceFields departments={departments} side={side} onSide={setSide} departmentId={departmentId} positionId={positionId}
               onDepartment={v => { setDepartmentId(v); setPositionId(''); }} onPosition={setPositionId}
               errors={{ side: fieldErrors.side, departmentId: fieldErrors.departmentId, positionId: fieldErrors.positionId }} />
             <Select label="Reports to" showLabel size="md" value={managerId} onChange={setManagerId} placeholder="No manager"
               options={managerOptions(staff)} />
             <div className="text-meta text-muted-ink leading-[1.5]">
-              Works on closes the other side’s screens; the department and position set their permissions. The reporting line is for escalation and rosters only. Cleaners and technicians are added on HR &gt; Employees, and owners from their own record under Owners.
+              Works on closes the other side’s screens; the department and position set their permissions. The reporting line is for escalation and rosters only. A cleaner or technician added here is on HR &gt; Employees too. Owners are added from their own record under Owners.
             </div>
           </form>
           {lastTempPassword && (
@@ -762,9 +819,11 @@ export default function UsersPage() {
         >
           <form id="edit-form" onSubmit={submitEdit} className="flex flex-col gap-4">
             <Field label="Full name" value={editName} onChange={e => setEditName(e.target.value)} error={editErrors.fullName} />
-            <Field label="Email" type="email" value={editEmail} onChange={e => setEditEmail(e.target.value)} error={editErrors.email} />
-            {editing.role === 'owner' && <PhoneInput label="Phone" value={editPhone} onChange={setEditPhone} error={editErrors.phone} />}
-            {editing.role !== 'owner' && <PlaceFields departments={departments} side={editSide} onSide={setEditSide} departmentId={editDepartmentId} positionId={editPositionId}
+            {!isFieldLogin(editing) && <Field label="Email" type="email" value={editEmail} onChange={e => setEditEmail(e.target.value)} error={editErrors.email}
+              disabled={editing.role === 'owner' || (editing.role === 'management' && editing.id !== me?.id)}
+              help={editing.role === 'owner' ? 'Change it on their profile under Owners.' : editing.role === 'management' && editing.id !== me?.id ? 'Only they can change this email.' : undefined} />}
+            {(editing.role === 'owner' || isFieldLogin(editing)) && <PhoneInput label="Phone" value={editPhone} onChange={setEditPhone} error={editErrors.phone} />}
+            {editing.role !== 'owner' && <PlaceFields departments={editDepartmentsOf(editing)} side={editSide} onSide={setEditSide} departmentId={editDepartmentId} positionId={editPositionId}
               onDepartment={v => { setEditDepartmentId(v); setEditPositionId(''); }} onPosition={setEditPositionId}
               errors={{ side: editErrors.side, departmentId: editErrors.departmentId, positionId: editErrors.positionId }} />}
             {editTakesExtras && (
@@ -842,7 +901,7 @@ export default function UsersPage() {
               <div className="text-heading font-semibold font-mono mt-1 select-all break-all">{tempShown.password}</div>
             </div>
             <span className="text-meta text-muted-ink leading-[1.5]">
-              They have been signed out on every device. When they sign in with this, they must choose their own password before they can do anything else.
+              {tempShown.note}
             </span>
           </div>
         </Modal>
@@ -892,7 +951,7 @@ function PlaceFields({ departments, side, onSide, departmentId, positionId, onDe
   onDepartment: (id: string) => void; onPosition: (id: string) => void;
   errors: { side?: string; departmentId?: string; positionId?: string };
 }) {
-  const offered = departments.filter(d => !isFieldKind(d.kind));
+  const offered = departments;
   const dept = offered.find(d => d.id === departmentId);
   const hasNoPositions = !!dept && dept.positions.length === 0;
   const pickDepartment = (id: string) => {
@@ -930,7 +989,7 @@ function PlaceFields({ departments, side, onSide, departmentId, positionId, onDe
           <span>{dept.name} has no positions yet. Add one under Permissions &gt; Setup first, then pick it here.</span>
         </div>
       )}
-      {offered.length === 0 && <span className="text-meta text-muted-ink">No office department yet. Add one under Permissions, Setup.</span>}
+      {offered.length === 0 && <span className="text-meta text-muted-ink">No department yet. Add one under Permissions, Setup.</span>}
     </div>
   );
 }

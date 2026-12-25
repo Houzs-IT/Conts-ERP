@@ -10,8 +10,11 @@
      • an old contract: its billed-before-go-live amount is filled first (no journal), and invoices continue after it;
      • a contract credit lowers revenue from the last tier back and Cr's the customer; a negative instalment Cr's the
        advance (the VO already lowered the customer); a credit above net billed is refused;
-     • cancel clears the advance left: Dr advance / Cr customer. */
+     • cancel clears the advance left: Dr advance / Cr customer;
+     • an inhouse contract's revenue names the In-house Reno team, on an invoice, a credit and a reversal alike;
+     • an invoice refused at its issue is booked by hand once the cause is put right. */
 
+import { Hono } from 'hono';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { fakeSb, type Row } from '../src/scm/lib/fake-postgrest';
 import { cancelGate, contractPostingState, postContractCancel, postContractChange } from '../src/acc/reno-ledger';
@@ -19,6 +22,7 @@ import { postSiRevenue, reverseSiRevenue } from '../src/scm/lib/post-si-revenue'
 import { cancelCreditNote, postCreditNote } from '../src/acc/credit-notes';
 import { assembleView, billInstalment, creditContract } from '../src/scm/lib/renovation-billing';
 import type { RenoDb } from '../src/scm/lib/renovation-db';
+import { postSiHandler } from '../src/scm/routes/accounting';
 
 const CO = 2;
 const SO = '2990-SO-2611-001';
@@ -29,6 +33,8 @@ const CHART: Row[] = [
   acct('301-0000', 'TRADE DEBTORS - RENOVATION', 'ASSET', { special_type: 'SDC' }),
   acct('480-0000', 'ADVANCE FROM CUSTOMERS - DREAM CRAFTER', 'LIABILITY'),
   acct('480-S012', 'SKYLINE D-25-13', 'LIABILITY', { parent_code: '480-0000' }),
+  acct('481-0000', 'ADVANCE FROM CUSTOMERS - THE CONTS', 'LIABILITY'),
+  acct('481-T001', 'INHOUSE PROJECT', 'LIABILITY', { parent_code: '481-0000' }),
   acct('505-0000', 'DESIGN FEE', 'INCOME'),
   acct('501-0020', 'RENOVATION - ELECTRICAL', 'INCOME'),
   acct('501-0030', 'RENOVATION - CEILING', 'INCOME'),
@@ -43,7 +49,7 @@ const product = (code: string, group: string | null, sub: string | null): Row =>
 
 /* The plan's contract: Service 2,000 / Fixture (electrical 4,000, ceiling 5,000) / Carpentry 6,000 / Furniture 83,000
    = RM 100,000, chew's cancel example. */
-function harness(over: { soDate?: string; billedBefore?: number; items?: Row[]; products?: Row[] } = {}) {
+function harness(over: { soDate?: string; billedBefore?: number; items?: Row[]; products?: Row[]; advance?: string } = {}) {
   return fakeSb({
     accounts: CHART.map((r) => ({ ...r })),
     companies: [{ id: CO, code: '2990', name: '2990' }],
@@ -69,7 +75,11 @@ function harness(over: { soDate?: string; billedBefore?: number; items?: Row[]; 
       { company_id: CO, sub_category_code: 'ELECTRICAL', sales_account: '501-0020' },
       { company_id: CO, sub_category_code: 'CEILING', sales_account: '501-0030' },
     ],
-    reno_so_contracts: [{ so_doc_no: SO, company_id: CO, advance_account_code: '480-S012', billed_before_golive_sen: over.billedBefore ?? 0 }],
+    reno_so_contracts: [{ so_doc_no: SO, company_id: CO, advance_account_code: over.advance ?? '480-S012', billed_before_golive_sen: over.billedBefore ?? 0 }],
+    acc_sub_departments: [
+      { id: 'team-dc', company_id: CO, department: 'supply', name: 'Renovation (Dream Crafter)', fixed_key: 'dreamcrafter', active: true, sort: 1 },
+      { id: 'team-tc', company_id: CO, department: 'supply', name: 'In-house Reno (The Conts)', fixed_key: 'theconts', active: true, sort: 2 },
+    ],
     reno_revenue_allocations: [], reno_contract_credits: [], reno_instalment_bills: [],
     sales_invoices: [], sales_invoice_items: [], acc_credit_notes: [], acc_credit_note_lines: [],
     journal_entries: [], journal_entry_lines: [],
@@ -221,6 +231,19 @@ describe('renovation invoices by the waterfall', () => {
     ]);
   });
 
+  test('an old contract nobody gave a figure for continues after the whole contract AutoCount booked', async () => {
+    /* AutoCount had finished it (golive_contract_sen, billed_before_golive_sen blank); a VO since is billed here. */
+    const sb = harness({ soDate: '2026-10-10' });
+    Object.assign(sb.tables.reno_so_contracts[0], { billed_before_golive_sen: null, golive_contract_sen: 9_900_000 });
+    const { no } = await invoice(sb, 100_000, '2026-11-12');
+    expect(sb.tables.reno_revenue_allocations.filter((a) => a.source_type === 'OPENING').reduce((s, a) => s + Number(a.amount_sen), 0)).toBe(9_900_000);
+    /* The last tier, not Service all over again. */
+    expect(journalOf(sb, 'SI', no)).toEqual([
+      { account: '480-S012', dr: 100_000, cr: 0, party: null },
+      { account: '503-0010', dr: 0, cr: 100_000, party: null },
+    ]);
+  });
+
   test('a contract with no advance account leaves the invoice unposted, by name', async () => {
     const sb = harness();
     sb.tables.reno_so_contracts[0].advance_account_code = null;
@@ -320,6 +343,74 @@ describe('renovation credit notes', () => {
 
 /* What AutoCount invoiced before go-live is billed (plan Task 8 review): it counts in billedSen, the instalments it
    covers show as billed before go-live and are skipped, and the next one is worked out after it. */
+describe('the team a contract\'s revenue counts under', () => {
+  /** Each line of every journal of a kind: its account, and the team it names. */
+  const teams = (sb: Sb, sourceType: string) => {
+    const ids = sb.tables.journal_entries.filter((j) => j.source_type === sourceType).map((j) => j.id);
+    return sb.tables.journal_entry_lines.filter((l) => ids.includes(l.journal_entry_id)).map((l) => [l.account_code, l.sub_department_id ?? null]);
+  };
+
+  test('an inhouse contract: In-house Reno on its revenue, none on the advance or the customer', async () => {
+    const sb = harness({ advance: '481-T001' });
+    const { no, r } = await invoice(sb, 1_000_000);
+    expect(r).toMatchObject({ ok: true, status: 'posted' });
+    expect(teams(sb, 'SI')).toEqual([['481-T001', null], ['505-0000', 'team-tc'], ['501-0020', 'team-tc'], ['501-0030', 'team-tc']]);
+
+    const note = draftNote(sb, 'cn-9', '2990CN-2611-009', 500_000);
+    contractCredit(sb, 'cn-9', '2990CN-2611-009', 500_000);
+    expect(await postCreditNote(sb, { companyId: CO, note, actor: 'Finance' })).toMatchObject({ ok: true, status: 'posted' });
+    expect(teams(sb, 'CN')).toEqual([['301-0000', null], ['501-0020', 'team-tc'], ['501-0030', 'team-tc']]);
+
+    expect((await reverseSiRevenue(sb, no)).ok).toBe(true);
+    expect(teams(sb, 'SI_REVERSAL')).toEqual([['481-T001', null], ['505-0000', 'team-tc'], ['501-0020', 'team-tc'], ['501-0030', 'team-tc']]);
+  });
+
+  test('a Dream Crafter contract names none, as before', async () => {
+    const sb = harness();
+    await invoice(sb, 1_000_000);
+    expect(teams(sb, 'SI')).toEqual([['480-S012', null], ['505-0000', null], ['501-0020', null], ['501-0030', null]]);
+  });
+});
+
+describe('an invoice booked by hand after its booking was refused', () => {
+  test('refused with the reason, booked once the account is set, and never twice', async () => {
+    const sb = harness({ items: [item('s1', 200_000, 'RN-SVC', 1), item('l1', 300_000, 'RN-LAMP', 2)],
+      products: [product('RN-SVC', 'SERVICE', 'DESIGN_FEE'), product('RN-LAMP', 'LIGHTING', 'DOWNLIGHT')] });
+    const { no, r } = await invoice(sb, 300_000);
+    expect(r).toMatchObject({ ok: false, status: 'group_unbound' });
+
+    const app = new Hono();
+    app.use('*', async (c, next) => {
+      c.set('supabase' as never, sb as never);
+      c.set('companyId' as never, CO as never);
+      c.set('houzsUser' as never, { name: 'Chew', permissions_set: ['*'] } as never);
+      c.set('allowedCompanyIds' as never, [CO] as never);
+      await next();
+    });
+    app.post('/post/si/:invoiceNumber', postSiHandler as never);
+    const book = async () => { const res = await app.request(`/post/si/${no}`, { method: 'POST' }); return { status: res.status, body: await res.json() as Row }; };
+
+    const refused = await book();
+    expect(refused.status).toBe(400);
+    expect(refused.body).toMatchObject({ error: 'group_unbound' });
+    expect(refused.body.message).toContain('LIGHTING / DOWNLIGHT');
+    expect(sb.tables.journal_entries).toHaveLength(0);
+
+    sb.tables.acc_sub_category_accounts.push({ company_id: CO, sub_category_code: 'DOWNLIGHT', sales_account: '501-0090' });
+    const booked = await book();
+    expect(booked.status).toBe(200);
+    expect(booked.body).toMatchObject({ ok: true, totalSen: 300_000 });
+    expect(journalOf(sb, 'SI', no)).toEqual([
+      { account: '480-S012', dr: 300_000, cr: 0, party: null }, { account: '505-0000', dr: 0, cr: 200_000, party: null }, { account: '501-0090', dr: 0, cr: 100_000, party: null },
+    ]);
+
+    const again = await book();
+    expect(again.status).toBe(409);
+    expect(again.body).toMatchObject({ error: 'already_posted', existingJe: { je_no: booked.body.jeNo } });
+    expect(sb.tables.journal_entries).toHaveLength(1);
+  });
+});
+
 describe('billing an old contract after go-live', () => {
   const inst = [
     { id: 'a', seq: 1, label: 'Deposit', pctBp: 3000, description: '', stageCode: null, trigger: 'manual' },

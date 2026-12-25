@@ -12,6 +12,7 @@ import { PullToRefresh, PullToRefreshGuardProvider } from "./PullToRefresh";
 import { RowActionsMenu, type MenuItem } from "./RowActionsMenu";
 import { useBranding } from "../hooks/useBranding";
 import { CompanyMark } from "./CompanyMark";
+import { usePageHeaderOffset } from "./usePageHeaderOffset";
 
 interface Props {
   children: ReactNode;
@@ -229,6 +230,7 @@ export function PageHeader({
 }: PageHeaderProps) {
   const secondary = secondaryActions ?? [];
   const hasSecondary = secondary.length > 0;
+  const hasSingleSecondary = secondary.length === 1;
   const hasActions = !!actions || !!primaryAction || hasSecondary;
 
   const navigate = useNavigate();
@@ -260,27 +262,7 @@ export function PageHeader({
      position, unlike getBoundingClientRect().top on a sticky element) and the
      resolved `top` is read from the cascade, so this stays correct across the
      top-14/lg:top-12 switch without duplicating those numbers here. */
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    const el = hostRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const publish = () => {
-      const stickyTop = parseFloat(getComputedStyle(el).top);
-      const offset = (Number.isFinite(stickyTop) ? stickyTop : 0) + el.offsetHeight;
-      document.documentElement.style.setProperty("--page-header-offset", `${offset}px`);
-    };
-    publish();
-    const ro = new ResizeObserver(publish);
-    ro.observe(el);
-    // The sticky `top` is breakpoint-dependent, and a resize that changes only
-    // the breakpoint may not change our own box — observe the viewport too.
-    window.addEventListener("resize", publish);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", publish);
-      document.documentElement.style.removeProperty("--page-header-offset");
-    };
-  }, []);
+  const hostRef = usePageHeaderOffset();
 
   return (
     <div
@@ -330,7 +312,7 @@ export function PageHeader({
             onClick={() => { void goBack(); }}
             aria-label="Back"
             title="Back"
-            className="mb-1.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-ink-muted transition-[color,border-color,transform] motion-safe:hover:-translate-x-0.5 hover:border-accent/50 hover:text-accent sm:mb-2"
+            className="mb-1.5 flex h-8 w-8 max-sm:h-11 max-sm:w-11 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-ink-muted transition-[color,border-color,transform] motion-safe:hover:-translate-x-0.5 hover:border-accent/50 hover:text-accent sm:mb-2"
           >
             <ArrowLeft size={14} strokeWidth={2.2} />
           </button>
@@ -379,7 +361,7 @@ export function PageHeader({
               the rail renders at two sizes. The 11px uppercase label is what
               keeps it reading as secondary; the height is not. */}
           {hasSecondary && (
-            <div className="hidden items-center gap-1.5 sm:flex sm:gap-2">
+            <div className={hasSingleSecondary ? "flex items-center gap-1.5 sm:gap-2" : "hidden items-center gap-1.5 sm:flex sm:gap-2"}>
               {secondary.map((it, i) => {
                 const Icon = it.icon;
                 return (
@@ -387,7 +369,7 @@ export function PageHeader({
                     key={i}
                     type="button"
                     onClick={it.onClick}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft/50 hover:text-accent"
+                    className="inline-flex h-11 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-[11px] font-semibold uppercase sm:h-9 tracking-wider text-ink-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft/50 hover:text-accent"
                   >
                     <Icon size={13} />
                     {it.label}
@@ -399,7 +381,7 @@ export function PageHeader({
           {primaryAction}
           {/* Mobile (<sm): secondary actions collapse into a kebab so the
               header stays one row. Trigger sized to the 44 px touch floor. */}
-          {hasSecondary && (
+          {hasSecondary && !hasSingleSecondary && (
             <div className="sm:hidden">
               <RowActionsMenu items={secondary} title="More actions" size={44} />
             </div>

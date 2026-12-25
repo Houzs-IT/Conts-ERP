@@ -4,34 +4,38 @@
    showed the picker and others did not, and the card changed size from one screen to the next. */
 
 import { useMemo, useState, type ReactElement } from "react";
-import { ToggleGroup } from "../../components/scm-v2/ToggleGroup";
 import { PrintPreviewModal, type PrintPreviewRow } from "../../components/scm-v2/PrintPreviewModal";
 import { useSoInfoLists, useSoRooms } from "../projects/renovation/customerPropertyApi";
 import { projectDatesText } from "../projects/renovation/customerPropertyModel";
-import { categoryRooms } from "../../vendor/scm/lib/so-print-rooms";
+import { categoryRooms, newPageRooms } from "../../vendor/scm/lib/so-print-rooms";
 import type { SoPrintRooms } from "../../vendor/scm/lib/so-print-rooms";
+import { useContract } from "../../lib/renovation/api";
 import { useMfgProducts } from "../../vendor/scm/lib/mfg-products-queries";
+import { ALL_SO_PDF_COLUMNS, type SoPdfColumns } from "../../vendor/scm/lib/sales-order-pdf";
 import { useRenovationCatalog } from "../../vendor/scm/lib/renovation-catalog-queries";
 import { SoLinesViewToggle, type SoLinesView } from "./renovationSoAreaLines";
 
-type LineLike = { id: string; item_code: string };
+type LineLike = { id: string; item_code: string; description?: string | null };
 
 /** The order's rooms, its lines by category, the chosen PDF layout and what the PDF generator needs for it. */
-export function useSoPrintLayout(docNo: string | null | undefined, items: readonly LineLike[]) {
+export function useSoPrintLayout(docNo: string | null | undefined, items: readonly LineLike[], isCategoryShown = false) {
   /* Renovation mode (Conts, mig 0112): an order with rooms is shown and printed room by room. */
   const renoMode = useSoInfoLists().data?.ready === true;
   const renoRooms = useSoRooms(docNo ?? undefined, renoMode).data ?? null;
   /* The PDF's own layout (owner, 31 Oct 2026: "export PDF 应该都是 by default by area"). */
   const [printLayout, setPrintLayout] = useState<SoLinesView>("area");
-  const [isUnitPriceHidden, setIsUnitPriceHidden] = useState(false);
+  const [columns, setColumns] = useState<SoPdfColumns>(ALL_SO_PDF_COLUMNS);
+  /* CONTS-0130: with the Price tick off, these lines still print their unit price. Per print; not saved. */
+  const [pricedLineIds, setPricedLineIds] = useState<string[]>([]);
   const printRooms: SoPrintRooms | undefined = renoMode && renoRooms && renoRooms.roomSections.length > 0
     ? { order: renoRooms.roomSections, byItem: renoRooms.itemRooms } : undefined;
+  const areaBreaks = newPageRooms(useContract(printRooms && docNo ? docNo : undefined).data?.sections ?? []);
   /* The printed Start / End date are the linked project's (owner, 15 Oct 2026). The PDF's standard font has no em
      dash (it prints blank), so the print says "-" where the page says "—". */
   const renoDates = renoMode && renoRooms ? projectDatesText(renoRooms.project, "so") : null;
   const pdfText = (t: string) => t.replace(/—/g, "-");
   const printProjectDates = renoDates ? { start: pdfText(renoDates.start), end: pdfText(renoDates.end) } : undefined;
-  const catalogQ = useMfgProducts({ enabled: !!printRooms });
+  const catalogQ = useMfgProducts({ enabled: !!printRooms && (isCategoryShown || printLayout === "category") });
   const catalogNames = useRenovationCatalog();
   const categoryView = useMemo(() => {
     if (!printRooms || !catalogQ.data) return undefined;
@@ -39,20 +43,30 @@ export function useSoPrintLayout(docNo: string | null | undefined, items: readon
     return categoryRooms(items as never, (code) => products.get(code), { groups: catalogNames.groups, subs: catalogNames.all });
   }, [printRooms, catalogQ.data, items, catalogNames.groups, catalogNames.all]);
   /* "By item" prints the plain line list; until the catalog has loaded, "By category" prints by area. */
-  const pdfRooms = printLayout === "item" ? undefined : printLayout === "category" ? categoryView ?? printRooms : printRooms;
+  const byCategoryOrArea = printLayout === "item" ? undefined : printLayout === "category" ? categoryView ?? printRooms : printRooms;
+  const pdfRooms = byCategoryOrArea && byCategoryOrArea === printRooms && areaBreaks.length > 0 ? { ...byCategoryOrArea, breakBefore: areaBreaks } : byCategoryOrArea;
   return {
-    renoMode, renoRooms, renoDates, printRooms, categoryView, printLayout, setPrintLayout, isUnitPriceHidden, setIsUnitPriceHidden,
+    renoMode, renoRooms, renoDates, printRooms, categoryView, printLayout, setPrintLayout, columns, setColumns,
+    pricedLineIds, setPricedLineIds, lines: items,
     /** The generator's last argument (generateSalesOrderPdf opts). */
-    pdfOpts: { rooms: pdfRooms, projectDates: printProjectDates, isUnitPriceHidden },
+    pdfOpts: { rooms: pdfRooms, projectDates: printProjectDates, columns, pricedLineIds },
   };
 }
 
-const UNIT_PRICE_OPTIONS = [
-  { value: "show", label: "Show" },
-  { value: "hide", label: "Hide" },
-] as const;
+const COLUMN_CHOICES: ReadonlyArray<{ key: keyof SoPdfColumns; label: string }> = [
+  { key: "qty", label: "Qty" },
+  { key: "unit", label: "UOM" },
+  { key: "price", label: "Price" },
+  { key: "discount", label: "Discount" },
+  { key: "amount", label: "Amount" },
+  { key: "subtotal", label: "Subtotal" },
+  { key: "original", label: "Original total" },
+];
 
-type PrintLayoutChoices = Pick<ReturnType<typeof useSoPrintLayout>, "printRooms" | "printLayout" | "setPrintLayout" | "isUnitPriceHidden" | "setIsUnitPriceHidden">;
+type PrintLayoutChoices = Pick<
+  ReturnType<typeof useSoPrintLayout>,
+  "printRooms" | "printLayout" | "setPrintLayout" | "columns" | "setColumns" | "pricedLineIds" | "setPricedLineIds" | "lines"
+>;
 
 function PrintLayoutOptions({ layout }: { layout: PrintLayoutChoices }): ReactElement {
   const optionRow = "flex flex-wrap items-center justify-between gap-x-3 gap-y-2";
@@ -65,14 +79,39 @@ function PrintLayoutOptions({ layout }: { layout: PrintLayoutChoices }): ReactEl
         </div>
       )}
       <div className={optionRow}>
-        <span className="text-[12px] font-semibold text-ink-secondary">Per unit price</span>
-        <ToggleGroup
-          label="Per unit price"
-          options={UNIT_PRICE_OPTIONS}
-          value={layout.isUnitPriceHidden ? "hide" : "show"}
-          onChange={(choice) => layout.setIsUnitPriceHidden(choice === "hide")}
-        />
+        <span className="text-[12px] font-semibold text-ink-secondary">Columns</span>
+        <span role="group" aria-label="Columns" className="flex flex-wrap gap-x-4 gap-y-1">
+          {COLUMN_CHOICES.map(({ key, label }) => (
+            <label key={key} className="flex min-h-7 items-center gap-1.5 text-[12.5px] text-ink [@media(pointer:coarse)]:min-h-11">
+              <input
+                type="checkbox"
+                checked={layout.columns[key]}
+                onChange={(e) => layout.setColumns({ ...layout.columns, [key]: e.target.checked })}
+              />
+              {label}
+            </label>
+          ))}
+        </span>
       </div>
+      {!layout.columns.price && layout.lines.length > 0 && (
+        <div className={optionRow}>
+          <span className="text-[12px] font-semibold text-ink-secondary">Price on</span>
+          <span role="group" aria-label="Price on" className="flex flex-wrap gap-x-4 gap-y-1">
+            {layout.lines.map((line) => (
+              <label key={line.id} className="flex min-h-7 items-center gap-1.5 text-[12.5px] text-ink [@media(pointer:coarse)]:min-h-11">
+                <input
+                  type="checkbox"
+                  checked={layout.pricedLineIds.includes(line.id)}
+                  onChange={(e) => layout.setPricedLineIds(e.target.checked
+                    ? [...layout.pricedLineIds, line.id]
+                    : layout.pricedLineIds.filter((id) => id !== line.id))}
+                />
+                {line.description || line.item_code}
+              </label>
+            ))}
+          </span>
+        </div>
+      )}
     </div>
   );
 }

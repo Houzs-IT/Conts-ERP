@@ -10,6 +10,8 @@ export const SCM_HANDOFF_KEYS = [
   "pcrFromOrderPicks",
   "pcrnFromReceivePicks",
   "piFromGrnPicks",
+  "poFromProductionPicks",
+  "poFromReceipt",
   "poFromSoPicks",
   "poNewDraft",
   "proFromSoPicks",

@@ -1,7 +1,9 @@
 # Checks every pull request into Property OS before it can merge: types, the production build, and the standards
-# checks in scripts/checks (docs/UI-STANDARDS.md). The deploy workflow only builds and uploads, so this is the gate.
+# checks in scripts/checks (docs/UI-STANDARDS.md). deploy-property-os.yml runs all of it again on main and publishes
+# only when it passes.
 name: CI
 on:
+  workflow_call:
   pull_request:
     # Order matters: the engine is skipped except the module Property OS imports (scripts/checks/shared-paths.mjs).
     paths:
@@ -13,7 +15,7 @@ on:
       - '!**/*.md'
       - 'engine/frontend/src/vendor/shared/format.ts'
 concurrency:
-  group: ci-${{ github.event.pull_request.number }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   property-os:
@@ -32,15 +34,106 @@ jobs:
         run: npx vite build
       - name: Standards checks
         run: npm run check
-      # Recording scanned utility bills on a throwaway PGlite database (no server needed).
-      - name: Scanned utility bills (utility-scan)
-        run: node scripts/api-checks/utility-scan.mjs
+      # The unit tests (src/lib/*.test.mjs), the AI Connector's write catalog ratchet among them: a new write route with
+      # no entry in functions/_lib/mcpCatalogData.ts fails here. They import TypeScript directly (type stripping).
+      - name: Unit tests
+        run: npm test
+        env:
+          NODE_OPTIONS: --experimental-strip-types
+
+  # Checks on a throwaway PGlite database of their own (no server needed): recording scanned utility bills, and the
+  # AI Connector's dry run on real routes.
+  own-database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [utility-scan, mcp-preview]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/api-checks/${{ matrix.check }}.mjs
 
   # Who may call what: every API handler as every role (rbac-matrix.mjs against rbac-matrix.expected.json) and the
   # editable permissions chart (role-access.mjs), against a real server on a throwaway Postgres built from
   # migrations-pg and the demo data. A new endpoint, or a change in who can reach one, fails here until
   # rbac-matrix.expected.json is updated in the same pull request.
   rbac:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # Not a real secret: the signing key of this throwaway server only, and the default in harness.mjs.
+      SESSION_SECRET: smoke-test-secret-not-real-0123456789
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Database (migrations, demo data, test accounts)
+        run: node scripts/ci-api-db.mjs
+        env:
+          CI_DB_URL: postgres://postgres@127.0.0.1:5432/ci
+      # The engine deploy gate: passes on a migrated database, fails once a file is pending.
+      - name: Migration gate (migrate-pg --check)
+        run: |
+          node scripts/migrate-pg.mjs --check
+          touch migrations-pg/9999_ci_pending.sql
+          if node scripts/migrate-pg.mjs --check > check.log; then echo "::error::--check passed with a pending migration"; exit 1; fi
+          grep -q 'pending: 9999_ci_pending.sql' check.log || { cat check.log; echo "::error::--check failed for another reason"; exit 1; }
+          rm migrations-pg/9999_ci_pending.sql
+        env:
+          DATABASE_URL: postgres://postgres@127.0.0.1:5432/ci
+      - name: Build
+        run: npx vite build
+      - name: Start the API
+        run: |
+          printf 'SESSION_SECRET="%s"\n' "$SESSION_SECRET" > .dev.vars
+          nohup npx wrangler pages dev dist --port 8788 > wrangler.log 2>&1 &
+          for i in $(seq 1 90); do
+            curl -sf http://localhost:8788/api/settings/public > /dev/null && exit 0
+            sleep 2
+          done
+          cat wrangler.log
+          exit 1
+        env:
+          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://pos_app:ci@127.0.0.1:5432/ci
+      - name: Permissions chart (role-access)
+        run: node scripts/api-checks/role-access.mjs
+        env:
+          API_BASE: http://localhost:8788
+      - name: Role x endpoint matrix (rbac-matrix)
+        run: node scripts/api-checks/rbac-matrix.mjs
+        env:
+          BASE: http://localhost:8788
+          BIGDATA_PORT: '5432'
+          BIGDATA_DB: ci
+      - name: Server log
+        if: failure()
+        run: tail -n 200 wrangler.log
+
+  # Money, owner statement and Demo mode checks, on a server and database of their own.
+  money-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -85,16 +178,6 @@ jobs:
           exit 1
         env:
           CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://pos_app:ci@127.0.0.1:5432/ci
-      - name: Permissions chart (role-access)
-        run: node scripts/api-checks/role-access.mjs
-        env:
-          API_BASE: http://localhost:8788
-      - name: Role x endpoint matrix (rbac-matrix)
-        run: node scripts/api-checks/rbac-matrix.mjs
-        env:
-          BASE: http://localhost:8788
-          BIGDATA_PORT: '5432'
-          BIGDATA_DB: ci
       - name: Unit costs (unit-costs)
         run: node scripts/api-checks/unit-costs.mjs
         env:
@@ -142,6 +225,11 @@ jobs:
           DB_URL: postgres://postgres@127.0.0.1:5432/ci
       - name: Owner statement close, GP and final (owner-close-final)
         run: node scripts/api-checks/owner-close-final.mjs
+        env:
+          API_BASE: http://localhost:8788
+          DB_URL: postgres://postgres@127.0.0.1:5432/ci
+      - name: Package D trackers, split pairs and data fix 0458 (grr-trackers)
+        run: node scripts/api-checks/grr-trackers.mjs
         env:
           API_BASE: http://localhost:8788
           DB_URL: postgres://postgres@127.0.0.1:5432/ci

@@ -2,7 +2,7 @@ import { mayWork } from '../../../_lib/access';
 import { type Env, one, run, json, fail, audit, nowIso, transaction } from '../../../_lib/db';
 import { requireSession } from '../../../_lib/auth';
 import { hasTechnicianList } from '../../../_lib/maintenance';
-import { followWorker, followDepartment } from '../../../_lib/fieldAccess';
+import { type FieldDetails, followWorker, followDepartment, followWorkerDetails } from '../../../_lib/fieldAccess';
 
 const EMPLOYMENT = ['internal', 'outsourced'];
 const MANAGE = ['management']; // everyone else follows the area's level (mayWork / maySee / mayRun)
@@ -25,6 +25,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const sets: string[] = [], args: unknown[] = [];
   const before: Record<string, unknown> = {}, after: Record<string, unknown> = {};
   let rename: string | null = null;
+  const loginDetails: FieldDetails = {};
 
   if (typeof b?.name === 'string') {
     const name = b.name.trim().slice(0, 80);
@@ -34,6 +35,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
       return fail('CONFLICT', `${name} is already on the list. Use a different name so jobs go to the right person.`, 409, { name: 'Already on the list.' });
     }
     sets.push('full_name = ?'); args.push(name); before.name = t.full_name; after.name = name;
+    loginDetails.fullName = name;
     if (name !== t.full_name) rename = name;
   }
   if (typeof b?.employmentType === 'string') {
@@ -51,6 +53,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (typeof b?.phone === 'string') {
     const p = b.phone.trim() ? b.phone.trim().slice(0, 40) : null;
     sets.push('phone = ?'); args.push(p); before.phone = t.phone; after.phone = p;
+    loginDetails.phone = p;
   }
   if (b?.isActive === true || b?.isActive === false) {
     if (b.isActive && !t.is_active && await one(env, 'SELECT 1 AS x FROM technicians WHERE is_active = 1 AND id <> ? AND lower(trim(full_name)) = lower(trim(?))', id, t.full_name)) {
@@ -66,6 +69,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const loginActive = b?.employmentType === 'outsourced' ? false : typeof b?.isActive === 'boolean' ? b.isActive && internal : null;
   await transaction(env, async tx => {
     await run(tx, `UPDATE technicians SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`, ...args, now, id);
+    await followWorkerDetails(tx, t.user_id, loginDetails);
     if (loginActive !== null && await followWorker(tx, t.user_id, loginActive)) after.appLogin = loginActive ? 'on' : 'off';
     const department = loginActive === null ? null : await followDepartment(tx, t.user_id);
     if (department) after.loginDepartment = department;

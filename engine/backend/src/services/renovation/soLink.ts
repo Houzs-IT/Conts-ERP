@@ -49,7 +49,7 @@ export function linkRefusal(
   if (so.status === "CANCELLED") return "so_cancelled";
   if (so.project_id != null && Number(so.project_id) !== p.projectId) return "so_has_other_project";
   if (so.project_id != null && Number(so.project_id) === p.projectId) return "already_linked";
-  if (p.projectProjectSo && so.so_kind === "RENOVATION") return "project_has_so";
+  /* A project may hold more than one sales order (owner, 26 Nov 2026), so a project that already has one takes another. */
   return null;
 }
 
@@ -104,7 +104,7 @@ export async function linkSoToProject(db: Db, projectId: number, docNo: string, 
   await shareBrandWithProject(db, docNo, projectId);
   /* The link is made; copying the SO's customer and property into the project must not undo or fail it. */
   try {
-    await copySoIntoProject(db, docNo, projectId, actorId, p.company_id);
+    await copySoIntoProject(db, docNo, projectId, actorId, p.company_id, { fillOnly: true });
   } catch (e) {
     console.error("[renovation] copy SO into project after link failed", e);
   }
@@ -163,8 +163,9 @@ export async function unlinkSoFromProject(db: Db, projectId: number, actorId: nu
   return { ok: true, docNo };
 }
 
-/** Open a project from an SO that has none: name, customer, building and unit come from the contract header, and the
-    brand from the SO, with its finance type (chew, 10 Nov 2026). */
+/** Open a project from an SO that has none: name, customer, building and unit come from the contract header (on an order
+    that is not a contract yet, from the order itself), and the brand from the SO, with its finance type (owner, 10 Nov
+    2026). */
 export async function createProjectFromSo(
   db: Db,
   docNo: string,
@@ -175,7 +176,8 @@ export async function createProjectFromSo(
 ): Promise<LinkResult & { projectId?: number; code?: string }> {
   const so = await db.prepare(
     `SELECT o.doc_no, o.so_kind, o.status::text AS status, o.project_id::int AS project_id, o.company_id::int AS company_id, o.debtor_name,
-            o.phone, o.email, o.agent, c.customer_name, c.building, c.unit_no, o.branding, c.brand_id::int AS brand_id
+            o.phone, o.email, o.agent, c.customer_name, coalesce(c.building, to_jsonb(o)->>'building') AS building,
+            coalesce(c.unit_no, to_jsonb(o)->>'unit_no') AS unit_no, o.branding, c.brand_id::int AS brand_id
        FROM scm.mfg_sales_orders o LEFT JOIN scm.reno_so_contracts c ON c.so_doc_no = o.doc_no WHERE o.doc_no = ?`,
   ).bind(docNo).first<SoForLink & {
     debtor_name: string | null; phone: string | null; email: string | null; agent: string | null; customer_name: string | null;

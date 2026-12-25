@@ -168,8 +168,9 @@ const lineSnapshot = (it: PrItemRow): LineDraft => ({
 });
 
 export const PurchaseReturnDetail = () => {
-  const { id } = useParams<{ id: string }>();
-  const detail = usePurchaseReturnDetail(id ?? null);
+  const { id: docRef } = useParams<{ id: string }>();
+  const detail = usePurchaseReturnDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.purchaseReturn?.id;
   const updateHeader = useUpdatePurchaseReturnHeader();
   const updateItem = useUpdatePurchaseReturnItem();
   const deleteItem = useDeletePurchaseReturnItem();
@@ -656,7 +657,7 @@ const SupplierCard = ({
               <InfoCell label="Reason" value={pr.reason || null} />
             </div>
             <div style={{ gridColumn: 'span 2' }}>
-              <InfoCell label="Notes" value={pr.notes || null} />
+              <InfoCell label="Remarks" value={pr.notes || null} />
             </div>
           </div>
         ) : (
@@ -690,7 +691,7 @@ const SupplierCard = ({
               onChange={(e) => onField('reason', e.target.value)} />
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
-            <span className={styles.fieldLabel}>Notes</span>
+            <span className={styles.fieldLabel}>Remarks</span>
             <input className={styles.fieldInput} value={draft.notes} disabled={locked}
               onChange={(e) => onField('notes', e.target.value)} />
           </label>

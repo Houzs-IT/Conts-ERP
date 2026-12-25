@@ -13,6 +13,7 @@ import { TableSkeleton } from '../components/DataState';
 import { useToast } from '../components/Toast';
 import { useApi } from '../lib/useApi';
 import { useSession } from '../lib/session';
+import { forgetEngineSignIn } from '../lib/enginePlaces';
 import { api, ApiFailure, errorMessage } from '../lib/api';
 import { date, dateTime, plural } from '../lib/format';
 import { SIGN_IN_METHOD, SIGN_IN_RESULT, deviceOf } from '../lib/signIns';
@@ -40,7 +41,8 @@ export default function AccountPage({ gate = false }: { gate?: boolean }) {
     setBusy(true);
     try {
       await api.post('/account/sign-out-others');
-      toast({ tone: 'success', title: 'Signed out of every other device.', body: 'This browser stays signed in.' });
+      toast({ tone: 'success', title: 'Signed out of every other device.', body: 'This browser stays signed in. Connected AI apps were disconnected.' });
+      forgetEngineSignIn();
       setConfirm(null);
       reload();
     } catch (err) {
@@ -78,6 +80,9 @@ export default function AccountPage({ gate = false }: { gate?: boolean }) {
   return (
     <div className="flex flex-col gap-4">
       <PageHeader title="My account" sub={user ? `${user.fullName} · ${user.employeeId ? `Employee ID ${user.employeeId}` : user.email}` : undefined} />
+      {!user?.employeeId && user?.role !== 'management' && (
+        <p className="m-0 text-meta text-muted-ink">To change your email, ask management.</p>
+      )}
       {twoStep}
       <PasswordCard pin={!!user?.employeeId} />
       {data?.devices && (
@@ -112,7 +117,7 @@ export default function AccountPage({ gate = false }: { gate?: boolean }) {
         <CardHeader title="Recent sign-ins" right={
           <Button variant="secondary" size="sm" onClick={() => setConfirm({
             title: 'Sign out of every other device?',
-            body: 'Every other phone and computer signed in as you is signed out now. This browser stays signed in. Use this if you signed in on a shared computer or lost a phone.',
+            body: 'Every other phone and computer signed in as you is signed out now, and your connected AI apps are disconnected. This browser stays signed in. Use this if you signed in on a shared computer or lost a phone.',
             confirmLabel: 'Sign out other devices', busyLabel: 'Signing out…', danger: true,
             onConfirm: signOutOthers,
           })}>Sign out other devices</Button>
@@ -331,7 +336,8 @@ function PasswordCard({ pin }: { pin: boolean }) {
     setBusy(true); setErrors({});
     try {
       await api.post('/account/password', { current, password: next });
-      toast({ tone: 'success', title: pin ? 'PIN changed.' : 'Password changed.', body: 'Use the new one next time you sign in.' });
+      toast({ tone: 'success', title: pin ? 'PIN changed.' : 'Password changed.', body: 'Every other device was signed out and connected AI apps were disconnected. This browser stays signed in.' });
+      forgetEngineSignIn();
       setCurrent(''); setNext('');
     } catch (err) {
       if (err instanceof ApiFailure && err.fields) setErrors(err.fields);
@@ -349,6 +355,7 @@ function PasswordCard({ pin }: { pin: boolean }) {
             <span key={p.label} className={`inline-flex items-center gap-1.5 text-meta ${p.ok ? 'text-success' : 'text-muted-ink'}`}><Icon name={p.ok ? 'CircleCheck' : 'Circle'} size="sm" style={{ width: 13, height: 13 }} />{p.label}</span>
           ))}
         </div>
+        <span className="text-meta text-muted-ink">Changing your {word} signs your other devices out.</span>
         <div><Button type="submit" variant="primary" size="sm" loading={busy} disabled={!policy.every(p => p.ok) || !current}>{pin ? 'Change PIN' : 'Change password'}</Button></div>
       </form>
     </Card>

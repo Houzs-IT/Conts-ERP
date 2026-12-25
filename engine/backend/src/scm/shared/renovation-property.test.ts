@@ -5,6 +5,8 @@ import {
   missingRoomSections,
   roomsWithLineRooms,
   parseCount,
+  bedroomsAsTyped,
+  parseBedrooms,
   projectNameFrom,
   REQUIRED_FIELDS,
   SHARED_FIELDS,
@@ -41,14 +43,14 @@ describe('reading the property fields', () => {
 
   test('invalid values come back as problems and as null', () => {
     const r = readPropertyInput({ propertyType: ' Condo ', layoutLabel: '3 bed 2 bath', bedrooms: '3', bathrooms: 'x', builtUpSqft: '-5' });
-    expect(r.value).toEqual({ propertyType: 'Condo', layoutLabel: '3 bed 2 bath', bedrooms: 3, bathrooms: null, builtUpSqft: null, landAreaSqft: null, landSize: '' });
+    expect(r.value).toEqual({ propertyType: 'Condo', layoutLabel: '3 bed 2 bath', bedrooms: 3, bedroomsText: '3', bathrooms: null, builtUpSqft: null, landAreaSqft: null, landSize: '' });
     expect(r.problems.map((p) => p.code)).toEqual(['bathrooms_invalid', 'sqft_invalid']);
   });
 });
 
 describe('what a renovation SO must have', () => {
   const full = {
-    customerName: 'Tan Ah Kow', phone: '+60123456789', address1: 'A-12-3 Skyline Residence',
+    customerName: 'Tan Ah Kow', phone: '+60123456789', address1: 'A-12-3 Skyline Residence', unitNo: 'A-12-3',
     property: { propertyType: 'Condo', layoutLabel: '3 bed 2 bath', bedrooms: 3, bathrooms: 2, builtUpSqft: 1100 },
   };
 
@@ -59,15 +61,28 @@ describe('what a renovation SO must have', () => {
 
   test('every missing field is named, in form order', () => {
     const p = renoSoRequiredProblems({
-      customerName: ' ', phone: '', address1: '',
+      customerName: ' ', phone: '', address1: '', unitNo: ' ', isNew: true,
       property: { propertyType: '', layoutLabel: '', bedrooms: null, bathrooms: null, builtUpSqft: null },
     });
-    expect(p.map((x) => x.field)).toEqual(['Customer name', 'Phone number', 'Address line 1', 'Property type', 'Layout', 'Built-up sq ft']);
+    expect(p.map((x) => x.field)).toEqual(['Customer name', 'Phone number', 'Address line 1', 'Address line 2', 'State', 'City', 'Postcode', 'Unit', 'Property type', 'Layout']);
   });
 
-  test('a layout label without its counts is not a layout', () => {
-    const p = renoSoRequiredProblems({ ...full, property: { ...full.property, bathrooms: null } });
-    expect(p.map((x) => x.field)).toEqual(['Layout']);
+  test('a blank unit is refused; a blank built-up size is accepted', () => {
+    expect(renoSoRequiredProblems({ ...full, unitNo: '  ' }).map((x) => x.field)).toEqual(['Unit']);
+    expect(renoSoRequiredProblems({ ...full, property: { ...full.property, builtUpSqft: null } })).toEqual([]);
+  });
+
+  test('a typed layout name counts without bedroom and bathroom counts', () => {
+    expect(renoSoRequiredProblems({ ...full, property: { ...full.property, layoutLabel: 'Duplex', bedrooms: null, bathrooms: null } })).toEqual([]);
+  });
+
+  test('a missing phone is named', () => {
+    expect(renoSoRequiredProblems({ ...full, phone: '' }).map((x) => x.field)).toEqual(['Phone number']);
+  });
+
+  test('the extra address lines are asked only of a new record', () => {
+    expect(renoSoRequiredProblems(full)).toEqual([]);
+    expect(renoSoRequiredProblems({ ...full, isNew: true }).map((x) => x.field)).toEqual(['Address line 2', 'State', 'City', 'Postcode']);
   });
 });
 
@@ -144,7 +159,7 @@ describe('the SO and the project ask for the same fields (owner, 14 Oct 2026)', 
     expect(SHARED_FIELDS.map((f) => f.key)).toEqual([
       'customerName', 'customerPhone', 'customerEmail', 'salespersonId',
       'address1', 'address2', 'state', 'city', 'postcode', 'country', 'salesLocation',
-      'building', 'unitNo', 'propertyType', 'layoutLabel', 'bedrooms', 'bathrooms', 'builtUpSqft', 'landAreaSqft', 'landSize',
+      'building', 'unitNo', 'propertyType', 'layoutLabel', 'bedrooms', 'bedroomsText', 'bathrooms', 'builtUpSqft', 'landAreaSqft', 'landSize',
     ]);
     expect(new Set(SHARED_FIELDS.map((f) => f.project)).size).toBe(SHARED_FIELDS.length);
     expect(new Set(SHARED_FIELDS.map((f) => f.so)).size).toBe(SHARED_FIELDS.length);
@@ -155,13 +170,51 @@ describe('the SO and the project ask for the same fields (owner, 14 Oct 2026)', 
   });
 
   test('the required list is what renoSoRequiredProblems asks for', () => {
-    const p = renoSoRequiredProblems({ customerName: '', phone: '', address1: '', property: { propertyType: '', layoutLabel: '', bedrooms: null, bathrooms: null, builtUpSqft: null } });
-    expect(p.map((x) => x.field)).toEqual([...REQUIRED_FIELDS]);
+    const missingProblems = renoSoRequiredProblems({ customerName: '', phone: '', address1: '', unitNo: '', isNew: true, property: { propertyType: '', layoutLabel: '', bedrooms: null, bathrooms: null, builtUpSqft: null } });
+    expect(missingProblems.map((x) => x.field)).toEqual([...REQUIRED_FIELDS]);
   });
 
   test("the project's single address text joins the structured address", () => {
     expect(siteAddressFromParts({ address1: 'B-8-2 Vista Harmoni', address2: 'Jalan Cheras', postcode: '56000', city: 'Kuala Lumpur', state: 'W.P. Kuala Lumpur' }))
       .toBe('B-8-2 Vista Harmoni\nJalan Cheras\n56000 Kuala Lumpur\nW.P. Kuala Lumpur');
     expect(siteAddressFromParts({ address1: 'Only line' })).toBe('Only line');
+  });
+});
+
+describe('bedrooms typed as 1+1', () => {
+  test('the typed text is shown only while it matches the count', () => {
+    expect(bedroomsAsTyped(1, '1+1')).toBe('1+1');
+    expect(bedroomsAsTyped(2, '1+1')).toBe('2');
+    expect(bedroomsAsTyped(1, null)).toBe('1');
+    expect(bedroomsAsTyped(null, '1+1')).toBe('');
+  });
+
+  test('parseBedrooms splits the typed text into a count and the text', () => {
+    expect(parseBedrooms('1+1')).toEqual({ count: 1, text: '1+1' });
+    expect(parseBedrooms('2')).toEqual({ count: 2, text: '2' });
+    expect(parseBedrooms('')).toEqual({ count: null, text: '' });
+    expect(Number.isNaN(parseBedrooms('1+').count)).toBe(true);
+  });
+
+  test('1+1 keeps its text and counts one bedroom: not 2, not 11', () => {
+    const r = readPropertyInput({ propertyType: 'Condo', layoutLabel: 'TYPE A 1+1', bedrooms: '1+1', bathrooms: '1', builtUpSqft: '500' });
+    expect(r.problems).toEqual([]);
+    expect(r.value.bedrooms).toBe(1);
+    expect(r.value.bedroomsText).toBe('1+1');
+  });
+
+  test('a plain count keeps its own text, so 2 stays apart from 1+1', () => {
+    const r = readPropertyInput({ bedrooms: '2', bathrooms: '1', builtUpSqft: '500' });
+    expect(r.value.bedrooms).toBe(2);
+    expect(r.value.bedroomsText).toBe('2');
+  });
+
+  test('a half-typed count is refused on Bedrooms', () => {
+    const r = readPropertyInput({ bedrooms: '1+', bathrooms: '1', builtUpSqft: '500' });
+    expect(r.problems.map((p) => p.field)).toEqual(['Bedrooms']);
+  });
+
+  test('the text is a shared field, stored on the project and the SO', () => {
+    expect(SHARED_FIELDS.find((f) => f.key === 'bedroomsText')).toEqual({ key: 'bedroomsText', project: 'bedrooms_text', so: 'bedrooms_text', kind: 'text' });
   });
 });

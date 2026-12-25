@@ -48,7 +48,9 @@ async function kpis(env: Env, period: string, money: boolean) {
       { key: 'income_per_unit', value: active.perUnit, currency: 'MYR', units: active.activeUnits },
       { key: 'adr', value: listed.adr, currency: 'MYR' },
       { key: 'revpar', value: listed.revpar, currency: 'MYR' },
-      { key: 'net_owner_payout', value: owners?.netPayout ?? 0, currency: 'MYR', estimate: true },
+      // The statement engine's own income for the same whole month and units beside the payout (the screen ignores it;
+      // the AI Connector's business_summary sets the two side by side on one basis, live test 14 Dec 2026).
+      { key: 'net_owner_payout', value: owners?.netPayout ?? 0, currency: 'MYR', estimate: true, statementIncome: owners?.income ?? 0, statementOperatorShare: owners?.operatorShare ?? 0 },
     ] : []),
   ];
 

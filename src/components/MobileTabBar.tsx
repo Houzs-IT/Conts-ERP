@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { color, radius } from '../theme';
 import { navFor, workspaceOf, WORKSPACE_LABEL, type BadgeKey, type NavGroup, type NavItem, type Workspace } from '../lib/navigation';
-import { useApi } from '../lib/useApi';
+import { useScmEngine } from '../lib/useScmEngine';
 import { useSession } from '../lib/session';
 import { useNavCounts } from '../lib/navBadges';
 import Icon, { toPascal } from './Icon';
-import { activeKey, readWs, saveWs, withoutOffItems } from './Sidebar';
+import { activeKey, LOOKS, readWs, saveWs, sidebarLookKey, useDarkTheme, withoutOffItems } from './Sidebar';
+import { glassColourVars } from './TopBar';
 import { count as countLabel } from '../lib/format';
+import { useMeetingsUnread } from '../lib/meetingsUnread';
 
 /** Phone bottom navigation (owner, 12 Nov 2026): the four main screens this person can open, then Menu, which opens
  *  every module grouped like the desktop sidebar. The four come from this preference order, keeping only screens the
@@ -38,8 +40,9 @@ export function mainTabs(groups: NavGroup[]): Tab[] {
   return out;
 }
 
-export default function MobileTabBar({ path, navigate }: { path: string; navigate: (p: string) => void }) {
+export default function MobileTabBar({ path, navigate, dreamCrafter = false }: { path: string; navigate: (p: string) => void; dreamCrafter?: boolean }) {
   const { user } = useSession();
+  const glassLook = LOOKS[sidebarLookKey(true, useDarkTheme())];
   const [moreOpen, setMoreOpen] = useState(false);
   const tabs = useMemo(() => (user ? mainTabs(navFor(user.role, false, user.access)) : []), [user]);
   const under = (p: string) => path === p || path.startsWith(p + '/');
@@ -51,7 +54,10 @@ export default function MobileTabBar({ path, navigate }: { path: string; navigat
         position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 40,
         height: `calc(${TAB_BAR_HEIGHT}px + env(safe-area-inset-bottom))`,
         paddingBottom: 'env(safe-area-inset-bottom)', boxShadow: '0 -6px 20px rgba(0,0,0,0.06)',
-        display: 'grid', gridTemplateColumns: `repeat(${tabs.length + 1}, minmax(0, 1fr))`, alignItems: 'stretch', background: color.card, borderTop: `1px solid ${color.border}`,
+        display: 'grid', gridTemplateColumns: `repeat(${tabs.length + 1}, minmax(0, 1fr))`, alignItems: 'stretch',
+        ...(dreamCrafter
+          ? { ...glassLook.card, borderRadius: 0, border: 'none', borderTop: `1px solid ${glassLook.rule}`, ...glassColourVars(glassLook) }
+          : { background: color.card, borderTop: `1px solid ${color.border}` }),
       }}>
         {tabs.map(t => {
           const on = onTab(t);
@@ -83,6 +89,8 @@ export default function MobileTabBar({ path, navigate }: { path: string; navigat
 
 /** Everyone has My account, so the Settings hub is always offered. */
 const SETTINGS_ROW: NavItem = { key: 'settingsHub', label: 'Settings', icon: 'settings', path: '/settings' };
+/** The System entries that keep their own row on a phone, on either side; the rest open from the Settings hub. */
+const PHONE_SYSTEM_ROWS = ['itSupport', 'meetings', 'itSupportSupply', 'meetingsSupply', 'categoryAccess'];
 
 /** `keys`: the sub-tabs a tabbed entry's row stands for, so the row is lit on any of them. */
 type MenuRow = { key: string; label: string; icon: string; path: string; count: number; keys?: string[] };
@@ -93,7 +101,7 @@ type MenuSection = { key: string; label: string; rows: MenuRow[] };
  *  each of its screens is a row with its own icon. System pages live under Settings. */
 function MoreSheet({ path, navigate, onClose }: { path: string; navigate: (p: string) => void; onClose: () => void }) {
   const { user } = useSession();
-  const engine = useApi<{ enabled: boolean }>('/supply-chain/engine');
+  const engine = useScmEngine();
   const counts = useNavCounts(path);
   const [q, setQ] = useState('');
   useEffect(() => {
@@ -113,14 +121,15 @@ function MoreSheet({ path, navigate, onClose }: { path: string; navigate: (p: st
     .filter(g => g.items.length > 0)
     // The Settings hub (/settings) holds the account and every system page on a phone (MobileSettingsHub); it is a row
     // here, since the tab bar has room only for the four main screens and Menu (owner, 12 Nov 2026).
-    .map(g => g.workspace === 'rental' && g.label === 'SYSTEM' ? { ...g, label: 'SETTINGS AND SUPPORT', items: [SETTINGS_ROW, ...g.items.filter(it => it.key === 'itSupport')] } : g),
+    .map(g => g.label === 'SYSTEM' ? { ...g, label: 'SETTINGS AND SUPPORT', items: [SETTINGS_ROW, ...g.items.filter(it => PHONE_SYSTEM_ROWS.includes(it.key))] } : g),
   [user, engine.data?.enabled, counts?.approvalsOn]);
   // Highlights the row a record or sub-page belongs to, the same rule as the desk sidebar.
   const current = useMemo(() => activeKey(all, path), [all, path]);
+  const meetingsUnread = useMeetingsUnread();
   const hasSupply = all.some(g => g.workspace === 'supply');
   const sections = useMemo((): MenuSection[] => {
     const needle = q.trim().toLowerCase();
-    const n = (b?: BadgeKey) => (b ? Number(counts?.[b] ?? 0) : 0);
+    const n = (b?: BadgeKey) => (b === 'meetings' ? meetingsUnread : b ? Number(counts?.[b] ?? 0) : 0);
     // A search looks through both sides: people should not need to know which one a module lives in.
     // Matching a category's own name shows all of its screens.
     const hit = (label: string) => !needle || label.toLowerCase().includes(needle);
@@ -142,7 +151,8 @@ function MoreSheet({ path, navigate, onClose }: { path: string; navigate: (p: st
             }
           } else if (it.children?.length) {
             flush();
-            const rows = it.children.filter(c => hit(it.label) || hit(c.label))
+            // A heading is not a screen of its own: the entry under it is.
+            const rows = it.children.filter(c => !c.heading && (hit(it.label) || hit(c.label)))
               .map(c => ({ key: c.key, label: c.label, icon: c.icon ?? it.icon, path: c.path, count: n(c.badge) }));
             if (rows.length) out.push({ key: it.key, label: it.label.toUpperCase(), rows });
           } else if (it.path && hit(it.label)) {
@@ -152,7 +162,7 @@ function MoreSheet({ path, navigate, onClose }: { path: string; navigate: (p: st
         flush();
         return out;
       });
-  }, [all, hasSupply, ws, q, counts]);
+  }, [all, hasSupply, ws, q, counts, meetingsUnread]);
 
 
   return (

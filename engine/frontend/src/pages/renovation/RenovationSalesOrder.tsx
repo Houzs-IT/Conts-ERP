@@ -8,7 +8,7 @@
 // phone's renovation documents (mobile/MobileRenovationDocs.tsx).
 
 import { FromPackageButton, SaveAsPackageDialog } from './renovationPackagePick';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -38,7 +38,12 @@ function lineQty(l: DocLine): string {
 
 function BillDialog({ c, inst, onClose }: { c: ContractView; inst: BillingInstalment | null; onClose: () => void }) {
   const [date, setDate] = useState(todayIso());
+  /* What the schedule asks of this instalment (its minimum), and what is billed: raised as far as the rest of the
+     contract (chew, 24 Nov 2026: 20% on the first, 45% on the second, the running total never below the schedule's). */
+  const [scheduled, setScheduled] = useState(inst?.amountSen ?? 0);
   const [amount, setAmount] = useState(inst?.amountSen ?? 0);
+  const [amountText, setAmountText] = useState<string | null>(null);
+  const [pctText, setPctText] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
@@ -47,13 +52,21 @@ function BillDialog({ c, inst, onClose }: { c: ContractView; inst: BillingInstal
   const run = useRenoMutation((body: Record<string, unknown>) => renoSend<{ kind: string; invoiceNumber?: string; noteNumber?: string; amountSen: number; posting: { status: string; reason?: string }; einvoiceWarning?: string | null }>(
     `/sales-orders/${encodeURIComponent(c.docNo)}/instalments/${inst!.id}/bill`, 'POST', body));
   /* By id: billing refetches the contract, and a new copy of this instalment must not wipe the result just shown. */
-  useEffect(() => { setAmount(inst?.amountSen ?? 0); setNote(null); setError(null); setResult(null); setEinvoice(null); }, [inst?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- amount is read only when another instalment opens
+  useEffect(() => { setScheduled(inst?.amountSen ?? 0); setAmount(inst?.amountSen ?? 0); setAmountText(null); setPctText(null); setNote(null); setError(null); setResult(null); setEinvoice(null); }, [inst?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- amount is read only when another instalment opens
+  /* Click sweep G12: a double click sent two POSTs (201 + 409) before isPending re-rendered the button. */
+  const inFlight = useRef(false);
   if (!inst) return null;
-  const negative = amount < 0;
+  const negative = scheduled < 0;
+  const revised = c.billing.revisedContractSen;
+  const maxSen = Math.max(scheduled, revised - c.billing.billedSen);
+  const outOfRange = !negative && (amount < scheduled || amount > maxSen);
+  const cumAfterBp = revised > 0 ? Math.round(((c.billing.billedSen + amount) * 10000) / revised) : 0;
   const submit = async (confirmCreditNote = false) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setError(null);
     try {
-      const r = await run.mutateAsync({ invoiceDate: date, expectedAmountSen: amount, confirmCreditNote });
+      const r = await run.mutateAsync({ invoiceDate: date, expectedAmountSen: scheduled, confirmCreditNote, ...(!negative && amount !== scheduled ? { amountSen: amount } : {}) });
       const doc = r.kind === 'INVOICE' ? `Sales invoice ${r.invoiceNumber}` : r.kind === 'CREDIT_NOTE' ? `Credit note ${r.noteNumber}` : 'Nothing to bill: instalment closed';
       const posted = r.posting.status === 'posted' || r.posting.status === 'already_posted' ? 'journal posted' : r.posting.status === 'not_needed' ? '' : `journal not posted yet (${r.posting.reason ?? r.posting.status})`;
       setNote(null);
@@ -61,9 +74,11 @@ function BillDialog({ c, inst, onClose }: { c: ContractView; inst: BillingInstal
       setResult([doc, rm(r.amountSen), posted].filter(Boolean).join(' · '));
     } catch (e) {
       const f = refusalOf(e);
-      if (f.code === 'stale_amount' && typeof f.detail.amountSen === 'number') { void qc.invalidateQueries({ queryKey: ['reno'] }); setAmount(f.detail.amountSen); setNote('The amount changed (a variation order moved the contract sum). Check the new amount and bill again.'); return; }
-      if (f.code === 'credit_note_needs_confirm' && typeof f.detail.amountSen === 'number') { setAmount(f.detail.amountSen); setNote(f.message); return; }
+      if (f.code === 'stale_amount' && typeof f.detail.amountSen === 'number') { void qc.invalidateQueries({ queryKey: ['reno'] }); setScheduled(f.detail.amountSen); setAmount(f.detail.amountSen); setNote('The amount changed (a variation order moved the contract sum). Check the new amount and bill again.'); return; }
+      if (f.code === 'credit_note_needs_confirm' && typeof f.detail.amountSen === 'number') { setScheduled(f.detail.amountSen); setAmount(f.detail.amountSen); setNote(f.message); return; }
       setError(f.message);
+    } finally {
+      inFlight.current = false;
     }
   };
   return (
@@ -75,7 +90,7 @@ function BillDialog({ c, inst, onClose }: { c: ContractView; inst: BillingInstal
             <Button variant="secondary" onClick={onClose}>Cancel</Button>
             {negative
               ? <Button variant="danger" disabled={run.isPending} onClick={() => submit(true)}>{run.isPending ? 'Raising…' : `Raise credit note ${rm(-amount)}`}</Button>
-              : <Button disabled={run.isPending} onClick={() => submit(false)}>{run.isPending ? 'Billing…' : amount === 0 ? 'Close instalment' : `Issue invoice ${rm(amount)}`}</Button>}
+              : <Button disabled={run.isPending || outOfRange} onClick={() => submit(false)}>{run.isPending ? 'Billing…' : amount === 0 ? 'Close instalment' : `Issue invoice ${rm(amount)}`}</Button>}
           </div>
         )}>
       <div className="space-y-3 text-[13px]">
@@ -84,6 +99,42 @@ function BillDialog({ c, inst, onClose }: { c: ContractView; inst: BillingInstal
           <div className="flex justify-between"><span className="text-ink-secondary">Already billed</span><span className="tabular-nums">{rm(c.billing.billedSen)}</span></div>
           <div className="mt-1 flex justify-between border-t border-border-subtle pt-1 text-[15px] font-semibold"><span>This instalment</span><span className={cn('tabular-nums', negative && 'text-err')}>{rm(amount)}</span></div>
         </div>
+        {!negative && !result && maxSen > scheduled && (
+          <Field label={`Amount to bill (at least ${rm(scheduled)}, at most ${rm(maxSen)})`}>
+            {/* By amount or by % of the contract (chew, 24 Nov 2026); either one moves the other. Read as typed: the button
+                and the running total follow every keystroke. */}
+            <div className="grid grid-cols-[1fr_120px] gap-2">
+              <input aria-label="Amount to bill (RM)" inputMode="decimal" className={cn(inputCls, 'w-full text-right tabular-nums')}
+                value={amountText ?? (amount / 100).toFixed(2)}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => {
+                  setAmountText(e.target.value); setPctText(null);
+                  const n = Number(e.target.value.replace(/,/g, '').trim());
+                  setAmount(e.target.value.trim() !== '' && Number.isFinite(n) ? Math.round(n * 100) : 0);
+                }}
+                onBlur={() => setAmountText(null)} />
+              <div className="relative">
+                <input aria-label="Percent of the contract to bill" inputMode="decimal" className={cn(inputCls, 'w-full pr-7 text-right tabular-nums')}
+                  value={pctText ?? (revised > 0 ? String(Math.round((amount * 10000) / revised) / 100) : '')}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onChange={(e) => {
+                    setPctText(e.target.value); setAmountText(null);
+                    const n = Number(e.target.value.replace(/[,%]/g, '').trim());
+                    setAmount(e.target.value.trim() !== '' && Number.isFinite(n) ? Math.round((revised * n) / 100) : 0);
+                  }}
+                  onBlur={() => setPctText(null)} />
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink-secondary">%</span>
+              </div>
+            </div>
+            <div className={cn('mt-1 text-[12px]', outOfRange ? 'text-err' : 'text-ink-secondary')}>
+              {amount < scheduled
+                ? `Too little: billed so far plus this must reach ${pctLabel(inst.cumBp)} of the contract.`
+                : amount > maxSen
+                  ? 'More than is left of the contract.'
+                  : `Billed in all after this: ${pctLabel(cumAfterBp)} of the contract${amount > scheduled ? '. The next instalments bill less by the extra.' : ''}`}
+            </div>
+          </Field>
+        )}
         {negative && <div className="rounded bg-warning-bg px-3 py-2 text-warning-text">The contract is over-billed after a variation order: this instalment becomes a credit note to the customer.</div>}
         {note && <div className="rounded bg-warning-bg px-3 py-2 text-warning-text">{note}</div>}
         {!result && <Field label={negative ? 'Credit note date' : 'Invoice date'}><input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} /></Field>}
@@ -247,13 +298,7 @@ export function ContractSections({ docNo, embedded = false }: { docNo: string | 
       if (warning) setError(warning);
     } catch (e) { setError(refusalOf(e).message); }
   };
-  const newVo = async () => {
-    setError(null);
-    try {
-      const r = await run.mutateAsync(() => renoSend<{ id: string }>(`/sales-orders/${encodeURIComponent(k.docNo)}/variation-orders`, 'POST', {})) as { id: string };
-      navigate(`/scm/renovation/variation-orders/${r.id}`);
-    } catch (e) { setError(refusalOf(e).message); }
-  };
+  const newVo = () => navigate(`/scm/renovation/variation-orders/new?so=${encodeURIComponent(k.docNo)}`);
   const resolveFlag = async (id: string) => {
     setError(null);
     try { await run.mutateAsync(() => renoSend(`/po-flags/${id}/resolve`, 'POST', {})); } catch (e) { setError(refusalOf(e).message); }
@@ -320,7 +365,7 @@ export function ContractSections({ docNo, embedded = false }: { docNo: string | 
         <Stat label="Revised contract" value={rm(k.totals.revisedContractSen)} />
         {!embedded && <>
           <Stat label="Billed" value={rm(b.billedSen)} />
-          <Stat label="Received" value={rm(b.receivedSen)} tone="ok" />
+          <Stat label="Received" value={(b.waitingSen ?? 0) > 0 ? `${rm(b.receivedSen)} + ${rm(b.waitingSen ?? 0)} waiting for finance` : rm(b.receivedSen)} tone="ok" />
           <Stat label="To bill" value={rm(b.revisedContractSen - b.billedSen)} />
         </>}
       </div>
@@ -344,7 +389,7 @@ export function ContractSections({ docNo, embedded = false }: { docNo: string | 
         <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[720px] text-left text-[12.5px]">
             <thead className="bg-surface-2 text-[10.5px] uppercase tracking-wide text-ink-muted">
-              <tr><th className="px-3 py-1.5">Instalment</th><th className="text-right">%</th><th>Stage</th><th className="text-right">Amount</th><th className="pl-4">Document</th><th className="text-right">Received</th><th className="px-3" /></tr>
+              <tr><th className="px-3 py-1.5">Payment schedule</th><th className="text-right">%</th><th>Stage</th><th className="text-right">Amount</th><th className="pl-4">Document</th><th className="text-right">Received</th><th className="px-3" /></tr>
             </thead>
             <tbody>
               {b.instalments.map((i) => (
@@ -359,8 +404,8 @@ export function ContractSections({ docNo, embedded = false }: { docNo: string | 
                     {i.bill?.kind === 'ZERO' && <span className="text-ink-muted">closed, nothing to bill</span>}
                     {i.bill && <div className="text-[11px] text-ink-muted">{fmtDate(i.bill.invoiceDate)}</div>}
                   </td>
-                  <td className="py-2 text-right tabular-nums">{i.bill?.kind === 'INVOICE' ? rm(i.bill.paidSen) : ''}</td>
-                  <td className="px-3 py-2 text-right">{i.isNext && live && can('scm.renovation.bill') && <Button className="h-8" onClick={() => setBilling(i)}>Bill</Button>}</td>
+                  <td className="py-2 text-right tabular-nums">{i.bill?.kind === 'INVOICE' ? rm(i.bill.paidSen) : i.billedBeforeGoLive ? <>{rm(i.paidBeforeGoLiveSen ?? 0)}<div className="text-[10.5px] text-ink-muted">{i.paidBeforeGoLive ? 'paid before go-live' : 'before go-live'}</div></> : ''}</td>
+                  <td className="px-3 py-2 text-right">{i.isNext && live && (can('scm.renovation.bill') || can('scm.renovation.bill_own')) && <Button className="h-8" onClick={() => setBilling(i)}>Bill</Button>}</td>
                 </tr>
               ))}
             </tbody>
@@ -375,7 +420,7 @@ export function ContractSections({ docNo, embedded = false }: { docNo: string | 
               </div>
               <div className="text-[11.5px] text-ink-muted">{i.stageCode ? STAGE_LABEL[i.stageCode as StageKey] : 'No stage'} · cum. {pctLabel(i.cumBp)}{!i.bill && !i.isNext && !i.billedBeforeGoLive ? ' · projected' : ''}</div>
               {i.bill && <div className="mt-0.5 text-[12px]">{i.bill.invoiceNumber ?? i.bill.noteNumber ?? 'Closed, nothing to bill'} · {fmtDate(i.bill.invoiceDate)}{i.bill.kind === 'INVOICE' ? ` · received ${rm(i.bill.paidSen)}` : ''}</div>}
-              {i.isNext && live && can('scm.renovation.bill') && <Button className="mt-2 h-8 w-full" onClick={() => setBilling(i)}>Bill this instalment</Button>}
+              {i.isNext && live && (can('scm.renovation.bill') || can('scm.renovation.bill_own')) && <Button className="mt-2 h-8 w-full" onClick={() => setBilling(i)}>Bill this instalment</Button>}
             </li>
           ))}
         </ul>
@@ -408,8 +453,8 @@ export function ContractSections({ docNo, embedded = false }: { docNo: string | 
       {!embedded && <DocAttachments docType="sales_order" docId={k.docNo} canEdit={k.status !== 'CANCELLED'} />}
       <BillDialog c={k} inst={billing} onClose={() => setBilling(null)} />
       <CreditDialog c={k} open={crediting} onClose={() => setCrediting(false)} />
-      {can('scm.renovation.quote') && <SaveAsPackageDialog contract={k} open={savingPackage} onClose={() => setSavingPackage(false)}
-        onSaved={(id, code, openIt) => { setSavingPackage(false); toast.success(`${code} saved as a draft package.`); if (openIt) navigate(`/scm/renovation/packages/${id}`); }} />}
+      {can('scm.renovation.quote') && <SaveAsPackageDialog docNo={k.docNo} defaultName={`${k.header.building || k.debtorName} ${k.header.unitNo}`.trim()} sections={k.sections} open={savingPackage} onClose={() => setSavingPackage(false)}
+        onSaved={(id, code, openIt, replaced) => { setSavingPackage(false); toast.success(replaced ? `Lines in ${code} replaced.` : `${code} saved as a draft package.`); if (openIt) navigate(`/scm/renovation/packages/${id}`); }} />}
     </div>
   );
 }

@@ -38,6 +38,7 @@
 // autotable didDrawPage hook + jsPDF putTotalPages.
 // ----------------------------------------------------------------------------
 
+import { noteRenderedFrom } from '../../../lib/printedPdfArchive';
 import { buildDefaultSofaCells, effectiveDelivery, findModule, fmtMoneySen, isoForExport, SOFA_MODULES, type Cell, type Depth } from '@2990s/shared';
 import { formatPhone } from '@2990s/shared/phone';
 import { parseProvenanceNote } from '../../shared/transfer-vocabulary';
@@ -73,8 +74,9 @@ import {
   type PhotoRegion,
 } from './pdf-item-photos';
 import { isAttachmentKey, loadDocPdfPhotos } from './pdf-doc-photos';
+import { ROW_PHOTO_PX, loadRowSkuPhotos, rowSkuPhotoHooks } from './pdf-row-sku-photos';
 import { fetchPoItemPhotoBlob } from './sales-order-queries';
-import { renoDetailRows, renoLineNote, type RenoDocInfo } from './renovation-doc-print';
+import { renoCategoryLabel, renoDetailRows, renoLineProjectNote, renoSeveralProjects, type RenoDocInfo } from './renovation-doc-print';
 import { deliverToAddress } from './warehouse-print';
 import { stampWatermark } from '../../../lib/renovation/doc-watermark';
 
@@ -96,6 +98,8 @@ type PoHeader = {
   status:        string;
   po_date:       string;
   expected_at:   string | null;
+  /* CONTS-0138 — no date yet; prints ASAP when no revised date is set either. */
+  expected_asap?: boolean;
   /* Migration 0180 — supplier-revised header delivery dates. The printed
      "Delivery Date" uses the EFFECTIVE (latest) of these + expected_at. */
   supplier_delivery_date_2?: string | null;
@@ -182,6 +186,13 @@ const fmtMoney = (centi: number, currency: string): string => fmtMoneySen(centi,
 
 const fmtAmount = (centi: number): string =>
   (centi / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** CONTS-0138: the printed "Delivery Date" cell. A date prints as a date; with no
+    date at all, an ASAP PO prints ASAP instead of a blank. */
+export function deliveryDateCell(effectiveDate: string | null, expectedAsap: boolean | undefined): string {
+  if (effectiveDate) return fmtDocDate(effectiveDate);
+  return expectedAsap ? 'ASAP' : '';
+}
 
 /** DEV-65 (Sim 2026-10-09): delivery under 2 weeks after the PO date prints
     "URGENT", under 1 week "TOP URGENT". Compared on MYT calendar days, the
@@ -346,7 +357,7 @@ async function renderPurchaseOrderInto(
     ? await collectPhotoImages(
         photoGroups,
         (key) => {
-          if (isAttachmentKey(key)) return attached.fetch(key);
+          if (isAttachmentKey(key)) return attached.readBlob(key);
           const ownerId = photoOwners.get(key);
           if (!ownerId) return Promise.reject(new Error('photo_owner_missing'));
           return fetchLinePhotoForPdf((k) => fetchPoItemPhotoBlob(poId, ownerId, k), key);
@@ -354,6 +365,10 @@ async function renderPurchaseOrderInto(
         (blob) => blobToSquarePdfImage(blob, opts?.emailCopy ? PDF_EMAIL_THUMB_PX : undefined),
       )
     : new Map<string, PdfPhotoImage>();
+  const rowSkuPhotos = await loadRowSkuPhotos(
+    orderedItems.map((it) => it.item_code),
+    (blob) => blobToSquarePdfImage(blob, ROW_PHOTO_PX),
+  );
 
   /* Before ANY drawing, and after the supplier lookup so its name / address
      count too (a China supplier's are the likely CJK on this document): text
@@ -425,7 +440,7 @@ async function renderPurchaseOrderInto(
     ...renoDetailRows(opts?.renovation).slice(0, 3),
     ['Date', fmtDocDate(header.po_date)],
     /* Migration 0180 — print the EFFECTIVE (latest revised) delivery date. */
-    ['Delivery Date', effDelivery ? fmtDocDate(effDelivery) : ''],
+    ['Delivery Date', deliveryDateCell(effDelivery, header.expected_asap)],
   ];
   const infoTop = y;
   y = drawInfoColumns(doc, y,
@@ -526,22 +541,17 @@ async function renderPurchaseOrderInto(
     // in the Supplier-Code column, never duplicated into the fabric line.
     const specs = docVariantLine(it, fabricMap, fabricDescMap, { labelled: true })
       || (it.description2 ?? '').trim();
-    /* Migration 0180 — per-line "Delivery:" prints the EFFECTIVE (latest
-       revised) line date: MAX over non-null of [delivery_date, _2, _3, _4]. */
-    const lineEff = effectiveDelivery(
-      it.delivery_date,
-      it.supplier_delivery_date_2,
-      it.supplier_delivery_date_3,
-      it.supplier_delivery_date_4,
-    );
     /* Owner spec: a row carries NO image — the " (photo)" marker on the first
        description line points the supplier at the ITEM PHOTOS block below. */
     const descParts = [
       `${it.description ?? it.material_name}${keysOf(it).length > 0 ? PHOTO_MARKER : ''}`,
       specs || null,
       (it.notes ?? '').trim() ? `Remark: ${(it.notes ?? '').trim()}` : null,
-      lineEff ? `Delivery: ${fmtDocDate(lineEff)}` : null,
-      renoLineNote(opts?.renovation, it.id, true) || null,
+      /* No per-line "Delivery:" (owner, 24 Nov 2026): the header Delivery Date is the one the supplier works to. */
+      /* No "Room:" on the supplier's PO (owner, 24 Nov 2026); the category stays. */
+      (opts?.renovation?.ready && it.id ? renoCategoryLabel(opts.renovation.lines[it.id]) : '') || null,
+      /* One PO for several projects (chew, 16 Dec 2026): each line says its own, as the details above cannot. */
+      renoLineProjectNote(opts?.renovation, it.id) || null,
     ].filter(Boolean) as string[];
     return [
       (it.so_doc_no ?? '').trim() || singleSourceSo || '—',
@@ -595,10 +605,11 @@ async function renderPurchaseOrderInto(
       3: { cellWidth: 11 },                    // UOM
       4: { cellWidth: 10, halign: 'right' },   // Qty
       5: { cellWidth: 19, halign: 'right' },   // U/Price
-      6: { cellWidth: 11, halign: 'right' },   // Disc.
+      6: { cellWidth: 16, halign: 'right' },   // Disc. — 11 wrapped "200.00" onto two lines
       7: { cellWidth: 19, halign: 'right' },   // Total
     },
     margin: { left: margin, right: margin, top: 16 },
+    ...rowSkuPhotoHooks(doc, 2, (rowIndex) => rowSkuPhotos.get((orderedItems[rowIndex]?.item_code ?? '').trim())),
     didDrawPage: (data) => drawPageHeader(data.pageNumber),
   });
 
@@ -896,6 +907,14 @@ function finalizePoPdf(doc: JsPdf): void {
   }
 }
 
+const PROJECT_FILE_NAME_MAX_LENGTH = 80;
+
+export function purchaseOrderFileName(header: Pick<PoHeader, 'po_number' | 'revision'>, supplierName: string, renovation?: RenoDocInfo | null): string {
+  const projectTitle = renoSeveralProjects(renovation) ? null : renovation?.info?.projectTitle;
+  const projectSuffix = projectTitle ? ` (${safeName(projectTitle, PROJECT_FILE_NAME_MAX_LENGTH)})` : '';
+  return `${poDisplayNumber(header.po_number, header.revision)}-${safeName(supplierName)}${projectSuffix}.pdf`;
+}
+
 /* Single PO → its own file (unchanged behaviour). */
 export async function generatePurchaseOrderPdf(
   header: PoHeader,
@@ -910,9 +929,11 @@ export async function generatePurchaseOrderPdf(
   await opts?.appendAfter?.(doc);
   // Was a private copy of the old ASCII-only scrub — a China supplier's name is
   // exactly the case it destroyed, and the PO is the document that goes to them.
+  // Conts: the kept copy records the version this PDF was drawn from (lib/printedPdfArchive.ts).
+  noteRenderedFrom(header);
   deliverPdf(
     doc,
-    `${poDisplayNumber(header.po_number, header.revision)}-${safeName(supplierName)}.pdf`,
+    purchaseOrderFileName(header, supplierName, opts?.renovation),
     opts?.action,
   );
 }

@@ -43,7 +43,8 @@ export type CreateRefusal =
   | "customer_required"
   | "date_invalid"
   | "uuid_invalid"
-  | "person_invalid";
+  | "person_invalid"
+  | "pic_required";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -54,6 +55,7 @@ export function validateCreate(body: Partial<CreateRenovationInput>): CreateRefu
   if (!String(body.customerName ?? "").trim() && !body.customerId) return "customer_required";
   if (body.customerId && !UUID.test(body.customerId)) return "uuid_invalid";
   if (body.plannedHandoverDate && !/^\d{4}-\d{2}-\d{2}$/.test(body.plannedHandoverDate)) return "date_invalid";
+  if ("renoPicPersonId" in body && body.renoPicPersonId == null) return "pic_required";
   for (const k of ["salesPersonId", "designerPersonId", "renoPicPersonId"] as const) {
     const v = body[k];
     if (v != null && !(Number.isInteger(Number(v)) && Number(v) > 0)) return "person_invalid";

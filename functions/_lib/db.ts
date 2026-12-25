@@ -2,6 +2,8 @@
  *  integer sen everywhere — never a float. Call sites still write `?` placeholders;
  *  they are numbered ($1, $2, …) here so the rest of the API needed no rewrite. */
 import postgres from 'postgres';
+import { maskSecrets } from './auditMask';
+import { ReadMeter } from './readMeter';
 // @ts-expect-error -- node:async_hooks comes from the nodejs_compat flag (wrangler.toml); the project has no @types/node.
 import { AsyncLocalStorage as ALS } from 'node:async_hooks';
 
@@ -138,12 +140,12 @@ async function onOwnConnection<T>(work: (db: postgres.Sql) => Promise<T>, env: E
 
 /** One client per request, opened on its first statement and closed once the response is ready. A Worker may not use a socket opened by another request, so a client is
  *  never shared across requests: each request gets its own store through `withRequestDb` (functions/api/_middleware.ts). */
-interface RequestDb { db?: postgres.Sql; demoDb?: postgres.Sql; closed: boolean }
+interface RequestDb { db?: postgres.Sql; demoDb?: postgres.Sql; closed: boolean; reads: ReadMeter }
 interface Store<T> { run<R>(store: T, fn: () => R): R; getStore(): T | undefined }
 const requestDb: Store<RequestDb> = new ALS();
 
 export async function withRequestDb<T>(fn: () => Promise<T>, waitUntil: (p: Promise<unknown>) => void): Promise<T> {
-  const store: RequestDb = { closed: false };
+  const store: RequestDb = { closed: false, reads: new ReadMeter() };
   try {
     return await requestDb.run(store, fn);
   } finally {
@@ -170,20 +172,67 @@ export function afterResponse(waitUntil: (p: Promise<unknown>) => void, work: ()
 /** The role `pos_app` has search_path = pos, so table names stay unqualified. In Demo mode each statement runs in a
  *  transaction of its own that puts demo_pos ahead of pos (SET LOCAL, which a pooled connection allows), so the same
  *  SQL reads real plus demo rows and writes only into the demo store (migration 0203). */
-async function query<T>(env: Env, sql: string, args: unknown[]): Promise<T[]> {
+async function send<T>(env: Env, sql: string, args: unknown[]): Promise<T[]> {
   const demo = inDemo();
   if (demo) sql = await demoSql(env, sql);
   if (env.TX) return (await env.TX.unsafe(numbered(sql), args as never[])) as unknown as T[];
+  const who = stampFor(sql);
   const store = requestDb.getStore();
   if (!store || store.closed) {
-    return onOwnConnection(async db => (demo ? demoStatement<T>(db, sql, args) : (await db.unsafe(numbered(sql), args as never[])) as unknown as T[]), env);
+    return onOwnConnection(async db => (demo ? demoStatement<T>(db, sql, args, who) : plainStatement<T>(db, sql, args, who)), env);
   }
   if (demo) {
     const ddb = store.demoDb ??= open(env, PER_REQUEST);
-    return retryPoolFull(() => demoStatement<T>(ddb, sql, args));
+    return retryPoolFull(() => demoStatement<T>(ddb, sql, args, who));
   }
   const db = store.db ??= open(env, PER_REQUEST);
-  return retryPoolFull(async () => (await db.unsafe(numbered(sql), args as never[])) as unknown as T[]);
+  return retryPoolFull(() => plainStatement<T>(db, sql, args, who));
+}
+
+async function query<T>(env: Env, sql: string, args: unknown[]): Promise<T[]> {
+  const rows = await send<T>(env, sql, args);
+  requestDb.getStore()?.reads.add(sql, rows);
+  return rows;
+}
+/** What the current request has read so far; undefined outside a request. */
+export const requestReads = (): ReadMeter | undefined => requestDb.getStore()?.reads;
+
+/* ------------------------------------------------------------------ *
+ * Who is acting (migration 0473, the audit trail). The session middleware runs each signed-in request through
+ * runAsActor(). A statement that writes is then sent in a transaction of its own that first sets app.actor_id,
+ * app.actor_label and app.on_behalf_of (set_config local to that transaction, so a pooled connection never carries
+ * them to another request), the two sent together as in Demo mode. The row trigger pos.audit_row_change() reads them;
+ * a write with none set (Channex, HostPlatform, the scheduled worker) is recorded as System.
+ * ------------------------------------------------------------------ */
+/** `via`: 'ai_connector' for a write the AI Connector makes after the person confirmed it (the session middleware sets
+ *  it); the audit rows of that write carry it as their source (audit() below, and app.via for migration 0475's trigger). */
+export interface Actor { id: string; label: string; onBehalfOf?: string | null; via?: 'ai_connector' | 'import' }
+const actorScope: Store<Actor> = new ALS();
+
+/** The signed-in person this request (or work it started) acts as, or null for system work. */
+export const currentActor = (): Actor | null => actorScope.getStore() ?? null;
+
+/** Runs `fn` as `actor`: every write it makes is stamped with them. Only the session middleware calls this. */
+export const runAsActor = <T>(actor: Actor, fn: () => Promise<T>): Promise<T> => actorScope.run(actor, fn);
+
+/** Runs `fn` as a channel / OTA import or sync (live test, 14 Dec 2026: an imported reservation had no history): every
+ *  row it writes is recorded with source 'import', by the person who ran it, or by System when nobody did (a webhook,
+ *  the scheduled worker). An empty actor id is System to the trigger (migration 0475). */
+export const runAsImport = <T>(fn: () => Promise<T>): Promise<T> => {
+  const by = currentActor();
+  return actorScope.run({ id: by?.id ?? '', label: by?.label ?? 'System', onBehalfOf: by?.onBehalfOf ?? null, via: 'import' }, fn);
+};
+
+/** A statement that may change rows (a plain read never needs the stamp, and is not slowed by it). */
+const WRITES = /\b(insert|update|delete|merge)\b/i;
+const stampFor = (sql: string): Actor | null => { const a = currentActor(); return a && WRITES.test(sql) ? a : null; };
+const STAMP_SQL = `select set_config('app.actor_id', $1, true), set_config('app.actor_label', $2, true), set_config('app.on_behalf_of', $3, true), set_config('app.via', $4, true)`;
+const stampArgs = (a: Actor) => [a.id, a.label.slice(0, 200), (a.onBehalfOf ?? '').slice(0, 300), a.via ?? ''];
+
+async function plainStatement<T>(db: postgres.Sql, sql: string, args: unknown[], who: Actor | null): Promise<T[]> {
+  if (!who) return (await db.unsafe(numbered(sql), args as never[])) as unknown as T[];
+  const [, rows] = await db.begin(tx => [tx.unsafe(STAMP_SQL, stampArgs(who) as never[]), tx.unsafe(numbered(sql), args as never[])]);
+  return rows as unknown as T[];
 }
 
 /* ------------------------------------------------------------------ *
@@ -238,9 +287,13 @@ async function demoSql(env: Env, sql: string): Promise<string> {
 
 /** One Demo mode statement in a transaction of its own: demo_pos first on the search path, then the statement, the
  *  two sent together. */
-async function demoStatement<T>(db: postgres.Sql, sql: string, args: unknown[]): Promise<T[]> {
-  const [, rows] = await db.begin(tx => [tx.unsafe(`set local search_path = ${DEMO_PATH}`), tx.unsafe(numbered(sql), args as never[])]);
-  return rows as unknown as T[];
+async function demoStatement<T>(db: postgres.Sql, sql: string, args: unknown[], who: Actor | null = null): Promise<T[]> {
+  const out = await db.begin(tx => [
+    tx.unsafe(`set local search_path = ${DEMO_PATH}`),
+    ...(who ? [tx.unsafe(STAMP_SQL, stampArgs(who) as never[])] : []),
+    tx.unsafe(numbered(sql), args as never[]),
+  ]);
+  return out[out.length - 1] as unknown as T[];
 }
 
 /** Runs `fn` in one database transaction: every all/one/run/audit given the env it receives commits together, or
@@ -250,8 +303,10 @@ async function demoStatement<T>(db: postgres.Sql, sql: string, args: unknown[]):
 export async function transaction<T>(env: Env, fn: (tx: Env) => Promise<T>): Promise<T> {
   if (env.TX) return fn(env);
   const demo = inDemo();
+  const who = currentActor();
   return onOwnConnection(async db => (await db.begin(async sql => {
     if (demo) await sql.unsafe(`set local search_path = ${DEMO_PATH}`);
+    if (who) await sql.unsafe(STAMP_SQL, stampArgs(who) as never[]);
     return fn({ ...env, TX: sql });
   })) as T, env);
 }
@@ -292,18 +347,43 @@ export function isNumberClash(e: unknown) {
   return x?.code === '23505' && /_(?:number|no)_key$/.test(x.constraint_name ?? '');
 }
 
-/** Audit is not optional on financial or destructive actions — see schema.sql. */
+/** Audit is not optional on financial or destructive actions — see schema.sql. Secret-shaped values are masked before
+ *  the row is written (auditMask.ts), and the real person behind the account (runAsActor's onBehalfOf) is kept when
+ *  the database has migration 0473. Outside a transaction a failed audit row is logged and the action goes on; inside
+ *  one (a money action and its record, transaction() above) it fails the whole, as before. */
 export async function audit(env: Env, e: {
   actorId: string | null; actorLabel: string; action: string;
   entityTable: string; entityId: string;
-  before?: unknown; after?: unknown; source?: string;
+  before?: unknown; after?: unknown; source?: string; onBehalfOf?: string | null;
 }) {
-  await run(env,
-    `INSERT INTO audit_log (actor_id, actor_label, action, entity_table, entity_id, before_state, after_state, source, occurred_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    e.actorId, e.actorLabel, e.action, e.entityTable, e.entityId,
-    e.before ? JSON.stringify(e.before) : null,
-    e.after ? JSON.stringify(e.after) : null,
-    e.source ?? 'web', nowIso(),
-  );
+  const actor = currentActor();
+  const behalf = e.onBehalfOf ?? (actor && actor.id === e.actorId ? actor.onBehalfOf ?? null : null);
+  const values = [e.actorId, e.actorLabel, e.action, e.entityTable, e.entityId,
+    e.before ? JSON.stringify(maskSecrets(e.before)) : null,
+    e.after ? JSON.stringify(maskSecrets(e.after)) : null,
+    e.source ?? (actor?.via === 'import' ? 'import' : actor && actor.id === e.actorId && actor.via ? actor.via : 'web'), nowIso()];
+  try {
+    if (behalf && await auditBehalfReady(env)) {
+      await run(env,
+        `INSERT INTO audit_log (actor_id, actor_label, action, entity_table, entity_id, before_state, after_state, source, occurred_at, on_behalf_of)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ...values, behalf.slice(0, 300));
+    } else {
+      await run(env,
+        `INSERT INTO audit_log (actor_id, actor_label, action, entity_table, entity_id, before_state, after_state, source, occurred_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, ...values);
+    }
+  } catch (err) {
+    if (env.TX) throw err;
+    console.error('Audit row not recorded', e.action, e.entityTable, e.entityId, err);
+  }
+}
+
+/** Migration 0473's audit_log.on_behalf_of, looked up once per isolate (again after a minute while it is missing). */
+let behalfSeen: boolean | number | undefined;
+async function auditBehalfReady(env: Env): Promise<boolean> {
+  if (behalfSeen === true) return true;
+  if (typeof behalfSeen === 'number' && Date.now() - behalfSeen < 60_000) return false;
+  const row = await one<{ n: number }>(env, `SELECT count(*) AS n FROM information_schema.columns WHERE table_schema = 'pos' AND table_name = 'audit_log' AND column_name = 'on_behalf_of'`);
+  behalfSeen = Number(row?.n ?? 0) > 0 ? true : Date.now();
+  return behalfSeen === true;
 }

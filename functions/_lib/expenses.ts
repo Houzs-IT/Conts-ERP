@@ -39,12 +39,16 @@ export async function finalMonthsFor(env: Env, unitIds: string[], fromMonth: str
   return out;
 }
 
-/** Which statement deducts a utility bill on this unit dated `date`: its own month, or the next open one (rolled). */
-export async function utilityDeduction(env: Env, unitId: string, date: string): Promise<{ deductMonth: string; rolled: boolean }> {
+/** Which statement deducts a cost on this unit dated `date`: its own month, or the next one not final (rolled). The
+ *  expenses trigger (migration 0323) still moves it past a month whose category is locked for the unit. */
+export async function openDeduction(env: Env, unitId: string, date: string): Promise<{ deductMonth: string; rolled: boolean }> {
   const month = date.slice(0, 7);
   const deductMonth = firstOpenMonth(month, (await finalMonthsFor(env, [unitId], month)).get(unitId) ?? new Set());
   return { deductMonth, rolled: deductMonth !== month };
 }
+
+/** Which statement deducts a utility bill on this unit dated `date`: its own month, or the next open one (rolled). */
+export const utilityDeduction = openDeduction;
 
 /** Is this expense on (or due on) a statement that is final? See LOCKED_SQL. */
 export async function isExpenseLocked(env: Env, e: { unit_id: string; deduct_month: string }): Promise<boolean> {
@@ -117,6 +121,8 @@ export const expenseOut = (r: any) => ({
   incurredOn: r.incurred_on, reference: r.reference, chargeTo: r.charge_to,
   parentExpenseId: r.parent_expense_id ?? null, locked: !!r.locked, receiptDocumentId: r.receipt_document_id ?? null,
   taskId: r.task_id ?? null, maintenanceId: r.maintenance_id ?? null,
+  /* Migration 0369: the day the bill was paid, YYYY-MM-DD, or null. */
+  paidAt: r.paid_at ?? null,
 });
 
 export const IS_PARENT_SQL = 'EXISTS (SELECT 1 FROM expenses k WHERE k.parent_expense_id = e.id)';

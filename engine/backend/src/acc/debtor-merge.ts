@@ -6,12 +6,38 @@
 // off. A dry run says what would move and changes nothing.
 import { postJournal } from './engine';
 import { paginateAll } from '../scm/lib/paginate-all';
+import { countsInTheBooks, type PairFlags } from './reversal-pairs';
 import type { RuleLine } from './rules';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as everywhere in acc/ */
 type Db = any;
 
 export const MERGE_SOURCE = 'DMERGE';
+
+/** Which code each merged customer goes by now: the old code → the code kept. `merges` are the journals' document numbers
+    ("old>kept") in the order they were made: a customer merged twice goes by the last code kept, one merged back by its own. */
+export function keptCodes(merges: ReadonlyArray<string | null>): Map<string, string> {
+  const into = new Map<string, string>();
+  for (const doc of merges) {
+    const [from, to] = String(doc ?? '').split('>').map((code) => code.trim());
+    if (!from || !to || from === to) continue;
+    for (const [code, kept] of into) if (kept === from) into.set(code, to);
+    into.set(from, to);
+    into.delete(to);
+  }
+  return into;
+}
+
+/** The company's merged customers, for a report that names one by its paper: old code → code kept. A reversed merge is none.
+    There is no date to cut it to: a merge points the old code's orders, invoices and credits at the kept one for good. */
+export async function loadKeptCodes(sb: Db, companyId: number): Promise<{ ok: true; into: Map<string, string> } | { ok: false; reason: string }> {
+  const { data, error } = await paginateAll((f, t) => sb.from('journal_entries')
+    .select('id, source_doc_no, posted, reversed, reversed_by_je, created_at')
+    .eq('company_id', companyId).eq('source_type', MERGE_SOURCE).order('created_at').order('id').range(f, t));
+  if (error) return { ok: false, reason: `journal_entries: ${error.message}` };
+  const live = ((data ?? []) as Array<PairFlags & { posted: boolean | null; source_doc_no: string | null }>).filter(countsInTheBooks);
+  return { ok: true, into: keptCodes(live.map((m) => m.source_doc_no)) };
+}
 
 export type DebtorMerge = {
   from: string; to: string; date: string;

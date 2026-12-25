@@ -8,7 +8,7 @@ import { type Env, one, run, nowIso } from './db';
  * Without the key the screen says "AI drafting is not set up"; with the key but the setting off it says it is off.
  */
 export const AI_SETTING_KEY = 'reviews.ai_drafts';
-const MODEL = 'claude-sonnet-4-6';
+const MODEL = 'claude-sonnet-5-5';
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 
 export const aiConfigured = (env: Env) => !!(env.ANTHROPIC_API_KEY ?? '').trim();

@@ -10,8 +10,8 @@
 // no public URL to leak.
 // ----------------------------------------------------------------------------
 
-import { useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { fmtDate } from '../../shared/format';
 import { useConfirm } from './ConfirmDialog';
@@ -26,7 +26,7 @@ export type DocFilesCardProps = {
   locked: boolean;
   /** Takes no more evidence: attach hidden as well. */
   closed: boolean;
-  /** Shown after the count while locked, e.g. " · locked with the checked voucher". */
+  /** Shown after the count while locked, e.g. " · locked with the approved voucher". */
   lockedNote: string;
   emptyNote: string;
   /** The confirm dialog's body before a remove. */
@@ -36,23 +36,60 @@ export type DocFilesCardProps = {
   removing: boolean;
   onUpload: (file: PvFilePayload) => Promise<unknown>;
   onRemove: (fileId: string) => Promise<unknown>;
+  /** Puts the files in a new print order (finance, 7 Dec 2026: the print follows this list). Absent: no arrows. */
+  onReorder?: (fileIds: string[]) => Promise<unknown>;
+  reordering?: boolean;
   openUrl: (fileId: string) => Promise<{ url: string }>;
+  /** Files kept on another document and shown here after this one's own, view only: a voucher's AP invoices' (finance,
+      23 Dec 2026). `from` says where each is kept. */
+  linked?: LinkedDocFile[];
+  /** Said under the list, e.g. when a linked document's files could not be read. */
+  problem?: string | null;
 };
+
+export type LinkedDocFile = { file: PvFile; from: string; openUrl: () => Promise<{ url: string }> };
+
+const arrowBtn = (off: boolean): CSSProperties => ({
+  border: '1px solid var(--border)', borderRadius: 4, background: 'none', padding: 2, lineHeight: 0,
+  cursor: off ? 'default' : 'pointer', color: 'var(--fg-muted)', opacity: off ? 0.35 : 1,
+});
 
 const fmtSize = (bytes: number): string =>
   bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
 export const DocFilesCard = ({
   files, canWrite, locked, closed, lockedNote, emptyNote, removeBody, attachAriaLabel, uploading, removing, onUpload, onRemove, openUrl,
+  onReorder, reordering = false, linked = [], problem = null,
 }: DocFilesCardProps) => {
   const notify = useNotify();
   const askConfirm = useConfirm();
   const [viewingId, setViewingId] = useState<string | null>(null);
+  /* The order shown: moved at once on a click, then the server's once it answers (a refusal puts it back). */
+  const [shown, setShown] = useState(files);
+  /* Keyed on the ids in order: the callers hand a fresh [] on every render while loading. */
+  const filesKey = files.map((f) => `${f.id}:${f.sort_no}`).join('|');
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- filesKey stands for files
+  useEffect(() => { setShown(files); }, [filesKey]);
+  const canMove = !!onReorder && canWrite && !locked && !closed && shown.length > 1;
+  const move = async (from: number, to: number) => {
+    if (!onReorder || to < 0 || to >= shown.length) return;
+    const next = [...shown];
+    const [f] = next.splice(from, 1);
+    next.splice(to, 0, f!);
+    setShown(next);
+    try {
+      await onReorder(next.map((x) => x.id));
+    } catch (e) {
+      setShown(files);
+      void notify({ title: 'Order not saved', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+    }
+  };
 
-  const view = async (fileId: string, fileName: string) => {
+  const total = files.length + linked.length;
+  const view = async (fileId: string, fileName: string, open: () => Promise<{ url: string }> = () => openUrl(fileId)) => {
     setViewingId(fileId);
     try {
-      const { url } = await openUrl(fileId);
+      const { url } = await open();
       window.open(url, '_blank', 'noopener');
       /* Revoke AFTER the new tab has loaded the blob — immediate revocation
          races the open and shows a blank tab. */
@@ -99,17 +136,29 @@ export const DocFilesCard = ({
           </label>
         )}
         <span style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
-          {files.length} file{files.length === 1 ? '' : 's'}{locked ? lockedNote : ''}
+          {total} file{total === 1 ? '' : 's'}{locked ? lockedNote : ''}
         </span>
       </div>
       <div className={styles.cardBody}>
-        {files.length === 0 ? (
+        {total === 0 ? (!problem && (
           <p style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-13)', margin: 0 }}>{emptyNote}</p>
-        ) : (
+        )) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {files.map((f) => (
+            {shown.map((f, i) => (
               <div key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', fontSize: 'var(--fs-13)', padding: '4px 0' }}>
-                <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--fg-muted)', width: 18, textAlign: 'right' }}>{f.sort_no}</span>
+                <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--fg-muted)', width: 18, textAlign: 'right' }}>{i + 1}</span>
+                {canMove && (
+                  <span style={{ display: 'inline-flex', gap: 2 }}>
+                    <button type="button" aria-label={`Move ${f.file_name} up`} title="Move up (prints earlier)" disabled={reordering || i === 0}
+                      onClick={() => void move(i, i - 1)} style={arrowBtn(i === 0)}>
+                      <ArrowUp size={14} strokeWidth={1.75} />
+                    </button>
+                    <button type="button" aria-label={`Move ${f.file_name} down`} title="Move down (prints later)" disabled={reordering || i === shown.length - 1}
+                      onClick={() => void move(i, i + 1)} style={arrowBtn(i === shown.length - 1)}>
+                      <ArrowDown size={14} strokeWidth={1.75} />
+                    </button>
+                  </span>
+                )}
                 <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.file_name}</span>
                 <span style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-12)', whiteSpace: 'nowrap' }}>
                   {f.mime === 'application/pdf' ? 'PDF' : 'image'} · {fmtSize(f.size_bytes)} · {fmtDate(f.created_at)}
@@ -126,8 +175,21 @@ export const DocFilesCard = ({
                 )}
               </div>
             ))}
+            {linked.map(({ file: f, from, openUrl: open }, i) => (
+              <div key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', fontSize: 'var(--fs-13)', padding: '4px 0' }}>
+                <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--fg-muted)', width: 18, textAlign: 'right' }}>{shown.length + i + 1}</span>
+                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.file_name}</span>
+                <span style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-12)', whiteSpace: 'nowrap' }}>
+                  from {from} · {f.mime === 'application/pdf' ? 'PDF' : 'image'} · {fmtSize(f.size_bytes)} · {fmtDate(f.created_at)}
+                </span>
+                <Button variant="secondary" size="sm" disabled={viewingId === f.id} onClick={() => void view(f.id, f.file_name, open)}>
+                  {viewingId === f.id ? 'Opening…' : 'View'}
+                </Button>
+              </div>
+            ))}
           </div>
         )}
+        {problem && <p role="alert" style={{ color: 'var(--c-festive-b)', fontSize: 'var(--fs-13)', margin: total > 0 ? '8px 0 0' : 0 }}>{problem}</p>}
       </div>
     </section>
   );

@@ -8,7 +8,7 @@ import { errorText } from "../projects/renovation/renovationModel";
 import { peopleOptions, personLabel, usePeople } from "../projects/renovation/PersonSelect";
 import type { Person } from "../projects/renovation/simpleApi";
 import {
-  add, amendDue, APPT_LABEL, apptKindOf, apptWho, apptWithDefault, bookIssue, dateHints, designKind, ds, initials, ord,
+  add, amendDue, amendmentNeedsApproval, APPT_LABEL, FREE_AMENDMENTS, apptKindOf, apptPeople, apptWithDefault, bookIssue, dateHints, designKind, ds, initials, ord,
   personInfo, WORK_APPT, type ApptKey, type BoardModel, type CalEvent, type DesignProject, type Kind, type Viewing,
 } from "./renovationBetaBoard";
 import {
@@ -16,6 +16,7 @@ import {
 } from "./renovationBetaBoardApi";
 import { BETA, PILL_GLASS, PILL_MAIN, TONES } from "./renovationBetaTheme";
 import { MediaPicker } from "./BetaMedia";
+import { matchesSearch } from "./renovationBetaHomeModel";
 import { uploadMeasureFile } from "./renovationBetaMediaApi";
 import { simpleApi } from "../projects/renovation/simpleApi";
 import { AnimatePresence } from "motion/react";
@@ -73,6 +74,9 @@ const FOCUSABLE = "input:not([type=hidden]):not([disabled]), select:not([disable
 export function BetaModal({ title, sub, onClose, onSubmit, error, busy, children, danger, wide = false, saveLabel = "Save" }: ModalProps): ReactElement {
   const titleId = useId();
   const box = useRef<HTMLFormElement>(null);
+  /* Something was typed or picked in this dialog. A click outside then keeps it open: closing threw away the note
+     being typed (click sweep F19, 21 Nov 2026). Cancel and Escape still close, on purpose. */
+  const touched = useRef(false);
   useEffect(() => {
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     // Focus the dialog, not its first field: a field focused on open draws a box the owner read as a fault.
@@ -99,7 +103,7 @@ export function BetaModal({ title, sub, onClose, onSubmit, error, busy, children
   return (
     <div
       onKeyDown={keys}
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      onMouseDown={(e) => { if (e.target === e.currentTarget && !touched.current) onClose(); }}
       style={{ position: "fixed", inset: 0, zIndex: 60, background: BETA.scrim, overflowY: "auto", padding: "24px 16px" }}
     >
       <form
@@ -109,7 +113,8 @@ export function BetaModal({ title, sub, onClose, onSubmit, error, busy, children
         aria-labelledby={titleId}
         tabIndex={-1}
         onSubmit={submit}
-        style={{ outline: "none", maxWidth: wide ? 880 : 520, margin: "0 auto", background: BETA.surface, border: `1px solid ${BETA.glassEdge}`, boxShadow: BETA.glassShadow, borderRadius: 22, padding: 20, display: "flex", flexDirection: "column", gap: 12, color: BETA.ink }}
+        onChangeCapture={() => { touched.current = true; }}
+        style={{ outline: "none", maxWidth: wide ? 880 : 520, margin: "0 auto", background: BETA.raised, border: `1px solid ${BETA.glassEdge}`, boxShadow: BETA.glassShadow, borderRadius: 22, padding: 20, display: "flex", flexDirection: "column", gap: 12, color: BETA.ink }}
       >
         <h2 id={titleId} style={{ margin: 0, fontSize: 18, fontWeight: 600, letterSpacing: "-.02em" }}>{title}</h2>
         {sub && <div style={{ fontSize: 14, color: TONES.grey.ink }}>{sub}</div>}
@@ -123,7 +128,7 @@ export function BetaModal({ title, sub, onClose, onSubmit, error, busy, children
           ) : <span />}
           <div style={{ display: "flex", gap: 8 }}>
             <button type="button" onClick={onClose} style={FOOT_BTN}>Cancel</button>
-            <button type="submit" disabled={busy} style={{ ...PILL_MAIN, minHeight: 42, padding: "0 20px", font: "inherit", fontWeight: 600, cursor: busy ? "default" : "pointer", opacity: busy ? 0.7 : 1 }}>
+            <button type="submit" disabled={busy} style={{ ...PILL_MAIN, minHeight: 42, padding: "0 20px", font: "inherit", fontWeight: 600, cursor: "pointer" }}>
               {busy ? "Saving..." : saveLabel}
             </button>
           </div>
@@ -177,7 +182,7 @@ function PersonOptions({ all, current, blank, skip = [] }: { all: readonly Perso
 }
 
 const AVATAR = (size: number): CSSProperties => ({
-  flex: "none", width: size, height: size, borderRadius: size / 2, background: BETA.avatar, color: "#FFFFFF", fontSize: size > 28 ? 12 : 10, fontWeight: 700,
+  flex: "none", width: size, height: size, borderRadius: size / 2, background: BETA.avatar, color: BETA.onFill, fontSize: size > 28 ? 12 : 10, fontWeight: 700,
   display: "inline-flex", alignItems: "center", justifyContent: "center",
 });
 const LIST: CSSProperties = { listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 6 };
@@ -350,21 +355,103 @@ export function whoFromText(all: readonly Person[], text: string): { personId: n
   return hit ? { personId: hit.id, whoText: null } : { personId: null, whoText: t };
 }
 
-function WhoInput({ all, value, onChange }: { all: readonly Person[]; value: string; onChange: (v: string) => void }): ReactElement {
-  const listId = useId();
-  const picked = whoFromText(all, value);
+/** Who goes as saved: the picked people, and the typed name unless it names one of the company's people, who is then
+    picked too. */
+export function whoParts(all: readonly Person[], ids: readonly number[], text: string): { personIds: number[]; whoText: string | null } {
+  const typed = whoFromText(all, text);
+  const personIds = typed.personId != null && !ids.includes(typed.personId) ? [...ids, typed.personId] : [...ids];
+  return { personIds, whoText: typed.whoText };
+}
+
+/** Who goes (owner, 22 Nov 2026): several of the company's people, each with it on their own calendar, and a typed name
+    for someone without an account, shown as text and on nobody's calendar. Both may stay empty. */
+function WhoPick({ all, known, ids, onIds, text, onText }: {
+  all: readonly Person[]; known: ReadonlyMap<number, string>; ids: number[]; onIds: (ids: number[]) => void; text: string; onText: (v: string) => void;
+}): ReactElement {
   return (
-    <Field label="Who (pick, type or leave empty)">
-      <input name="who" list={listId} value={value} onChange={(e) => onChange(e.target.value)} placeholder="Nobody" autoComplete="off" maxLength={120} style={IN} />
-      <datalist id={listId}>
-        {peopleOptions(all, undefined, []).map((x) => <option key={x.id} value={x.name}>{personLabel(x)}</option>)}
-      </datalist>
-      {value.trim() && (
-        <span style={{ display: "block", marginTop: 4, fontSize: 12, color: BETA.muted }}>
-          {picked.personId != null ? "On their own calendar too" : "Typed name: not on anyone's calendar"}
-        </span>
+    <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+      <PeoplePick label="Who goes" name="who" all={all} value={ids} onChange={onIds} known={known} />
+      <input name="whoText" aria-label="Someone not on the list" value={text} onChange={(e) => onText(e.target.value)}
+        placeholder="Someone not listed (no calendar)" autoComplete="off" maxLength={120} style={IN} />
+    </div>
+  );
+}
+
+const idsOf = (people: readonly { id: number }[]): number[] => people.map((x) => x.id);
+
+const PICK_ROW: CSSProperties = { display: "flex", flexDirection: "column", justifyContent: "center", gap: 2, minHeight: 44, padding: "6px 10px", borderRadius: 8, cursor: "pointer", lineHeight: 1.25 };
+
+function ProjectPick({ projects, value, onChange }: { projects: readonly DesignProject[]; value: string; onChange: (id: string) => void }): ReactElement {
+  const [isOpen, setIsOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const listId = useId();
+  const picked = value ? projects.find((p) => String(p.id) === value) : undefined;
+  const matches = projects.filter((p) => matchesSearch(p, query));
+  const choices: (DesignProject | null)[] = query.trim() ? matches : [null, ...matches];
+  const activeChoice = Math.min(activeIndex, choices.length - 1);
+
+  function openList(): void {
+    setQuery("");
+    setActiveIndex(0);
+    setIsOpen(true);
+  }
+  function pick(choice: DesignProject | null): void {
+    onChange(choice ? String(choice.id) : "");
+    setIsOpen(false);
+  }
+  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
+    if (!isOpen) {
+      if (event.key === "ArrowDown") { event.preventDefault(); openList(); }
+      return;
+    }
+    if (event.key === "ArrowDown") { event.preventDefault(); setActiveIndex(Math.min(activeChoice + 1, choices.length - 1)); }
+    if (event.key === "ArrowUp") { event.preventDefault(); setActiveIndex(Math.max(activeChoice - 1, 0)); }
+    // Enter picks, and must not save the dialog; Escape closes this list, not the dialog.
+    if (event.key === "Enter") { event.preventDefault(); if (activeChoice >= 0) pick(choices[activeChoice]); }
+    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setIsOpen(false); }
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
+      <span style={{ fontSize: 12, color: BETA.muted }}>Project</span>
+      <div style={{ position: "relative" }}>
+        <input type="text" name="p" role="combobox" aria-label="Project" aria-expanded={isOpen} aria-controls={listId} aria-autocomplete="list"
+          aria-activedescendant={isOpen && choices.length ? `${listId}-${activeChoice}` : undefined}
+          value={isOpen ? query : picked?.name ?? ""} placeholder={isOpen ? "Search unit, client or SO number" : "No project"}
+          onFocus={openList} onClick={() => { if (!isOpen) openList(); }} onBlur={() => setIsOpen(false)}
+          onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); setIsOpen(true); }} onKeyDown={handleKeyDown}
+          autoComplete="off" style={{ ...IN, minHeight: 44, paddingRight: picked && !isOpen ? 44 : 10 }} />
+        {picked && !isOpen && (
+          <button type="button" onClick={() => pick(null)} aria-label={`Clear project ${picked.name}`}
+            style={{ position: "absolute", top: 0, right: 0, width: 44, height: 44, border: 0, borderRadius: 10, background: "transparent", color: BETA.muted, fontSize: 18, lineHeight: 1, cursor: "pointer" }}>×</button>
+        )}
+      </div>
+      {picked && !isOpen && picked.soDocNos.length > 0 && <span style={{ fontSize: 12, color: BETA.muted }}>{picked.soDocNos.join(", ")}</span>}
+      {isOpen && (
+        <ul id={listId} role="listbox" aria-label="Projects"
+          style={{ listStyle: "none", margin: 0, padding: 4, maxHeight: 260, overflowY: "auto", border: `1px solid ${BETA.accent}`, borderRadius: 10, background: BETA.surface, boxShadow: BETA.glassShadow }}>
+          {choices.length === 0 && <li style={{ padding: "10px 8px", fontSize: 13, color: BETA.muted }}>No project matches "{query.trim()}".</li>}
+          {choices.map((choice, index) => {
+            const isActive = index === activeChoice;
+            const isPicked = choice ? String(choice.id) === value : !value;
+            return (
+              // mousedown, not click: the input's blur closes the list before a click lands.
+              <li key={choice?.id ?? "none"} id={`${listId}-${index}`} role="option" aria-selected={isPicked}
+                onMouseDown={(event) => { event.preventDefault(); pick(choice); }} onMouseEnter={() => setActiveIndex(index)}
+                style={{ ...PICK_ROW, background: isActive ? TONES.accent.soft : undefined }}>
+                {choice ? (
+                  <>
+                    <span style={{ fontSize: 14, fontWeight: 600, color: isPicked ? BETA.accent : BETA.ink, overflowWrap: "anywhere" }}>{choice.title}</span>
+                    <span style={{ fontSize: 12, color: BETA.muted, overflowWrap: "anywhere" }}>{[choice.customer, ...choice.soDocNos].filter(Boolean).join(" · ")}</span>
+                  </>
+                ) : <span style={{ fontSize: 14, color: BETA.muted }}>No project</span>}
+              </li>
+            );
+          })}
+        </ul>
       )}
-    </Field>
+    </div>
   );
 }
 
@@ -379,8 +466,10 @@ function WorkForm({ env, ev, day, preset }: { env: FormEnv; ev: CalEvent | null;
   const [note, setNote] = useState(ev?.note ?? "");
   const [d, setD] = useState(ev?.d ?? day);
   const [t, setT] = useState(ev?.t ?? "");
-  const meName = (id: number | null | undefined): string => (id == null ? "" : all.find((x) => x.id === id)?.name ?? m.everyone.find((x) => x.id === id)?.name ?? "");
-  const [person, setPerson] = useState<string>(ev ? (ev.who?.name ?? ev.whoText ?? "") : meName(who === "All" ? m.mePersonId : who));
+  const first = who === "All" ? m.mePersonId : who;
+  const [people, setPeople] = useState<number[]>(ev ? idsOf(ev.people) : first != null ? [first] : []);
+  const [whoText, setWhoText] = useState<string>(ev?.whoText ?? "");
+  const known = new Map(m.everyone.map((x) => [x.id, x.name] as const));
   const [project, setProject] = useState<string>(ev?.projectId != null ? String(ev.projectId) : preset ? String(preset.projectId) : "");
   const [done, setDone] = useState(ev?.done ?? false);
   const save = useSave(env);
@@ -399,17 +488,17 @@ function WorkForm({ env, ev, day, preset }: { env: FormEnv; ev: CalEvent | null;
   async function submit(): Promise<void> {
     await save.run(async () => {
       if (!types.some((w) => w.code === type)) throw new Error("Pick a type.");
-      const { personId, whoText } = whoFromText(all, person);
+      const going = whoParts(all, people, whoText);
       if (asAppt && apptKey && apptProject) {
         const issue = bookIssue(apptProject, apptKey, d);
         if (issue) throw new Error(issue);
         await boardApi.saveAppointment(apptProject.id, apptKindOf(apptKey), {
-          onDate: d, atTime: t || null, personId, whoText, withText: note.trim() || replaces?.with || apptWithDefault(apptProject, apptKey),
+          onDate: d, atTime: t || null, ...going, withText: note.trim() || replaces?.with || apptWithDefault(apptProject, apptKey),
         });
         if (ev?.eventId != null) await boardApi.deleteEvent(ev.eventId);
         return { text: `Booked ${ds(d)}${t ? ` ${t}` : ""} · ${APPT_LABEL[apptKey].toLowerCase()} of ${apptProject.title}`, jumpTo: d };
       }
-      const body: EventBody = { projectId: num(project), onDate: d, atTime: t || null, type, note: note.trim() || null, personId, whoText };
+      const body: EventBody = { projectId: num(project), onDate: d, atTime: t || null, type, note: note.trim() || null, ...going };
       if (ev?.eventId != null) await boardApi.saveEvent(ev.eventId, { ...body, done });
       else await boardApi.addEvent(body);
       return { text: "Saved", jumpTo: isNew ? d : undefined };
@@ -439,15 +528,8 @@ function WorkForm({ env, ev, day, preset }: { env: FormEnv; ev: CalEvent | null;
         <Field label="Date"><input type="date" name="d" required value={d} onChange={(e) => setD(e.target.value)} style={IN} /></Field>
         <Field label="Time"><input type="time" name="t" value={t} onChange={(e) => setT(e.target.value)} style={IN} /></Field>
       </div>
-      <div style={TWO}>
-        <WhoInput all={all} value={person} onChange={setPerson} />
-        <Field label="Project">
-          <select name="p" value={project} onChange={(e) => setProject(e.target.value)} style={IN}>
-            <option value="">(No project)</option>
-            {m.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
-        </Field>
-      </div>
+      <WhoPick all={all} known={known} ids={people} onIds={setPeople} text={whoText} onText={setWhoText} />
+      <ProjectPick projects={m.projects} value={project} onChange={setProject} />
       {apptProject && apptKey && isNew && replaces?.d && (
         <div style={NOTE}>
           One more visit: the one booked for {ds(replaces.d)} stays. To move that one instead, use its Edit.
@@ -519,23 +601,24 @@ function BookForm({ env, p, k }: { env: FormEnv; p: DesignProject; k: ApptKey })
   const [d, setD] = useState(a?.d ?? "");
   const [t, setT] = useState(a?.t ?? "");
   // With no design lead yet, the person booking is the one going, so the booking is on someone's own calendar.
-  const nameOf = (id: number | null | undefined): string => (id == null ? "" : all.find((x) => x.id === id)?.name ?? m.everyone.find((x) => x.id === id)?.name ?? "");
-  const [person, setPerson] = useState<string>(a ? (a.who?.name ?? a.whoText ?? apptWho(p, a)?.name ?? "") : nameOf(p.lead?.id ?? m.mePersonId));
+  const firstId = p.lead?.id ?? m.mePersonId;
+  const [people, setPeople] = useState<number[]>(a ? idsOf(apptPeople(p, a)) : firstId != null ? [firstId] : []);
+  const [whoText, setWhoText] = useState<string>(a?.whoText ?? "");
+  const known = new Map(m.everyone.map((x) => [x.id, x.name] as const));
   const [withText, setWithText] = useState(a?.with || apptWithDefault(p, k));
   const [done, setDone] = useState(a?.done ?? false);
   const save = useSave(env);
   const cm = p.appts.cm?.d;
   // Ticking Done on a site measure records the measure: who measured is required, notes and photos are asked for.
   const recordsMeasure = k === "msr" && done && !p.measuredOn;
-  const picked = whoFromText(all, person);
-  const measure = useMeasureFields(all, picked.personId != null ? [picked.personId] : p.lead ? [p.lead.id] : []);
+  const measure = useMeasureFields(all, people.length ? people : p.lead ? [p.lead.id] : []);
 
   async function submit(): Promise<void> {
     await save.run(async () => {
       const issue = bookIssue(p, k, d);
       if (issue) throw new Error(issue);
       if (recordsMeasure) measure.check(d);
-      await boardApi.saveAppointment(p.id, apptKindOf(k), { onDate: d, atTime: t || null, personId: picked.personId, whoText: picked.whoText, withText: withText.trim() || null });
+      await boardApi.saveAppointment(p.id, apptKindOf(k), { onDate: d, atTime: t || null, ...whoParts(all, people, whoText), withText: withText.trim() || null });
       if (recordsMeasure) {
         const n = await measure.save(p.id, d);
         if (!a?.done) await boardApi.appointmentDone(p.id, apptKindOf(k));
@@ -569,10 +652,8 @@ function BookForm({ env, p, k }: { env: FormEnv; p: DesignProject; k: ApptKey })
         </Field>
         <Field label="Time"><input type="time" name="bt" value={t} onChange={(e) => setT(e.target.value)} style={IN} /></Field>
       </div>
-      <div style={TWO}>
-        <WhoInput all={all} value={person} onChange={setPerson} />
-        <Field label="With"><input name="bw" value={withText} onChange={(e) => setWithText(e.target.value)} maxLength={120} style={IN} /></Field>
-      </div>
+      <WhoPick all={all} known={known} ids={people} onIds={setPeople} text={whoText} onText={setWhoText} />
+      <Field label="With"><input name="bw" value={withText} onChange={(e) => setWithText(e.target.value)} maxLength={120} style={IN} /></Field>
       {isNew ? (
         <div style={NOTE}>{k === "sb" && cm ? `Must be after the carpentry measure (${ds(cm)}). ` : ""}It will show on the calendar for everyone.</div>
       ) : (
@@ -626,7 +707,7 @@ function MeasureForm({ env, p }: { env: FormEnv; p: DesignProject }): ReactEleme
   const all = useFormPeople(env.m);
   const a = p.appts.msr;
   const [on, setOn] = useState(a?.d && a.d <= env.m.today ? a.d : env.m.today);
-  const measure = useMeasureFields(all, a?.who ? [a.who.id] : p.lead ? [p.lead.id] : []);
+  const measure = useMeasureFields(all, a?.people.length ? idsOf(a.people) : p.lead ? [p.lead.id] : []);
   const save = useSave(env);
   async function submit(): Promise<void> {
     await save.run(async () => {
@@ -651,6 +732,7 @@ function MeasureForm({ env, p }: { env: FormEnv; p: DesignProject }): ReactEleme
 function AmendForm({ env, p, k }: { env: FormEnv; p: DesignProject; k: Kind }): ReactElement {
   const { m } = env;
   const n = p.design[k].am.length + 1;
+  const asking = amendmentNeedsApproval(m, p, k);
   const [startOn, setStartOn] = useState(m.today);
   const [days, setDays] = useState(String(m.amd));
   const [note, setNote] = useState("");
@@ -662,13 +744,14 @@ function AmendForm({ env, p, k }: { env: FormEnv; p: DesignProject; k: Kind }): 
       const count = Number(days);
       if (!Number.isInteger(count) || count < 1 || count > 30) throw new Error("Days needed must be a whole number from 1 to 30.");
       if (!note.trim()) throw new Error("Say what the client wants changed.");
-      await addAmendment(p.id, { kind: designKind(k), startOn, days: count, note: note.trim(), defaultDays: m.amd });
+      const result = await addAmendment(p.id, { kind: designKind(k), startOn, days: count, note: note.trim(), defaultDays: m.amd });
+      if (result.status === "requested") return { text: "Amendment request sent for approval" };
       return { text: `Amendment added · due ${ds(add(startOn, count))}` };
     });
   }
 
   return (
-    <BetaModal title={`${k}D ${ord(n)} amendment`} sub={`${p.name} · by ${p.by[k]?.name ?? "nobody yet"}`} onClose={env.onClose} onSubmit={submit} error={save.error} busy={save.busy}>
+    <BetaModal title={asking ? `Request ${k}D ${ord(n)} amendment` : `${k}D ${ord(n)} amendment`} sub={`${p.name} · by ${p.by[k]?.name ?? "nobody yet"}`} onClose={env.onClose} onSubmit={submit} error={save.error} busy={save.busy}>
       <div style={TWO}>
         <Field label="Start amendment"><input type="date" name="as" required max={m.today} value={startOn} onChange={(e) => setStartOn(e.target.value)} style={IN} /></Field>
         <Field label="Days needed"><input type="number" name="adays" min={1} max={30} required value={days} onChange={(e) => setDays(e.target.value)} style={IN} /></Field>
@@ -676,7 +759,9 @@ function AmendForm({ env, p, k }: { env: FormEnv; p: DesignProject; k: Kind }): 
       <Field label="What does the client want changed?">
         <textarea name="anote" rows={3} required maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Move tall cabinet to the left, sink 300mm towards window" style={{ ...IN, padding: "8px 10px", minHeight: 70 }} />
       </Field>
-      <div style={NOTE}>New deadline: <b>{due ? ds(due) : "–"}</b></div>
+      {asking
+        ? <div style={NOTE}>An amendment is still open or this stage has {FREE_AMENDMENTS} already, so this goes to a higher role to approve. It opens once approved.</div>
+        : <div style={NOTE}>New deadline: <b>{due ? ds(due) : "-"}</b></div>}
     </BetaModal>
   );
 }

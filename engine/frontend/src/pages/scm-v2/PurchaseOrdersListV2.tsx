@@ -27,9 +27,10 @@ import {
   Printer,
   CheckCircle2,
   Package,
-  ArrowRightLeft,
   CalendarClock,
+  Receipt,
 } from "lucide-react";
+import { CONTS_EMBEDDED, openInPropertyOs } from "../../conts/embed";
 import { fetchPoExportRows } from "../../vendor/scm/lib/po-list-export";
 import { PO_LINE_LABELS, poStatusWord, senToRinggit, type PoListLine } from "../../vendor/scm/lib/po-line-export-columns";
 import { poLineColumns, type PoColumn, type PoGridRow } from "./po-list-line-columns";
@@ -39,7 +40,7 @@ import {
 } from "../../components/scm-v2/PoBulkSupplierDateModal";
 import { PoLineImportModal } from "../../components/scm-v2/PoLineImportModal";
 import { useAuth as useHouzsAuth } from "../../auth/AuthContext";
-import { canOperatePurchaseOrders } from "../../auth/salesAccess";
+import { canOperatePurchaseOrders, canOperateProductionOrders } from "../../auth/salesAccess";
 import { PageHeader } from "../../components/Layout";
 import { StatCard } from "../../components/StatCard";
 import { FilterPills } from "../../components/FilterPills";
@@ -88,7 +89,12 @@ import { StatusWithHold, rowIsHeld } from "../../vendor/scm/components/HoldChip"
 import { usePrintDocument } from "../../components/scm-v2/PrintChainProvider";
 import { PrintPreviewBatchModal, usePrintPreview } from "../../components/scm-v2/PrintPreviewModal";
 import type { PdfAction } from "../../vendor/scm/lib/pdf-common";
+import { useStaffLookup } from "../../hooks/useStaffLookup";
 import { purchaseOrderPrintChain } from "../../lib/printChain";
+import { renoInfoFor } from "../../lib/printDocumentPdf";
+
+/** As many POs as one claim takes (backend conts/po-claims.ts). */
+const MAX_CLAIM_POS = 50;
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -254,10 +260,13 @@ function GrnDateCell({ grns }: { grns: PoHeaderRow["transfer_to_grns"] }) {
 
 function SplitDropdown({
   onFromSo,
+  onFromProduction,
   onImport,
   onDuplicate,
 }: {
   onFromSo: () => void;
+  /** Absent when the user may not run production orders: /material-pos is gated on that area. */
+  onFromProduction: (() => void) | null;
   /** Absent when the user may not edit purchase orders — the item is not offered. */
   onImport: (() => void) | null;
   onDuplicate: () => void;
@@ -270,7 +279,7 @@ function SplitDropdown({
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="inline-flex h-9 items-center rounded-md border border-primary/60 bg-primary/10 px-2.5 text-primary hover:bg-primary/20"
+        className="inline-flex h-9 items-center rounded-md rounded-l-none border-l border-white/25 bg-primary px-2.5 text-white hover:bg-primary/90"
       >
         <ChevronDown size={14} />
       </button>
@@ -290,8 +299,17 @@ function SplitDropdown({
               className="block w-full px-3.5 py-2 text-left text-[12.5px] text-ink hover:bg-primary-soft"
               onClick={() => { setOpen(false); onFromSo(); }}
             >
-              New from Sales Order
+              {transferFromLabel('so')}
             </button>
+            {onFromProduction && (
+              <button
+                type="button"
+                className="block w-full px-3.5 py-2 text-left text-[12.5px] text-ink hover:bg-primary-soft"
+                onClick={() => { setOpen(false); onFromProduction(); }}
+              >
+                Transfer from Production Order
+              </button>
+            )}
             {onImport && (
               <button
                 type="button"
@@ -330,7 +348,7 @@ function ViewToggle({
         onClick={() => onChange(which)}
         aria-pressed={active}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-colors",
+          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-colors",
           active
             ? "bg-primary text-white shadow-sm"
             : "text-ink-secondary hover:bg-primary-soft hover:text-primary"
@@ -386,9 +404,9 @@ function CardsGrid({ rows, onOpen }: { rows: PoHeaderRow[]; onOpen: (r: PoHeader
             </div>
             <div className="mt-1 flex items-center gap-2">
               <span className="text-[11.5px] text-ink-muted">{fmtDate(r.po_date)}</span>
-              {r.expected_at && (
+              {(r.expected_asap || r.expected_at) && (
                 <span className="text-[11.5px] text-ink-muted">
-                  · Expected {fmtDate(r.expected_at)}
+                  · Expected {r.expected_asap ? "ASAP" : fmtDate(r.expected_at)}
                 </span>
               )}
             </div>
@@ -462,7 +480,7 @@ function DetailDrawer({
                 <XIcon size={18} />
               </button>
               <div className="min-w-0 flex-1">
-                <div className="font-mono text-[14px] font-bold tracking-wide">
+                <div className="truncate whitespace-nowrap font-mono text-[14px] font-bold tracking-wide">
                   {row.po_number}
                 </div>
                 <div className="mt-0.5 text-[11px] text-sidebar-ink-muted">Purchase Order</div>
@@ -472,7 +490,7 @@ function DetailDrawer({
                 onClick={onOpenFull}
                 className="inline-flex items-center gap-1.5 rounded-md border border-accent-bright/40 px-2.5 py-1.5 text-[11.5px] font-semibold text-accent-bright hover:bg-accent-bright/10"
               >
-                Open full page <ExternalLink size={12} />
+                <span className="hidden sm:inline">Open full page</span> <ExternalLink size={12} aria-label="Open full page" />
               </button>
               <Badge tone={st.tone} variant="solid" size="xs">
                 {st.label}
@@ -493,8 +511,8 @@ function DetailDrawer({
               <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border border-border bg-surface-2 px-4 py-4">
                 <MetaItem k="PO date" v={fmtDate(row.po_date)} />
                 <MetaItem
-                  k="Expected"
-                  v={row.expected_at ? fmtDate(row.expected_at) : "—"}
+                  k="Delivery date"
+                  v={row.expected_asap ? "ASAP" : row.expected_at ? fmtDate(row.expected_at) : "—"}
                 />
                 <MetaItem k="Currency" v={row.currency} />
                 <MetaItem k="Lines" v={row.items?.length ?? "—"} />
@@ -624,7 +642,7 @@ function DetailDrawer({
                   />
                 </div>
                 <div className="pt-3">
-                  <TotalRow k="Grand total" v={fmtRm(total)} strong />
+                  <TotalRow k="Total" v={fmtRm(total)} strong />
                 </div>
               </div>
             </div>
@@ -809,6 +827,7 @@ export function PurchaseOrdersListV2() {
   const [params, setParams] = useSearchParams();
   const queryClient = useQueryClient();
   const notify = useNotify();
+  const { actorNameOf } = useStaffLookup();
   const askChoice = useChoice();
   const warehousesQ = useWarehouses({ includeInactive: true });
 
@@ -906,8 +925,10 @@ export function PurchaseOrdersListV2() {
     let received = 0;
     for (const r of visible.rows) {
       const t = totalOf(r);
-      committed += t;
       const b = statusFor(r.status).bucket;
+      /* Click sweep G20: a cancelled PO commits nothing (the header read RM 200 above the ALL chip). */
+      if (b === "cancelled") continue;
+      committed += t;
       if (b === "open" || b === "partial") outstanding += t;
       if (b === "received") received += t;
     }
@@ -982,7 +1003,10 @@ export function PurchaseOrdersListV2() {
     status !== "all" || view !== "table" || search.trim().length > 0;
 
   const onPullToRefresh = async () => {
-    await queryClient.invalidateQueries({ queryKey: ["mfg-purchase-orders"] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["mfg-purchase-orders"] }),
+      queryClient.invalidateQueries({ queryKey: ["mfg-purchase-orders-paged"] }),
+    ]);
   };
 
   /* The ONE Export (owner 2026-09-15): every order the list's tab + search +
@@ -1001,11 +1025,13 @@ export function PurchaseOrdersListV2() {
 
   const goNewPo = () => navigate("/scm/purchase-orders/new");
   const goFromSo = () => navigate("/scm/purchase-orders/from-so");
+  const goFromProduction = () => navigate("/scm/purchase-orders/from-production");
   /* `?import=1` opens the PO line import (owner 2026-09-15). The menu item used to
      navigate here with nothing reading the param
      (docs/bugs/0921-the-purchase-order-list-s-import-from-file-opened-nothing.md). URL is state, so a reload keeps the dialog open. */
   const { can, pageAccess } = useHouzsAuth();
   const mayImportLines = canOperatePurchaseOrders(can, pageAccess);
+  const mayRunProduction = canOperateProductionOrders(can, pageAccess);
   const importOpen = mayImportLines && params.get("import") === "1";
   const goImport = () => {
     const next = new URLSearchParams(params);
@@ -1121,7 +1147,7 @@ export function PurchaseOrdersListV2() {
           staleTime: 30_000,
         });
         const po = toPo(d);
-        await pdf.generatePurchaseOrderPdf(po.header as never, po.items as never, { action });
+        await pdf.generatePurchaseOrderPdf(po.header as never, po.items as never, { action, renovation: await renoInfoFor("po", po.header.id) });
         clearSelection();
         return;
       }
@@ -1134,7 +1160,7 @@ export function PurchaseOrdersListV2() {
       });
       if (how == null) return;
       setPrintingDocs(true);
-      const pos: Array<{ header: unknown; items: unknown[] }> = [];
+      const pos: Array<ReturnType<typeof toPo>> = [];
       for (const r of chosen) {
         const d = await queryClient.fetchQuery({
           queryKey: ["mfg-purchase-order-detail", r.id],
@@ -1150,7 +1176,7 @@ export function PurchaseOrdersListV2() {
         });
       } else {
         for (const po of pos)
-          await pdf.generatePurchaseOrderPdf(po.header as never, po.items as never, { action });
+          await pdf.generatePurchaseOrderPdf(po.header as never, po.items as never, { action, renovation: await renoInfoFor("po", po.header.id) });
       }
       clearSelection();
     } catch (e) {
@@ -1229,10 +1255,13 @@ export function PurchaseOrdersListV2() {
         </span>
       ),
     },
+    lineCols.project_name!,
     lineCols.so_doc_no!,
     {
       key: "creditor_code",
-      label: PO_LINE_LABELS.creditorCode,
+      // On screen the owner's word (25 Dec 2026); the file keeps AutoCount's caption.
+      label: "Supplier code",
+      exportLabel: PO_LINE_LABELS.creditorCode,
       width: "120px",
       disableSort: true,
       getValue: (r) => r.supplier?.code ?? "",
@@ -1244,7 +1273,8 @@ export function PurchaseOrdersListV2() {
       // stacked cell — a purchaser filters/sorts by code, so it needs to be its
       // own field.
       key: "supplier",
-      label: PO_LINE_LABELS.creditorName,
+      label: "Supplier",
+      exportLabel: PO_LINE_LABELS.creditorName,
       disableSort: true,
       getValue: (r) => supplierNameOf(r),
       filterCounts: facets?.supplier,
@@ -1285,13 +1315,27 @@ export function PurchaseOrdersListV2() {
     },
     lineCols.erp_item_code!,
     lineCols.remarks!,
+    {
+      // The PO-level Remarks typed on New Purchase Order; Remarks above is each line's own note.
+      key: "notes",
+      label: "PO remarks",
+      width: "220px",
+      defaultHidden: true,
+      disableSort: true,
+      getValue: (r) => r.notes ?? "",
+      render: (r) => (
+        <span className="block min-w-0 truncate text-[12.5px] text-ink-secondary" title={r.notes ?? undefined}>
+          {r.notes?.trim() || "—"}
+        </span>
+      ),
+    },
     lineCols.qty!,
     lineCols.received_qty!,
     lineCols.unit_price!,
     lineCols.line_total!,
     {
       key: "expected",
-      label: "Expected",
+      label: "PO delivery date",
       width: "128px",
       defaultHidden: true,
       disableSort: true,
@@ -1304,8 +1348,8 @@ export function PurchaseOrdersListV2() {
         const bucket = statusFor(r.status).bucket;
         const late = isPastDue(r.expected_at, bucket === "open" || bucket === "partial");
         return (
-          <span className={cn("text-[12.5px]", late ? OVERDUE_CLASS : "text-ink-secondary")} title={late ? "Expected date passed, goods not all received" : undefined}>
-            {fmtDate(r.expected_at)}
+          <span className={cn("text-[12.5px]", late ? OVERDUE_CLASS : "text-ink-secondary")} title={late ? "Delivery date passed, goods not all received" : undefined}>
+            {r.expected_asap ? "ASAP" : fmtDate(r.expected_at)}
           </span>
         );
       },
@@ -1337,6 +1381,14 @@ export function PurchaseOrdersListV2() {
       render: (r) => (
         <span className="text-[12.5px] text-ink-secondary">{r.currency ?? "MYR"}</span>
       ),
+    },
+    {
+      key: "created_by",
+      label: "Created By",
+      width: "132px",
+      disableSort: true,
+      getValue: (r) => actorNameOf(r.created_by, ""),
+      render: (r) => <span className="text-[12.5px] text-ink-secondary">{actorNameOf(r.created_by)}</span>,
     },
     {
       // Owner 2026-07-31: the Sales Order(s) this PO's supply is assigned to, at
@@ -1481,20 +1533,13 @@ export function PurchaseOrdersListV2() {
         </div>
 
         {/* Desktop chrome */}
-        <div className="hidden md:block">
+        <div className="hidden md:contents">
           <PageHeader
             eyebrow="Procurement"
             title="Purchase orders"
-            description="Every PO raised to a supplier — Draft to Received. Click any row for the quick view; open the full page to edit or receive."
+            description="Every PO raised to a supplier — Draft to Received. Click any row for the quick view; double-click to open the full page and edit or receive."
             primaryAction={
               <div className="flex items-stretch gap-2">
-                <Button
-                  variant="secondary"
-                  icon={<ArrowRightLeft size={14} />}
-                  onClick={goFromSo}
-                >
-                  {transferFromLabel('so')}
-                </Button>
                 <div className="flex items-stretch">
                   <Button
                     variant="primary"
@@ -1504,7 +1549,7 @@ export function PurchaseOrdersListV2() {
                   >
                     New Purchase Order
                   </Button>
-                  <SplitDropdown onFromSo={goFromSo} onImport={mayImportLines ? goImport : null} onDuplicate={goDuplicate} />
+                  <SplitDropdown onFromSo={goFromSo} onFromProduction={mayRunProduction ? goFromProduction : null} onImport={mayImportLines ? goImport : null} onDuplicate={goDuplicate} />
                 </div>
               </div>
             }
@@ -1516,28 +1561,26 @@ export function PurchaseOrdersListV2() {
         </div>
 
         {/* Stat strip */}
-        <div className="mb-5 hidden grid-cols-2 gap-3 md:grid lg:grid-cols-4">
+        <div className="mb-3 hidden flex-wrap gap-2 md:flex">
           {/* Owner 2026-08-12 — every tile now describes the rows ON SCREEN, and
               says so when a column funnel is narrowing them. The count tile is
               the one that has to switch source: `total` is the server's full
               match count and is right until a client-side funnel hides part of
               the page, at which point it contradicts the table underneath. */}
-          <StatCard
+          <StatCard compact
             pending={statsPending} {...statsFail}
             label="Total Orders"
             value={(visible.filtered ? visible.rows.length : total).toLocaleString("en-MY")}
             subtitle={visible.filtered ? "Filtered · shown below" : "All matching orders"}
-            rail="bg-primary"
             active
           />
-          <StatCard
+          <StatCard compact
             pending={statsPending} {...statsFail}
             label="Committed"
             value={fmtRm(money.committed)}
             subtitle={visible.filtered ? "Filtered · sum shown below" : "Sum on this page"}
-            rail="bg-accent"
           />
-          <StatCard
+          <StatCard compact
             pending={statsPending} {...statsFail}
             label="Outstanding"
             value={fmtRm(money.outstanding)}
@@ -1547,9 +1590,8 @@ export function PurchaseOrdersListV2() {
                 : "Submitted + partial · on this page"
             }
             tone="warning"
-            rail="bg-accent-bright"
           />
-          <StatCard
+          <StatCard compact
             pending={statsPending} {...statsFail}
             label="Received"
             value={fmtRm(money.received)}
@@ -1557,21 +1599,20 @@ export function PurchaseOrdersListV2() {
               visible.filtered ? "Fully received · filtered" : "Fully received · on this page"
             }
             tone="success"
-            rail="bg-synced"
           />
         </div>
 
         {/* Mobile sticky search */}
-        <div className="sticky top-0 z-10 -mx-4 mb-3 bg-bg/95 px-4 py-2 backdrop-blur-sm md:hidden">
+        <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search PO no or notes…"
-            className="h-10 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
+            className="h-11 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
           />
           <SearchProgress active={searchTransition.isSearching} label={searchTransition.statusText} className="mt-1.5" />
-          <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1" />
+          <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1 px-1" />
         </div>
 
         {/* Filter row */}
@@ -1638,6 +1679,18 @@ export function PurchaseOrdersListV2() {
                       docNos={rows.filter((r) => selectedIds.has(r.id)).map((r) => poDisplayNumber(r.po_number, r.revision))}
                       {...batchPrint.handlers}
                     />
+                    {/* One claim for what the person paid on the ticked POs (chew, 16 Dec 2026), on Property OS's My claims. */}
+                    {CONTS_EMBEDDED && (
+                      <Button
+                        variant="secondary"
+                        icon={<Receipt size={14} />}
+                        disabled={selectedIds.size > MAX_CLAIM_POS}
+                        title={selectedIds.size > MAX_CLAIM_POS ? `Up to ${MAX_CLAIM_POS} purchase orders on one claim.` : undefined}
+                        onClick={() => openInPropertyOs(`/supply/my-claims?po=${[...selectedIds].join(",")}`)}
+                      >
+                        Claim to me ({selectedIds.size})
+                      </Button>
+                    )}
                     <Button
                       variant="primary"
                       icon={<Package size={14} />}
@@ -1663,6 +1716,7 @@ export function PurchaseOrdersListV2() {
                   isCancelledDocStatus(r.status) ? "dt-row-cancelled" : undefined
                 }
                 onRowClick={(r) => setSelected(r)}
+                onRowDoubleClick={goFullPage}
                 expandable={{
                   render: (r) => <PoLinesExpansion id={r.id} />,
                   rowKey: (r) => r.id,

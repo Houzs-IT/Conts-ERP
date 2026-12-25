@@ -1,6 +1,6 @@
 import { type Env, all, one, json, fail } from '../../../_lib/db';
 import { requireSession, isFieldRole } from '../../../_lib/auth';
-import { mineSql, hasAssigneeUser, UNASSIGNED_SQL, hasJobType, fieldVisibleSql } from '../../../_lib/maintenance';
+import { mineSql, hasAssigneeUser, pickableFor, hasJobType, fieldVisibleSql } from '../../../_lib/maintenance';
 import { fieldRepairs } from '../../../_lib/fieldRepairs';
 import { usedBySql } from '../../../_lib/credentials';
 import { parkingFor } from '../../../_lib/unitPurpose';
@@ -16,7 +16,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
 
   const byId = await hasAssigneeUser(env);
   const flags = await one<{ mine: boolean; unassigned: boolean; reported: boolean; visible: boolean }>(env, `
-    SELECT ${fieldVisibleSql(await hasJobType(env))} AS visible, ${mineSql(byId)} AS mine, (${UNASSIGNED_SQL} AND m.state IN ('open','reopened')) AS unassigned, (m.reported_by IS NOT DISTINCT FROM ?) AS reported
+    SELECT ${fieldVisibleSql(await hasJobType(env))} AS visible, ${mineSql(byId)} AS mine, (${await pickableFor(env)} AND m.state IN ('open','reopened')) AS unassigned, (m.reported_by IS NOT DISTINCT FROM ?) AS reported
     FROM maintenance_issues m WHERE m.id = ?`, ...(byId ? [session.userId, session.userId] : [session.userId]), session.userId, id);
   if (!flags) return fail('NOT_FOUND', 'That job no longer exists.', 404);
   const field = isFieldRole(session.role);
@@ -39,7 +39,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     : [];
   const notes = await all<{ note: string; actor_label: string; occurred_at: string; action: string }>(env, `
     SELECT after_state::jsonb ->> 'note' AS note, actor_label, occurred_at, action FROM audit_log
-    WHERE entity_table = 'maintenance_issues' AND entity_id = ? AND action IN ('maintenance.note','maintenance.end','maintenance.support')
+    WHERE entity_table = 'maintenance_issues' AND entity_id = ? AND action IN ('maintenance.note','maintenance.end','maintenance.support','maintenance.need_outsource')
       AND COALESCE(after_state::jsonb ->> 'note', '') <> ''
     ORDER BY occurred_at`, id);
 
@@ -53,6 +53,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
     access: access.filter(a => a.instruction).map(a => ({ id: a.id, label: a.label, instruction: a.instruction, code: field ? a.secret || null : null })),
     // The unit's car park bays (staff sheet UNIT, 17 Oct 2026), with the access details.
     parking: flags.mine && job.unitId ? await parkingFor(env, job.unitId) : null,
-    notes: notes.map(n => ({ note: n.note, by: n.actor_label, at: n.occurred_at, done: n.action === 'maintenance.end' })),
+    notes: notes.map(n => ({ note: n.note, by: n.actor_label, at: n.occurred_at, done: n.action === 'maintenance.end' || n.action === 'maintenance.need_outsource' })),
   });
 };

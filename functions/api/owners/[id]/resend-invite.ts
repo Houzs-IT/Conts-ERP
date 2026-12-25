@@ -1,7 +1,8 @@
 import { mayRun } from '../../../_lib/access';
 import { type Env, one, run, json, fail, audit, nowIso } from '../../../_lib/db';
-import { requireSession, hashPassword } from '../../../_lib/auth';
+import { requireSession, hashPassword, cancelResetLinks } from '../../../_lib/auth';
 import { notify } from '../../../_lib/notify';
+import { buildInviteEmail, signInUrlFor } from '../../../_lib/inviteMail';
 
 /**
  * POST /api/owners/:id/resend-invite — re-send the owner's portal invitation. Same rules as the staff one
@@ -27,14 +28,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   }
 
   const temp = crypto.randomUUID().slice(0, 12) + 'A1';
-  await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?',
+  await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 1, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?',
     await hashPassword(temp), nowIso(), user.id);
+  await cancelResetLinks(env, user.id);
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'owner.resend_invite', entityTable: 'owners', entityId: id, after: { userId: user.id, email: user.email } });
 
   // The temporary password leaves the server here and nowhere else.
   const delivery = await notify(env, {
-    template: 'account.invited', recipient: user.email, channel: 'email', subject: 'Your Conts owner portal',
-    body: `${session.fullName} re-sent your owner portal invitation.\n\nEmail: ${user.email}\nTemporary password: ${temp}\n\nYou will be asked to choose a new password when you first sign in.`,
+    template: 'account.invited', recipient: user.email, channel: 'email', ...buildInviteEmail({ subject: 'Your Conts owner portal', opening: `${session.fullName} re-sent your owner portal invitation.`,
+      email: user.email, temporaryPassword: temp, signInUrl: signInUrlFor(request, 'owner'), audience: 'owner' }),
     entityTable: 'users', entityId: user.id,
     // Every resend carries a new password, so it is a new message: the default hourly key would skip a second
     // resend within the hour and leave the owner holding a password that no longer works.

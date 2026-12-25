@@ -21,7 +21,7 @@ import { inArm } from './so-ref-search';
 import { chunkIn } from './paginate-all';
 
 export const PO_HEADER_COLS =
-  'id, po_number, linked_ac_docno, supplier_id, status, po_date, expected_at, currency, ' +
+  'id, po_number, linked_ac_docno, supplier_id, status, po_date, expected_at, expected_asap, currency, ' +
   'subtotal_sen, tax_sen, total_sen, notes, submitted_at, received_at, ' +
   'cancelled_at, created_at, created_by, updated_at, ' +
   /* SO-amendment / revision workflow (2026-07-03) — bumped in place when a
@@ -30,6 +30,8 @@ export const PO_HEADER_COLS =
   'revision, ' +
   /* PR #77 — default ship-to warehouse for every line on this PO */
   'purchase_location_id, ' +
+  /* The project it is for (mig 0116): its sales order's, or the one chosen on it (lib/po-project.ts). */
+  'project_id, ' +
   /* Migration 0180 — supplier-revised delivery dates (header). The EFFECTIVE
      delivery date readers use = MAX over non-null of [expected_at, _2, _3, _4]
      (effectiveDelivery). expected_at keeps meaning the original earliest date. */
@@ -67,6 +69,8 @@ export type PoListFilters = {
   soRefPoIds: string[];
   /** Suppliers whose name or code matches `q` (withSoRefPoIds); their POs match the search too. */
   supplierIds?: string[];
+  /** Projects whose name or code matches `q`; the orders that name one match the search too, sales order or not. */
+  projectIds?: string[];
 };
 
 const param = (v: string | undefined): string | null => (v === undefined || v === '' ? null : v);
@@ -187,7 +191,7 @@ export function filterPoList<Q>(q: Q, f: PoListFilters, c: CompanyScopeCtx, vali
      ilike'd here. */
   if (f.q) {
     const s = escapeForOr(f.q);
-    if (s) out = out.or([`po_number.ilike.%${s}%`, `notes.ilike.%${s}%`, ...inArm('id', f.soRefPoIds), ...inArm('supplier_id', f.supplierIds ?? [])].join(','));
+    if (s) out = out.or([`po_number.ilike.%${s}%`, `notes.ilike.%${s}%`, ...inArm('id', f.soRefPoIds), ...inArm('supplier_id', f.supplierIds ?? []), ...inArm('project_id', f.projectIds ?? [])].join(','));
   }
   if (f.from) out = out.gte('po_date', f.from);
   if (f.to) out = out.lte('po_date', f.to);

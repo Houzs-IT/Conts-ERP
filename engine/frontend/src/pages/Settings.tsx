@@ -28,9 +28,10 @@ import {
 import type { SyncStatusResponse, Paginated, ExecutionLog } from "../types";
 import { correlatedFetch } from "../lib/requestCorrelation";
 import { DocumentTypesTab } from "./settings/DocumentTypesTab";
+import { AiConnectorTab } from "./settings/AiConnectorTab";
 import { CONTS_AUTOCOUNT } from "../conts/navOnly";
 
-type SettingsTab = "connection" | "sync" | "email" | "branding" | "documents" | "logs";
+type SettingsTab = "connection" | "sync" | "email" | "branding" | "documents" | "ai" | "logs";
 
 const SETTINGS_KEYS = ["tab"] as const;
 
@@ -45,7 +46,7 @@ export function Settings() {
 
   const raw = params.get("tab") as SettingsTab | null;
   const active: SettingsTab =
-    raw && ["connection", "sync", "email", "branding", "documents", "logs"].includes(raw) && (CONTS_AUTOCOUNT || raw !== "sync")
+    raw && ["connection", "sync", "email", "branding", "documents", "ai", "logs"].includes(raw) && (CONTS_AUTOCOUNT || raw !== "sync")
       ? raw
       : "connection";
 
@@ -63,6 +64,7 @@ export function Settings() {
     { value: "email", label: "Email" },
     { value: "branding", label: "Branding" },
     { value: "documents", label: "Documents" },
+    { value: "ai", label: "AI Connector" },
     { value: "logs", label: "Activity Log" },
   ];
 
@@ -92,6 +94,10 @@ export function Settings() {
       description:
         "The document-type registry behind reference numbers ([DEPT]-[TYPE]-[YYMM]-[NNNN]) and the attachment-required-before-submit policy per type.",
     },
+    ai: {
+      title: "AI Connector",
+      description: "Which changes staff may make through the AI connector. Everything is off until you switch it on.",
+    },
     logs: {
       title: "Activity Log",
       description: "Execution history across every sync and scheduled job.",
@@ -119,6 +125,7 @@ export function Settings() {
       {active === "email" && <EmailTab />}
       {active === "branding" && <BrandingTab />}
       {active === "documents" && <DocumentTypesTab />}
+      {active === "ai" && <AiConnectorTab />}
       {active === "logs" && <ActivityLog />}
 
       {/* Third-party asset attribution (owner 2026-07-24: keep the Icons8
@@ -514,11 +521,11 @@ const BRANDING_FIELDS: {
     hint: "Woven into the printed letterhead address.",
   },
   { key: "phone", label: "Phone", placeholder: "011-1110 8883" },
-  { key: "email", label: "Email", placeholder: "hello@houzscentury.com" },
+  { key: "email", label: "Email", placeholder: "hello@theconts.com" },
   {
     key: "website",
     label: "Website",
-    placeholder: "houzscentury.com",
+    placeholder: "theconts.com",
     optional: true,
   },
   {
@@ -531,14 +538,14 @@ const BRANDING_FIELDS: {
   {
     key: "csEmail",
     label: "Customer service email",
-    placeholder: "operation@houzscentury.com",
+    placeholder: "help@theconts.com",
     hint: "Printed beside the customer service phone. Leave blank to omit it.",
     optional: true,
   },
   {
     key: "customerPaymentDetails",
     label: "Customer payment details",
-    placeholder: "Maybank 5644 1875 9397\nHOUZS CENTURY SDN BHD",
+    placeholder: "Public Bank 3xxx xxxx xx\nTHE CONTS SDN BHD",
     hint: "Where a customer pays: bank, account name, account number — one item per line. Printed as PAYMENT DETAILS on the Deposit Invoice and the Sales Invoice. Leave blank to omit the block.",
     optional: true,
     rows: 3,
@@ -546,7 +553,7 @@ const BRANDING_FIELDS: {
   {
     key: "debtorPaymentDetails",
     label: "Other Debtor payment details",
-    placeholder: "CIMB 8000 1234 5678\nHOUZS CENTURY SDN BHD",
+    placeholder: "Public Bank 3xxx xxxx xx\nTHE CONTS SDN BHD",
     hint: "Where an Other Debtor pays — this may be a different account from the customers'. Printed on the Other Debtor invoice. Leave blank to omit the block.",
     optional: true,
     rows: 3,
@@ -554,7 +561,7 @@ const BRANDING_FIELDS: {
   {
     key: "debtorInvoiceTerms",
     label: "Other Debtor invoice terms & conditions",
-    placeholder: "Payment within 14 days of the invoice date.\nCheques payable to HOUZS CENTURY SDN BHD.",
+    placeholder: "Payment within 14 days of the invoice date.\nCheques payable to THE CONTS SDN BHD.",
     hint: "One term per line; printed numbered under the payment details on the Other Debtor invoice. Leave blank to omit the block.",
     optional: true,
     rows: 4,

@@ -606,7 +606,7 @@ export function FleetDay() {
             type="button"
             onClick={() => { setSide(s); setSel(new Set()); }}
             className={cn(
-              'rounded-full border px-3 py-1 text-[12px]',
+              'rounded-full border px-3 py-1 text-[12px] max-sm:min-h-11',
               side === s ? 'border-accent bg-accent/10 font-semibold text-accent' : 'border-border text-ink-secondary',
             )}
           >

@@ -10,15 +10,16 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 }`));
 const {
   CONNECT_COMPANY_SLUG, CONNECT_FIELD_KEYS, buildConnectAttributes, singleLine, formatConnectDate,
-  maskSecret, connectAutomations, connectDeliveryOutcome,
+  maskSecret, connectAutomations, connectDeliveryOutcome, templateRefusal, pushAttributes, CONNECT_TEMPLATES,
 } = await import('../../functions/_lib/connectFields.ts');
 
-const RES = { name: 'Tan Wei Jia', phone: '60123456789', unit_no: 'The Conts A-12-03', check_in: '2026-11-20', check_out: '2026-11-23' };
+const RES = { name: 'Tan Wei Jia', phone: '60123456789', unit_no: 'A-12-03', check_in: '2026-11-20', check_out: '2026-11-23', building: 'Skyline KL' };
 const CREDS = [
   { kind: 'wifi', label: 'TheConts-A12', secret: 'theconts2024' },
   { kind: 'mailbox_pin', label: '17', secret: '4821' },
   { kind: 'main_door_key', label: 'Front door', secret: '1 2 3 4 #' },
-  { kind: 'lift_card', label: 'Lift', secret: '*7788' },
+  { kind: 'lift_card', label: 'Lift', secret: 'CARD-1' },
+  { kind: 'lockbox_pin', label: 'Lockbox', secret: '*7788' },
 ];
 
 test('the company slug is the hyphenated one (never change)', () => {
@@ -30,30 +31,30 @@ test('assembles every field from a full reservation + credentials', () => {
   assert.equal(name, 'Tan Wei Jia');
   assert.equal(phone, '60123456789');
   assert.deepEqual(attributes, {
-    unit_no: 'The Conts A-12-03',
+    unit_no: 'A-12-03',
     checkin_date: '20/11/2026',
     checkout_date: '23/11/2026',
     wifi: 'theconts2024',
     wifi_username: 'TheConts-A12',
+    mailbox: '4821',
     mailbox_passcode: '4821',
     mailbox_no: '17',
     maindoor: '1 2 3 4 #',
     maindoor2: '*7788',
   });
-  // mailbox (from a mailbox_key label) has no source here, so it is left out and listed as missing.
-  assert.deepEqual(missing, ['mailbox']);
+  assert.deepEqual(missing, []);
 });
 
 test('mask hides only the secret-sourced fields', () => {
   const { attributes } = buildConnectAttributes(RES, CREDS, { mask: true });
   // Sensitive (from .secret) → bullets.
-  for (const k of ['wifi', 'mailbox_passcode', 'maindoor', 'maindoor2']) {
+  for (const k of ['wifi', 'mailbox', 'mailbox_passcode', 'maindoor', 'maindoor2']) {
     assert.match(attributes[k], /^•+$/, `${k} should be masked`);
   }
   // Not sensitive → clear.
   assert.equal(attributes.wifi_username, 'TheConts-A12');
   assert.equal(attributes.mailbox_no, '17');
-  assert.equal(attributes.unit_no, 'The Conts A-12-03');
+  assert.equal(attributes.unit_no, 'A-12-03');
   assert.equal(attributes.checkin_date, '20/11/2026');
 });
 
@@ -125,4 +126,27 @@ test('connectDeliveryOutcome: transport and config errors are failures', () => {
   assert.match(connectDeliveryOutcome({ ok: false, status: 401, body: null, triggered: [] }, 'X').reason, /not set up/i);
   assert.match(connectDeliveryOutcome({ ok: false, status: 503, body: null, triggered: [] }, 'X').reason, /not set up/i);
   assert.equal(connectDeliveryOutcome({ ok: false, status: 400, body: { error: 'missing phone' }, triggered: [] }, 'X').reason, 'missing phone');
+});
+
+test('a returning guest never keeps the previous unit\'s codes: every key is pushed, empty when this stay has none', () => {
+  const pushed = pushAttributes(buildConnectAttributes(RES, []).attributes);
+  assert.deepEqual(Object.keys(pushed), [...CONNECT_FIELD_KEYS]);
+  assert.equal(pushed.maindoor, '');
+  assert.equal(pushed.unit_no, 'A-12-03');
+});
+
+test('templateRefusal: complete Skyline stay may go out', () => {
+  const full = buildConnectAttributes(RES, CREDS);
+  for (const name of Object.keys(CONNECT_TEMPLATES)) assert.equal(templateRefusal(name, full), null, name);
+});
+
+test('templateRefusal: a missing code, another building and an unknown template are refused', () => {
+  const checkin = 'The Conts Check-in (Skyline KL)';
+  const noLockbox = buildConnectAttributes(RES, CREDS.filter(c => c.kind !== 'lockbox_pin'));
+  assert.match(templateRefusal(checkin, noLockbox), /no lockbox code/);
+  assert.equal(templateRefusal('The Conts Facilities (Skyline KL)', noLockbox), null);
+  assert.match(templateRefusal(checkin, buildConnectAttributes({ ...RES, building: 'Trion KL' }, CREDS)), /Skyline only.*Trion KL/);
+  assert.match(templateRefusal('The Conts Check-out (Skyline KL)', buildConnectAttributes({ ...RES, unit_no: 'B-31-15' }, CREDS)), /1 access card/);
+  assert.match(templateRefusal('Something else', buildConnectAttributes(RES, CREDS)), /not a template/);
+  assert.match(templateRefusal('constructor', buildConnectAttributes(RES, CREDS)), /not a template/);
 });

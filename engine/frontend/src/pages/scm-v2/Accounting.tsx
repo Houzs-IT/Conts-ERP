@@ -9,7 +9,8 @@
 //   3. General Ledger — flat GL stream, filter by account / date
 //   4. Trial Balance — Σ Dr / Σ Cr per account + the report's own self-check:
 //      the difference tile is 0.00 or the ledger is broken (brief §3.7)
-//   5. AR Aging / 6. AP Aging — outstanding SI / PI bucketed
+//   5. AR Aging / 6. AP Aging — the debtor / creditor aging from the control
+//      accounts' own lines (aging/AgingReport.tsx; Conts, ported 21 Nov 2026)
 //   7. Self-check — reconciliation layer 1: control account vs documents,
 //      drift named to the document (brief §3.5)
 // ----------------------------------------------------------------------------
@@ -21,18 +22,17 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ACCOUNTING_TAB_TITLES, accountingTabFromSearch, type AccountingTab } from './accounting-tabs';
 import {
   useAccountBalances,
-  useArAging,
-  useApAging,
   useAccounts,
   type Account,
-  type ArAgingRow,
-  type ApAgingRow,
 } from '../../vendor/scm/lib/accounting-queries';
+import { AgingReport } from './aging/AgingReport';
 import {
   useControlCheck,
   usePaymentBookingDryRun,
   useBookUnbookedPayments,
+  useBookSalesInvoice,
   type ControlCheckRow,
+  type ControlDrift,
   type UnbookedPayments,
   type PaymentDryRun,
   type PaymentDryRunRow,
@@ -49,6 +49,7 @@ import { CollectionTab } from './CollectionReport';
 import { MerchantChargesTab } from './MerchantChargesReport';
 import { PerformanceTab } from './PerformancePnl';
 import { cardStyle, fieldStyle, btnStyle } from './JournalEntryCards';
+import { refusalText } from './settlement-ui';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { fmtDateOrDash, fmtSen } from '../../vendor/shared/format';
 import { byText } from '../../vendor/scm/lib/sort-options';
@@ -57,6 +58,8 @@ import { GeneralLedger } from './GeneralLedger';
 import { JournalTab } from './JournalEntries';
 import { CancelledWithMoneyCard } from './CancelledWithMoneyCard';
 import { ReceiptBackfillCard } from './ReceiptBackfillCard';
+import { ReceiptDraftEntriesCard } from './ReceiptDraftEntriesCard';
+import { OrdersToSignCard } from './OrdersToSignCard';
 import { PageHeader } from '../../components/Layout';
 import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import { DateField } from "../../vendor/scm/components/DateField";
@@ -85,7 +88,8 @@ export const Accounting = () => {
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="Finance" title={`Accounting · ${ACCOUNTING_TAB_TITLES[tab]}`} />
+      {/* One entry opened from another page (?entry=JE-…) has a way back to it; the tabs themselves are lists. */}
+      <PageHeader eyebrow="Finance" title={`Accounting · ${ACCOUNTING_TAB_TITLES[tab]}`} back={params.has('entry') ? '/scm/accounting?tab=je' : undefined} />
 
       {tab === 'coa'   && <CoaTab />}
       {tab === 'groups' && <ItemGroupsTab />}
@@ -355,6 +359,8 @@ const SelfCheckTab = () => {
       {/* Money on cancelled orders with no exit taken yet (docs/bugs/0931). */}
       <CancelledWithMoneyCard />
       <ReceiptBackfillCard />
+      <OrdersToSignCard />
+      <ReceiptDraftEntriesCard />
     </div>
   );
 };
@@ -591,17 +597,44 @@ const DryRunResult = ({ r }: { r: PaymentDryRun }) => {
   );
 };
 
-const ControlCheckCard = ({ check }: { check: ControlCheckRow }) => {
+/* Issuing an invoice saves it even when its booking is refused, and no other page books it afterwards: the Receivables
+   control's list, made of sales invoices alone, is where one the ledger does not have is booked (owner, 19 Dec 2026). */
+export const ControlCheckCard = ({ check }: { check: ControlCheckRow }) => {
+  const good = 'var(--c-secondary-a, #2F5D4F)';
+  const bad = 'var(--c-festive-b, #B8331F)';
+  const book = useBookSalesInvoice();
+  const askConfirm = useConfirm();
   if ('error' in check) {
     return (
-      <div style={{ ...cardStyle, borderColor: 'var(--c-festive-b, #B8331F)' }}>
+      <div style={{ ...cardStyle, borderColor: bad }}>
         <b>{check.role} · {check.accountCode}</b> — check could not run: {check.error}
       </div>
     );
   }
   const ok = check.ok;
+  const askToBook = (d: ControlDrift) => {
+    void askConfirm({
+      title: `Book ${d.docNo} into the ledger?`,
+      body: `${fmt(d.docTotalSen)}, on the invoice's own date.`,
+      confirmLabel: 'Book it',
+    }).then((yes) => { if (yes) book.mutate(d.docNo); });
+  };
+  const bookColumn: Column<ControlDrift> = {
+    key: 'book', label: 'Book',
+    render: (d) => {
+      if (d.docTotalSen <= 0 || d.jeTotalSen !== 0) return null;
+      const mine = book.variables === d.docNo;
+      if (mine && book.data?.jeNo) return <span style={{ color: good, fontWeight: 700 }}>Booked</span>;
+      return (
+        <button type="button" disabled={book.isPending} onClick={() => askToBook(d)}
+          style={{ border: `1px solid ${good}`, color: good, background: 'none', borderRadius: 6, padding: '2px 10px', cursor: 'pointer', fontSize: 'var(--fs-12)', fontWeight: 700 }}>
+          {mine && book.isPending ? 'Booking…' : 'Book'}
+        </button>
+      );
+    },
+  };
   return (
-    <div style={{ ...cardStyle, borderColor: ok ? 'var(--c-secondary-a, #2F5D4F)' : 'var(--c-festive-b, #B8331F)' }} className="space-y-2">
+    <div style={{ ...cardStyle, borderColor: ok ? good : bad }} className="space-y-2">
       <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'center', flexWrap: 'wrap' }}>
         <b>{check.role === 'AR' ? 'Accounts Receivable control'
           : check.role === 'AR_OTHER' ? 'Other Debtors control'
@@ -612,14 +645,14 @@ const ControlCheckCard = ({ check }: { check: ControlCheckRow }) => {
         <span style={{
           padding: '2px 10px', borderRadius: 999, fontWeight: 700, fontSize: 'var(--fs-12)',
           background: ok ? 'rgba(47, 93, 79, 0.12)' : 'rgba(184, 51, 31, 0.12)',
-          color: ok ? 'var(--c-secondary-a, #2F5D4F)' : 'var(--c-festive-b, #B8331F)',
+          color: ok ? good : bad,
         }}>
           {ok ? 'CLEAN' : `${check.driftDocs.length + check.foreignLines.length} FINDING${check.driftDocs.length + check.foreignLines.length === 1 ? '' : 'S'}`}
         </span>
       </div>
 
       {check.driftDocs.length > 0 && (
-        <DataTable<(typeof check.driftDocs)[number]>
+        <DataTable<ControlDrift>
           tableId="acc-control-drift"
           embedded
           columns={[
@@ -628,10 +661,19 @@ const ControlCheckCard = ({ check }: { check: ControlCheckRow }) => {
             { key: 'jeTotal', label: 'Journal total', align: 'right', getValue: (d) => d.jeTotalSen, render: (d) => fmt(d.jeTotalSen) },
             { key: 'diff', label: 'Difference', align: 'right', getValue: (d) => d.diffSen, render: (d) => <span style={{ fontWeight: 700 }}>{fmt(d.diffSen)}</span> },
             { key: 'wrong', label: 'What is wrong', getValue: (d) => d.note, render: (d) => d.note },
+            ...(check.role === 'AR' ? [bookColumn] : []),
           ]}
           rows={check.driftDocs}
           getRowKey={(d) => d.docNo}
         />
+      )}
+      {book.data && (
+        <div style={{ fontSize: 'var(--fs-13)', color: book.data.jeNo ? good : bad, fontWeight: 600 }}>
+          {book.data.jeNo ? `${book.variables} is booked as ${book.data.jeNo}.` : `${book.variables} was not booked: ${book.data.message ?? 'there is nothing to book.'}`}
+        </div>
+      )}
+      {book.isError && (
+        <div style={{ fontSize: 'var(--fs-13)', color: bad, fontWeight: 600 }}>{book.variables} was not booked: {refusalText(book.error, 'the server gave no reason.')}</div>
       )}
 
       {check.foreignLines.length > 0 && (
@@ -644,106 +686,11 @@ const ControlCheckCard = ({ check }: { check: ControlCheckRow }) => {
   );
 };
 
-/* ── AR Aging ────────────────────────────────────────────────────────── */
-const ArAgingTab = () => {
-  const q = useArAging();
-  const rows = useMemo(() => q.data?.arAging ?? [], [q.data]);
-  const totals = useMemo(() => bucketTotals<ArAgingRow>(rows), [rows]);
-
-  return (
-    <>
-      <BucketSummary totals={totals} grandTotal={rows.reduce((s, r) => s + r.outstanding_sen, 0)} />
-      <DataTable<ArAgingRow>
-        tableId="accounting-ar-aging"
-        layoutFamily="accounting-ar-aging"
-        exportName="ar-aging"
-        rows={q.isLoading ? null : rows}
-        loading={q.isLoading}
-        emptyLabel="No outstanding AR."
-        getRowKey={(r) => r.invoice_id}
-        columns={[
-          { key: 'invoice', label: 'Invoice', width: '140px', getValue: (r) => r.invoice_number, render: (r) => <span className={styles.codeChip}>{r.invoice_number}</span> },
-          { key: 'customer', label: 'Customer', getValue: (r) => `${r.debtor_name}${r.debtor_code ? ` (${r.debtor_code})` : ''}`, render: (r) => `${r.debtor_name}${r.debtor_code ? ` (${r.debtor_code})` : ''}` },
-          { key: 'invoice_date', label: 'Date', width: '110px', getValue: (r) => r.invoice_date, render: (r) => fmtDateOrDash(r.invoice_date) },
-          { key: 'due', label: 'Due', width: '110px', getValue: (r) => r.due_date ?? '', render: (r) => fmtDateOrDash(r.due_date) },
-          {
-            key: 'outstanding', label: 'Outstanding', align: 'right', width: '140px',
-            getValue: (r) => r.outstanding_sen / 100,
-            render: (r) => <span style={{ fontWeight: 700 }}>{fmt(r.outstanding_sen)}</span>,
-          },
-          { key: 'days_overdue', label: 'Days Overdue', align: 'right', width: '120px', getValue: (r) => r.days_overdue, render: (r) => (r.days_overdue > 0 ? r.days_overdue : '—') },
-          { key: 'bucket', label: 'Bucket', width: '110px', getValue: (r) => r.aging_bucket, render: (r) => <BucketPill bucket={r.aging_bucket} /> },
-        ] satisfies Column<ArAgingRow>[]}
-      />
-    </>
-  );
-};
-
-/* ── AP Aging ────────────────────────────────────────────────────────── */
-const ApAgingTab = () => {
-  const q = useApAging();
-  const rows = useMemo(() => q.data?.apAging ?? [], [q.data]);
-  const totals = useMemo(() => bucketTotals<ApAgingRow>(rows), [rows]);
-
-  return (
-    <>
-      <BucketSummary totals={totals} grandTotal={rows.reduce((s, r) => s + r.outstanding_sen, 0)} />
-      <DataTable<ApAgingRow>
-        tableId="accounting-ap-aging"
-        layoutFamily="accounting-ap-aging"
-        exportName="ap-aging"
-        rows={q.isLoading ? null : rows}
-        loading={q.isLoading}
-        emptyLabel="No outstanding AP."
-        getRowKey={(r) => r.invoice_id}
-        columns={[
-          { key: 'invoice', label: 'Invoice', width: '140px', getValue: (r) => r.invoice_number, render: (r) => <span className={styles.codeChip}>{r.invoice_number}</span> },
-          /* Both kinds age here since 2026-09-06 — the AP invoice (non-stock
-             bill) beside the purchase invoice; the column says which. */
-          { key: 'kind', label: 'Kind', width: '90px', getValue: (r) => r.kind ?? 'PI', render: (r) => (r.kind === 'API' ? 'AP inv' : 'PI') },
-          // Owner 2026-07-24: supplier NAME and CODE are separate columns on
-          // every procurement table, not one combined cell.
-          { key: 'supplier', label: 'Supplier', getValue: (r) => r.supplier_name ?? '', render: (r) => r.supplier_name ?? '—' },
-          {
-            key: 'supplier_code', label: 'Supplier Code', width: '130px',
-            getValue: (r) => r.supplier_code ?? '',
-            render: (r) => (r.supplier_code ? <span className={styles.codeChip}>{r.supplier_code}</span> : '—'),
-          },
-          { key: 'invoice_date', label: 'Date', width: '110px', getValue: (r) => r.invoice_date, render: (r) => fmtDateOrDash(r.invoice_date) },
-          { key: 'due', label: 'Due', width: '110px', getValue: (r) => r.due_date ?? '', render: (r) => fmtDateOrDash(r.due_date) },
-          {
-            key: 'outstanding', label: 'Outstanding', align: 'right', width: '140px',
-            getValue: (r) => r.outstanding_sen / 100,
-            render: (r) => <span style={{ fontWeight: 700 }}>{fmt(r.outstanding_sen)}</span>,
-          },
-          { key: 'days_overdue', label: 'Days Overdue', align: 'right', width: '120px', getValue: (r) => r.days_overdue, render: (r) => (r.days_overdue > 0 ? r.days_overdue : '—') },
-          { key: 'bucket', label: 'Bucket', width: '110px', getValue: (r) => r.aging_bucket, render: (r) => <BucketPill bucket={r.aging_bucket} /> },
-        ] satisfies Column<ApAgingRow>[]}
-      />
-    </>
-  );
-};
+/* ── AR aging / AP aging — from the books (aging/AgingReport.tsx) ─────── */
+const ArAgingTab = () => <AgingReport side="ar" />;
+const ApAgingTab = () => <AgingReport side="ap" />;
 
 /* ── Helpers ─────────────────────────────────────────────────────────── */
-type Bucket = 'CURRENT' | '1-30' | '31-60' | '61-90' | '90+';
-
-const bucketTotals = <T extends { aging_bucket: Bucket; outstanding_sen: number }>(rows: T[]) => {
-  const out: Record<Bucket, number> = { 'CURRENT': 0, '1-30': 0, '31-60': 0, '61-90': 0, '90+': 0 };
-  for (const r of rows) out[r.aging_bucket] += r.outstanding_sen;
-  return out;
-};
-
-const BucketSummary = ({
-  totals, grandTotal,
-}: { totals: Record<Bucket, number>; grandTotal: number }) => (
-  <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 'var(--space-3)' }}>
-    {(['CURRENT', '1-30', '31-60', '61-90', '90+'] as const).map((b) => (
-      <SummaryTile key={b} label={b} value={fmt(totals[b])} muted={b === 'CURRENT'} />
-    ))}
-    <SummaryTile label="Total" value={fmt(grandTotal)} bold />
-  </section>
-);
-
 const SummaryTile = ({
   label, value, muted, bold,
 }: { label: string; value: string; muted?: boolean; bold?: boolean }) => (
@@ -759,23 +706,3 @@ const SummaryTile = ({
     </div>
   </div>
 );
-
-const BucketPill = ({ bucket }: { bucket: Bucket }) => {
-  const colorMap: Record<Bucket, { bg: string; fg: string }> = {
-    'CURRENT': { bg: 'rgba(47, 93, 79, 0.12)', fg: 'var(--c-secondary-a, #2F5D4F)' },
-    '1-30':    { bg: 'rgba(232, 107, 58, 0.10)', fg: 'var(--c-orange)' },
-    '31-60':   { bg: 'rgba(232, 107, 58, 0.18)', fg: 'var(--c-orange)' },
-    '61-90':   { bg: 'rgba(184, 51, 31, 0.10)', fg: 'var(--c-festive-b, #B8331F)' },
-    '90+':     { bg: 'rgba(184, 51, 31, 0.18)', fg: 'var(--c-festive-b, #B8331F)' },
-  };
-  const c = colorMap[bucket];
-  return (
-    <span style={{
-      display: 'inline-block', padding: '2px 8px',
-      borderRadius: 999, background: c.bg, color: c.fg,
-      fontSize: 'var(--fs-12)', fontWeight: 700,
-    }}>
-      {bucket}
-    </span>
-  );
-};

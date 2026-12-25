@@ -1,17 +1,17 @@
 import { type Env, all, json, fail, nowIso } from '../../_lib/db';
 import { requireSession, hasColumn } from '../../_lib/auth';
 import { todayMyt, MYT_DATE } from '../../_lib/ops';
-import { loadInputs, computeMonthsWithYearToDate, computeMonth, statementSettings, hasActivity, type Query } from '../../_lib/ownerStatement';
-import { isTenancy } from '../../_lib/revenueModel';
+import { loadInputs, computeMonthsWithYearToDate, computeMonth, statementSettings, hasActivity, letByMonth, type Query } from '../../_lib/ownerStatement';
 import { contractTypes } from '../../_lib/contractTypes';
 import { unitCode } from '../../_lib/ownerReport';
-import { asTrading, isTraded, groupOf, nonRentalUnits, rentOutIncome } from '../../_lib/unitReport';
+import { asTrading, isTraded, reportGroupOf, nonRentalUnits, tenantRent, secondListings } from '../../_lib/unitReport';
 import { monthEndExclusive } from '../../_lib/revenue';
 import { companyLateFor } from '../../_lib/ownerLocks';
 import { taskCleanersReady } from '../../_lib/taskCleaners';
 import { hasCleanPrices, priceBook, layoutKey } from '../../_lib/cleaningPrices';
 import { CLEAN_KINDS_SQL } from '../../_lib/cleaning';
 import type { YearlyRow } from '../../../src/lib/yearlyReport';
+import { foldYearlyRows } from '../../../src/lib/listingFold';
 
 /** GET /api/finance/yearly-report?year=2026 — the yearly unit report (PLAN-yearly-report.md): every unit the Monthly view
  *  lists, under the same kind (functions/_lib/unitReport.ts), each month's figures from the statement engine as GET
@@ -31,8 +31,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const q: Query = (sql, ...args) => all(env, sql, ...args);
   const settings = await statementSettings(q);
   const inputs = await loadInputs(q, `${year}-01-01`, monthEndExclusive(`${year}-12`));
-  const [computed, types, nonRental, rentOut] = await Promise.all([
-    computeMonthsWithYearToDate(q, inputs, months, settings), contractTypes(env), nonRentalUnits(env), rentOutIncome(env, months),
+  const [computed, types, nonRental, rentOf] = await Promise.all([
+    computeMonthsWithYearToDate(q, inputs, months, settings), contractTypes(env), nonRentalUnits(env), tenantRent(env, months),
   ]);
   // Long term and rent to rent are read as the company's trading against the owner's fixed rent, as on Monthly.
   const tradedUnits = inputs.units.filter(u => months.some(month => (computed.get(month) ?? []).some(m => m.unitId === u.id && isTraded(m.terms.model))));
@@ -42,6 +42,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   // The company's share of late changes to an earlier, locked month, by the month it counts in (part 2b, choice A).
   const late = await companyLateFor(env, null, months[0], months[months.length - 1]);
   const unitOf = new Map(inputs.units.map(u => [u.id, u]));
+  // A unit's second listing (A-47-12 (2)) is the same unit: its months go into its main listing's (src/lib/listingFold.ts).
+  const parentOf = await secondListings(env, inputs.units);
 
   // Cleans finished on our units, in Malaysian time, that a cleaner did: the pay screen's own set and price rule.
   const cost = new Map<string, number>();
@@ -63,39 +65,50 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     }
   }
 
-  const units = new Map<string, { id: string; code: string; building: string; number: string; owner: string }>();
+  type Listed = { id: string; code: string; building: string; number: string; owner: string; listings?: string[] };
+  const entry = (u: (typeof inputs.units)[number]): Listed => ({ id: u.id, code: unitCode(u.property_name, u.unit_number), building: u.property_name, number: u.unit_number, owner: u.owner_name });
+  const units = new Map<string, Listed>();
   const rows: YearlyRow[] = [];
   const used = new Set<string>();
   for (const month of months) {
     for (const m of computed.get(month) ?? []) {
-      if (nonRental.has(m.unitId)) continue;
       const lateHere = late.get(`${m.unitId}|${month}`)?.amount ?? 0;
       const f = isTraded(m.terms.model) ? trading.get(`${m.unitId}|${month}`) ?? m : m;
-      const rentIn = m.terms.model === 'master_lease' ? rentOut.get(`${m.unitId}|${month}`) ?? 0 : 0;
+      // The rent from its tenants, as on Monthly: a rent to rent's from its contract, a long-term let's as received.
+      const rentIn = rentOf(m.unitId, m.terms.model, month).amount;
       if (!hasActivity(f) && !rentIn && !m.adjustmentIds.length && !lateHere) continue;
       const u = unitOf.get(m.unitId)!;
-      const { group, code } = groupOf(types, u, m, month);
+      const { group, code } = reportGroupOf(types, u, m, month, nonRental);
       const none = group === 'NONE';
-      const share = f.terms.basis === 'share' && !isTenancy(f.terms.model) && !none;
+      const share = f.terms.basis === 'share' && !letByMonth(f.terms) && !none;
       const sum = (pick: (category: string) => boolean) => f.deductionGroups.filter(g => pick(g.category)).reduce((n, g) => n + g.amount, 0);
-      units.set(m.unitId, { id: m.unitId, code: unitCode(u.property_name, u.unit_number), building: u.property_name, number: u.unit_number, owner: u.owner_name });
+      units.set(m.unitId, entry(u));
       used.add(`${m.unitId}|${month}`);
       rows.push({
         unitId: m.unitId, month, group, contractCode: code, contract: share || none ? 'PS' : 'LT', revenue: f.gross + rentIn, cleaning: sum(c => c.startsWith('cleaning')),
         electricity: sum(c => c === 'electricity'), water: sum(c => c === 'water'), internet: sum(c => c === 'internet'), sewerage: sum(c => c === 'sewerage'),
         additional: sum(c => c === 'additional'), misc: sum(c => c === 'misc'), ownerPct: none ? 100 : share ? f.terms.ownerPct ?? 0 : 0,
         // A yearly guarantee is checked once a year, not month by month (as the Monthly view).
-        // A long-term let's owner base is the rent its statement pays (by the tenancy's days, as locked); a master lease's, the fixed rent.
-        ltGrr: none ? 0 : isTenancy(m.terms.model) ? m.payoutBeforeAdjustments : !share ? f.fixedRent : f.terms.model === 'management_guarantee' ? f.guarantee : 0,
-        o2: m.adjustmentsTotal, nights: f.nights, days: f.days, cleanerCost: cost.get(`${m.unitId}|${month}`) ?? 0, late: lateHere,
+        // A long-term let's owner base is the rent its statement pays (by the tenancy's days, as locked), a managed unit's the
+        // rent less the owner's costs and our fee; a master lease's, the fixed rent.
+        ltGrr: none ? 0 : letByMonth(m.terms) ? m.payoutBeforeAdjustments : !share ? f.fixedRent : f.terms.model === 'management_guarantee' ? f.guarantee : 0,
+        o2: m.adjustmentsTotal, nights: m.managed ? 0 : f.nights, days: m.managed ? 0 : f.days, cleanerCost: cost.get(`${m.unitId}|${month}`) ?? 0, late: lateHere,
       });
     }
+  }
+  const shown = foldYearlyRows(rows, parentOf);
+  for (const [child, parent] of parentOf) {
+    const second = units.get(child);
+    if (!second) continue;
+    if (!shown.some(r => r.unitId === child)) units.delete(child);
+    const main = units.get(parent) ?? entry(unitOf.get(parent)!);
+    units.set(parent, { ...main, listings: [main.code, second.code] });
   }
   // Cleaner pay on a unit and month the grid does not list (a lease, or a month with no statement figures): shown beside it.
   let notInGrid = 0;
   for (const [k, v] of cost) if (!used.has(k)) notInGrid += v;
   return json({
-    generatedAt: nowIso(), year, months, rows, notInGrid, unpricedCleans,
+    generatedAt: nowIso(), year, months, rows: shown, notInGrid, unpricedCleans,
     toDate: year === thisYear ? todayMyt().slice(0, 7) : null,
     units: [...units.values()].sort((a, b) => a.building.localeCompare(b.building) || a.number.localeCompare(b.number, 'en', { numeric: true })),
   });

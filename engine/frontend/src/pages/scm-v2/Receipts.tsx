@@ -30,13 +30,19 @@ import { DEPARTMENT_OPTIONS, type Department } from '../../conts/department';
 import { nextLineSub, SubDepartmentSelect } from '../../conts/SubDepartmentSelect';
 import { ProjectPicker, UnitPicker } from '../../conts/Pickers';
 import { Link } from 'react-router-dom';
-import { Ban, Pencil, Plus } from 'lucide-react';
+import { Ban, Pencil, Plus, Printer } from 'lucide-react';
+import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
+import { generateGeneralReceiptPdf } from '../../vendor/scm/lib/general-receipt-pdf';
+import { cleanProjectName, type PickUnit } from '../../conts/pickerRows';
+import type { ProjectOption } from '../../conts/projectLimitQueries';
+
+const unitLabel = (u: PickUnit): string => `${u.building} ${u.unitNumber}`.trim();
 import { Button } from '@2990s/design-system';
 import {
   useAccounts, useReceipts, useCreateReceipt, useVoidReceipt, useReceiptDetail, useUpdateReceipt,
   useOtherDebtors, useDebtorDetail, useCreateDebtorReceipt,
   postableAccounts,
-  type Account, type ReceiptRow, type DebtorBill,
+  type Account, type ReceiptRow, type ReceiptDetail, type DebtorBill,
 } from '../../vendor/scm/lib/accounting-queries';
 import { AccountSelect } from '../../vendor/scm/components/AccountSelect';
 import { DataGridCompat, type GridColumn } from '../../components/DataGridCompat';
@@ -49,6 +55,7 @@ import { todayMyt } from '../../vendor/scm/lib/dates';
 import { soRefOfCamelStamp } from '../../lib/so-ref-search';
 import { useAuth as useHouzsAuth } from '../../auth/AuthContext';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
+import { sendWithContentKey, unansweredSaveQuestion, useContentBoundIdempotencyKeyFor } from '../../lib/idempotency';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import styles from './SalesOrderDetail.module.css';
 import { PageHeader } from '../../components/Layout';
@@ -57,6 +64,21 @@ import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import { DocAttachments, LineFilesButton } from '../../components/doc-attachments/DocAttachments';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
+
+/** What the official receipt prints as Unit (chew, 4 Dec 2026): each line's unit ("SKYLINE EMBASSY B-43A-08"), or its
+    project's name where the line names no unit; several, comma-separated, each once; null when no line names either. */
+export const receiptUnitOf = (
+  lines: ReadonlyArray<{ unit_id?: string | null; project_id?: number | null }>,
+  units: readonly PickUnit[],
+  projects: ReadonlyArray<Pick<ProjectOption, 'id' | 'name'>>,
+): string | null => {
+  const names = lines.map((l) => {
+    if (l.unit_id) { const u = units.find((x) => x.id === l.unit_id); return u ? unitLabel(u) : ''; }
+    if (l.project_id != null) { const p = projects.find((x) => x.id === Number(l.project_id)); return p ? cleanProjectName(p.name) : ''; }
+    return '';
+  }).filter(Boolean);
+  return [...new Set(names)].join(', ') || null;
+};
 
 const fmtRm = (sen: number | null | undefined): string => fmtSen(sen ?? 0);
 
@@ -78,7 +100,7 @@ const iconButton = { background: 'none', border: 'none', cursor: 'pointer', colo
    row tests (and the operator) find them by the receipt's number. */
 const buildReceiptColumns = (h: {
   canEdit: boolean; canCancel: boolean;
-  onEdit: (r: ReceiptRow) => void; onVoid: (r: ReceiptRow) => void;
+  onEdit: (r: ReceiptRow) => void; onVoid: (r: ReceiptRow) => void; onPrint: (r: ReceiptRow) => void;
 }): GridColumn<ReceiptRow>[] => [
   {
     key: 'kind', label: 'Kind', width: 110, sortable: true, groupable: true,
@@ -145,9 +167,16 @@ const buildReceiptColumns = (h: {
     sortFn: (a, b) => a.status.localeCompare(b.status),
   },
   {
-    key: 'actions', label: '', exportLabel: 'Actions', width: 80, align: 'right',
+    key: 'actions', label: '', exportLabel: 'Actions', width: 100, align: 'right',
     accessor: (r) => (
       <span style={{ whiteSpace: 'nowrap' }}>
+        {/* Its official receipt (chew, 4 Dec 2026): anyone who may see the list may print it. */}
+        {r.kind === 'GENERAL' && r.status === 'POSTED' && (
+          <button type="button" aria-label={`Print official receipt ${r.number}`} title="Print official receipt" style={{ ...iconButton, marginRight: 4 }}
+            onClick={(e) => { e.stopPropagation(); h.onPrint(r); }}>
+            <Printer size={14} strokeWidth={1.75} />
+          </button>
+        )}
         {r.kind === 'GENERAL' && r.status === 'POSTED' && h.canEdit && (
           <button type="button" aria-label={`Edit ${r.number}`} style={{ ...iconButton, marginRight: 4 }}
             onClick={(e) => { e.stopPropagation(); h.onEdit(r); }}>
@@ -198,6 +227,7 @@ export const Receipts = () => {
   const updateReceipt = useUpdateReceipt();
 
   const [adding, setAdding] = useState(false);
+  const createKeys = useContentBoundIdempotencyKeyFor(adding);
   /* Which money this New receipt takes: sundry income (lines pick their own
      credit accounts) or an Other Debtor's (bills ticked, control credited). */
   const [kind, setKind] = useState<'GENERAL' | 'DEBTOR'>('GENERAL');
@@ -256,10 +286,15 @@ export const Receipts = () => {
       .map((l) => ({ ...(l.description.trim() ? { description: l.description.trim() } : {}), creditAccountCode: l.creditAccountCode, amountSen: l.amountSen, department: l.department || undefined, ...(l.subDepartmentId ? { subDepartmentId: l.subDepartmentId } : {}), ...(l.projectId != null ? { projectId: l.projectId } : {}), ...(l.department === 'rental' && l.unitId ? { unitId: l.unitId } : {}) }));
     try {
       if (!editing && kind === 'DEBTOR') {
-        const res = await createDebtorReceipt.mutateAsync({
+        const body = {
           debtorId, receiptDate, bankAccountCode: bank, postNow: true,
           allocations: Object.entries(debtorAllocs).filter(([, v]) => v > 0).map(([billId, amountSen]) => ({ billId, amountSen })),
-        });
+        };
+        const sent = await sendWithContentKey(createKeys, body,
+          () => askConfirm(unansweredSaveQuestion('receipt', 'the receipts list')),
+          (idempotencyKey) => createDebtorReceipt.mutateAsync({ ...body, idempotencyKey }));
+        if (!sent.sent) return;
+        const res = sent.value;
         closeForm();
         void notify({ title: `${res.receipt.receiptNumber} posted`, body: `${fmtRm(res.receipt.totalSen ?? debtorTotal)} booked into the ledger — the ticked bills are knocked off.`, tone: 'info' });
         return;
@@ -270,12 +305,12 @@ export const Receipts = () => {
         void notify({ title: `${res.receipt.receiptNumber} re-posted`, body: `${fmtRm(res.receipt.totalSen)} now booked on ${res.receipt.receiptDate} — the old entry is reversed, the number stays.`, tone: 'info' });
         return;
       }
-      const res = await createReceipt.mutateAsync({
-        payerName: payer.trim(),
-        receiptDate,
-        bankAccountCode: bank,
-        lines: sendLines,
-      });
+      const body = { payerName: payer.trim(), receiptDate, bankAccountCode: bank, lines: sendLines };
+      const sent = await sendWithContentKey(createKeys, body,
+        () => askConfirm(unansweredSaveQuestion('receipt', 'the receipts list')),
+        (idempotencyKey) => createReceipt.mutateAsync({ ...body, idempotencyKey }));
+      if (!sent.sent) return;
+      const res = sent.value;
       closeForm();
       void notify({ title: `${res.receipt.receiptNumber} posted`, body: `${fmtRm(res.receipt.totalSen)} booked into the ledger.`, tone: 'info' });
     } catch (e) {
@@ -300,10 +335,40 @@ export const Receipts = () => {
      mutations that change identity every render, so it is reached by ref. */
   const voidRef = useRef(onVoid);
   voidRef.current = onVoid;
+  /* The receipt's official receipt (chew, 4 Dec 2026): read its lines, name the account the money went into and the
+     unit (or project) its lines are for. */
+  const onPrint = async (r: ReceiptRow) => {
+    try {
+      const d = await authedFetch<ReceiptDetail>(`/receipts/${r.id}`);
+      const wantsUnits = d.lines.some((l) => l.unit_id);
+      const wantsProjects = d.lines.some((l) => l.project_id != null && !l.unit_id);
+      const [units, projects] = await Promise.all([
+        wantsUnits ? authedFetch<{ units: PickUnit[] }>('/accounting/units').then((x) => x.units).catch(() => []) : [],
+        wantsProjects ? authedFetch<{ projects: ProjectOption[] }>('/accounting/projects').then((x) => x.projects).catch(() => []) : [],
+      ]);
+      const nameOf = (code: string): string | undefined => (accountsQ.data?.accounts ?? []).find((a) => a.account_code === code)?.account_name;
+      await generateGeneralReceiptPdf({
+        receipt_number: d.receipt.receipt_number,
+        receipt_date: d.receipt.receipt_date,
+        payer_name: d.receipt.payer_name,
+        status: d.receipt.status,
+        money_account: nameOf(d.receipt.bank_account_code) || d.receipt.bank_account_code || null,
+        unit: receiptUnitOf(d.lines, units, projects),
+        /* A line with no description prints the account it was booked to. */
+        lines: d.lines.map((l) => ({ description: (l.description ?? '').trim() || nameOf(l.credit_account_code) || null, amount_sen: l.amount_sen })),
+        total_sen: d.receipt.total_sen,
+      }, { action: 'print' });
+    } catch (e) {
+      void notify({ title: 'The receipt did not print', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+    }
+  };
+  const printRef = useRef(onPrint);
+  printRef.current = onPrint;
   const columns = useMemo(() => buildReceiptColumns({
     canEdit, canCancel,
     onEdit: (r) => setEditing(r),
     onVoid: (r) => { void voidRef.current(r); },
+    onPrint: (r) => { void printRef.current(r); },
   }), [canEdit, canCancel]);
 
   /* The one "may post" for the button and the key alike. */
@@ -357,7 +422,7 @@ export const Receipts = () => {
                     style={{
                       padding: '4px 12px', borderRadius: 999, cursor: 'pointer', fontSize: 'var(--fs-13)',
                       border: `1px solid ${kind === k ? 'var(--c-orange)' : 'var(--border-weak, #d8d5cd)'}`,
-                      background: kind === k ? 'var(--c-orange)' : 'none', color: kind === k ? '#fff' : 'inherit', fontWeight: kind === k ? 600 : 400,
+                      background: kind === k ? 'var(--c-orange)' : 'none', color: kind === k ? 'var(--fg-on-orange)' : 'inherit', fontWeight: kind === k ? 600 : 400,
                     }}>
                     {label}
                   </button>

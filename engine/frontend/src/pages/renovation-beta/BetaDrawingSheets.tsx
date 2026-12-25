@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { api } from "../../api/client";
 import { useDialog } from "../../hooks/useDialog";
+import { pdfFirstPageImage } from "../../lib/pdfFirstPage";
 import { errorText } from "../projects/renovation/renovationModel";
 import { simpleApi } from "../projects/renovation/simpleApi";
 import { WS, WsBadge, WsBtn, WsDialog, WsPdfTile, TONE_QUIET, TONE_WAIT } from "./BetaWsUi";
@@ -34,28 +35,9 @@ function pdfThumb(projectId: number, key: string): Promise<string> {
   const hit = pdfThumbs.get(key);
   if (hit) return hit;
   const made = (async () => {
-    const [pdfjs, worker] = await Promise.all([import("pdfjs-dist"), import("pdfjs-dist/build/pdf.worker.min.mjs?url")]);
-    pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
     const url = await api.fetchBlobUrl(simpleApi.fileUrl(projectId, key));
     try {
-      const data = new Uint8Array(await (await fetch(url)).arrayBuffer());
-      const doc = await pdfjs.getDocument({ data }).promise;
-      try {
-        const page = await doc.getPage(1);
-        const vp1 = page.getViewport({ scale: 1 });
-        const vp = page.getViewport({ scale: 420 / Math.max(vp1.width, vp1.height) });
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.ceil(vp.width);
-        canvas.height = Math.ceil(vp.height);
-        const ctx = canvas.getContext("2d");
-        if (!ctx) throw new Error("no canvas");
-        ctx.fillStyle = "#FFFFFF";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        await page.render({ canvasContext: ctx, viewport: vp }).promise;
-        return canvas.toDataURL("image/png");
-      } finally {
-        await doc.destroy();
-      }
+      return await pdfFirstPageImage(url);
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -118,7 +100,7 @@ function Popover({ label, srLabel, align = "left", iconOnly = false, children }:
       </button>
       {open && (
         <div style={{ position: "absolute", top: 32, [align]: 0, zIndex: 30, minWidth: 150, padding: "4px 0", background: BETA.surface, border: `1px solid ${BETA.line}`,
-          borderRadius: 8, boxShadow: "0 8px 24px rgba(23,32,31,.14)" }}>
+          borderRadius: 8, boxShadow: BETA.shadowPop }}>
           {children(() => setOpen(false))}
         </div>
       )}
@@ -189,7 +171,7 @@ export function SheetGrid({ projectId, sheets, changed, onView, onError, edit }:
                 <SheetThumb projectId={projectId} sheet={x} />
                 {changed && (
                   <span style={{ position: "absolute", top: 6, left: 6, padding: "2px 7px", borderRadius: 4, fontSize: 11, fontWeight: 600,
-                    background: isNew ? WS.amberBtn : "rgba(255,255,255,0.92)", color: isNew ? "#FFFFFF" : BETA_HEX.text2 }}>
+                    background: isNew ? WS.amberBtn : "rgba(255,255,255,0.92)", color: isNew ? BETA.onFill : BETA_HEX.text2 }}>
                     {isNew ? "Changed" : "Same"}
                   </span>
                 )}

@@ -4,7 +4,8 @@
 // Credit expected (synced/green because it's money coming back).
 
 import { takeBack } from '../../lib/backTrail';
-import { lazy, useMemo, type ReactNode } from "react";
+import { PHONE_MORE_BUTTON, phoneMoreHeaderClass } from "../../components/scm-v2/phoneMoreActions";
+import { lazy, useState, useMemo, type ReactNode } from "react";
 import { buildVariantSummary, fmtDate, fmtMoneySen, orderLineIdentity, fmtQty } from "@2990s/shared";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { LazySlot } from "../../components/LazySlot";
@@ -33,10 +34,12 @@ import {
 } from "../../components/DetailLayout";
 import {
   usePurchaseReturnDetail,
+  PURCHASE_RETURN_REF,
   usePostPurchaseReturn,
   useCompletePurchaseReturn,
   useCancelPurchaseReturn,
 } from "../../vendor/scm/lib/purchase-return-queries";
+import { useDocNumberInAddress } from "../../lib/docRef";
 import { useSetBreadcrumbs } from "../../hooks/useBreadcrumbs";
 import { useNotify } from "../../vendor/scm/components/NotifyDialog";
 import { useConfirm } from "../../vendor/scm/components/ConfirmDialog";
@@ -273,11 +276,14 @@ export function PurchaseReturnDetailV2() {
 }
 
 function PurchaseReturnDetailV2ReadOnly() {
-  const { id } = useParams<{ id: string }>();
+  const [moreOpen, setMoreOpen] = useState(false);
+  const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
   const navigate = useNavigate();
 
-  const detail = usePurchaseReturnDetail(id ?? null);
+  const detail = usePurchaseReturnDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.purchaseReturn?.id;
+  useDocNumberInAddress(PURCHASE_RETURN_REF, docRef, detail.data);
   const postPr = usePostPurchaseReturn();
   const completePr = useCompletePurchaseReturn();
   const cancelPr = useCancelPurchaseReturn();
@@ -293,7 +299,7 @@ function PurchaseReturnDetailV2ReadOnly() {
 
   useSetBreadcrumbs([
     { label: "Purchase Returns", to: "/scm/purchase-returns" },
-    { label: purchaseReturn?.return_number ?? id ?? "Purchase Return" },
+    { label: purchaseReturn?.return_number ?? docRef ?? "Purchase Return" },
   ]);
 
   const eff = purchaseReturn ? effectiveOf(purchaseReturn) : null;
@@ -309,8 +315,8 @@ function PurchaseReturnDetailV2ReadOnly() {
   // Only a POSTED ("Confirmed") return is editable — the legacy editor locks
   // COMPLETED / CANCELLED, so don't offer a button that opens a locked page.
   const canEdit = eff === "posted";
-  const goEdit = () => id && navigate(`/scm/purchase-returns/${id}?edit=1`);
-  const goHistory = () => id && navigate(`/scm/purchase-returns/${id}?tab=history`);
+  const goEdit = () => docRef && navigate(`${PURCHASE_RETURN_REF.pagePath(docRef)}?edit=1`);
+  const goHistory = () => docRef && navigate(`${PURCHASE_RETURN_REF.pagePath(docRef)}?tab=history`);
   // Render + download the PR PDF via the shared jspdf generator (client-side),
   // mirroring the V1 PurchaseReturnDetail handler. The old `?print=1`
   // navigation was dead — nothing consumed that param — so the button did nothing.
@@ -449,7 +455,7 @@ function PurchaseReturnDetailV2ReadOnly() {
     },
   ];
 
-  if (!id) {
+  if (!docRef) {
     return <div className="p-8 text-center text-ink-muted">No purchase return specified.</div>;
   }
   if (detail.isPending) {
@@ -490,7 +496,7 @@ function PurchaseReturnDetailV2ReadOnly() {
             <ArrowLeft size={16} /> Returns
           </button>
           <span className="font-mono text-[12.5px] font-semibold text-sidebar-ink">{purchaseReturn.return_number}</span>
-          <button type="button" className="text-sidebar-ink-muted" aria-label="More actions">
+          <button type="button" className={PHONE_MORE_BUTTON} aria-label="More actions" aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)}>
             <MoreHorizontal size={18} />
           </button>
         </div>
@@ -502,7 +508,7 @@ function PurchaseReturnDetailV2ReadOnly() {
         </div>
       </div>
 
-      <div className="sticky top-0 z-10 -mx-4 hidden border-b border-border bg-bg/95 px-4 py-4 backdrop-blur-sm sm:-mx-6 sm:px-6 md:block">
+      <div className={phoneMoreHeaderClass(moreOpen)}>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
             <button type="button" onClick={goBack} aria-label="Back to Purchase Returns" className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-ink-secondary hover:border-primary/50 hover:text-primary">
@@ -586,7 +592,7 @@ function PurchaseReturnDetailV2ReadOnly() {
               </div>
               {purchaseReturn.notes && (
                 <div className="mt-4 rounded-lg border border-warning-text/25 bg-warning-bg px-4 py-3">
-                  <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-warning-text">Note</div>
+                  <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-warning-text">Remarks</div>
                   <p className="mt-1.5 text-[13px] leading-relaxed text-warning-text">{purchaseReturn.notes}</p>
                 </div>
               )}

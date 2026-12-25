@@ -32,6 +32,7 @@ import { authedFetch } from '../lib/authed-fetch';
 import { generateReceiptPdf, type ReceiptPdfData } from '../lib/receipt-pdf';
 import { fetchPaymentSlipUrl, scanPaymentReceipt, type SlipUrlResponse } from '../lib/slip';
 import { SlipUploadField } from './SlipUploadField';
+import { useFilePicture } from '../../../lib/pdfFirstPage';
 import { MoneyInput } from './MoneyInput';
 import { DateField } from './DateField';
 import { RefundsLine } from './RefundsLine';
@@ -70,7 +71,8 @@ import {
   useSoDropdownOptions, optionsOrFallback,
 } from '../lib/so-dropdown-options-queries';
 import { formatDate } from '../../../lib/utils';
-import { newIdempotencyKey } from '../../../lib/idempotency';
+import { contentKeyFor, createContentBoundKey, newIdempotencyKey, sendWithContentKey, settleOutcome, unansweredSaveQuestion, type ContentBoundKey } from '../../../lib/idempotency';
+import { serviceConfirm } from '../lib/dialog-service';
 import detailStyles from '../../../pages/scm-v2/SalesOrderDetail.module.css';
 import paymentsStyles from '../../../pages/scm-v2/Payments.module.css';
 import { useUnsavedWork } from '../../../lib/unsavedWork';
@@ -428,6 +430,9 @@ type SavedModeProps = {
   initialDrafts?: PaymentDraft[];
   /** Called only after a seeded/new draft is confirmed by the server. */
   onDraftCommitted?: (draft: PaymentDraft) => void;
+  /** Called when a draft is discarded (the bin), so the page drops a carried retry row for good (finance, 14 Dec 2026:
+   *  "i cant discard the payment after clicking the bin icon": the retry copy put it straight back). */
+  onDraftDiscarded?: (draft: PaymentDraft) => void;
   /* Hands the page a way to BOOK the typed rows as part of its own Save. Called
      with the function on mount and with null on unmount; the page keeps it in a
      ref. Without this the page Save saved the document and silently left the
@@ -455,6 +460,13 @@ type SavedModeProps = {
   nextAmountSen?: (paidSen: number) => number;
   /** Rendered at the top of the card body, above the payment rows (the renovation instalment schedule). */
   aboveRows?: ReactNode;
+  /** Receipts taken on the order's sales invoices (GET /:docNo paid_on_invoices_sen). They are paid on the order, so
+   *  they count in Paid and Balance and are shown as their own line (click sweep F31). */
+  paidOnInvoicesSen?: number;
+  /** Conts: what a renovation contract AutoCount carried was paid there before go-live and no payment row here holds
+   *  (billing view paidBeforeGoLiveSen less orderPaidBeforeGoLiveSen; chew, 23 Nov 2026). It counts in Paid and
+   *  Balance, shown as its own line. */
+  paidBeforeGoLiveSen?: number;
 };
 
 type DraftModeProps = {
@@ -520,29 +532,28 @@ const PaymentSlipThumb = ({ docNo, payment, orderSlipUrl, orderSlipType }: {
   });
   const url = payment.slip_key ? (perRowQ.data?.url ?? null) : orderSlipUrl;
   const contentType = payment.slip_key ? (perRowQ.data?.contentType ?? 'image/jpeg') : orderSlipType;
+  const picture = useFilePicture(url, contentType);
   if (!url) return <span className={detailStyles.muted}>—</span>;
-  if (contentType.startsWith('image/')) {
-    /* Owner 2026-07-19 — the slip was a 34x34 crop, which is not enough pixels
-       to read an amount or a reference number off a bank slip; the column
-       existed but was decorative. 72px square with object-fit:contain (not
-       cover) so the whole slip is visible rather than a centre crop of it —
-       a cropped slip loses exactly the edges where the reference number sits.
-       Click still opens the full-size image, as it always did. */
-    return (
-      <a href={url} target="_blank" rel="noreferrer" title="Open payment slip full size">
-        <img
-          src={url}
-          alt="Slip"
-          style={{
-            width: 72, height: 72, objectFit: 'contain',
-            borderRadius: 4, border: '1px solid var(--line)', display: 'block',
-            background: 'var(--bg-subtle, #fff)',
-          }}
-        />
-      </a>
-    );
-  }
-  return <a href={url} target="_blank" rel="noreferrer" style={{ fontSize: 'var(--fs-11)', color: 'var(--c-burnt)' }}>PDF</a>;
+  /* Owner 2026-07-19 — the slip was a 34x34 crop, which is not enough pixels
+     to read an amount or a reference number off a bank slip; the column
+     existed but was decorative. 72px square with object-fit:contain (not
+     cover) so the whole slip is visible rather than a centre crop of it —
+     a cropped slip loses exactly the edges where the reference number sits.
+     Click still opens the full-size image, as it always did. */
+  return (
+    <a
+      href={url} target="_blank" rel="noreferrer" title="Open payment slip full size"
+      style={{
+        width: 72, height: 72, borderRadius: 4, border: '1px solid var(--line)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
+        background: 'var(--bg-subtle, #fff)', fontSize: 'var(--fs-11)', color: 'var(--c-burnt)',
+      }}
+    >
+      {picture
+        ? <img src={picture} alt="Slip" style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
+        : 'PDF'}
+    </a>
+  );
 };
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -589,9 +600,15 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
     if (!receiptFor) return;
     setReceiptBusy(paymentId);
     try {
-      const res = await authedFetch<{ receipt: ReceiptPdfData }>('/accounting/receipts/ensure', {
-        method: 'POST', body: JSON.stringify({ source: receiptFor.source, paymentId }),
-      });
+      /* An order's payment prints through the order (chew, 21 Nov 2026): anyone who may see the order, the salesperson
+         included, gets its receipt, a draft stamped DRAFT, a confirmed one with its formal number. The finance area's
+         ensure answers every other book. The renovation invoice it is for rides on the row (invoice_no). */
+      const orderDoc = isSaved ? (props as SavedModeProps).docNo : null;
+      const res = orderDoc && receiptFor.source === 'SOPAY'
+        ? await authedFetch<{ receipt: ReceiptPdfData }>(`/mfg-sales-orders/${encodeURIComponent(orderDoc)}/payments/${encodeURIComponent(paymentId)}/receipt`, { method: 'POST' })
+        : await authedFetch<{ receipt: ReceiptPdfData }>('/accounting/receipts/ensure', {
+          method: 'POST', body: JSON.stringify({ source: receiptFor.source, paymentId }),
+        });
       await generateReceiptPdf(res.receipt, { action: 'print' });
     } catch (e) {
       void notify({
@@ -682,13 +699,15 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
   const [savedDraftState, setSavedDraftState] = useState<{ docNo: string | null; drafts: PaymentDraft[] }>({ docNo: null, drafts: [] });
   const savedDocNo = isSaved ? props.docNo : null;
   const initialDrafts = isSaved ? ((props as SavedModeProps).initialDrafts ?? EMPTY_PAYMENT_DRAFTS) : EMPTY_PAYMENT_DRAFTS;
+  /* Carried rows discarded here never come back from initialDrafts, whatever the page passes again. */
+  const discardedKeys = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!isSaved || !savedDocNo) return;
     setSavedDraftState((current) => {
       const base = current.docNo === savedDocNo ? current.drafts : [];
       const keys = new Set(base.map((draft) => draft.idempotencyKey).filter(Boolean));
       const incoming = initialDrafts.filter(
-        (draft) => draft.idempotencyKey && !keys.has(draft.idempotencyKey),
+        (draft) => draft.idempotencyKey && !keys.has(draft.idempotencyKey) && !discardedKeys.current.has(draft.idempotencyKey),
       );
       return { docNo: savedDocNo, drafts: incoming.length > 0 ? [...base, ...incoming] : base };
     });
@@ -745,7 +764,8 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
        It seeds an INPUT, and the amount a cashier is about to collect is never
        negative — an already-over-collected order defaults the next row to 0,
        not to minus the credit. `amountSen` is `.nonnegative()` server-side. */
-    const outstanding = Math.max(0, grandTotal - paidNow);
+    const onInvoices = isSaved ? Math.max(0, (props as SavedModeProps).paidOnInvoicesSen ?? 0) + Math.max(0, (props as SavedModeProps).paidBeforeGoLiveSen ?? 0) : 0;
+    const outstanding = Math.max(0, grandTotal - paidNow - onInvoices);
     const next = isSaved ? (props as SavedModeProps).nextAmountSen : undefined;
     const d = { ...newPaymentDraft(defaultStaffId), amountSen: next ? Math.min(outstanding, Math.max(0, next(paidNow))) : outstanding };
     if (isSaved) {
@@ -765,6 +785,26 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
       );
     }
   };
+
+  /* Each row's key follows what the row sends (lib/idempotency.ts createContentBoundKey), starting from the key the
+     row was made with, so the retry handoff still recognises it: the same row re-pressed after a stall replays,
+     while a row the server refused (a bad amount, a slip date out of range) goes out under a new key once
+     corrected, instead of the refusal coming back (audit 20 Nov 2026, items 19-24). */
+  const rowKeys = useRef(new Map<string, ContentBoundKey>());
+  const keysForRow = (d: PaymentDraft): ContentBoundKey => {
+    let keys = rowKeys.current.get(d.uid);
+    if (!keys) {
+      let seed = d.idempotencyKey;
+      keys = createContentBoundKey(() => {
+        const k = seed ?? newIdempotencyKey();
+        seed = undefined;
+        return k;
+      });
+      rowKeys.current.set(d.uid, keys);
+    }
+    return keys;
+  };
+  const askUnansweredPayment = () => serviceConfirm(unansweredSaveQuestion('payment', 'the payments already recorded here'));
 
   const removeDraft = (uid: string) => {
     if (isSaved) {
@@ -934,17 +974,37 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
 
   /* SAVED mode commit — fire POST /:docNo/payments. DRAFT mode has no
      commit affordance; the parent batches them at SO-create time. */
+  /* One save per row at a time: the steps before the POST (the reason ask, the key check) are awaited, so a
+     double-click got two presses through before addPayment.isPending could disable the button (click sweep F12). */
+  const committingRows = useRef(new Set<string>());
+  const [committingUid, setCommittingUid] = useState<string | null>(null);
   const commitDraft = async (d: PaymentDraft) => {
-    if (!isSaved) return;
+    if (committingRows.current.has(d.uid)) return;
+    committingRows.current.add(d.uid);
+    setCommittingUid(d.uid);
+    const release = () => {
+      committingRows.current.delete(d.uid);
+      setCommittingUid((u) => (u === d.uid ? null : u));
+    };
+    try {
+      if (!(await commitDraftOnce(d, release))) release();
+    } catch (e) {
+      release();
+      throw e;
+    }
+  };
+  /* Returns true when a request went out; `release` then runs when it settles. */
+  const commitDraftOnce = async (d: PaymentDraft, release: () => void): Promise<boolean> => {
+    if (!isSaved) return false;
     /* Owner 2026-07-13 — the slip is OPTIONAL now (a receipt isn't always on
        hand). Gate only on an amount > 0; the SO route accepts a slip-less
        payment. The slip uploader stays available for when one IS attached. */
-    if (d.amountSen <= 0) return;
+    if (d.amountSen <= 0) return false;
     /* Same-day EDIT (owner 2026-07-13) — an edit draft carries the id of the
        persisted row it amends. Route it through PATCH instead of POST. */
     /* commitEdit is async since it may ask for a reason; its failures are
        reported inside it (notify), so nothing is lost by not awaiting here. */
-    if (d.editingPersistedId) { void commitEdit(d); return; }
+    if (d.editingPersistedId) { await commitEdit(d); return false; }
     /* Cascade guard (spec 1) — block the commit when the chosen method is
        missing a required sub-field (Merchant → Bank + Plan; Online → Sub-Type)
        and tell the operator which one. */
@@ -954,7 +1014,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
         title: `Pick the ${missing} for this ${d.methodLabel} payment.`,
         tone: 'error',
       });
-      return;
+      return false;
     }
     /* Slip-date window (owner 2026-09-23). The field is already bounded, but a
        row seeded from a scanned receipt carries the receipt's own date and a
@@ -962,11 +1022,11 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
     const outOfWindow = slipDateProblem(d, todayMyt(), mayBackdateSlip);
     if (outOfWindow) {
       void notify({ title: 'Check the slip date', body: outOfWindow, tone: 'error' });
-      return;
+      return false;
     }
     let method: PaymentMethod;
     try { ({ method } = labelToApi(d.methodLabel)); }
-    catch (e) { void notify({ title: 'Payment method not recognised', body: e instanceof Error ? e.message : String(e), tone: 'error' }); return; }
+    catch (e) { void notify({ title: 'Payment method not recognised', body: e instanceof Error ? e.message : String(e), tone: 'error' }); return false; }
     /* Cascade payload — populate sub-fields by the L1 method only
        (draftMethodFields). The API mirrors the same guard and will scrub any
        irrelevant sub-fields (e.g. a stale onlineType left over from a
@@ -990,19 +1050,26 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
     /* A ROLE holding the correction right says why it records money, too
        (docs/bugs/0888) — asked before the write, abandoned when dismissed. */
     const reason = reasonOnEvery ? await askReason(paymentReasonAsk('add', 'holder')) : '';
-    if (reason === null) return;
+    if (reason === null) return false;
     if (reason) body.reason = reason;
-    addPayment.mutate(body as { docNo: string } & Record<string, unknown>, {
+    const { idempotencyKey: _rowKey, ...content } = body;
+    const keys = keysForRow(d);
+    const key = await contentKeyFor(keys, content, askUnansweredPayment);
+    if (!key) return false;
+    addPayment.mutate({ ...content, idempotencyKey: key } as unknown as { docNo: string } & Record<string, unknown>, settleOutcome(keys, {
       onSuccess: () => {
+        release();
         removeDraft(d.uid);
         (props as SavedModeProps).onDraftCommitted?.(d);
       },
-      onError: (e) => {
+      onError: (e: unknown) => {
+        release();
         // eslint-disable-next-line no-console
         console.error('[payment] add failed:', e);
         notify({ title: 'Failed to save payment', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
       },
-    });
+    }));
+    return true;
   };
 
   /* THE PAGE'S SAVE COMMITS THESE ROWS TOO (owner 2026-08-31).
@@ -1044,7 +1111,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
         reason = answer;
       }
       try {
-        await addPayment.mutateAsync({
+        const content = {
           docNo:           (props as SavedModeProps).docNo,
           ...(reason ? { reason } : {}),
           paidAt:          d.paidAt,
@@ -1054,9 +1121,11 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
           approvalCode:    d.approvalCode || null,
           collectedBy:     d.collectedBy || null,
           uploadSessionId: d.slipUploadSessionId,
-          idempotencyKey:  d.idempotencyKey,
           ...draftMethodFields(method, d),
-        } as { docNo: string } & Record<string, unknown>);
+        };
+        const sent = await sendWithContentKey(keysForRow(d), content, askUnansweredPayment,
+          (idempotencyKey) => addPayment.mutateAsync({ ...content, idempotencyKey } as { docNo: string } & Record<string, unknown>));
+        if (!sent.sent) { blocked.push(`${d.methodLabel}: not sent (the last save got no answer)`); continue; }
         removeDraft(d.uid);
         (props as SavedModeProps).onDraftCommitted?.(d);
         committed += 1;
@@ -1073,8 +1142,10 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
   /* Summary maths — identical across modes. In DRAFT mode there are no
      persisted rows yet, so paid is just Σ drafts. In SAVED mode paid is
      Σ persisted (drafts only enter the total once committed via API). */
+  const onInvoicesSen = isSaved ? Math.max(0, (props as SavedModeProps).paidOnInvoicesSen ?? 0) : 0;
+  const beforeGoLiveSen = isSaved ? Math.max(0, (props as SavedModeProps).paidBeforeGoLiveSen ?? 0) : 0;
   const paidSen = isSaved
-    ? persistedPayments.reduce((sum, p) => sum + (p.amount_sen || 0), 0)
+    ? persistedPayments.reduce((sum, p) => sum + (p.amount_sen || 0), 0) + onInvoicesSen + beforeGoLiveSen
     : drafts.reduce((sum, d) => sum + (d.amountSen || 0), 0);
   /* SIGNED (owner 2026-08-16) — over-collection is allowed, and a negative
      balance is the whole point: it is what tells the operator he is holding
@@ -1110,7 +1181,11 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
     if (src) patchDraft(uid, { convertedFromDocNo: src.docNo, ...(amountSen <= 0 ? { amountSen: src.movableSen } : {}) });
   };
 
-  const totalRowCount = persistedPayments.length + drafts.length;
+  /* Money that counts in Paid without a payment row here (owner, 24 Nov 2026: the list must tally with Paid): what
+     AutoCount was paid before go-live, already in the books from the import, and receipts recorded on the sales
+     invoices. Shown as rows of their own, read only; never a payment, which would book the money a second time. */
+  const carriedRows = carriedPaymentRows(beforeGoLiveSen, onInvoicesSen);
+  const totalRowCount = persistedPayments.length + drafts.length + carriedRows.length;
 
   /* Optional payment-slip column. One slip per order, so we fetch it once and
      render the same proof thumbnail on each persisted row, in a "Slip" column
@@ -1122,6 +1197,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
   const showSlip = Boolean(slipProp) || persistedPayments.some((p) => p.slip_key);
   const [slipUrl, setSlipUrl] = useState<string | null>(null);
   const [slipType, setSlipType] = useState<string>('image/jpeg');
+  const hasSlip = (payment: SoPayment): boolean => Boolean(payment.slip_key || slipUrl);
   useEffect(() => {
     if (!isSaved || !slipProp?.slipKey) { setSlipUrl(null); return; }
     let cancelled = false;
@@ -1242,15 +1318,19 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
   const unsavedCls = isSaved ? paymentsStyles.unsavedCell : '';
   /* Every track shares the width in proportion (owner, 5 Nov 2026: the table runs left to right), so no single column
      balloons, which is what the fixed widths above were avoiding. */
+  /* The receipt column (chew, 24 Nov 2026): the OR number, or waiting for finance, and the invoice it is for sit beside
+     the amount, readable, instead of squeezed into the row's last 28px. Only on a saved order's own rows. */
+  const showReceipt = Boolean(receiptFor) && isSaved;
+  const receiptTrack = showReceipt ? ' minmax(150px, 1.1fr)' : '';
   const gridStyle: CSSProperties | undefined = showSlip
     ? {
         gridTemplateColumns:
-          `minmax(112px, 1fr) minmax(116px, 1fr) minmax(116px, 1fr) minmax(140px, 1.25fr) minmax(140px, 1.25fr) minmax(88px, 0.8fr) minmax(140px, 1.25fr) ${hasUnsavedRows ? '104px' : '28px'}`,
-        minWidth: hasUnsavedRows ? 956 : 880,
+          `minmax(112px, 1fr) minmax(116px, 1fr) minmax(116px, 1fr)${receiptTrack} minmax(140px, 1.25fr) minmax(112px, 1.1fr) minmax(116px, 0.95fr) minmax(140px, 1.25fr) ${hasUnsavedRows ? '104px' : '28px'}`,
+        minWidth: (hasUnsavedRows ? 956 : 880) + (showReceipt ? 150 : 0),
       }
     /* Without a Slip column (a new order) the same widths, and room for the slip and remove buttons at the row's end:
        the 32px the stylesheet gives that track pushed them off the card. */
-    : { gridTemplateColumns: `minmax(112px, 1fr) minmax(116px, 1fr) minmax(116px, 1fr) minmax(140px, 1.25fr) minmax(140px, 1.25fr) minmax(140px, 1.25fr) ${isSaved && !hasUnsavedRows ? '28px' : '112px'}` };
+    : { gridTemplateColumns: `minmax(112px, 1fr) minmax(116px, 1fr) minmax(116px, 1fr)${receiptTrack} minmax(140px, 1.25fr) minmax(140px, 1.25fr) minmax(140px, 1.25fr) ${isSaved && !hasUnsavedRows ? '28px' : '112px'}` };
 
   return (
     <section className={detailStyles.card}>
@@ -1296,7 +1376,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
               clipped at the right edge. overflow lives on the wrapper, the
               min-width on the inner .grid (must be different elements). */}
           <div className={paymentsStyles.gridScroll}
-            style={(!isSaved || !paymentsQ.isLoading) && persistedPayments.length === 0 && drafts.length === 0 ? { display: 'none' } : undefined}>
+            style={(!isSaved || !paymentsQ.isLoading) && persistedPayments.length === 0 && drafts.length === 0 && carriedRows.length === 0 ? { display: 'none' } : undefined}>
           <div className={paymentsStyles.grid} style={gridStyle}>
             {/* Header row */}
             <span className={paymentsStyles.headerCell}>
@@ -1308,6 +1388,11 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
             <span className={paymentsStyles.headerCellRight}>
               Amount ({currency}) <DollarSign size={12} strokeWidth={1.75} />
             </span>
+            {showReceipt && (
+              <span className={paymentsStyles.headerCell}>
+                Official receipt <Printer size={12} strokeWidth={1.75} />
+              </span>
+            )}
             <span className={paymentsStyles.headerCell}>
               Account Sheet <FileText size={12} strokeWidth={1.75} />
             </span>
@@ -1332,7 +1417,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
             )}
             {(!isSaved || !paymentsQ.isLoading) &&
               persistedPayments.length === 0 &&
-              drafts.length === 0 && (
+              drafts.length === 0 && carriedRows.length === 0 && (
               <span className={paymentsStyles.emptyRow} style={{ gridColumn: '1 / -1' }}>
                 No payments recorded yet · click "Add Payment" to log a deposit
               </span>
@@ -1340,12 +1425,20 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
 
             {/* Persisted payment rows (SAVED mode only). A row currently being
                 edited in place is hidden — its editable draft renders below. */}
+            {carriedRows.map((c) => (
+              <div className={paymentsStyles.row} key={c.key}>
+                <span className={paymentsStyles.cell} data-label="Date">-</span>
+                <span className={paymentsStyles.cell} data-label="Method"><span className={paymentsStyles.methodPill}>{c.label}</span></span>
+                <span className={paymentsStyles.cellRight} data-label="Amount" style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>{fmtAmt(c.amountSen)}</span>
+                <span className={paymentsStyles.cell} style={{ gridColumn: '4 / -1', color: 'var(--fg-muted)', fontSize: 'var(--fs-12)' }}>{c.note}</span>
+              </div>
+            ))}
             {persistedPayments.filter((p) => !isEditingPersisted(p.id)).map((p) => (
               <div className={paymentsStyles.row} key={p.id}>
                 <span className={paymentsStyles.cell} data-label="Date" style={{ fontVariantNumeric: 'tabular-nums' }}>
                   {formatDate(p.paid_at)}
                 </span>
-                <span className={paymentsStyles.cell} data-label="Method" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+                <span className={paymentsStyles.cell} data-label="Method" style={{ flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'center', gap: 2 }}>
                   <span className={paymentsStyles.methodPill} style={methodPillStyle(p.method)}>
                     {methodDisplay(p)}
                   </span>
@@ -1391,6 +1484,33 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
                       style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600, ...(isMirror(p) ? { color: 'var(--c-danger, #a33)' } : {}) }}>
                   {fmtAmt(p.amount_sen)}
                 </span>
+                {showReceipt && (
+                  <span className={paymentsStyles.cell} data-label="Official receipt" style={{ alignItems: 'center', gap: 6 }}>
+                    {/* The receipt as finance stands on it (chew, 21 + 24 Nov 2026): a formal OR's number, or waiting for
+                        finance (that one prints too, without a watermark); and the instalment invoice a renovation
+                        receipt is for. */}
+                    {p.method === CONVERTED_METHOD ? <span className={detailStyles.muted}>—</span> : (
+                      <>
+                        <span style={{ display: 'inline-flex', flexDirection: 'column', fontSize: 'var(--fs-12)', lineHeight: 1.35 }}>
+                          {p.confirmed === false || p.or_status === 'DRAFT'
+                            ? <span style={{ color: 'rgb(var(--eng-warning-text))', fontWeight: 600 }}>Waiting for finance</span>
+                            : <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600 }}>{p.or_number ?? 'Official receipt'}</span>}
+                          {p.invoice_no && <span style={{ color: 'var(--fg-muted)' }}>for {p.invoice_no}</span>}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void printReceipt(p.id)}
+                          disabled={receiptBusy === p.id}
+                          title="Print official receipt"
+                          aria-label={`Print official receipt${p.or_number ? ` ${p.or_number}` : ''}`}
+                          style={{ background: 'transparent', border: 'none', padding: 4, cursor: 'pointer', color: 'var(--fg-muted)' }}
+                        >
+                          <Printer size={14} strokeWidth={1.75} />
+                        </button>
+                      </>
+                    )}
+                  </span>
+                )}
                 <span className={paymentsStyles.cell} data-label="Account Sheet">
                   {p.account_sheet ?? <span className={detailStyles.muted}>—</span>}
                 </span>
@@ -1398,56 +1518,44 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
                   {p.approval_code ?? <span className={detailStyles.muted}>—</span>}
                 </span>
                 {showSlip && (
-                  <span className={paymentsStyles.cell} data-label="Slip"
-                        style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
-                    {isSaved ? (
-                      <PaymentSlipThumb
-                        docNo={(props as SavedModeProps).docNo}
-                        payment={p}
-                        orderSlipUrl={slipUrl}
-                        orderSlipType={slipType}
-                      />
-                    ) : (
-                      <span className={detailStyles.muted}>—</span>
-                    )}
-                    {/* Attach the proof AFTER the fact (owner 2026-08-07). Until
-                        now the slip could only ride along with the INSERT, so a
-                        balance collected before its receipt reached the office
-                        had no route back to its own proof. Deliberately NOT
-                        gated by rowMutable: the same-day window guards the
-                        MONEY (amount / method / date), and this touches none of
-                        it — a slip that turns up on a later day is exactly the
-                        case this exists for. `locked` still applies, so it only
-                        shows once the operator has opted into payment edits. */}
-                    {isSaved && !locked && (
-                      <SlipUploadField
-                        key={p.slip_key ?? 'none'}
-                        required={false}
-                        disabled={attachSlip.isPending}
-                        onConfirmed={(sid) => attachSlipToPayment(p, sid)}
-                        onCleared={() => {}}
-                      />
-                    )}
+                  <span className={paymentsStyles.cell} data-label="Slip">
+                    <span className={paymentsStyles.slipContent}>
+                      {!isSaved ? (
+                        <span className={detailStyles.muted}>—</span>
+                      ) : (locked || hasSlip(p)) && (
+                        <PaymentSlipThumb
+                          docNo={(props as SavedModeProps).docNo}
+                          payment={p}
+                          orderSlipUrl={slipUrl}
+                          orderSlipType={slipType}
+                        />
+                      )}
+                      {/* Attach the proof AFTER the fact (owner 2026-08-07). Until
+                          now the slip could only ride along with the INSERT, so a
+                          balance collected before its receipt reached the office
+                          had no route back to its own proof. Deliberately NOT
+                          gated by rowMutable: the same-day window guards the
+                          MONEY (amount / method / date), and this touches none of
+                          it — a slip that turns up on a later day is exactly the
+                          case this exists for. `locked` still applies, so it only
+                          shows once the operator has opted into payment edits. */}
+                      {isSaved && !locked && (
+                        <SlipUploadField
+                          key={p.slip_key ?? 'none'}
+                          required={false}
+                          isStacked={hasSlip(p)}
+                          disabled={attachSlip.isPending}
+                          onConfirmed={(sid) => attachSlipToPayment(p, sid)}
+                          onCleared={() => {}}
+                        />
+                      )}
+                    </span>
                   </span>
                 )}
                 <span className={paymentsStyles.cell} data-label="Collected By">
                   {p.collected_by_name ?? staffNameById(p.collected_by) ?? <span className={detailStyles.muted}>—</span>}
                 </span>
                 <span className={paymentsStyles.cell}>
-                  {receiptFor && p.method !== CONVERTED_METHOD && (
-                    <button
-                      type="button"
-                      onClick={() => void printReceipt(p.id)}
-                      disabled={receiptBusy === p.id}
-                      title="Print official receipt"
-                      style={{
-                        background: 'transparent', border: 'none', padding: 4,
-                        cursor: 'pointer', color: 'var(--fg-muted)',
-                      }}
-                    >
-                      <Printer size={14} strokeWidth={1.75} />
-                    </button>
-                  )}
                   {!locked && (
                     <div style={{ display: 'flex', gap: 2, justifyContent: 'flex-end', alignItems: 'center' }}>
                       {/* Same-day EDIT (owner 2026-07-13) — only for a payment
@@ -1523,10 +1631,11 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
               /* The window refusal for THIS row — shown under the field and, in
                  the same words, by every Save path that would refuse it. */
               const slipProblem = slipDateProblem(d, todayMyt(), mayBackdateSlip);
+              const editedRowWithSlip = persistedPayments.find((p) => p.id === d.editingPersistedId && hasSlip(p));
               return (
               <div className={paymentsStyles.row} key={d.uid}>
                 <span className={`${paymentsStyles.cell} ${unsavedCls}`} data-label="Date"
-                      style={{ flexDirection: 'column', alignItems: 'stretch', gap: 2 }}>
+                      style={{ flexDirection: 'column', alignItems: 'stretch', justifyContent: 'center', gap: 2 }}>
                   {/* Only meaningful in SAVED mode: a DRAFT-mode caller (New SO
                       / DO / SI) batches every row on the page's own Save, so
                       there is no per-row commit to miss and the pill would be
@@ -1550,7 +1659,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
                     <span className={paymentsStyles.fieldProblem}>{slipProblem}</span>
                   )}
                 </span>
-                <span className={`${paymentsStyles.cell} ${unsavedCls}`} data-label="Method" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 4 }}>
+                <span className={`${paymentsStyles.cell} ${unsavedCls}`} data-label="Method" style={{ flexDirection: 'column', alignItems: 'stretch', justifyContent: 'center', gap: 4 }}>
                   {/* L1 — Method (always visible) */}
                   <select
                     className={paymentsStyles.inlineSelect}
@@ -1737,6 +1846,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
                     onCommit={(sen) => patchDraft(d.uid, { amountSen: sen ?? 0 })}
                   />
                 </span>
+                {showReceipt && <span className={`${paymentsStyles.cell} ${unsavedCls}`} data-label="Official receipt" />}
                 <span className={`${paymentsStyles.cell} ${unsavedCls}`} data-label="Account Sheet">
                   <input
                     type="text"
@@ -1758,36 +1868,32 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
                 </span>
                 {showSlip && (
                   <span className={`${paymentsStyles.cell} ${unsavedCls}`} data-label="Slip">
-                    {/* Edit mode — show the EXISTING attached slip (the persisted
-                        row is hidden while its edit draft is open, so its Slip
-                        thumbnail would otherwise disappear). Reuses the same
-                        PaymentSlipThumb the read-view row renders. View-only; an
-                        edit never changes the slip. */}
-                    {(() => {
-                      const editedRow = d.editingPersistedId
-                        ? persistedPayments.find((p) => p.id === d.editingPersistedId)
-                        : undefined;
-                      return editedRow ? (
-                        <div style={{ marginBottom: 4 }}>
-                          <PaymentSlipThumb
-                            docNo={(props as SavedModeProps).docNo}
-                            payment={editedRow}
-                            orderSlipUrl={slipUrl}
-                            orderSlipType={slipType}
-                          />
-                        </div>
-                      ) : null;
-                    })()}
-                    {/* Owner 2026-07-13 — per-payment slip uploader is OPTIONAL
-                        now (a receipt isn't always available); commit no longer
-                        waits on it. Still offered for when one IS on hand. */}
-                    <SlipUploadField
-                      required={false}
-                      disabled={locked}
-                      onConfirmed={(sid) => patchDraft(d.uid, { slipUploadSessionId: sid })}
-                      onCleared={() => patchDraft(d.uid, { slipUploadSessionId: null })}
-                      onImageScan={(file) => scanReceiptIntoRow(d.uid, file)}
-                    />
+                    <span className={paymentsStyles.slipContent}>
+                      {/* Edit mode — show the EXISTING attached slip (the persisted
+                          row is hidden while its edit draft is open, so its Slip
+                          thumbnail would otherwise disappear). Reuses the same
+                          PaymentSlipThumb the read-view row renders. View-only; an
+                          edit never changes the slip. */}
+                      {editedRowWithSlip && (
+                        <PaymentSlipThumb
+                          docNo={(props as SavedModeProps).docNo}
+                          payment={editedRowWithSlip}
+                          orderSlipUrl={slipUrl}
+                          orderSlipType={slipType}
+                        />
+                      )}
+                      {/* Owner 2026-07-13 — per-payment slip uploader is OPTIONAL
+                          now (a receipt isn't always available); commit no longer
+                          waits on it. Still offered for when one IS on hand. */}
+                      <SlipUploadField
+                        required={false}
+                        isStacked={Boolean(editedRowWithSlip)}
+                        disabled={locked}
+                        onConfirmed={(sid) => patchDraft(d.uid, { slipUploadSessionId: sid })}
+                        onCleared={() => patchDraft(d.uid, { slipUploadSessionId: null })}
+                        onImageScan={(file) => scanReceiptIntoRow(d.uid, file)}
+                      />
+                    </span>
                   </span>
                 )}
                 <span className={`${paymentsStyles.cell} ${unsavedCls}`} data-label="Collected By">
@@ -1859,18 +1965,22 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
                           type="button"
                           className={paymentsStyles.saveBtn}
                           onClick={() => commitDraft(d)}
-                          disabled={locked || addPayment.isPending || blocked}
+                          disabled={locked || addPayment.isPending || committingUid === d.uid || blocked}
                           title={title}
                         >
                           <Save size={13} strokeWidth={1.75} />
-                          {addPayment.isPending ? 'Saving…' : 'Save'}
+                          {addPayment.isPending || committingUid === d.uid ? 'Saving…' : 'Save'}
                         </button>
                       );
                     })()}
                     <button
                       type="button"
                       className={paymentsStyles.trashBtn}
-                      onClick={() => removeDraft(d.uid)}
+                      onClick={() => {
+                        if (d.idempotencyKey) discardedKeys.current.add(d.idempotencyKey);
+                        removeDraft(d.uid);
+                        if (isSaved) (props as SavedModeProps).onDraftDiscarded?.(d);
+                      }}
                       title="Discard"
                       disabled={locked}
                     >
@@ -1901,13 +2011,23 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
           </div>
           </div>
 
-          {/* ── Summary (Deposit Paid + Balance) ────────────────────── */}
+          {/* ── Summary (Paid to date + Balance) ────────────────────── */}
           <div className={paymentsStyles.summary}>
             <span className={paymentsStyles.summaryLabel}>
-              Deposit Paid <DollarSign size={12} strokeWidth={1.75} />
+              Paid to date <DollarSign size={12} strokeWidth={1.75} />
             </span>
             <span className={paymentsStyles.summaryValueAccent}>
               {fmtRm(paidSen, currency)}
+              {onInvoicesSen > 0 && (
+                <span style={{ marginLeft: 8, fontSize: 'var(--fs-11)', fontWeight: 400 }}>
+                  · {fmtRm(onInvoicesSen, currency)} on sales invoices
+                </span>
+              )}
+              {beforeGoLiveSen > 0 && (
+                <span style={{ marginLeft: 8, fontSize: 'var(--fs-11)', fontWeight: 400 }}>
+                  · {fmtRm(beforeGoLiveSen, currency)} paid before go-live
+                </span>
+              )}
             </span>
             <span className={paymentsStyles.summaryLabel}>
               Balance <DollarSign size={12} strokeWidth={1.75} />
@@ -1945,3 +2065,14 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
 };
 
 export const PaymentsTable = memo(PaymentsTableInner) as typeof PaymentsTableInner;
+
+/** Money that counts in Paid without a payment row (owner, 24 Nov 2026: the list must tally with Paid): what AutoCount was
+ *  paid before go-live, already in the books from the import, and receipts recorded on the sales invoices. Shown as read
+ *  only rows; never a payment, which would book the money a second time. */
+export function carriedPaymentRows(beforeGoLiveSen: number, onInvoicesSen: number): Array<{ key: string; label: string; note: string; amountSen: number }> {
+  return [
+    ...(beforeGoLiveSen > 0 ? [{ key: 'golive', label: 'Paid before go-live', note: 'Paid in AutoCount before the ERP started. Already in the books from the import, so it is not recorded again here.', amountSen: beforeGoLiveSen }] : []),
+    ...(onInvoicesSen > 0 ? [{ key: 'invoices', label: 'Received on invoices', note: "Receipts recorded on this order's sales invoices.", amountSen: onInvoicesSen }] : []),
+  ];
+}
+

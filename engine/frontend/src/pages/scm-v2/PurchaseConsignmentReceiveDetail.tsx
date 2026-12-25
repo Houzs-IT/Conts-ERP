@@ -32,11 +32,13 @@ import { buildVariantSummary, fmtDateOrDash, fmtMoneySen } from '@2990s/shared';
 import { formatPhone } from '@2990s/shared/phone';
 import {
   usePurchaseConsignmentReceiveDetail,
+  PURCHASE_CONSIGNMENT_RECEIVE_REF,
   useUpdatePurchaseConsignmentReceiveHeader,
   useUpdatePurchaseConsignmentReceiveItem,
   useDeletePurchaseConsignmentReceiveItem,
   useCancelPurchaseConsignmentReceive,
 } from '../../vendor/scm/lib/purchase-consignment-receive-queries';
+import { useDocNumberInAddress } from '../../lib/docRef';
 import {
   useSuppliers, useSupplierDetail,
   type SupplierRow,
@@ -130,9 +132,11 @@ const lineSnapshot = (it: GrnItemRow): LineDraft => ({
 });
 
 export const PurchaseConsignmentReceiveDetail = () => {
-  const { id } = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const detail = usePurchaseConsignmentReceiveDetail(id ?? null);
+  const detail = usePurchaseConsignmentReceiveDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.grn?.id;
+  useDocNumberInAddress(PURCHASE_CONSIGNMENT_RECEIVE_REF, docRef, detail.data);
   const updateHeader = useUpdatePurchaseConsignmentReceiveHeader();
   const updateItem = useUpdatePurchaseConsignmentReceiveItem();
   const deleteItem = useDeletePurchaseConsignmentReceiveItem();
@@ -487,7 +491,7 @@ export const PurchaseConsignmentReceiveDetail = () => {
                             background: 'transparent',
                             border: 'none',
                             cursor: 'pointer',
-                            color: 'var(--c-festive-b, #B8331F)',
+                            color: 'var(--c-festive-b, var(--c-festive-b))',
                             padding: 4,
                             display: 'inline-flex',
                           }}

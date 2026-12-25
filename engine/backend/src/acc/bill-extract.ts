@@ -81,7 +81,7 @@ Return ONLY a JSON object, no prose, with exactly these keys:
   "vendorRegNo": the issuer's registration number (e.g. 202301027399, 1234567-X) or null,
   "documentKind": one of "invoice" | "bill" | "receipt" | "statement" | "proforma" | "quotation" | "unknown" — "proforma" when the paper is titled PROFORMA / PRO FORMA INVOICE, "quotation" when titled QUOTATION / QUOTE, "payment_proof" when the page only PROVES money was sent (a bank transfer slip, DuitNow / IBG / online-banking confirmation, a reimbursement transfer to a person) and itemises no goods or services, "summary" when the page LISTS other receipts or bills (a claim summary, expense report, reimbursement listing) rather than being one itself,
   "severalReceipts": true ONLY when this one page shows several SEPARATE purchases, each with its own total (e.g. a screenshot of several online orders) — then "lines" holds one entry per purchase at that purchase's total and totalRm is their sum; otherwise false,
-  "invoiceNumber": the document's own number or null,
+  "invoiceNumber": the document's own number — for a ride, delivery or food app receipt (Lalamove, Grab, foodpanda, Shopee, Lazada) its printed Order ID / Booking ID / Order No. — or null,
   "invoiceDate": the document date as YYYY-MM-DD or null,
   "dueDate": the payment due date as YYYY-MM-DD or null,
   "currency": the 3-letter currency printed (default "MYR"),

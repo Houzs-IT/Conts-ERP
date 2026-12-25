@@ -9,7 +9,9 @@ export type EInvoiceSeller = {
 };
 export type EInvoiceSettings = {
   active: boolean; classificationCode: string; taxType: string; sstEnabled: boolean;
-  sstMode: "EXCLUSIVE" | "INCLUSIVE" | null; sstOutputAccount: string | null; renoDescriptionTemplate: string; seller: EInvoiceSeller;
+  sstMode: "EXCLUSIVE" | "INCLUSIVE" | null; sstOutputAccount: string | null; renoDescriptionTemplate: string;
+  /** The Conts-branded invoices' wording (finance, 14 Dec 2026); renoDescriptionTemplate is Dream Crafter's. */
+  renoDescriptionTemplateConts: string; seller: EInvoiceSeller;
 };
 export type EInvoiceSettingsView = EInvoiceSettings & { sellerMissing: string[]; taxTypes: Record<string, string>; recheckRemaining?: number | null };
 

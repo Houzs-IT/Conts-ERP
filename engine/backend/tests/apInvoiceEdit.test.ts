@@ -9,7 +9,13 @@
    Same fake-PostgREST harness as tests/apInvoices.test.ts. */
 
 import { Hono } from 'hono';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
+import { fakeRunScmPgCommand } from './lib/fake-scm-command';
+
+vi.mock('../src/scm/lib/pg-supabase-transaction', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  runScmPgCommand: fakeRunScmPgCommand,
+}));
 import { fakeSb, type Row } from '../src/scm/lib/fake-postgrest';
 import { SCM_SYSTEM_STAFF_ID } from '../src/scm/middleware/auth';
 import { apInvoices } from '../src/scm/routes/ap-invoices';
@@ -70,6 +76,26 @@ async function raise(app: Hono): Promise<string> {
   return ((await res.json()) as { invoice: Row }).invoice.id as string;
 }
 
+describe("a month's bill to owners (conts/owner-invoices.ts)", () => {
+  test('follows the Unit report: not edited, posted or cancelled here; its header counts the units', async () => {
+    const { app, sb } = harness();
+    const id = await raise(app);
+    Object.assign(sb.tables.ap_invoices[0]!, { status: 'POSTED', owner_month: '2026-11', owner_kind: 'PS' });
+    Object.assign(sb.tables.ap_invoice_lines[0]!, { unit_id: 'u-1' });
+    sb.tables.ap_invoice_lines.push({ ...sb.tables.ap_invoice_lines[0]!, id: 'second', line_no: 2, unit_id: 'u-2' });
+    sb.tables.conts_units = [{ id: 'u-1', building: 'TOWER', unit_code: 'A-01' }, { id: 'u-2', building: 'TOWER', unit_code: 'A-02' }];
+    for (const [path, method, body] of [[`/ap-invoices/${id}`, 'PATCH', { notes: 'x' }], [`/ap-invoices/${id}/post`, 'POST'], [`/ap-invoices/${id}/cancel`, 'POST']] as const) {
+      const res = await json(app, path, method, body);
+      expect([res.status, ((await res.json()) as Row).error]).toEqual([409, 'follows_unit_report']);
+    }
+    expect(sb.tables.ap_invoices[0]).toMatchObject({ status: 'POSTED', notes: 'Rent Sept' });
+    const listed = (await (await json(app, '/ap-invoices?kind=API', 'GET')).json()) as { rows: Row[] };
+    expect(listed.rows[0]).toMatchObject({ ownerMonth: '2026-11', units: ['2 units'] });
+    const opened = (await (await json(app, `/ap-invoices/${id}`, 'GET')).json()) as Row;
+    expect([opened.units, opened.lines.map((l: Row) => l.unit_label)]).toEqual([['2 units'], ['TOWER A-01', 'TOWER A-02']]);
+  });
+});
+
 describe('editing a draft', () => {
   test('every header field and the lines change; no journal is touched', async () => {
     const { app, sb } = harness();
@@ -115,6 +141,20 @@ describe('editing a posted bill re-posts', () => {
       ['900-A001', 400_000, 0], ['900-A002', 20_000, 0], ['405-0000', 0, 420_000],
     ]);
     expect(active.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test('the re-post keeps each Rental line\'s unit on its expense leg (chew, 4 Dec 2026)', async () => {
+    const { app, sb } = harness();
+    const id = await raise(app);
+    expect((await json(app, `/ap-invoices/${id}/post`, 'POST')).status).toBe(200);
+    const res = await json(app, `/ap-invoices/${id}`, 'PATCH', {
+      lines: [{ description: 'Service A/C 1HP', debitAccountCode: '900-A001', amountSen: 12_000, department: 'rental', unitId: 'u-d1803' }],
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    const api = sb.tables.journal_entries.filter((j) => j.source_type === 'API');
+    const fresh = api[api.length - 1]!;
+    const lines = sb.tables.journal_entry_lines.filter((l) => l.journal_entry_id === fresh.id);
+    expect(lines.map((l) => [l.account_code, l.unit_id ?? null])).toEqual([['900-A001', 'u-d1803'], ['405-0000', null]]);
   });
 
   test('money on the bill caps the edit: a total below what is paid refuses, and the supplier cannot move; a cancelled bill refuses', async () => {
@@ -170,5 +210,33 @@ describe('editing a posted bill around the ledger start (Conts)', () => {
     expect(await res.json()).toMatchObject({ ok: true, reposted: false });
     expect(sb.tables.ap_invoices[0]).toMatchObject({ notes: 'Rent September' });
     expect(sb.tables.journal_entries).toHaveLength(1);
+  });
+});
+
+/* PR #1126 deferred D4. Fails on the code before the fix (the lines and total were kept, the journal reversed). */
+describe('D4: an edit that fails part-way changes nothing', () => {
+  test('the re-post fails: the old lines, total and journal all stand', async () => {
+    const { app, sb } = harness();
+    const id = await raise(app);
+    expect((await json(app, `/ap-invoices/${id}/post`, 'POST')).status).toBe(200);
+    const t = sb.tables as Record<string, Row[]>;
+    let armed = true;
+    t.journal_entry_lines = new Proxy(t.journal_entry_lines!, {
+      get(target, prop, recv) {
+        if (prop === 'push' && armed && target.length > 0) { armed = false; throw new Error('connection reset'); }
+        return Reflect.get(target, prop, recv);
+      },
+    });
+    const res = await json(app, `/ap-invoices/${id}`, 'PATCH', {
+      lines: [
+        { description: 'Rent Sept', debitAccountCode: '900-A001', amountSen: 400_000 },
+        { description: 'Cleaning', debitAccountCode: '900-A002', amountSen: 20_000 },
+      ],
+    });
+    expect(res.ok).toBe(false);
+    expect(t.ap_invoices[0]).toMatchObject({ total_sen: 400_000 });
+    expect(t.ap_invoice_lines.filter((l) => l.invoice_id === id)).toHaveLength(1);
+    expect(t.journal_entries.filter((j) => j.source_type === 'API_REVERSAL')).toHaveLength(0);
+    expect(t.journal_entries.filter((j) => j.source_type === 'API')).toHaveLength(1);
   });
 });

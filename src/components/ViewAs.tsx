@@ -29,13 +29,15 @@ export default function ViewAs({ docked = false }: { docked?: boolean } = {}) {
     return saved ? saved === '1' : window.matchMedia('(max-width: 600px)').matches;
   });
   const toast = useToast();
-  const userId = useSession().user?.id;
+  const { user } = useSession();
+  const userId = user?.id;
+  const hasViewAs = user?.hasViewAs;
 
   // Asked again on sign-in and sign-out, so it appears without a page refresh.
   useEffect(() => {
-    if (!userId) { setState(null); return; }
+    if (!userId || !hasViewAs) { setState(null); return; }
     api.get<State>('/auth/view-as').then(setState).catch(() => setState(null));
-  }, [userId]);
+  }, [userId, hasViewAs]);
   if (!state?.enabled || !state.me) return null;
 
   const minimise = (on: boolean) => {
@@ -60,7 +62,7 @@ export default function ViewAs({ docked = false }: { docked?: boolean } = {}) {
   const owners = people.filter(u => u.role === 'owner' && u.hasUnit && !u.notSetUp);
   const placeOf = (u: Account) => (u.role === 'owner' ? 'Owner' : u.department?.trim() || 'No department');
   const places = [...new Set(people.map(placeOf))];
-  const pill = 'inline-flex items-center gap-1.5 h-8 rounded-full border border-solid cursor-pointer [font-family:inherit] text-[12px] font-semibold [box-shadow:var(--shadow-overlay)]';
+  const pill = 'inline-flex items-center gap-1.5 h-8 rounded-full border border-solid cursor-pointer [font-family:inherit] text-[12px] font-semibold [box-shadow:var(--shadow-overlay)] transition-[background-color,border-color,box-shadow] duration-[var(--motion-fast)] ease-[var(--ease-out)]';
   const warn = { background: 'var(--color-warning)', color: 'var(--color-warning-fg)', borderColor: 'var(--color-warning-line)' };
   const row = 'block w-full text-left px-3 py-1.5 bg-transparent border-none cursor-pointer [font:inherit] disabled:opacity-50 disabled:cursor-default hover:bg-muted';
   const heading = 'px-3 pt-2 pb-1 text-caption font-semibold tracking-[0.08em] uppercase text-muted-ink';
@@ -115,18 +117,19 @@ export default function ViewAs({ docked = false }: { docked?: boolean } = {}) {
   );
 
   if (docked) {
-    // In the top bar on a computer screen, beside the theme switch and the bell, so it never sits on a page's own
-    // buttons (the supply chain screens keep their main action bottom right). Phones keep the floating one below.
+    // In the top bar, beside the theme switch and the bell, so it never sits on a page's own buttons (the supply chain
+    // screens keep their main action bottom right). A phone shows the eye alone; "Me" in its menu is the way back.
     return (
-      <div data-viewas-docked className="max-[600px]:hidden flex items-center gap-1.5 flex-none [font-family:inherit] text-meta">
+      <div data-viewas-docked className="flex items-center gap-1.5 flex-none [font-family:inherit] text-meta">
         {viewing && (
-          <button type="button" disabled={busy} onClick={() => go({ userId: state.me!.id })} className={cx(pill, 'px-3 bg-card text-ink border-line [box-shadow:none]')}>
+          <button type="button" disabled={busy} onClick={() => go({ userId: state.me!.id })} className={cx(pill, 'max-[600px]:hidden px-3 bg-card text-ink border-line [box-shadow:none]')}>
             Back to me
           </button>
         )}
-        <button ref={button} type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} aria-haspopup="dialog"
-          className={cx(pill, 'px-3 max-w-[240px] [box-shadow:none]')} style={warn}>
-          <span className="overflow-hidden text-ellipsis whitespace-nowrap">{label}</span> {open ? '▴' : '▾'}
+        <button ref={button} type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} aria-haspopup="dialog" aria-label={label} title={label}
+          className={cx(pill, 'px-3 max-w-[240px] [box-shadow:none] max-[600px]:w-10 max-[600px]:h-10 max-[600px]:px-0 max-[600px]:justify-center max-[600px]:rounded-[var(--radius-control)]')} style={warn}>
+          <span className="min-[601px]:hidden inline-flex"><Icon name="Eye" size="nav" /></span>
+          <span className="max-[600px]:hidden overflow-hidden text-ellipsis whitespace-nowrap">{label}</span> <span className="max-[600px]:hidden">{open ? '▴' : '▾'}</span>
         </button>
         <Floating anchor={button} open={open} onClose={() => setOpen(false)} width={300} maxHeight={520} align="right" label="View as">{menu}</Floating>
       </div>
@@ -134,11 +137,10 @@ export default function ViewAs({ docked = false }: { docked?: boolean } = {}) {
   }
 
   return (
-    // z-[45]: above the phone tab bar (40) and the page, under every dialog and drawer (50 and up), so it never
+    // Only where there is no top bar (the owner and field apps). z-[45]: above the phone tab bar (40) and the page, under every dialog and drawer (50 and up), so it never
     // sits on a dialog's buttons. On phones (under 600px, deviceClass.ts) it sits above the 64px bottom tab bar, and
-    // above a pinned action bar (data-action-bar, the field app's job button) wherever one is showing. A sticky
-    // save bar (data-save-bar, permissions/SaveBar.tsx) sits on the tab bar, so the switch rises by its measured height.
-    <div className="min-[601px]:[body:has([data-viewas-docked])_&]:hidden fixed right-3 bottom-3 max-[600px]:bottom-[calc(76px+env(safe-area-inset-bottom))] [body:has([data-action-bar])_&]:bottom-[calc(104px+env(safe-area-inset-bottom))] max-[600px]:[body:has([data-save-bar])_&]:bottom-[calc(76px+var(--save-bar-height,0px)+env(safe-area-inset-bottom))] z-[45] flex flex-col items-end [font-family:inherit] text-meta">
+    // above a pinned action bar (data-action-bar, the field app's job button) wherever one is showing.
+    <div className="[body:has([data-viewas-docked])_&]:hidden fixed right-3 bottom-3 max-[600px]:bottom-[calc(76px+env(safe-area-inset-bottom))] [body:has([data-action-bar])_&]:bottom-[calc(104px+env(safe-area-inset-bottom))] z-[45] flex flex-col items-end [font-family:inherit] text-meta">
       {open && !min && menu}
       {min ? (
         <button type="button" onClick={() => minimise(false)} title={label} aria-label={`${label}. Show the View as switch.`}

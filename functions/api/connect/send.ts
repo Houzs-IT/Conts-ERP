@@ -1,7 +1,7 @@
 import { type Env, one, run, json, fail, audit, nowIso } from '../../_lib/db';
 import { requireSession, hasColumn } from '../../_lib/auth';
 import { can } from '../../_lib/access';
-import { isConnectConfigured, assembleConnectContact, postConnectContact, connectDeliveryOutcome } from '../../_lib/connect';
+import { isConnectConfigured, assembleConnectContact, postConnectContact, connectDeliveryOutcome, templateRefusal } from '../../_lib/connect';
 
 /** POST /api/connect/send { reservationId | guestId, automation } — fire a Houzs Connect WhatsApp
  *  template for the guest. Routes by the guest's phone (WhatsApp for ANY guest with a number),
@@ -33,6 +33,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const assembled = await assembleConnectContact(env, reservationId, { mask: false });
   if (!assembled) return fail('NOT_FOUND', 'That reservation no longer exists.', 404);
   if (!assembled.phone) return fail('VALIDATION', 'This guest has no phone number on file, so there is nowhere to send the WhatsApp template.', 422);
+  // Before anything is recorded: never a blank door code, and never one building's address to a guest of another.
+  const refusal = templateRefusal(automation, assembled);
+  if (refusal) return fail('VALIDATION', refusal, 422, { automation: refusal });
 
   // The stay's thread (created if there is none), so the send shows in the conversation. The channel
   // on it is for display only — the template always goes to WhatsApp via the guest's phone.

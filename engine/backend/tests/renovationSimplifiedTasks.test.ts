@@ -4,6 +4,8 @@ import { manualTaskRow, planTradeTasks, tradeTaskLabel, type WorksLine } from ".
 import { linkRefusal, unlinkRefusal } from "../src/services/renovation/soLink";
 import { flowFactsOf, moneyOf } from "../src/services/renovation/view";
 import type { ProjectFacts } from "../src/services/renovation/load";
+import type { StageInputs } from "../src/services/renovation/stageRules";
+import { LEGACY_WORK_TYPES } from "../src/services/renovation/workTypes";
 
 const cat = (code: string) => taskCategoryDef(code)!;
 const works = (trade: string, soItemId: string, poId: string | null = null): WorksLine => ({ soItemId, trade, omitted: false, poItemId: poId ? `${poId}-i` : null, poId, supplierId: poId ? "s1" : null });
@@ -95,7 +97,7 @@ describe("linking and unlinking a sales order", () => {
     expect(linkRefusal({ ...so, status: "CANCELLED" }, { projectCompanyId: 1, projectProjectSo: null, projectId: 5 })).toBe("so_cancelled");
     expect(linkRefusal({ ...so, project_id: 9 }, { projectCompanyId: 1, projectProjectSo: null, projectId: 5 })).toBe("so_has_other_project");
     expect(linkRefusal({ ...so, project_id: 5 }, { projectCompanyId: 1, projectProjectSo: "SO-1", projectId: 5 })).toBe("already_linked");
-    expect(linkRefusal(so, { projectCompanyId: 1, projectProjectSo: "SO-2", projectId: 5 })).toBe("project_has_so");
+    expect(linkRefusal(so, { projectCompanyId: 1, projectProjectSo: "SO-2", projectId: 5 })).toBeNull(); // a project may hold more than one sales order (owner, 26 Nov 2026)
   });
 
   test("unlink is refused while something downstream depends on the SO", () => {
@@ -132,5 +134,28 @@ describe("what the project reads from the SO", () => {
     expect(f).toMatchObject({ hasSo: true, firstPaymentReceived: true, designDone: false, hasVo: false, renovationDone: false, handedOver: false });
     expect(flowFactsOf({ ...base, billing: { ...base.billing, receivedTotalSen: 0 } } as ProjectFacts, "2026-11-19").firstPaymentReceived).toBe(false);
     expect(flowFactsOf({ ...base, vo: { count: 1, approved: 0 } } as ProjectFacts, "2026-11-19").hasVo).toBe(true);
+  });
+
+  /* Design opens once the first payment is recorded, before finance confirms it (chew, 18 Dec 2026); the money
+     figures still count only confirmed money (chew, 21 Nov 2026). */
+  test("money recorded but not confirmed yet opens Design; received stays at the confirmed money", () => {
+    const waiting = { ...base, billing: { ...base.billing, receivedTotalSen: 0, waitingTotalSen: 300_00 } } as ProjectFacts;
+    expect(flowFactsOf(waiting, "2026-12-18")).toMatchObject({ firstPaymentReceived: true, paymentWaitingFinance: true, receivedSen: 0 });
+    expect(moneyOf(waiting)).toEqual({ contractSen: 1000_00, receivedSen: 0, receivedPct: 0 });
+    const both = { ...base, billing: { ...base.billing, waitingTotalSen: 300_00 } } as ProjectFacts;
+    expect(flowFactsOf(both, "2026-12-18")).toMatchObject({ firstPaymentReceived: true, paymentWaitingFinance: false, receivedSen: 250_00 });
+  });
+
+  test("with the stage reads: the order's unconfirmed money opens Design, nothing recorded keeps it shut", () => {
+    const stage = (receivedSen: number, waitingSen?: number): StageInputs => ({
+      hasSo: true, payment: { contractSen: 1000_00, receivedSen, ...(waitingSen != null ? { waitingSen } : {}), paidInstalments: 0 },
+      workTypes: LEGACY_WORK_TYPES, measuredOn: null, appointments: [], works: [], files: [], notes: [], reviews: [],
+      variants: { lines: 0, missing: 0 }, voCount: 0, categories: [], lines: [],
+    });
+    const at = (s: StageInputs) => flowFactsOf({ ...base, stage: s } as ProjectFacts, "2026-12-18");
+    expect(at(stage(0, 300_00))).toMatchObject({ firstPaymentReceived: true, paymentWaitingFinance: true, receivedSen: 0 });
+    expect(at(stage(0, 0))).toMatchObject({ firstPaymentReceived: false, paymentWaitingFinance: false });
+    expect(at(stage(0))).toMatchObject({ firstPaymentReceived: false, paymentWaitingFinance: false });
+    expect(at(stage(100_00, 300_00))).toMatchObject({ firstPaymentReceived: true, paymentWaitingFinance: false, receivedSen: 100_00 });
   });
 });

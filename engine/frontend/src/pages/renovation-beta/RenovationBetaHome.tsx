@@ -10,8 +10,8 @@ import { useQuery } from "../../hooks/useQuery";
 import { useAuth } from "../../auth/AuthContext";
 import { CreateRenovationPanel } from "../projects/renovation/CreateRenovationPanel";
 import { money } from "../projects/renovation/renovationModel";
-import { BETA, GLASS, TONES, betaDueTone, betaTagTone } from "./renovationBetaTheme";
-import { buildModel, designSteps, filterCounts, homeCounts, homeList, homeRow, shortLeft, VARIANTS_FILTER, type BoardModel, type ConditionWord, type HomeFilter, type HomeRow } from "./renovationBetaBoard";
+import { BANDS, BETA, GLASS, TONES, betaDueTone, betaTagTone } from "./renovationBetaTheme";
+import { buildModel, designSteps, flowStepsOf, filterCounts, homeCounts, homeList, homeRow, shortLeft, VARIANTS_FILTER, type BoardModel, type ConditionWord, type HomeFilter, type HomeRow } from "./renovationBetaBoard";
 import { HOME_SORTS, keepOrder, onBrandList, matchesSearch, orderOf, sortFromParam, sortHome, voCell, type HomeSort } from "./renovationBetaHomeModel";
 import { boardApi, boardKey, readLastProject, rememberLastProject } from "./renovationBetaBoardApi";
 import { CARD, ErrorBanner, INK_SOFT, MUTED, useIsPhone } from "./BetaCalParts";
@@ -23,6 +23,7 @@ import { fmtDate } from "@2990s/shared";
 import { BetaLoading } from "./BetaLoading";
 import { BetaMotion, SPRING } from "./betaMotion";
 import { DataTable } from "../../components/DataTable";
+import { Pagination } from "../../components/Pagination";
 import type { Column } from "../../components/dataTableTypes";
 import { fetchProjectSos, soColumns, type ProjectSo } from "./renovationBetaSoColumns";
 import { readBoardCache, writeBoardCache } from "./boardCache";
@@ -34,6 +35,8 @@ import { VariantsSkuList } from "./renovationBetaVariantsList";
 /** The stages in the order a project goes through them (Sales order first, services/renovation/flow.ts). */
 const STAGE_ORDER = ["signed", "design", "ordering", "renovation", "handover", "closed"] as const;
 const DEFAULT_STAGE_LABEL: Partial<Record<string, string>> = { signed: "Sales order", design: "Design", ordering: "Ordering", renovation: "Renovation", handover: "Handover", closed: "Closed" };
+
+const PAGE = 50;
 
 export function layoutKey(f: HomeFilter): string {
   return f === "all" ? "projects-home" : f === "done" ? "projects-home-E" : `projects-home-step-${f.slice(5)}`;
@@ -54,7 +57,7 @@ function DuePill({ left, small = false }: { left: number; small?: boolean }): Re
    blue = some instalments paid ("2 of 4 paid"), grey = none paid yet. [text, background, dot] */
 /* The theme's blue family is near-grey; partly paid needs a blue that reads at a glance, mixed from the board's own
    blue band so it holds on a light and a dark page. */
-const PART_BLUE = "#1F4E8C";
+const PART_BLUE = BANDS[2][0];
 export const PART_PAID = [`color-mix(in srgb, ${PART_BLUE} 75%, ${BETA.ink})`, `color-mix(in srgb, ${PART_BLUE} 14%, transparent)`, PART_BLUE] as const;
 export function payTone(text: string): readonly [string, string, string] {
   if (/Fully paid/.test(text)) return [TONES.accent.ink, TONES.accent.soft, TONES.accent.dot];
@@ -144,7 +147,7 @@ function homeColumns(showPay: boolean, variantsView: boolean): Column<TableRow>[
     } },
     { key: "project", label: "Project", group: "Project", width: "300px", getValue: (x) => x.r.p.title, render: (x) => (
       <span style={{ display: "flex", flexDirection: "column", lineHeight: 1.3, minWidth: 0 }}>
-        <Link to={`/beta/projects/${x.r.p.id}`} onClick={() => rememberLastProject(x.r.p.id)} style={{ color: BETA.ink, textDecoration: "none", fontWeight: 600, overflowWrap: "anywhere" }}>{x.r.p.title}</Link>
+        <Link to={`/renovation/projects/${x.r.p.id}`} onClick={() => rememberLastProject(x.r.p.id)} style={{ color: BETA.ink, textDecoration: "none", fontWeight: 600, overflowWrap: "anywhere" }}>{x.r.p.title}</Link>
         {x.r.p.customer && <span style={{ color: MUTED, fontSize: 12, overflowWrap: "anywhere" }}>{x.r.p.customer}</span>}
       </span>
     ) },
@@ -156,7 +159,7 @@ function homeColumns(showPay: boolean, variantsView: boolean): Column<TableRow>[
     ...(showPay ? [{ key: "payment", label: "Payment", group: "Project", width: "220px", getValue: (x: TableRow) => x.r.p.payment,
       render: (x: TableRow) => (x.r.p.payment != null ? <PayCell text={x.r.p.payment} outstandingSen={x.r.p.outstandingSen} /> : DASH) }] : []),
     { key: "stage", label: "Step", group: "Project", width: "130px", getValue: (x) => x.sla?.step, render: (x) => x.sla?.step ?? DASH },
-    { key: "pic", label: "PIC", group: "Project", width: "140px", getValue: (x) => x.board?.renoPic.name ?? "Unassigned", render: (x) => x.board?.renoPic.name ?? <span style={{ color: MUTED }}>Unassigned</span> },
+    { key: "pic", label: "PIC", group: "Project", width: "140px", getValue: (x) => (x.board ? x.board.renoPic.name ?? "Unassigned" : null), render: (x) => (x.board ? x.board.renoPic.name ?? <span style={{ color: MUTED }}>Unassigned</span> : DASH) },
     { key: "sales", label: "Salesperson", group: "Project", width: "140px", getValue: (x) => x.r.p.salesName, render: (x) => x.r.p.salesName ?? DASH },
     { key: "handover", label: "Handover", group: "Project", width: "120px", getValue: (x) => x.r.p.handover, render: (x) => (x.r.p.handover ? fmtDate(x.r.p.handover) : DASH) },
     { key: "vo", label: "VO", group: "Project", width: "110px", getValue: (x) => voCell(x.board?.vo), render: (x) => voCell(x.board?.vo) ?? DASH },
@@ -192,6 +195,8 @@ function HomeScreen(): ReactElement {
   const phone = useIsPhone();
   /* Every order in the company, for columns that start hidden: read only once one of them is showing. */
   const [soColumnsShown, setSoColumnsShown] = useState(false);
+  // The phone page, tied to the view it was picked in: a new filter, sort or search starts again at page 1.
+  const [phonePage, setPhonePage] = useState({ view: "", n: 1 });
   const sos = useQuery(["renovation-beta", "project-sos"], () => fetchProjectSos(), [], { enabled: !phone && soColumnsShown });
   const soByDoc = useMemo(() => new Map((sos.data ?? []).map((s) => [s.doc_no, s])), [sos.data]);
   const today = mytDay(new Date().toISOString());
@@ -217,7 +222,7 @@ function HomeScreen(): ReactElement {
     }, { replace: true });
   }
   const last = readLastProject();
-  const m = useMemo(() => (q.data ? buildModel({ ...q.data, projects: q.data.projects.filter((p) => onBrandList(p, brand)) }) : null), [q.data, brand]);
+  const m = useMemo(() => (q.data ? buildModel({ ...q.data, projects: q.data.projects.filter((p) => onBrandList(p, brand)) }, flowStepsOf(steps.data?.data)) : null), [q.data, brand, steps.data]);
 
   if (q.error && !m) return <ErrorBanner text={`The projects could not be loaded: ${q.error}`} onRetry={q.reload} />;
   if (!m) return <BetaLoading label="Loading projects" size="page" />;
@@ -231,8 +236,10 @@ function HomeScreen(): ReactElement {
   if (!kept.current || kept.current.key !== viewKey) kept.current = { key: viewKey, order: orderOf(found) };
   const list = keepOrder(found, kept.current.order);
   const rows = list.map((p) => homeRow(m, p));
+  const phoneNo = Math.min(phonePage.view === viewKey ? phonePage.n : 1, Math.max(1, Math.ceil(rows.length / PAGE)));
   const searched = m.projects.filter((p) => matchesSearch(p, query));
-  const stageCount = (key: string): number => searched.filter((p) => stageOf(p.id) === key).length;
+  // Null until the stages are read: a read that fails must not show as "0 projects" on every stage (21 Dec 2026).
+  const stageCount = (key: string): number | null => (steps.data ? searched.filter((p) => stageOf(p.id) === key).length : null);
   const stepCounts = filterCounts(m, searched.filter((p) => stageOf(p.id) === "design"));
   const inRenovation = searched.filter((p) => stageOf(p.id) === "renovation");
   const catCount = (code: string): number => inRenovation.filter((p) => openCats(p.id).includes(code)).length;
@@ -244,7 +251,7 @@ function HomeScreen(): ReactElement {
 
   function open(id: number): void {
     rememberLastProject(id);
-    navigate(`/beta/projects/${id}`);
+    navigate(`/renovation/projects/${id}`);
   }
 
   const tableRows: TableRow[] = rows.map((r) => ({
@@ -286,7 +293,7 @@ function HomeScreen(): ReactElement {
             placeholder="Search name, building, unit, client, RN- code, SO no or person"
             value={query}
             onChange={(e) => setParam("q", e.target.value)}
-            style={{ width: "100%", minHeight: 46, padding: "0 40px 0 40px", border: `1px solid ${BETA.border}`, borderRadius: 999, background: BETA.field, boxShadow: BETA.btnGlassShadow, font: "inherit", fontSize: 15, color: BETA.ink, boxSizing: "border-box" }}
+            style={{ width: "100%", minHeight: 44, padding: "0 40px 0 40px", border: `1px solid ${BETA.border}`, borderRadius: 12, background: BETA.field, font: "inherit", fontSize: 15, color: BETA.ink, boxSizing: "border-box" }}
           />
           {query && (
             <button type="button" aria-label="Clear the search" onClick={() => setParam("q", "")}
@@ -295,24 +302,28 @@ function HomeScreen(): ReactElement {
             </button>
           )}
         </label>
-        <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: MUTED }}>
-          Brand
+        <label className="flex w-full items-center gap-2 sm:w-auto" style={{ fontSize: 13, color: MUTED }}>
+          <span className="min-w-12 flex-none sm:min-w-0">Brand</span>
           <select aria-label="Filter by brand" value={brand} onChange={(e) => setParam("brand", e.target.value)}
-            style={{ minHeight: 40, padding: "0 12px", border: `1px solid ${BETA.glassEdge}`, borderRadius: 999, background: BETA.field, font: "inherit", fontSize: 14, color: BETA.ink }}>
+            className="min-w-0 flex-1 sm:flex-none" style={{ minHeight: 44, padding: "0 12px", border: `1px solid ${BETA.border}`, borderRadius: 12, background: BETA.field, font: "inherit", fontSize: 14, color: BETA.ink }}>
             <option value="">All brands</option>
             {[...new Set((q.data?.projects ?? []).map((p) => p.brand?.trim()).filter((b): b is string => Boolean(b)))].sort().map((b) => <option key={b} value={b}>{b}</option>)}
           </select>
         </label>
-        <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: MUTED }}>
-          Sort
+        <label className="flex w-full items-center gap-2 sm:w-auto" style={{ fontSize: 13, color: MUTED }}>
+          <span className="min-w-12 flex-none sm:min-w-0">Sort</span>
           <select aria-label="Sort projects" value={sort} onChange={(e) => setParam("sort", e.target.value as HomeSort)}
-            style={{ minHeight: 40, padding: "0 12px", border: `1px solid ${BETA.glassEdge}`, borderRadius: 999, background: BETA.field, font: "inherit", fontSize: 14, color: BETA.ink }}>
+            className="min-w-0 flex-1 sm:flex-none" style={{ minHeight: 44, padding: "0 12px", border: `1px solid ${BETA.border}`, borderRadius: 12, background: BETA.field, font: "inherit", fontSize: 14, color: BETA.ink }}>
             {HOME_SORTS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select>
         </label>
         {query.trim() && <span role="status" style={{ fontSize: 13, fontWeight: 600, color: INK_SOFT }}>{list.length} of {inFilter.length}</span>}
       </div>
 
+      {steps.error && (
+        <ErrorBanner onRetry={steps.reload}
+          text={`${steps.data ? "The stages could not be refreshed, so they may be out of date" : "The stages could not be read, so the projects are not counted by stage"}: ${steps.error}`} />
+      )}
       <BetaStageFilter stages={stages} selected={stage} onSelect={(k) => { setStage(k); setFilter("all"); setCat(null); }}
         layer={stage === "design" ? {
           label: "Design", rule: "The steps are set in Project Maintenance > Design work.",
@@ -327,16 +338,18 @@ function HomeScreen(): ReactElement {
         } : null} />
 
       {!phone && filter === VARIANTS_FILTER ? (
-        <VariantsSkuList projects={list} canWrite={can("projects.write")} cardStyle={{ ...CARD, overflow: "hidden" }} onSaved={() => { q.reload(); steps.reload(); }} />
+        <VariantsSkuList projects={list} canWrite={can("projects.write")} cardStyle={{ ...CARD, overflow: "hidden", padding: 12 }} onSaved={() => { q.reload(); steps.reload(); }} />
       ) : phone ? (
         <ol className="stag" style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 10 }}>
           {rows.length === 0 && <li style={{ color: MUTED }}>{query.trim() ? `No project matches "${query.trim()}".` : "No projects here."}</li>}
-          {rows.map((r) => <PhoneCard key={r.p.id} r={r} sla={slaOf(slaById.get(r.p.id), today)} onOpen={() => rememberLastProject(r.p.id)} />)}
+          {rows.slice((phoneNo - 1) * PAGE, phoneNo * PAGE).map((r) => <PhoneCard key={r.p.id} r={r} sla={slaOf(slaById.get(r.p.id), today)} onOpen={() => rememberLastProject(r.p.id)} />)}
+          {/* dc-glass: the embed night rules give the pager light inks on the dark page. */}
+          {rows.length > PAGE && <li className="dc-glass rounded-md border border-border bg-surface px-3 pb-3"><Pagination page={phoneNo} perPage={PAGE} total={rows.length} onPageChange={(n) => setPhonePage({ view: viewKey, n })} /></li>}
         </ol>
       ) : (
-        <div style={{ ...CARD, overflow: "hidden" }}>
+        <div style={{ ...CARD, overflow: "hidden", padding: 12 }}>
           <DataTable<TableRow>
-            key={tableKey}
+            key={`${tableKey}|${sort}`}
             tableId={tableKey}
             layoutSeedId="projects-home"
             onDisplayKeys={(keys) => setSoColumnsShown(keys.some((k) => k.startsWith("so_")))}
@@ -345,12 +358,13 @@ function HomeScreen(): ReactElement {
             columns={homeColumns(showPay, false)}
             getRowKey={(x) => x.r.p.id}
             onRowClick={(x) => open(x.r.p.id)}
+            pageSize={PAGE}
             emptyLabel={query.trim() ? `No project matches "${query.trim()}".` : "No projects here."}
           />
         </div>
       )}
 
-      <div style={{ fontSize: 12, color: MUTED }}>{list.length} shown · {(HOME_SORTS.find(([k]) => k === sort)?.[1] ?? "").toLowerCase()} · tap a project to open it</div>
+      <div style={{ fontSize: 12, color: MUTED }}>{list.length} project{list.length === 1 ? "" : "s"} · tap a project to open it</div>
     </div>
     </BetaMotion>
   );
@@ -363,7 +377,7 @@ function PhoneCard({ r, sla, onOpen }: { r: HomeRow; sla: Sla; onOpen: () => voi
   return (
     <li>
       <Link
-        to={`/beta/projects/${p.id}`}
+        to={`/renovation/projects/${p.id}`}
         onClick={onOpen}
         style={{ ...GLASS, width: "100%", boxSizing: "border-box", textAlign: "left", padding: "12px 14px", borderRadius: 18, color: BETA.ink, textDecoration: "none", display: "flex", flexDirection: "column", gap: 8 }}
       >

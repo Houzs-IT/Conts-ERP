@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {
   lockMonthProblem, openMonthAfter, planLate, planUnlock, carriedText, monthAfter, monthLabel, lateText, incomeLockable,
   lockable, lockedText, rolledText, editedText, refusedText, movedO2Text, o2Checks,
-  companyFigure, companyCarriedText, incomeNoticeText, lateLabel, quietly,
+  companyFigure, companyCarriedText, incomeNoticeText, lateLabel, quietly, carriesLate, lateFromOf,
   finalWaiting, waitingText, unlockFinalPlan, finalUnlockText,
   STAGES, LATE_STAGES, COST_STAGES, STAGE_LABEL, stageName, costStageOf, lateShares, cleaningChecks, utilitiesChecks,
 } from '../../functions/_lib/stageLocks.ts';
@@ -74,6 +74,15 @@ test('unlocking a final statement follows its payout', () => {
   assert.equal(transferring.kind, 'refused');
   assert.match(transferring.problem, /being transferred/);
   assert.equal(unlockFinalPlan('provisional', null).kind, 'refused');
+  // A payment voucher pays a unit of it (Paid on the Unit report): in the ledger it is paid; until then nothing may change.
+  assert.deepEqual(unlockFinalPlan('finalised', null, { no: 'TC-HPV-2612-901', posted: true }), { kind: 'paid' });
+  const waits = unlockFinalPlan('finalised', null, { no: 'TC-HPV-2612-901', posted: false });
+  assert.equal(waits.kind, 'refused');
+  assert.match(waits.problem, /^TC-HPV-2612-901 pays this statement and waits to be approved/);
+  assert.equal(unlockFinalPlan('provisional', null, { no: 'TC-HPV-2612-901', posted: true }).kind, 'refused');
+  // Its difference went to a later month, and the voucher is cancelled since: a draft made final again would pay it twice.
+  assert.deepEqual(unlockFinalPlan('finalised', null, null, true), { kind: 'paid' });
+  assert.equal(unlockFinalPlan('provisional', null, null, true).kind, 'refused');
 });
 
 test('a paid statement unlocked again names its change in the owner adjustment', () => {
@@ -204,6 +213,15 @@ test('what someone editing a reservation in an income-locked month is told', () 
     'October 2026 and November 2026 income are locked for Vista 22-04. The difference goes to the next open month.');
   assert.equal(incomeNoticeText('Vista 22-04', ['October 2026'], null),
     'October 2026 income is locked for Vista 22-04. The difference goes to the next open month.');
+  // October 2026 was paid from the owner workbook (chew, 30 Nov 2026): nothing goes to November.
+  assert.equal(incomeNoticeText('Vista 22-04', ['October 2026'], 'November 2026', true),
+    'October 2026 income is locked for Vista 22-04. It was paid from the owner workbook, so the difference does not go to a later month: unlock the income to bring it in.');
+});
+
+test('a month before report.lateFrom carries no late change on (chew, 30 Nov 2026: October 2026 was paid from the workbook)', () => {
+  assert.deepEqual(['2026-10', '2026-11', '2026-12'].map(m => carriesLate(m, '2026-11')), [false, true, true]);
+  assert.deepEqual(['2026-10', '2026-11'].map(m => carriesLate(m, null)), [true, true]);
+  assert.deepEqual(['2026-11', ' 2026-11 ', '2026-13', '', null].map(lateFromOf), ['2026-11', '2026-11', null, null, null]);
 });
 
 test("a late difference is shared out between the locks in the late update's order: each run turns one more category live", () => {

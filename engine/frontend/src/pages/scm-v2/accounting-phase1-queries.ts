@@ -95,6 +95,33 @@ export const useJournalEntriesGrouped = (f: JournalGroupedFilters, enabled = tru
   });
 };
 
+export type JournalPagedFilters = JournalGroupedFilters & { page: number; pageSize: number; q: string };
+type JournalEntriesPage = { journalEntries: JournalEntryGrouped[]; total: number };
+const journalPagedPath = (f: JournalPagedFilters): string => {
+  const params = new URLSearchParams({ withLines: '1', from: f.from, to: f.to, page: String(f.page), pageSize: String(f.pageSize) });
+  if (f.sourceType) params.set('sourceType', f.sourceType);
+  if (f.q.trim()) params.set('q', f.q.trim());
+  return `/accounting/journal-entries?${params.toString()}`;
+};
+export const useJournalEntriesGroupedPaged = (f: JournalPagedFilters, enabled = true) => useQuery({
+  queryKey: ['journal-entries', 'grouped-paged', journalPagedPath(f)],
+  queryFn: () => authedFetch<JournalEntriesPage>(journalPagedPath(f)),
+  enabled: enabled && Boolean(f.from && f.to),
+  placeholderData: (previous) => previous,
+  staleTime: 30_000,
+  retry: retryUnlessClientError,
+});
+
+const EXPORT_PAGE_SIZE = 100;
+export const fetchAllJournalEntriesGrouped = async (f: Omit<JournalPagedFilters, 'page' | 'pageSize'>): Promise<JournalEntryGrouped[]> => {
+  const collected: JournalEntryGrouped[] = [];
+  for (let page = 0; ; page += 1) {
+    const result = await authedFetch<JournalEntriesPage>(journalPagedPath({ ...f, page, pageSize: EXPORT_PAGE_SIZE }));
+    collected.push(...result.journalEntries);
+    if (result.journalEntries.length < EXPORT_PAGE_SIZE || collected.length >= result.total) return collected;
+  }
+};
+
 export type ControlDrift = { docNo: string; docTotalSen: number; jeTotalSen: number; diffSen: number; note: string };
 export type ControlForeign = { jeNo: string; sourceType: string; debitSen: number; creditSen: number };
 export type ControlCheckRow =
@@ -201,6 +228,20 @@ export const usePaymentCorrections = (month: string) => useQuery({
   retry: retryUnlessClientError,
   retryDelay: 800,
 });
+
+/** Book a sales invoice the ledger does not have: the posting its issue tried, run again. A refusal carries the server's
+    own reason (the Self-check card prints it). */
+export type InvoiceBooked = { ok: boolean; jeNo?: string; message?: string };
+export const useBookSalesInvoice = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (invoiceNumber: string) =>
+      authedFetch<InvoiceBooked>(`/accounting/post/si/${encodeURIComponent(invoiceNumber)}`, { method: 'POST' }),
+    onSettled: () => {
+      for (const key of ['control-check', 'journal-entries', 'gl-entries', 'account-balances']) void qc.invalidateQueries({ queryKey: [key] });
+    },
+  });
+};
 
 export const useControlCheck = () => useQuery({
   queryKey: ['control-check'],

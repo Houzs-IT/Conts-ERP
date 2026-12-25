@@ -4,8 +4,8 @@
  *  stageLocks.ts. A new cost never lands in a locked month whatever writes it (the expenses trigger, migration 0303);
  *  these only say so. */
 import { type Env, one, all } from './db';
-import { monthLabel, rolledText, editedText, refusedText, movedO2Text, openMonthAfter, incomeNoticeText, quietly, costStageOf, type CostStage } from './stageLocks';
-import { closedMonthsFor, lockedMonthsFor } from './ownerLocks';
+import { monthLabel, rolledText, editedText, refusedText, movedO2Text, openMonthAfter, incomeNoticeText, quietly, costStageOf, carriesLate, type CostStage } from './stageLocks';
+import { closedMonthsFor, lockedMonthsFor, lateFromSetting } from './ownerLocks';
 import { stayMonths } from './airbnbConfirm';
 import { UNIT_SQL, unitForMonth, type UnitRow } from './ownerStatement';
 import { modelOf } from './revenueModel';
@@ -33,7 +33,8 @@ async function incomeNoticeOf(env: Env, unitId: string, months: string[]): Promi
     const closed = (await closedMonthsFor(env, [unitId], hit[0], 'o2')).get(unitId) ?? new Set<string>();
     to = monthLabel(openMonthAfter(hit[0], closed));
   }
-  return incomeNoticeText(await unitLabel(env, unitId), hit.map(monthLabel), to);
+  const lateFrom = await lateFromSetting(env);
+  return incomeNoticeText(await unitLabel(env, unitId), hit.map(monthLabel), to, hit.every(m => !carriesLate(m, lateFrom)));
 }
 
 /** The months a stay has nights in, from its stored dates. */
@@ -99,6 +100,13 @@ export async function keptCostProblem(env: Env, costId: string): Promise<string 
   return kept ? refusedText(kept.stage, await unitLabel(env, kept.unit_id), monthLabel(kept.month)) : null;
 }
 
+/** The owner lines (O2) a bill made: a bill the owner paid gives one back, days outside the contract or the owner's own
+ *  part take one. `closed` = settled, on a statement that is not a draft, or kept by an O2 lock: the bill then stays. */
+export const ownerLinesOf = async (env: Env, expenseId: string) => (await one<{ n: number; closed: number }>(env, `
+  SELECT count(*)::int AS n, count(*) FILTER (WHERE a.state = 'settled' OR (s.id IS NOT NULL AND s.state <> 'provisional')
+    OR EXISTS (SELECT 1 FROM owner_report_locks k WHERE k.stage = 'o2' AND k.frozen->'adjustments' @> jsonb_build_array(jsonb_build_object('id', a.id))))::int AS closed
+  FROM owner_adjustments a LEFT JOIN owner_statements s ON s.id = a.statement_id WHERE a.expense_id = ?`, expenseId))!;
+
 /* O2 (owner adjustments). A statement being built for a month whose O2 is locked takes only what the lock kept
    (ownerStatement.ts computeMonth); these keep the dates of that month still, so the history reads the same. */
 
@@ -142,4 +150,17 @@ export async function releaseProblem(env: Env, a: { owner_id: string; unit_id: s
   if (!unit || !(await o2Locked(env, unit, month))) return null;
   const next = openMonthAfter(month, (await closedMonthsFor(env, [unit], month, 'o2')).get(unit) ?? new Set());
   return `${refusedText('o2', await unitLabel(env, unit), monthLabel(month))} Release it into ${monthLabel(next)} instead.`;
+}
+
+/** releaseProblem for a held debt released as monthly parts (functions/api/owners/[id]/adjustments/[adjId].ts): the first
+ *  of `months` that is final for the owner or has its O2 locked on the unit the debt counts on, or null. */
+export async function releaseMonthsProblem(env: Env, a: { owner_id: string; unit_id: string | null }, months: string[]): Promise<string | null> {
+  if (!months.length) return null;
+  const unit = await o2UnitFor(env, a.owner_id, a.unit_id, months[0]);
+  if (!unit) return null;
+  const closed = (await closedMonthsFor(env, [unit], months[0], 'o2')).get(unit) ?? new Set<string>();
+  const first = months.find(m => closed.has(m));
+  if (!first) return null;
+  const next = openMonthAfter(first, closed);
+  return `${monthLabel(first)} is closed for ${await unitLabel(env, unit)}: its owner statement is final or its O2 is locked. Start from ${monthLabel(next)} or later.`;
 }

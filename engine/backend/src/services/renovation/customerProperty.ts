@@ -12,6 +12,7 @@ import {
   STRUCTURED_PROJECT_COLUMNS,
   cleanRoomSections,
   roomsWithLineRooms,
+  bedroomsAsTyped,
   readPropertyInput,
   renoSoRequiredProblems,
   siteAddressFromParts,
@@ -29,7 +30,19 @@ export interface Layout { id: number; label: string; bedrooms: number; bathrooms
 /** True once migration 0112 is in this database (both lists and the SO copy columns). */
 /* Columns and tables never disappear once their migration is in, so a true answer is kept for the isolate's life
    (pg_stat_statements, 19 Nov 2026: the information_schema count below had run 31,510 times at 5.4 ms each). */
-const schemaKnown = { property: false, structured: false };
+const schemaKnown = { property: false, structured: false, bedroomsText: false };
+
+// An engine can be deployed before the SQL runs: until both columns exist the typed text is not written.
+export async function bedroomsTextReady(db: Db): Promise<boolean> {
+  if (schemaKnown.bedroomsText) return true;
+  const r = await db.prepare(
+    `SELECT count(*)::int AS n FROM information_schema.columns
+      WHERE column_name = 'bedrooms_text'
+        AND ((table_schema = 'public' AND table_name = 'projects') OR (table_schema = 'scm' AND table_name = 'mfg_sales_orders'))`,
+  ).first<{ n: number }>();
+  schemaKnown.bedroomsText = Number(r?.n ?? 0) === 2;
+  return schemaKnown.bedroomsText;
+}
 
 export async function propertyColumnsReady(db: Db): Promise<boolean> {
   if (schemaKnown.property) return true;
@@ -98,7 +111,8 @@ const bindOf = (v: unknown): string => (v == null ? "" : String(v).trim());
 /** The shared fields this database can store on a project (all of them once 0115 is in). */
 async function projectFields(db: Db) {
   const ready = await structuredProjectColumnsReady(db);
-  return SHARED_FIELDS.filter((f) => ready || !STRUCTURED_PROJECT_COLUMNS.includes(f.project));
+  const text = await bedroomsTextReady(db);
+  return SHARED_FIELDS.filter((f) => (ready || !STRUCTURED_PROJECT_COLUMNS.includes(f.project)) && (text || f.project !== 'bedrooms_text'));
 }
 
 /** One shared value read off a row by its column. */
@@ -117,6 +131,7 @@ export async function readProjectShared(db: Db, projectId: number, companySql: s
   const row = (typeof r.row === "string" ? JSON.parse(r.row) : r.row) as Record<string, unknown>;
   const shared: Record<string, unknown> = Object.fromEntries(SHARED_FIELDS.map((f) => [f.key, valueOf(f.kind, row[f.project])]));
   const site = s(row.site_address);
+  shared.bedroomsText = bedroomsAsTyped(n(row.bedrooms), row.bedrooms_text);
   /* A project saved before 0115: its single address shows as line 1 / line 2. */
   if (!shared.address1 && site) Object.assign(shared, soAddressFromSite(site));
   return {
@@ -147,14 +162,13 @@ export async function writeProjectShared(db: Db, projectId: number, v: Partial<R
 }
 
 /** Project picker for the SO form: renovation projects of this company, newest first, with their shared fields. */
-/** One project takes one sales order (owner, 5 Nov 2026): a project with a live order is not offered. */
+/** A project may hold more than one sales order (owner, 26 Nov 2026): a project that already has one is offered too. */
 export async function searchProjects(db: Db, companySql: string, q: string): Promise<ProjectShared[]> {
   /* Each word on its own, in any field and any order: "kl48 lim" (Houzs port, owner 8 Nov 2026). */
   const words = q.trim().split(/\s+/).filter(Boolean).slice(0, 6);
   const res = await db.prepare(
     `SELECT p.id::int AS id FROM projects p
       WHERE p.project_kind = 'renovation' AND p.archived_at IS NULL${companySql}
-        AND NOT EXISTS (SELECT 1 FROM scm.mfg_sales_orders so WHERE so.project_id = p.id AND so.status::text <> 'CANCELLED')
 ${words.map(() => `
         AND (p.name ILIKE '%' || ? || '%' OR coalesce(p.code, '') ILIKE '%' || ? || '%'
              OR coalesce(p.building, '') ILIKE '%' || ? || '%' OR coalesce(p.customer_name, '') ILIKE '%' || ? || '%')`).join("")}
@@ -176,13 +190,22 @@ export async function readSoShared(db: Db, docNo: string): Promise<SoShared | nu
   const r = await db.prepare(`SELECT to_jsonb(o) AS row FROM scm.mfg_sales_orders o WHERE o.doc_no = ?`).bind(docNo).first<{ row: Record<string, unknown> | string }>();
   if (!r) return null;
   const row = (typeof r.row === "string" ? JSON.parse(r.row) : r.row) as Record<string, unknown>;
-  return Object.fromEntries(SHARED_FIELDS.map((f) => [f.key, valueOf(f.kind, row[f.so])]));
+  return {
+    ...Object.fromEntries(SHARED_FIELDS.map((f) => [f.key, valueOf(f.kind, row[f.so])])),
+    bedroomsText: bedroomsAsTyped(n(row.bedrooms), row.bedrooms_text),
+  };
 }
 
 /** SO -> project: every filled SO value becomes the project's; an empty one never clears a project field. */
-export async function writeSoToProject(db: Db, projectId: number, so: SoShared, actorId: number, companyId: number, docNo: string): Promise<void> {
+export async function writeSoToProject(db: Db, projectId: number, so: SoShared, actorId: number, companyId: number, docNo: string,
+  opts: { fillOnly?: boolean } = {}): Promise<void> {
   const fields = await projectFields(db);
-  const sets = fields.map((f) => `${f.project} = coalesce(${castOf(f.kind)}, ${f.project})`);
+  /* fillOnly: the project is the master record (owner, 26 Nov 2026: "所有的资料 例如名字不一样 都是以project为主"). An SO
+     newly put on a project only fills the project's empty fields; what the project already holds stays. */
+  const emptyWhen = (column: string) => (column === 'bedrooms_text' ? 'bedrooms' : column);
+  const sets = fields.map((f) => (opts.fillOnly
+    ? `${f.project} = CASE WHEN ${emptyWhen(f.project)} IS NULL OR ${emptyWhen(f.project)}::text = '' THEN coalesce(${castOf(f.kind)}, ${f.project}) ELSE ${f.project} END`
+    : `${f.project} = coalesce(${castOf(f.kind)}, ${f.project})`));
   const args = fields.map((f) => bindOf(so[f.key]));
   await db.prepare(
     `UPDATE projects SET ${sets.join(", ")},
@@ -205,6 +228,9 @@ export async function writeSoToProject(db: Db, projectId: number, so: SoShared, 
   await regenerateProjectName(db, projectId);
   await db.prepare(`INSERT INTO project_activity (project_id, action, to_value, note, user_id, company_id) VALUES (?, 'customer_info_from_so', ?, ?, ?, ?)`)
     .bind(projectId, docNo, "Customer and property information saved from the sales order", actorId, companyId).run();
+  /* Then every order of the project carries the project's values, so two orders never show two names. The
+     salesperson stays each order's own: a second order may be another salesperson's sale (commission follows it). */
+  await pushProjectToOpenSos(db, projectId);
 }
 
 /** The project's name follows its building and unit (projectNameFrom in scm/shared/renovation-property.ts;
@@ -222,22 +248,28 @@ export async function regenerateProjectName(db: Db, projectId: number): Promise<
 
 /** "Link existing SO" on the project (owner, 14 Oct 2026): the SO's shared fields come into the project at
     once, by the same rule as saving the SO. */
-export async function copySoIntoProject(db: Db, docNo: string, projectId: number, actorId: number, companyId: number): Promise<boolean> {
+export async function copySoIntoProject(db: Db, docNo: string, projectId: number, actorId: number, companyId: number,
+  opts: { fillOnly?: boolean } = {}): Promise<boolean> {
   if (!(await propertyColumnsReady(db))) return false;
   const so = await readSoShared(db, docNo);
   if (!so) return false;
-  await writeSoToProject(db, projectId, so, actorId, companyId, docNo);
+  await writeSoToProject(db, projectId, so, actorId, companyId, docNo, opts);
   return true;
 }
 
-/** Stamp the SO's own copy of the shared property fields and its project link. */
+/** Stamp the SO's own copy of the shared property fields and its project link. Every kind of order, a renovation
+    contract included: a contract shares its property with the project both ways (owner, 1 Nov 2026). Writing only
+    STANDARD orders made a contract's property edit say saved, then copy the unchanged SO back over the project. */
 export async function writeSoPropertyColumns(db: Db, docNo: string, projectId: number | null, so: Pick<SoShared, keyof PropertyValue | "building" | "unitNo">): Promise<void> {
   await db.prepare(
     `UPDATE scm.mfg_sales_orders SET project_id = ?, building = nullif(?, ''), unit_no = nullif(?, ''), property_type = nullif(?, ''),
             layout_label = nullif(?, ''), bedrooms = ?::int, bathrooms = ?::int, built_up_sqft = ?::numeric,
             land_area_sqft = coalesce(?::numeric, land_area_sqft), land_size = coalesce(nullif(?, ''), land_size), updated_at = now()
-      WHERE doc_no = ? AND coalesce(so_kind, 'STANDARD') = 'STANDARD'`,
+      WHERE doc_no = ?`,
   ).bind(projectId, so.building, so.unitNo, so.propertyType, so.layoutLabel, so.bedrooms, so.bathrooms, so.builtUpSqft, so.landAreaSqft ?? null, so.landSize ?? '', docNo).run();
+  if (await bedroomsTextReady(db)) {
+    await db.prepare(`UPDATE scm.mfg_sales_orders SET bedrooms_text = nullif(?, '') WHERE doc_no = ?`).bind(so.bedroomsText ?? '', docNo).run();
+  }
 }
 
 /** The SO's rooms: its ordered room list and each live line's room (lines of another order are never touched). */
@@ -246,15 +278,14 @@ export async function writeSoRooms(db: Db, docNo: string, sections: readonly str
   const mine = new Set((known.results ?? []).map((r) => r.id));
   const rows = itemRooms.filter((r) => mine.has(r.id));
   const rooms = roomsWithLineRooms(sections, rows.map((r) => r.room));
-  await db.prepare(`UPDATE scm.mfg_sales_orders SET room_sections = ?::text::jsonb, updated_at = now() WHERE doc_no = ?`)
-    .bind(JSON.stringify(rooms), docNo).run();
-  if (rows.length) {
-    await db.prepare(
-      `UPDATE scm.mfg_sales_order_items i SET room = nullif(x.room, '')
-         FROM jsonb_to_recordset(?::text::jsonb) AS x(id uuid, room text)
-        WHERE i.id = x.id AND i.doc_no = ?`,
-    ).bind(JSON.stringify(rows), docNo).run();
-  }
+  /* ONE statement, so the room list and the lines' rooms land together or not at all: two writes let a request cut
+     off between them leave the new room order with the lines still in their old rooms. */
+  await db.prepare(
+    `WITH h AS (UPDATE scm.mfg_sales_orders SET room_sections = ?::text::jsonb, updated_at = now() WHERE doc_no = ? RETURNING doc_no)
+     UPDATE scm.mfg_sales_order_items i SET room = nullif(x.room, '')
+       FROM jsonb_to_recordset(?::text::jsonb) AS x(id uuid, room text), h
+      WHERE i.id = x.id AND i.doc_no = h.doc_no`,
+  ).bind(JSON.stringify(rooms), docNo, JSON.stringify(rows)).run();
 }
 
 /** After a create: the inserted lines in line order take the rooms the form sent for its lines, matched by
@@ -289,13 +320,16 @@ export async function readSoRooms(db: Db, docNo: string): Promise<{ roomSections
 }
 
 /** Project -> every linked SO that is not cancelled: every filled project value becomes the SO's; an empty one
-    never clears an SO field. Returns the doc numbers refreshed (`kept` stays for callers and is always empty). */
+    never clears an SO field. The salesperson never goes across: a project may hold orders by different salespeople
+    and commission follows each order's own (owner, 26 Nov 2026). Returns the doc numbers refreshed (`kept` stays
+    for callers and is always empty). */
 export async function pushProjectToOpenSos(db: Db, projectId: number): Promise<{ updated: string[]; kept: string[] }> {
   const p = await readProjectShared(db, projectId, "");
   if (!p) return { updated: [], kept: [] };
   /* Every SO column exists; before 0115 the project's structured values are blank (its single address is split
      into lines 1 and 2 by readProjectShared), and a blank never clears the SO's. */
-  const fields = SHARED_FIELDS;
+  const hasBedroomsText = await bedroomsTextReady(db);
+  const fields = SHARED_FIELDS.filter((f) => f.key !== "salespersonId" && (hasBedroomsText || f.key !== "bedroomsText"));
   const sos = await db.prepare(
     `SELECT doc_no, so_kind, status::text AS status, processing_date::text AS processing_date, proceeded_at::text AS proceeded_at
        FROM scm.mfg_sales_orders WHERE project_id = ? AND status::text <> 'CANCELLED' ORDER BY doc_no`,
@@ -320,7 +354,7 @@ const clip = (v: unknown, max: number): string => (typeof v === "string" ? v.tri
 
 /** The project's Customer info as the shared block sends it, checked by the SO's own rules (same required
     fields, same number checks). `problems` empty means it may be saved. */
-export async function readProjectCustomerInfo(db: Db, b: Record<string, unknown>): Promise<{ value: Partial<Record<SharedFieldKey, unknown>>; problems: PropertyProblem[] }> {
+export async function readProjectCustomerInfo(db: Db, b: Record<string, unknown>, isNew: boolean): Promise<{ value: Partial<Record<SharedFieldKey, unknown>>; problems: PropertyProblem[] }> {
   const { value: prop, problems } = readPropertyInput(b);
   const value: Partial<Record<SharedFieldKey, unknown>> = {
     customerName: clip(b.customerName, 160), customerPhone: clip(b.customerPhone, 40), customerEmail: clip(b.customerEmail, 160),
@@ -334,8 +368,8 @@ export async function readProjectCustomerInfo(db: Db, b: Record<string, unknown>
     if (!ok) problems.push({ code: "salesperson_unknown", message: "That salesperson is not an employee here.", field: "Salesperson" });
   }
   const invalid = new Set(problems.map((p) => p.field));
-  for (const p of renoSoRequiredProblems({ customerName: String(value.customerName), phone: String(value.customerPhone), address1: String(value.address1), property: prop })) {
-    if (!invalid.has(p.field)) problems.push(p);
+  for (const requiredProblem of renoSoRequiredProblems({ customerName: String(value.customerName), phone: String(value.customerPhone), address1: String(value.address1), address2: String(value.address2), state: String(value.state), city: String(value.city), postcode: String(value.postcode), unitNo: String(value.unitNo), isNew, property: prop })) {
+    if (!invalid.has(requiredProblem.field)) problems.push(requiredProblem);
   }
   return { value, problems };
 }

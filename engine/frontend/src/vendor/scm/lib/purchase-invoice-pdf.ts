@@ -7,6 +7,7 @@
 // letterhead header, the drawInfoColumns info block (SUPPLIER label-gutter +
 // INVOICE DETAILS colon-aligned), and the consistent footer (doc no · portal ·
 // page n of m). A4 portrait, pure B&W. Dual-code table + totals unchanged.
+import { noteRenderedFrom } from '../../../lib/printedPdfArchive';
 import {
   orderSofaModuleRowsWithinBuilds,
   sortSoLinesByGroupRank,
@@ -183,7 +184,7 @@ export async function renderPurchaseInvoiceInto(
   drawRow('Tax',      fmtRm(header.tax_sen,      header.currency), ty); ty += 5;
   doc.setDrawColor(0); doc.line(totalsX, ty - 2, pageW - margin, ty - 2);
   doc.setFontSize(11);
-  drawRow('GRAND TOTAL', fmtRm(header.total_sen, header.currency), ty + 2, true); ty += 6;
+  drawRow('TOTAL', fmtRm(header.total_sen, header.currency), ty + 2, true); ty += 6;
   doc.setFontSize(9);
   drawRow('Paid',        fmtRm(header.paid_sen, header.currency), ty + 4); ty += 4;
   drawRow('Outstanding', fmtRm(header.total_sen - header.paid_sen, header.currency), ty + 4, true);
@@ -210,6 +211,8 @@ export async function generatePurchaseInvoicePdf(
   const autoTable = (await import('jspdf-autotable')).default;
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   await renderPurchaseInvoiceInto(doc, autoTable, header, items);
+  // Conts: the kept copy records the version this PDF was drawn from (lib/printedPdfArchive.ts).
+  noteRenderedFrom(header);
   deliverPdf(doc, `${header.invoice_number}-${safeName(header.supplier?.name ?? 'supplier')}.pdf`, opts?.action);
 }
 

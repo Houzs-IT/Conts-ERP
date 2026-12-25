@@ -5,7 +5,7 @@
    (vendor/shared/renovation-property.ts, the same file the backend runs). */
 
 import { fmtDate } from "@2990s/shared";
-import { parseCount, parseSqft, renoSoRequiredProblems } from "../../../vendor/shared/renovation-property";
+import { parseBedrooms, parseCount, parseSqft, renoSoRequiredProblems } from "../../../vendor/shared/renovation-property";
 
 export interface PropertyTypeOption { id: number; label: string; sort_order: number; active: boolean }
 export interface LayoutOption { id: number; label: string; bedrooms: number; bathrooms: number; sort_order: number; active: boolean }
@@ -34,6 +34,7 @@ export interface ProjectShared {
   propertyType: string;
   layoutLabel: string;
   bedrooms: number | null;
+  bedroomsText?: string | null;
   bathrooms: number | null;
   builtUpSqft: number | null;
   landAreaSqft: number | null;
@@ -95,6 +96,24 @@ export const EMPTY_CUSTOMER_PROPERTY: CustomerPropertyValue = {
 
 const numText = (n: number | null | undefined) => (n == null ? "" : String(n));
 
+export function layoutAndRoomCounts(info: Pick<CustomerPropertyValue, "layoutLabel" | "bedrooms" | "bathrooms">): { layout: string; layoutCounts: string } {
+  if (!info.layoutLabel) {
+    const hasCounts = info.bedrooms !== "" || info.bathrooms !== "";
+    return { layout: hasCounts ? `${info.bedrooms || "?"} bed ${info.bathrooms || "?"} bath` : "", layoutCounts: "" };
+  }
+  const isMissingCounts = info.bedrooms !== "" && !info.layoutLabel.toLowerCase().includes("bed");
+  return { layout: info.layoutLabel, layoutCounts: isMissingCounts ? ` (${info.bedrooms} bed, ${info.bathrooms || "?"} bath)` : "" };
+}
+
+export function propertyPrintRows(info: Pick<CustomerPropertyValue, "building" | "unitNo" | "layoutLabel" | "bedrooms" | "bathrooms">): Array<[string, string]> {
+  const { layout, layoutCounts } = layoutAndRoomCounts(info);
+  return [
+    ["Building", info.building],
+    ["Unit No.", info.unitNo],
+    ["Layout", `${layout}${layoutCounts}`],
+  ];
+}
+
 /** The block filled from a project (opening an SO from a project, or picking one). */
 export function fromProject(p: ProjectShared): CustomerPropertyValue {
   return {
@@ -102,7 +121,7 @@ export function fromProject(p: ProjectShared): CustomerPropertyValue {
     salespersonId: p.salespersonId, address1: p.address1, address2: p.address2, state: p.state, city: p.city,
     postcode: p.postcode, country: p.country, salesLocation: p.salesLocation,
     building: p.building, unitNo: p.unitNo, propertyType: p.propertyType, layoutLabel: p.layoutLabel,
-    bedrooms: numText(p.bedrooms), bathrooms: numText(p.bathrooms), builtUpSqft: numText(p.builtUpSqft),
+    bedrooms: p.bedroomsText || numText(p.bedrooms), bathrooms: numText(p.bathrooms), builtUpSqft: numText(p.builtUpSqft),
     landAreaSqft: numText(p.landAreaSqft), landSize: p.landSize ?? "",
   };
 }
@@ -126,7 +145,7 @@ export function projectGaps(p: ProjectShared): string[] {
   if (!p.customerPhone.trim()) gaps.push("phone");
   if (!p.address1.trim()) gaps.push("address");
   if (!p.building.trim() && !p.unitNo.trim()) gaps.push("building and unit");
-  if (!p.propertyType.trim() || !p.layoutLabel.trim() || p.builtUpSqft == null) gaps.push("property");
+  if (!p.propertyType.trim() || !p.layoutLabel.trim()) gaps.push("property");
   return gaps;
 }
 
@@ -137,9 +156,15 @@ export function layoutFor(v: Pick<CustomerPropertyValue, "bedrooms" | "bathrooms
   return layouts.find((l) => String(l.bedrooms) === v.bedrooms && String(l.bathrooms) === v.bathrooms && l.active) ?? null;
 }
 
+export const OTHER_LAYOUT_VALUE = "other";
+
 export function applyLayout(v: CustomerPropertyValue, layout: LayoutOption | null): CustomerPropertyValue {
   if (!layout) return { ...v, layoutLabel: "", bedrooms: "", bathrooms: "" };
   return { ...v, layoutLabel: layout.label, bedrooms: String(layout.bedrooms), bathrooms: String(layout.bathrooms) };
+}
+
+export function cleanBedroomsTyped(typed: string): string {
+  return typed.replace(/[^\d+]/g, "").slice(0, 5);
 }
 
 /** The `renovation` block the SO create / order-information save sends. */
@@ -157,9 +182,12 @@ export function toProjectBody(v: CustomerPropertyValue) {
 }
 
 /** Field labels to ring red: the same required list the server applies to the SO and to the project. */
-export function missingFields(v: CustomerPropertyValue): Set<string> {
-  const head = { customerName: v.customerName, phone: v.customerPhone, address1: v.address1 };
-  const bedrooms = parseCount(v.bedrooms);
+export function missingFields(v: CustomerPropertyValue, isNew: boolean): Set<string> {
+  const head = {
+    customerName: v.customerName, phone: v.customerPhone, address1: v.address1,
+    address2: v.address2, state: v.state, city: v.city, postcode: v.postcode, unitNo: v.unitNo, isNew,
+  };
+  const bedrooms = parseBedrooms(v.bedrooms).count;
   const bathrooms = parseCount(v.bathrooms);
   const sqft = parseSqft(v.builtUpSqft);
   const land = parseSqft(v.landAreaSqft);

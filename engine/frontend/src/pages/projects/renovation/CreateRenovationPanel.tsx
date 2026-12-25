@@ -13,7 +13,7 @@ import { Button } from "../../../components/Button";
 import { useQuery } from "../../../hooks/useQuery";
 import { renovationApi } from "./renovationApi";
 import { errorText } from "./renovationModel";
-import { Dialog, Field, inputClass } from "./renovationUi";
+import { Dialog, Field, inputClass, selectClass } from "./renovationUi";
 import { PersonSelect, usePeople } from "./PersonSelect";
 import { AttendingPicker } from "./ProjectRecords";
 import type { AttendingPerson } from "./simpleApi";
@@ -22,6 +22,7 @@ import { projectInfoApi } from "./customerPropertyApi";
 import { EMPTY_CUSTOMER_PROPERTY, missingFields, toProjectBody, type CustomerPropertyValue } from "./customerPropertyModel";
 import { projectNameFrom } from "../../../vendor/shared/renovation-property";
 import { useBrands } from "../../../lib/renovation/api";
+import { cn } from "../../../lib/utils";
 
 export function CreateRenovationPanel({ onClose, onCreated }: { onClose: () => void; onCreated: (id: number) => void }) {
   const types = useQuery(["renovation", "types"], () => renovationApi.types());
@@ -52,7 +53,7 @@ export function CreateRenovationPanel({ onClose, onCreated }: { onClose: () => v
   const projectName = projectNameFrom(cp.building, cp.unitNo, cp.customerName);
   const [tried, setTried] = useState(false);
   /* The same required fields as the sales order (owner, 14 Oct 2026); the server checks them too. */
-  const missing = tried && propertyReady && !internal ? missingFields(cp) : undefined;
+  const missing = tried && propertyReady && !internal ? missingFields(cp, true) : undefined;
 
   async function submit() {
     setTried(true);
@@ -61,7 +62,8 @@ export function CreateRenovationPanel({ onClose, onCreated }: { onClose: () => v
     if (internal && !(budgetSen > 0)) { setError("Enter the internal project's budget."); return; }
     if (branded && !brandId) { setError("Choose the brand: Dream Crafter or The Conts."); return; }
     if (!internal && !cp.customerName.trim()) { setError("Enter the customer or owner name."); return; }
-    if (!internal && propertyReady && missingFields(cp).size > 0) { setError(`Fill in: ${[...missingFields(cp)].join(", ")}.`); return; }
+    if (!internal && propertyReady && missingFields(cp, true).size > 0) { setError(`Fill in: ${[...missingFields(cp, true)].join(", ")}.`); return; }
+    if (!picPersonId) { setError("Choose the Project PIC."); return; }
     if (!typeId) { setError("Pick a project type."); return; }
     setBusy(true);
     setError(null);
@@ -92,15 +94,15 @@ export function CreateRenovationPanel({ onClose, onCreated }: { onClose: () => v
       footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button><Button onClick={submit} disabled={busy}>{busy ? "Creating..." : "Create project"}</Button></>}
     >
       <div className="space-y-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[2fr_1fr]">
-          <div className="min-w-0 text-sm">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="min-w-0 text-sm sm:col-span-2">
             <span className="mb-1 block text-ink-secondary">Project name</span>
             <div className="flex h-[38px] items-center rounded-md border border-dashed border-border bg-surface-dim px-3 text-ink" aria-live="polite">
               {projectName ? <span className="truncate font-medium">{projectName}</span> : <span className="text-ink-secondary">Building and unit (or the customer name)</span>}
             </div>
           </div>
           <Field label="Project type">
-            <select className={inputClass} value={typeId} onChange={set("projectTypeId")}>
+            <select className={selectClass} value={typeId} onChange={set("projectTypeId")}>
               {activeTypes.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           </Field>
@@ -108,14 +110,14 @@ export function CreateRenovationPanel({ onClose, onCreated }: { onClose: () => v
         <section>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Field label="Funding">
-              <select aria-label="Funding" className={inputClass} value={funding} onChange={(e) => setFunding(e.target.value as "customer" | "internal")}>
+              <select aria-label="Funding" className={selectClass} value={funding} onChange={(e) => setFunding(e.target.value as "customer" | "internal")}>
                 <option value="customer">Customer project</option>
                 <option value="internal">Internal (our own money)</option>
               </select>
             </Field>
             {internal && (
               <Field label="Counts to">
-                <select aria-label="Counts to" className={inputClass} value={department} onChange={(e) => setDepartment(e.target.value as "" | "rental" | "supply")}>
+                <select aria-label="Counts to" className={selectClass} value={department} onChange={(e) => setDepartment(e.target.value as "" | "rental" | "supply")}>
                   <option value="">— Choose —</option>
                   <option value="rental">Rental (a unit to rent out)</option>
                   <option value="supply">Renovation (showroom)</option>
@@ -124,7 +126,7 @@ export function CreateRenovationPanel({ onClose, onCreated }: { onClose: () => v
             )}
             {branded && (
               <Field label="Brand *">
-                <select aria-label="Brand" className={inputClass} value={brandId ?? ""} disabled={busy}
+                <select aria-label="Brand" className={selectClass} value={brandId ?? ""} disabled={busy}
                   onChange={(e) => setBrandId(e.target.value ? Number(e.target.value) : null)}>
                   <option value="">— Choose —</option>
                   {brandRows.map((b) => <option key={b.brandId} value={b.brandId}>{b.name}</option>)}
@@ -137,13 +139,16 @@ export function CreateRenovationPanel({ onClose, onCreated }: { onClose: () => v
           </div>
         </section>
         <section>
-          <CustomerBlock mode="project" value={cp} onChange={setCp} lists={lists.data ?? undefined} disabled={busy}
+          <CustomerBlock mode="project" isNew value={cp} onChange={setCp} lists={lists.data ?? undefined} disabled={busy}
             hideProperty={!propertyReady} missing={missing} />
         </section>
         <section>
           <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-ink-secondary">People and dates</h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Project PIC"><PersonSelect label="Project PIC" value={picPersonId} onChange={setPicPersonId} /></Field>
+            <Field label="Project PIC *">
+              <PersonSelect label="Project PIC" picOnly value={picPersonId} onChange={setPicPersonId} disabled={busy}
+                className={cn(inputClass, tried && !picPersonId && "border-err ring-2 ring-err/15")} />
+            </Field>
             <Field label="Planned handover"><input type="date" className={inputClass} value={f.plannedHandoverDate} onChange={set("plannedHandoverDate")} /></Field>
             <div className="rounded-md border border-border p-2 sm:col-span-2">
               <AttendingPicker

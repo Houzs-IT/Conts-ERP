@@ -15,7 +15,8 @@
    link / unlink / project from SO, site tasks by category, crew and fulfilment.
    Every read and write is scoped to the active company. */
 
-import { MEDIA_TYPES, MEDIA_VIDEO_MAX_BYTES } from "../services/renovation/betaMedia";
+import { isConnFailure } from "../db/retryingSql";
+import { MEDIA_TYPES, MEDIA_VIDEO_SINGLE_MAX_BYTES } from "../services/renovation/betaMedia";
 import { Hono, type Context } from "hono";
 import type { Env } from "../types";
 import { requireAnyAccess, requirePageAccess, requirePermission } from "../middleware/auth";
@@ -40,7 +41,10 @@ import { audit } from "../services/audit";
 import { cleanNewWorkType, cleanWorkTypePatch, listWorkTypes } from "../services/renovation/workTypes";
 import { FILL_SLA_DATES_SQL } from "../scm/lib/renovation-sla";
 import { SUPPLY_CONDITION_LABEL } from "../services/renovation/conditions";
-import { staffViewReady, syncPeopleFromUsers } from "../services/renovation/peopleSync";
+import { projectPicViewReady, staffViewReady, syncPeopleFromUsers } from "../services/renovation/peopleSync";
+import { brandVisibleSql, loadBrandSide } from "../services/projectBrandScope";
+import { hasPermission } from "../services/permissions";
+import { DESIGN_OVERRIDE_PERMISSION, amendmentNeedsApproval, amendmentState } from "../services/renovation/designAmendments";
 
 type Ctx = Context<{ Bindings: Env }>;
 const app = new Hono<{ Bindings: Env }>();
@@ -62,7 +66,8 @@ function failClosed(handler: (c: Ctx) => Promise<Response>) {
       return await handler(c);
     } catch (e) {
       console.error("[renovation] request failed", e);
-      return c.json({ error: "renovation_read_failed", message: "Project facts could not be read, so nothing was changed. Try again." }, 409);
+      /* 503 when only the connection failed: the screens ask a read again by themselves. */
+      return c.json({ error: "renovation_read_failed", message: "Project facts could not be read, so nothing was changed. Try again." }, isConnFailure(e) ? 503 : 409);
     }
   };
 }
@@ -83,7 +88,7 @@ async function peopleRefusal(c: Ctx, companyId: number, ids: Array<number | null
 }
 
 async function loadViews(c: Ctx, opts: { projectId?: number; includeArchived?: boolean }) {
-  const rows = await loadProjectRows(db(c), coSql(c, "p.company_id"), opts);
+  const rows = await loadProjectRows(db(c), coSql(c, "p.company_id") + (opts.projectId == null ? brandVisibleSql(await loadBrandSide(db(c), c.get("user"))) : ""), opts);
   const facts = await loadRenovationFacts(db(c), rows, { checklistKeys: BOARD_CHECKLIST_KEYS });
   const today = todayMyt();
   const list = rows.map((p) => {
@@ -134,20 +139,31 @@ app.get("/people", requireAnyAccess(["projects.list", "projects.maintenance"]), 
     // The list must still open (old records, pickers' current values) when the accounts cannot be read.
     console.error("[renovation] people sync failed", e);
   }
+  let hasPicView = false;
+  try {
+    hasPicView = fromUsers && (await projectPicViewReady(db(c)));
+  } catch (e) {
+    console.error("[renovation] project PIC view check failed", e);
+  }
   const activeArg = active === "1" ? true : active === "0" ? false : null;
   const res = await db(c).prepare(
     fromUsers
       ? `SELECT ${PP_COLS}, s.position, s.department, (pp.pos_user_id IS NOT NULL AND pp.active) AS offered,
-                  (pp.pos_user_id IS NOT NULL) AS linked, (pp.pos_user_id IS NULL AND pp.active AND 'site_crew' = ANY(pp.roles)) AS crew
+                  (pp.pos_user_id IS NOT NULL) AS linked, (pp.pos_user_id IS NULL AND pp.active AND 'site_crew' = ANY(pp.roles)) AS crew,
+                  ${hasPicView ? "COALESCE(pic.holds, false)" : "true"} AS pic, ${hasPicView ? "COALESCE(pic.ticked, false)" : "false"} AS pic_ticked
            FROM project_people pp LEFT JOIN conts_staff s ON s.id = pp.pos_user_id
+                ${hasPicView ? "LEFT JOIN conts_project_pic pic ON pic.user_id = pp.pos_user_id" : ""}
           WHERE true${coSql(c, "pp.company_id")} AND (? = '' OR ? = ANY(pp.roles)) AND (?::boolean IS NULL OR pp.active = ?::boolean)
           ORDER BY pp.active DESC, lower(pp.name)`
       : `SELECT ${PERSON_COLS}, NULL AS position, NULL AS department, active AS offered, false AS linked,
-                (active AND 'site_crew' = ANY(roles)) AS crew FROM project_people
+                (active AND 'site_crew' = ANY(roles)) AS crew, true AS pic, false AS pic_ticked FROM project_people
           WHERE true${coSql(c)} AND (? = '' OR ? = ANY(roles)) AND (?::boolean IS NULL OR active = ?::boolean)
           ORDER BY active DESC, lower(name)`,
-  ).bind(role, role, activeArg, activeArg).all();
-  return c.json({ data: res.results ?? [], roles: PERSON_ROLES, fromUsers });
+  ).bind(role, role, activeArg, activeArg).all<{ offered: boolean; pic_ticked: boolean }>();
+  const people = res.results ?? [];
+  // Until someone is ticked for Project PIC, everyone stays offered, so a project can still be created.
+  const picListed = people.some((p) => p.offered && p.pic_ticked);
+  return c.json({ data: people, roles: PERSON_ROLES, fromUsers, picListed });
 });
 
 /* Which projects and site tasks each person is crew on (owner, 16 Oct 2026: Project Maintenance shows it next to
@@ -340,6 +356,7 @@ app.patch("/task-categories/:code", requirePageAccess("projects.maintenance", "f
 app.get("/key-log", requirePageAccess("projects.list"), async (c) => {
   const pid = c.req.query("projectId") ? parseId(c.req.query("projectId")) : null;
   if (c.req.query("projectId") && !pid) return c.json({ error: "invalid_id" }, 400);
+  const scopeSql = coSql(c, "p.company_id") + brandVisibleSql(await loadBrandSide(db(c), c.get("user")));
   const res = await db(c).prepare(
     `SELECT km.id::int AS id, km.project_id::int AS project_id, p.code AS project_code, p.name AS project_name, km.moved_on::text AS moved_on,
             km.from_person_id::int AS from_person_id, fp.name AS from_person_name, km.to_person_id::int AS to_person_id, tp.name AS to_person_name,
@@ -349,7 +366,7 @@ app.get("/key-log", requirePageAccess("projects.list"), async (c) => {
        LEFT JOIN project_people fp ON fp.id = km.from_person_id
        LEFT JOIN project_people tp ON tp.id = km.to_person_id
        LEFT JOIN users u ON u.id = km.recorded_by
-      WHERE (?::bigint IS NULL OR km.project_id = ?::bigint)${coSql(c, "p.company_id")}
+      WHERE (?::bigint IS NULL OR km.project_id = ?::bigint)${scopeSql}
       ORDER BY km.moved_on DESC, km.id DESC LIMIT 2000`,
   ).bind(pid, pid).all();
   return c.json({ data: res.results ?? [] });
@@ -358,6 +375,7 @@ app.get("/key-log", requirePageAccess("projects.list"), async (c) => {
 app.get("/design-records", requirePageAccess("projects.list"), async (c) => {
   const pid = c.req.query("projectId") ? parseId(c.req.query("projectId")) : null;
   if (c.req.query("projectId") && !pid) return c.json({ error: "invalid_id" }, 400);
+  const scopeSql = coSql(c, "p.company_id") + brandVisibleSql(await loadBrandSide(db(c), c.get("user")));
   // Three independent reads, sent together.
   const [measures, files, notes] = await Promise.all([
     db(c).prepare(
@@ -368,7 +386,7 @@ app.get("/design-records", requirePageAccess("projects.list"), async (c) => {
               coalesce((SELECT json_agg(json_build_object('id', rf.id::int, 'file_name', rf.file_name, 'r2_key', rf.r2_key, 'content_type', rf.content_type) ORDER BY rf.id)
                           FROM project_design_record_files rf WHERE rf.record_id = r.id), '[]'::json) AS files
          FROM project_design_records r JOIN projects p ON p.id = r.project_id LEFT JOIN project_people pp ON pp.id = r.person_id
-        WHERE (?::bigint IS NULL OR r.project_id = ?::bigint)${coSql(c, "p.company_id")}
+        WHERE (?::bigint IS NULL OR r.project_id = ?::bigint)${scopeSql}
         ORDER BY r.done_on DESC NULLS LAST, r.id DESC LIMIT 2000`,
     ).bind(pid, pid).all(),
     db(c).prepare(
@@ -380,7 +398,7 @@ app.get("/design-records", requirePageAccess("projects.list"), async (c) => {
          FROM project_design_files f JOIN projects p ON p.id = f.project_id
          LEFT JOIN project_people pp ON pp.id = f.person_id LEFT JOIN project_people np ON np.id = f.next_person_id
          LEFT JOIN users u ON u.id = f.uploaded_by
-        WHERE (?::bigint IS NULL OR f.project_id = ?::bigint)${coSql(c, "p.company_id")}
+        WHERE (?::bigint IS NULL OR f.project_id = ?::bigint)${scopeSql}
         ORDER BY f.project_id, f.kind, f.version DESC LIMIT 5000`,
     ).bind(pid, pid).all(),
     db(c).prepare(
@@ -389,7 +407,7 @@ app.get("/design-records", requirePageAccess("projects.list"), async (c) => {
               n.closed_by_file_id::int AS closed_by_file_id, n.closed_at
          FROM project_design_notes n JOIN projects p ON p.id = n.project_id
          LEFT JOIN project_people pp ON pp.id = n.requested_by_person_id LEFT JOIN users u ON u.id = n.created_by
-        WHERE (?::bigint IS NULL OR n.project_id = ?::bigint)${coSql(c, "p.company_id")}
+        WHERE (?::bigint IS NULL OR n.project_id = ?::bigint)${scopeSql}
         ORDER BY n.project_id, n.noted_on DESC, n.id DESC LIMIT 5000`,
     ).bind(pid, pid).all(),
   ]);
@@ -821,7 +839,7 @@ app.post("/:id/site-measures/:recordId/files", requirePermission("projects.write
   if (video) {
     size = Number(c.req.header("content-length") ?? NaN);
     if (!Number.isFinite(size) || size <= 0 || !c.req.raw.body) return c.json({ error: "no_length", message: "The video arrived without its size. Try again." }, 411);
-    if (size > MEDIA_VIDEO_MAX_BYTES) return c.json({ error: "too_large", message: `A video can be up to ${MEDIA_VIDEO_MAX_BYTES / 1024 / 1024} MB.` }, 413);
+    if (size > MEDIA_VIDEO_SINGLE_MAX_BYTES) return c.json({ error: "too_large", message: `A video can be up to ${MEDIA_VIDEO_SINGLE_MAX_BYTES / 1024 / 1024} MB.` }, 413);
     await c.env.POD_BUCKET.put(key, c.req.raw.body, { httpMetadata: { contentType: type } });
   } else {
     const buf = await c.req.arrayBuffer();
@@ -999,6 +1017,10 @@ app.post("/:id/design-notes", requirePermission("projects.write"), async (c) => 
   if (!v.ok) return c.json(v, 400);
   const n = v.value;
   if (await peopleRefusal(c, co, [n.requestedByPersonId])) return c.json({ error: "person_not_found", message: "Pick the person from the list." }, 400);
+  const state = await amendmentState(db(c), id, n.kind);
+  if (amendmentNeedsApproval(state.open, state.total) && !hasPermission(c.get("user").permissions_set, DESIGN_OVERRIDE_PERMISSION)) {
+    return c.json({ error: "approval_needed", message: "An amendment is still open or this stage has 3 already. Send a request for approval instead." }, 409);
+  }
   const row = await db(c).prepare(
     `INSERT INTO project_design_notes (project_id, company_id, kind, noted_on, requested_by_person_id, requested_by_text, note, created_by)
      VALUES (?, ?, ?, ?::date, ?, ?, ?, ?) RETURNING id::int AS id`,
@@ -1131,6 +1153,20 @@ async function taskOf(c: Ctx, taskId: number) {
        FROM project_trade_tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?${coSql(c, "p.company_id")}`,
   ).bind(taskId).first<{ id: number; project_id: number; company_id: number; trade_code: string; fulfilment_kind: string; state: string; label: string; po_received: boolean }>();
 }
+
+/* One trade task as it is now (AI connector gap brief, 16 Dec 2026: shown before a change such as "in-house or PO" and
+   checked again at approval). The project board's page access, this company only (taskOf). */
+app.get("/trade-tasks/:taskId", requirePageAccess("projects.list"), async (c) => {
+  const taskId = parseId(c.req.param("taskId"));
+  if (!taskId) return c.json({ error: "invalid_id" }, 400);
+  const t = await taskOf(c, taskId);
+  if (!t) return c.json({ error: "not_found" }, 404);
+  const more = await db(c).prepare(
+    `SELECT purchase_order_id::text AS purchase_order_id, supplier_id::text AS supplier_id, updated_at::text AS updated_at
+       FROM project_trade_tasks WHERE id = ?`,
+  ).bind(taskId).first();
+  return c.json({ task: { ...t, ...(more ?? {}) } });
+});
 
 app.put("/trade-tasks/:taskId/assignees", requirePermission("projects.write"), async (c) => {
   const taskId = parseId(c.req.param("taskId"));

@@ -32,6 +32,7 @@ vi.mock("../auth/AuthContext", () => ({
 import { MobileDoHeaderEdit } from "./MobileDoHeaderEdit";
 import { NotifyProvider } from "../vendor/scm/components/NotifyDialog";
 import { buildDoHeaderBody, seedDoHeaderForm } from "../vendor/scm/lib/do-header-form";
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL } from "../lib/addressLineCopy";
 
 afterEach(cleanup);
 
@@ -92,9 +93,9 @@ const input = (label: string) => screen.getByLabelText(label) as HTMLInputElemen
 describe("MobileDoHeaderEdit — an open delivery order", () => {
   it("seeds the loaded DO and saves through the SAME header PATCH body the desktop builds", async () => {
     const { onSaved } = mount();
-    await waitFor(() => expect(input("Address line 1").value).toBe("1 Jalan Lama"));
-    await userEvent.clear(input("Address line 1"));
-    await userEvent.type(input("Address line 1"), "9 Jalan Baru");
+    await waitFor(() => expect(input(ADDRESS_LINE_1_LABEL).value).toBe("1 Jalan Lama"));
+    await userEvent.clear(input(ADDRESS_LINE_1_LABEL));
+    await userEvent.type(input(ADDRESS_LINE_1_LABEL), "9 Jalan Baru");
     await userEvent.clear(input("Driver"));
     await userEvent.type(input("Driver"), "Abu");
     await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
@@ -139,11 +140,11 @@ describe("MobileDoHeaderEdit — locked by a Sales Invoice (owner ruling 2026-09
     detail = { ...DOO, has_children: true };
     const { onSaved } = mount();
     expect(await screen.findByText(/Sales Invoice or Delivery Return already exists/)).toBeTruthy();
-    for (const l of ["Customer name", "Phone", "Email", "Address line 1", "Address line 2",
-      "Emergency contact name", "Emergency contact phone", "DO date", "Customer delivery date", "Note", "Venue"]) {
+    for (const l of ["Customer name", "Phone", "Email", ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL,
+      "Emergency contact name", "Emergency contact phone", "DO date", "Customer delivery date", "Remarks", "Venue"]) {
       expect(input(l).disabled, `${l} should be locked`).toBe(true);
     }
-    for (const l of ["Driver", "Vehicle", "Expected delivery"]) {
+    for (const l of ["Driver", "Vehicle", "Delivery date"]) {
       expect(input(l).disabled, `${l} should stay open`).toBe(false);
     }
     await userEvent.clear(input("Vehicle"));

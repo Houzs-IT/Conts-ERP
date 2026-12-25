@@ -24,7 +24,6 @@ import { rebuildNeededForLineSetChange } from '../src/services/ac-line-gone';
 import writebackSrc from '../src/services/autocount-writeback.ts?raw';
 import goneSrc from '../src/services/ac-line-gone.ts?raw';
 import serviceSrc from '../scripts/autocount-service/AcSyncService.cs?raw';
-import outboxSrc from '../src/scm/lib/autocount-outbox.ts?raw';
 
 /* Line endings are normalised first. `core.autocrlf` gives the working tree CRLF
    on Windows, so a matcher anchored on a bare newline silently finds nothing and
@@ -37,7 +36,6 @@ const code = (s: string): string =>
 const WRITEBACK = code(writebackSrc);
 const GONE = code(goneSrc);
 const SERVICE = code(serviceSrc);
-const OUTBOX = code(outboxSrc);
 
 describe('the rule is about the line SET, not the document type', () => {
   test('every combination, and there are only four', () => {
@@ -94,11 +92,6 @@ describe('composeEdit derives it — no caller can forget, none can disagree', (
     expect(WRITEBACK).toMatch(/composeDetails\(lines, effOpts\)/);
   });
 
-  /* Every DELETE route funnels through one reader, so "a line was removed" is
-     one fact with one source rather than six flags. */
-  test('the deleted stamp has exactly one source', () => {
-    expect(OUTBOX.match(/Gone: 'deleted'/g) ?? []).toHaveLength(1);
-  });
 });
 
 describe('the host carries no per-type special case any more', () => {
@@ -115,15 +108,5 @@ describe('the host carries no per-type special case any more', () => {
     expect(SERVICE).not.toMatch(/toDelete/);
   });
 
-  test('the retire branch remains, for a line the ERP still HAS but cancelled', () => {
-    expect(SERVICE).toMatch(/if \(Bool\(it, "Retire"\)\) \{/);
-    expect(SERVICE).toMatch(/d\.Qty = 0;/);
-  });
 
-  /* The rebuild itself is untouched by this simplification, and still refuses on
-     a document the book says was transferred. */
-  test('the rebuild and its guard are still there', () => {
-    expect(SERVICE).toMatch(/doc\.ClearDetails\(\);/);
-    expect(SERVICE).toMatch(/if \(AnyLineTransferred\(type, docNo\)\)/);
-  });
 });

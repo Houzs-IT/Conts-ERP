@@ -59,7 +59,7 @@ export function FilterPills<T extends string>({ options, value, onChange }: Prop
               key={opt.value}
               onClick={() => onChange(opt.value)}
               className={cn(
-                "whitespace-nowrap rounded px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-all duration-150",
+                "whitespace-nowrap rounded px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-all duration-150 max-sm:min-h-11",
                 active
                   ? "bg-primary text-white shadow-sm"
                   : "text-ink-secondary hover:bg-primary-soft hover:text-primary"

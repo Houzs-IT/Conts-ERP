@@ -5,11 +5,13 @@
 import { useMemo, useState } from 'react';
 import type { BrandProfile, DocHeader, DocSection, Instalment } from '../../lib/renovation/api';
 import type { PdfAction } from '../../vendor/scm/lib/pdf-common';
+import { ALL_SO_PDF_COLUMNS, type SoPdfColumns } from '../../vendor/scm/lib/sales-order-pdf';
 import { categoryRooms, type SoPrintRooms } from '../../vendor/scm/lib/so-print-rooms';
 import { useMfgProducts } from '../../vendor/scm/lib/mfg-products-queries';
 import { useRenovationCatalog } from '../../vendor/scm/lib/renovation-catalog-queries';
 import { useStaffLookup } from '../../hooks/useStaffLookup';
-import { quotationLines, type QuotationLine } from './renovationQuotationForm';
+import { propertyPrintRows } from '../projects/renovation/customerPropertyModel';
+import { blockFromQuote, quotationLines, type QuotationLine } from './renovationQuotationForm';
 import { SoPrintPreview } from './soPrintPreview';
 import type { SoLinesView } from './renovationSoAreaLines';
 import { fmtMoney } from './soDetailParts';
@@ -34,7 +36,13 @@ export function QuotationSoPrint({ open, onClose, docNo, status, header, section
   const { nameOf } = useStaffLookup();
   const { rows, rooms } = useMemo(() => quotationLines(sections), [sections]);
   const [printLayout, setPrintLayout] = useState<SoLinesView>('area');
-  const [isUnitPriceHidden, setIsUnitPriceHidden] = useState(false);
+  const [columns, setColumns] = useState<SoPdfColumns>(ALL_SO_PDF_COLUMNS);
+  /* CONTS-0130: lines whose unit price still prints with the Price tick off. The discount line is listed too (id 'quote-discount', run() below). */
+  const [pricedLineIds, setPricedLineIds] = useState<string[]>([]);
+  const printLines = [
+    ...rows.map((r) => ({ id: r.id, item_code: r.item_code, description: r.description })),
+    ...(header.docDiscountSen !== 0 ? [{ id: 'quote-discount', item_code: 'RENO-DISCOUNT', description: header.docDiscountLabel || 'Total discount' }] : []),
+  ];
   const catalogQ = useMfgProducts({ enabled: open });
   const catalogNames = useRenovationCatalog();
   const categoryView = useMemo(() => {
@@ -48,18 +56,19 @@ export function QuotationSoPrint({ open, onClose, docNo, status, header, section
   const totalSen = netSen - (header.docDiscountSen || 0);
 
   const run = async (action: PdfAction) => {
-    const items: Array<QuotationLine & { item_group: string; variants: null }> = rows.map((r) => {
+    const items: Array<QuotationLine & { item_group: string; variants: Record<string, unknown> | null }> = rows.map((r) => {
       /* An omitted line takes money off: its price prints as a minus, as its amount does. */
       if (kind === 'VARIATION_ORDER' && Number(r.total_sen) < 0) {
         const unit = -Math.abs(Number(r.unit_price_sen));
-        return { ...r, unit_price_sen: unit, discount_sen: Math.max(0, Math.round(Math.abs(unit * Number(r.qty))) - Math.abs(Number(r.total_sen))), item_group: 'RENOVATION', variants: null };
+        return { ...r, unit_price_sen: unit, discount_sen: Math.max(0, Math.round(Math.abs(unit * Number(r.qty))) - Math.abs(Number(r.total_sen))), item_group: 'RENOVATION', variants: r.variants ?? null };
       }
-      return { ...r, item_group: 'RENOVATION', variants: null };
+      return { ...r, item_group: 'RENOVATION', variants: r.variants ?? null };
     });
-    /* The document discount prints as a line of its own, as the sales order carries it once converted. */
-    if (header.docDiscountSen > 0) {
+    /* The document discount prints as a line of its own, as the sales order carries it once converted. A VO that takes
+       discount off passes it negative, so the line adds to the total. */
+    if (header.docDiscountSen !== 0) {
       items.push({
-        id: 'quote-discount', item_code: 'RENO-DISCOUNT', description: header.docDiscountLabel || 'Discount', description2: null, uom: 'LOT', qty: 1,
+        id: 'quote-discount', item_code: 'RENO-DISCOUNT', description: header.docDiscountLabel || 'Total discount', description2: null, uom: 'LOT', qty: 1,
         unit_price_sen: -header.docDiscountSen, discount_sen: 0, total_sen: -header.docDiscountSen, item_group: 'RENOVATION', variants: null,
       });
     }
@@ -80,7 +89,8 @@ export function QuotationSoPrint({ open, onClose, docNo, status, header, section
     const { generateSalesOrderPdf } = await import('../../vendor/scm/lib/sales-order-pdf');
     await generateSalesOrderPdf(soHeader, items, [], action, [], {
       docTitle: kind === 'VARIATION_ORDER' ? 'VARIATION ORDER' : 'QUOTATION', docNoun: kind === 'VARIATION_ORDER' ? 'variation order' : 'quotation',
-      rooms: pdfRooms, contract, quotation: true, isUnitPriceHidden,
+      rooms: pdfRooms, contract, quotation: true, columns, pricedLineIds, promoLines: header.promoLines,
+      propertyRows: propertyPrintRows(blockFromQuote(header, null)),
     });
   };
 
@@ -97,7 +107,7 @@ export function QuotationSoPrint({ open, onClose, docNo, status, header, section
         { label: 'Items', value: `${rows.length} line${rows.length === 1 ? '' : 's'}` },
         { label: kind === 'VARIATION_ORDER' ? 'Contract changes by' : 'Quotation total', value: fmtMoney(totalSen, 'MYR') },
       ]}
-      layout={{ printRooms, printLayout, setPrintLayout, isUnitPriceHidden, setIsUnitPriceHidden }}
+      layout={{ printRooms, printLayout, setPrintLayout, columns, setColumns, pricedLineIds, setPricedLineIds, lines: printLines }}
       onViewPdf={() => run('preview')}
       onPrint={() => run('print')}
       onDownload={() => run('save')}

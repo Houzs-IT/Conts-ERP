@@ -18,7 +18,8 @@ export function inviteExpiry(inv: Invitation): "expired" | "expiring" | "pending
  * The link Copy Link places on the clipboard. Prefer the server-built
  * canonical link (PUBLIC_APP_URL) so copies always carry
  * erp.houzscentury.com regardless of which origin the admin's browser is on.
+ * Null for a reader who does not manage accounts: the server keeps the link.
  */
-export function inviteLink(inv: Invitation): string {
-  return inv.invite_url || `${window.location.origin}/#invite=${inv.token}`;
+export function inviteLink(inv: Invitation): string | null {
+  return inv.invite_url || (inv.token ? `${window.location.origin}/#invite=${inv.token}` : null);
 }

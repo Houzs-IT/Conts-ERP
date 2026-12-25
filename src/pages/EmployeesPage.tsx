@@ -1,10 +1,12 @@
-import { lazy, Suspense, type ReactNode } from 'react';
+import { lazy, Suspense, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import { StatTile, StatRow, Segmented } from '../components/Metric';
 import { EmptyState } from '../components/States';
 import { TabBar, tabId, panelId } from '../components/TabBar';
+import { Select, type SelectOption } from '../components/Select';
 import { useApi } from '../lib/useApi';
+import { PinRequestsCard } from './workers/PinRequestsCard';
 import type { AttendanceLine } from '../../functions/api/attendance/index';
 
 const WorkingHoursTab = lazy(() => import('./workers/WorkingHoursTab'));
@@ -62,6 +64,10 @@ const sectionOf = (t: TabKey): (typeof SECTIONS)[number] =>
   SECTIONS.find(s => (s.tabs as readonly TabKey[]).includes(t)) ?? SECTIONS[1];
 const tabsIn = (section: (typeof SECTIONS)[number]): typeof TABS[number][] =>
   section.tabs.flatMap(k => TABS.filter(t => t.key === k));
+const phonePageOptions = (current: TabKey): SelectOption[] => [
+  ...SECTIONS.flatMap(s => tabsIn(s).map(t => ({ value: t.key, label: t.label, group: s.label }))),
+  ...(current === 'leave' ? [{ value: 'leave', label: 'Leave', group: 'Staff' }] : []),
+];
 
 /** Tabs Hookka measures from factory job cards. The Conts has not decided what production time is for cleaning and
  *  repair jobs (owner, 26 Oct 2026), so they stay empty rather than show a made-up figure. Employee Performance
@@ -77,6 +83,7 @@ export default function EmployeesPage() {
   const tab: TabKey = isTab(asked) ? asked : 'working-hours';
   const setTab = (t: TabKey) => setParams(p => { const n = new URLSearchParams(p); n.set('tab', t); n.delete('month'); n.delete('day'); n.delete('year'); return n; }, { replace: true });
   const section = sectionOf(tab);
+  const [pinResetCount, setPinResetCount] = useState(0);
   const today = useApi<{ data: AttendanceLine[] }>('/attendance');
   const lines = today.data?.data ?? [];
   const present = lines.filter(l => l.punch).length;
@@ -91,7 +98,7 @@ export default function EmployeesPage() {
   else if (tab === 'punch-sites') body = <PunchSitesTab />;
   else if (tab === 'payroll') body = <PayrollTab />;
   else if (tab === 'advances') body = <AdvancesTab />;
-  else if (tab === 'employee-master') body = <EmployeesTab />;
+  else if (tab === 'employee-master') body = <EmployeesTab onPinReset={() => setPinResetCount(n => n + 1)} />;
   else if (tab === 'outside') body = <OutsideTab />;
   else if (tab === 'leave') body = <LeaveTab />;
   else if (tab === 'penalties') body = <PenaltiesTab />;
@@ -109,6 +116,7 @@ export default function EmployeesPage() {
       <PageHeader title="Employees & Attendance"
         sub={workers === undefined ? 'Worker attendance, production hours, and efficiency tracking'
           : `${workers} ${workers === 1 ? 'worker' : 'workers'}${!today.data ? '' : ` · ${present} clocked in today`} · attendance, production hours and efficiency`} />
+      <PinRequestsCard reloadKey={pinResetCount} />
       {/* The two lists are for finding a person on a phone: today's attendance figures would push them off the screen. */}
       <div className={tab === 'employee-master' || tab === 'outside' ? 'hidden md:block' : undefined}>
         <StatRow cols={4}>
@@ -120,12 +128,14 @@ export default function EmployeesPage() {
       </div>
 
       {/* The three sections as one Segmented track (Conts DS v2), the pages of the chosen one as tabs under it. */}
-      <div className="mt-5 mb-3">
+      <Select className="md:hidden mt-5 mb-5" size="lg" label="HR page" value={tab} options={phonePageOptions(tab)}
+        onChange={picked => { if (isTab(picked)) setTab(picked); }} />
+      <div className="mt-5 mb-3 max-md:hidden">
         <Segmented<(typeof SECTIONS)[number]['key']> label="Section" value={section.key}
           onChange={k => setTab(SECTIONS.find(s => s.key === k)!.tabs[0])}
           options={SECTIONS.map(s => ({ key: s.key, label: s.label }))} />
       </div>
-      <div className="mb-5 -mx-4 md:mx-0"><TabBar id="employees" label={`${section.label} pages`} tabs={tabsIn(section)} value={tab} onChange={setTab} /></div>
+      <div className="mb-5 max-md:hidden"><TabBar id="employees" label={`${section.label} pages`} tabs={tabsIn(section)} value={tab} onChange={setTab} /></div>
 
       <div role="tabpanel" id={panelId('employees')} aria-labelledby={tab === 'leave' ? undefined : tabId('employees', tab)}>
         <Suspense fallback={null}>{body}</Suspense>

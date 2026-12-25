@@ -10,7 +10,8 @@ import {
 } from "../vendor/scm/lib/so-variant-cascade";
 import { useQueryClient } from "@tanstack/react-query";
 import { authedFetch, type SaveProblem } from "../vendor/scm/lib/authed-fetch";
-import { contractLineEdits } from "./contractLineEdits";
+import { reportInBandFailure, type InBandFailure } from "../vendor/scm/lib/mutation-error";
+import { CONTRACT_DISCOUNT_CODE, contractLineEdits } from "./contractLineEdits";
 import { lineWriteFailure, lineWriteSaveMessage, type LineWriteFailure } from "../vendor/scm/lib/line-write-failures";
 import { amendmentVariants, amendmentRequestedUnitPriceSen, amendmentPriceFields } from "../vendor/scm/lib/so-amendment-line-diff";
 import { photoLabel, photoUploadFailure, photoUploadFailureMessage, unmatchedLinePhotos, type PhotoUploadFailure } from "../vendor/scm/lib/photo-upload-failures";
@@ -29,12 +30,14 @@ import { fairDayCheck, fairEditPatch, fairEventOf, fairPickValue, linkedEvent, t
 import { useStateWarehouseMappings } from "../vendor/scm/lib/state-warehouse-queries";
 import { todayMyt } from "../vendor/scm/lib/dates";
 import { addressLineProps } from "../lib/acColumnWidths";
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from "../lib/addressLineCopy";
 import { deriveProcessingDate } from "../lib/processingDate";
 import { paymentMethodCodeForValue } from "../vendor/scm/lib/payment-methods";
 import { companyRequiresStockLocation } from "../vendor/scm/lib/so-form-validate";
 import { useBranding } from "../hooks/useBranding";
 import { newIdempotencyKey, idempotentInit, useIdempotencyKey, useContentBoundIdempotencyKey, sendWithContentKey } from "../lib/idempotency";
 import { useRenovationDraft } from "../lib/renovation/renovationFormDraft";
+import { useSoInfoLists } from "../pages/projects/renovation/customerPropertyApi";
 import {
   buildAmendmentHeaderChanges,
   hasAmendmentHeaderChanges,
@@ -80,6 +83,7 @@ import type { ExtractedSlip } from "../vendor/scm/components/ScanOrderModal";
 import type { MobileScanPrefill } from "./MobileScan";
 import { ADD_LINE_LABEL } from "../vendor/scm/lib/add-line-handoff";
 import { MobileSkuPicker, type PickedSku } from "./MobileSkuPicker";
+import { amendQtyFields, formLineOf, isMeasuredUom, qtySaveFields } from "../vendor/scm/lib/so-line-measure";
 import {
   useMaintenanceConfig,
   useSpecialAddons,
@@ -155,6 +159,10 @@ type LineItem = {
   itemId: string;
   name: string;
   qty: string;
+  /* The SKU's unit and whether the saved line was a size: a SKU sold by length or area takes a decimal qty such as
+     20.5 FT, saved as one piece of that size (owner, 2 Dec 2026, option A; vendor/scm/lib/so-line-measure.ts). */
+  uom: string;
+  measured: boolean;
   price: string; // RM, as typed — display/default only; server recomputes
   /* Typed into the price box? Tells a deliberate RM 0 from an unpriced SKU.
      Client-only like overriddenKeys; sent as `zeroPriceIntended`, not stored. */
@@ -247,6 +255,10 @@ type SoItem = {
   item_group: string | null;
   qty: number | null;
   unit_price_sen: number | null;
+  measure?: string | number | null;
+  measure_uom?: string | null;
+  measure_rate_sen?: number | null;
+  sku_uom?: string | null;
   discount_sen: number | null;
   line_delivery_date: string | null;
   remark: string | null;
@@ -342,6 +354,12 @@ const specialsList = (val: unknown): string[] => {
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const num = (s: string) => parseFloat(String(s).replace(/,/g, "")) || 0;
+/* The qty a save sends: a size to three decimals on a SKU sold by length or area, else a whole count (at least 1). */
+const lineQty = (l: { qty: string; uom: string; measured: boolean }): number => {
+  const n = num(l.qty);
+  if (!(n > 0)) return 1;
+  return isMeasuredUom(l.uom) || l.measured ? Math.round(n * 1000) / 1000 : Math.max(1, Math.trunc(n));
+};
 const toSen = (s: string) => Math.round(num(s) * 100);
 // centi → a BARE editable ringgit string ("1,234.56") for seeding the price/amount
 // form fields. NOT a display formatter — it must stay prefix-free so num()/toSen
@@ -358,7 +376,7 @@ const FABRIC_SYNC_KEYS: readonly string[] = FABRIC_IDENTITY_KEYS;
 function newLine(): LineItem {
   return {
     key: uid(), addIdempotencyKey: newIdempotencyKey(), itemCode: "", itemGroup: "", itemId: "",
-    name: "", qty: "1", price: "0.00", ddate: "", remark: "", cat: "", priceAuthored: false,
+    name: "", qty: "1", uom: "", measured: false, price: "0.00", ddate: "", remark: "", cat: "", priceAuthored: false,
     variants: {}, overriddenKeys: [], photoKeys: [], photoFiles: [],
   };
 }
@@ -424,7 +442,7 @@ function buildItemBody(l: LineItem): Record<string, unknown> {
        never reach here unpicked (the save() guard blocks them); this is the
        headless scan-draft path. */
     description: l.itemCode.trim() ? l.name.trim() : "",
-    qty: num(l.qty) || 1,
+    ...qtySaveFields(lineQty(l), l.measured),
     unitPriceSen: toSen(l.price),
     /* Create items[] AND POST /:docNo/items: a TYPED 0 is free, an untouched 0 is unpriced. */
     ...zeroPriceClaim(toSen(l.price), l.priceAuthored === true),
@@ -522,7 +540,7 @@ export async function createDraftFromPrefill(prefill: MobileScanPrefill, idempot
     items,
   };
 
-  const res = await authedFetch<{ docNo: string }>(`/mfg-sales-orders`,
+  const res = await authedFetch<{ docNo: string } & InBandFailure>(`/mfg-sales-orders`,
     idempotentInit(idempotencyKey, { method: "POST", body: JSON.stringify(body) }));
   /* Was `return res?.docNo ?? ""` — flagged by fix/so-idempotency and taken here
      (reference_houzs_nullish_hides_ignorance). The `?? ""` turned "the server
@@ -534,6 +552,8 @@ export async function createDraftFromPrefill(prefill: MobileScanPrefill, idempot
      one ("Throws on failure so the caller can show a plain-language notify"),
      which the `??` quietly broke. */
   if (!res?.docNo) throw new Error("The order was not saved. Scan it again.");
+  /* D5 (#1126): the order is saved; a deposit it was handed but did not record is said, not dropped. */
+  reportInBandFailure("Order saved, but a payment was not recorded", res);
   return res.docNo;
 }
 
@@ -542,14 +562,17 @@ function lineFromItem(it: SoItem): LineItem {
   const base = newLine();
   const v = { ...((it.variants ?? {}) as Record<string, unknown>) };
   const cat = catForGroup(it.item_group);
+  const shown = formLineOf(it);
   return {
     ...base,
     itemId: it.id,
     itemCode: it.item_code ?? "",
     itemGroup: (it.item_group ?? "").toLowerCase(),
     name: it.description ?? it.item_code ?? "",
-    qty: String(it.qty ?? 1),
-    price: fromSen(it.unit_price_sen),
+    qty: String(shown.qty),
+    uom: it.measure_uom ?? it.sku_uom ?? "",
+    measured: shown.measured,
+    price: fromSen(shown.unitPriceSen),
     priceAuthored: true, // off the persisted row: a 0 IS its price (edit-DRAFT re-creates)
     ddate: (it.line_delivery_date ?? "").slice(0, 10),
     remark: it.remark ?? (typeof v.remark === "string" ? v.remark : ""),
@@ -683,6 +706,9 @@ export function MobileNewSO({
      only. Mirrors SoLineCard.tsx:236 (was `isAdminLevel(authStaff?.role)`). */
   const showSpecialPrices = false;
   const isEdit = mode === "edit" || mode === "edit-draft";
+  /* Conts: a renovation order is a contract once it is confirmed (owner, 21 Dec 2026). That takes its project and payment
+     terms, which this form does not ask for, so a new one is saved as a draft, dates and all. */
+  const isDraftOnly = useSoInfoLists().data?.ready === true && !isEdit;
 
   /* FIX A — real DB-backed SO dropdowns (was hardcoded arrays). Same hooks +
      optionsOrFallback the desktop SalesOrderNew uses; the fallback seed keeps the
@@ -850,6 +876,7 @@ export function MobileNewSO({
      CHANGED (an unchanged past date must not block the save), and the amendment
      needs a before-value for the frozen-field diff. */
   const [origDelivDate, setOrigDelivDate] = useState<string>("");
+  const [origPhone, setOrigPhone] = useState<string>("");
   /* PERSISTED State / Postcode / City — the other columns the processing lock
      freezes. Needed to diff what an amendment is actually requesting.
      City joined 2026-07-17: this screen already DISABLED City under the lock
@@ -980,6 +1007,7 @@ export function MobileNewSO({
         setName(h.debtor_name ?? "");
         setCustRef(h.customer_so_no ?? h.ref ?? "");
         setPhone(toE164(h.phone));
+        setOrigPhone(h.phone ?? "");
         setEmail(h.email ?? "");
         setCustType(h.customer_type ?? "");
         setBuildingType(h.building_type ?? "");
@@ -1431,6 +1459,7 @@ export function MobileNewSO({
   const buildSoValidateDraft = useCallback((asDraftFlag: boolean) => ({
     debtorName: name,
     phone,
+    origPhone,
     items: namedLines.map((l) => ({ itemCode: l.itemCode, itemGroup: l.itemGroup, variants: l.variants, qty: l.qty })),
     asDraft: asDraftFlag,
     isEdit,
@@ -1441,8 +1470,8 @@ export function MobileNewSO({
     companyCode: branding.companyCode,
     salesLocation,
     customerState: state,
-    processingDate: asDraftFlag ? "" : procDate,
-    customerDeliveryDate: asDraftFlag ? "" : delivDate,
+    processingDate: asDraftFlag && !isDraftOnly ? "" : procDate,
+    customerDeliveryDate: asDraftFlag && !isDraftOnly ? "" : delivDate,
     fillAddressLater: false,
     address1: addr1,
     postcode,
@@ -1457,7 +1486,7 @@ export function MobileNewSO({
       convertedFromDocNo: p.convertedFromDocNo ?? "",
       amountSen: toSen(p.amount),
     })),
-  }), [name, phone, namedLines, isEdit, outgoingVenueName, outgoingVenueId, fairPick, noFair, resolvedVenueName, linkedFair, linkedDay, canChangeSalesperson, outgoingSalespersonId, selfStaffMatch, branding.companyCode, salesLocation, state, procDate, delivDate, addr1, postcode, origProcDate, origDelivDate, origItems, pays]);
+  }), [name, phone, origPhone, namedLines, isEdit, isDraftOnly, outgoingVenueName, outgoingVenueId, fairPick, noFair, resolvedVenueName, linkedFair, linkedDay, canChangeSalesperson, outgoingSalespersonId, selfStaffMatch, branding.companyCode, salesLocation, state, procDate, delivDate, addr1, postcode, origProcDate, origDelivDate, origItems, pays]);
 
   /* The payment rows whose slip date falls outside the window (owner 2026-09-23).
      A blocker rather than a post-create failure: the payments are posted AFTER
@@ -1487,7 +1516,7 @@ export function MobileNewSO({
       : []),
   ], [emailErr, unpickedLines, outOfWindowPayments]);
 
-  const liveSoValidateDraft = useMemo(() => buildSoValidateDraft(false), [buildSoValidateDraft]);
+  const liveSoValidateDraft = useMemo(() => buildSoValidateDraft(isDraftOnly), [buildSoValidateDraft, isDraftOnly]);
   const { problems: soBackendProblems } = useSoValidate(liveSoValidateDraft, true);
   const soBlockingProblems = useMemo(() => [...soBackendProblems, ...soClientExtras], [soBackendProblems, soClientExtras]);
   const openSoBlockingList = () => {
@@ -1754,7 +1783,7 @@ export function MobileNewSO({
     itemCode: l.itemCode,
     itemGroup: l.itemGroup || "others",
     description: l.name.trim(),
-    qty: num(l.qty) || 1,
+    ...qtySaveFields(lineQty(l), l.measured),
     unitPriceSen: toSen(l.price),
     /* A persisted or typed 0 is claimed; a re-pick's seeded 0 is not, so the server keeps the stored price (BUG-63). */
     ...zeroPriceClaim(toSen(l.price), l.priceAuthored === true),
@@ -1773,8 +1802,8 @@ export function MobileNewSO({
   const lineChanged = (l: LineItem, snap: SoItem): boolean => {
     if (l.itemCode !== (snap.item_code ?? "")) return true;
     if ((l.itemGroup || "others") !== ((snap.item_group ?? "others").toLowerCase())) return true;
-    if ((num(l.qty) || 1) !== (snap.qty ?? 1)) return true;
-    if (toSen(l.price) !== (snap.unit_price_sen ?? 0)) return true;
+    if (lineQty(l) !== formLineOf(snap).qty) return true;
+    if (toSen(l.price) !== formLineOf(snap).unitPriceSen) return true;
     if (l.name.trim() !== (snap.description ?? "").trim()) return true;
     if ((l.ddate || "") !== ((snap.line_delivery_date ?? "").slice(0, 10))) return true;
     if (canonJson(buildVariants(l)) !== canonJson(snap.variants ?? {})) return true;
@@ -1866,8 +1895,9 @@ export function MobileNewSO({
       if (!amendmentLineChanged(l, snap)) continue; // nothing amendable moved
       const codeSame = l.itemCode === (snap.item_code ?? "");
       const variantsSame = canonJson(amendmentVariants(buildVariants(l))) === canonJson(amendmentVariants(snap.variants));
-      const priceSame = (requestedPriceSen(l) ?? (snap.unit_price_sen ?? 0)) === (snap.unit_price_sen ?? 0);
-      const qtyMoved = (num(l.qty) || 1) !== (snap.qty ?? 1);
+      const snapRate = formLineOf(snap).unitPriceSen;
+      const priceSame = (requestedPriceSen(l) ?? snapRate) === snapRate;
+      const qtyMoved = lineQty(l) !== formLineOf(snap).qty;
       const qtyOnly = codeSame && variantsSame && priceSame && qtyMoved;
       out.push({
         salesOrderItemId: l.itemId,
@@ -1875,7 +1905,7 @@ export function MobileNewSO({
         newItemCode: l.itemCode || undefined,
         // The remark rides newRemark below, never inside the variants an approval writes back.
         newVariants: amendmentVariants(buildVariants(l)) ?? undefined,
-        newQty: num(l.qty) || 1,
+        ...amendQtyFields(lineQty(l)),
         ...amendmentPriceFields({ unitPriceSen: toSen(l.price), priceAuthored: l.priceAuthored }), // omitted = null on the row = keep the stored price
         /* mig 0280 — send the remark only when it MOVED (desktop parity): a null
            new_remark is "not requested", which is what keeps the apply from
@@ -1915,7 +1945,7 @@ export function MobileNewSO({
         changeType: "ADD",
         newItemCode: l.itemCode,
         newVariants: buildVariants(l),
-        newQty: num(l.qty) || 1,
+        ...amendQtyFields(lineQty(l)),
         newUnitPriceSen: toSen(l.price),
         /* mig 0280 — desktop parity: an added line carries its typed remark to
            the mfg_sales_order_items.remark COLUMN, not only inside the variants
@@ -1930,8 +1960,8 @@ export function MobileNewSO({
   // ---- Mutations ------------------------------------------------------------
   async function save(asDraft = false) {
     setTouched(true);
-    const procOut = asDraft ? "" : procDate;
-    const delivOut = asDraft ? "" : delivDate;
+    const procOut = asDraft && !isDraftOnly ? "" : procDate;
+    const delivOut = asDraft && !isDraftOnly ? "" : delivDate;
     /* The one value bag the EDIT patch and the CREATE body are both built from
        (soHeaderPatchFrom), so the two can never drift. */
     const headerPatchInput: SoHeaderPatchInput = {
@@ -2025,11 +2055,8 @@ export function MobileNewSO({
            invalidates everything itself once the whole composite save settles. */
         // Captured once: the plan must ask about the SAME patch this branch sends.
         const directDirty = hasHeaderChanges(dirtyPatch);
-        if (contractOrder && directDirty) {
-          setSubmitting(false);
-          setError("A renovation contract's customer, address and dates are changed on its project. They follow to this order.");
-          return;
-        }
+        /* A renovation contract saves its customer, address and dates here like any order; the server copies the shared
+           ones to the project (owner, 24 Nov 2026). */
         if (amendmentMode && directDirty) {
           /* Attach the mandatory loaded token after the dirty check, so `version`
              never turns an otherwise-empty patch into a mutation. A 409 throws;
@@ -2047,8 +2074,10 @@ export function MobileNewSO({
           const snapOf = new Map(origItems.map((s) => [s.id, s]));
           const changesAmount = (l: (typeof allLines)[number]): boolean => {
             const snap = l.salesOrderItemId ? snapOf.get(l.salesOrderItemId) : undefined;
-            return !snap || l.changeType === "REMOVE" || (l.newItemCode ?? snap.item_code) !== snap.item_code
-              || (l.newQty ?? snap.qty) !== snap.qty || (l.newUnitPriceSen ?? snap.unit_price_sen) !== snap.unit_price_sen;
+            if (!snap) return true;
+            const comparableSen = (sen: number | null) => (snap.item_code === CONTRACT_DISCOUNT_CODE ? Math.abs(sen ?? 0) : sen);
+            return l.changeType === "REMOVE" || (l.newItemCode ?? snap.item_code) !== snap.item_code
+              || (l.newQty ?? snap.qty) !== snap.qty || comparableSen(l.newUnitPriceSen ?? snap.unit_price_sen) !== comparableSen(snap.unit_price_sen);
           };
           const saveOnly = voOrder ? allLines.filter((l) => l.changeType === "SPEC" && !changesAmount(l)) : [];
           const amLines = allLines.filter((l) => !saveOnly.includes(l));
@@ -2077,10 +2106,10 @@ export function MobileNewSO({
           // DIRECT_ONLY skips ONLY this block; the tail after it is shared.
           if (plan === "AMENDMENT" && contractOrder) {
             try {
-              const { edits, adds } = contractLineEdits(amLines, origItems);
-              if (edits.length + adds.length > 0) {
+              const { edits, adds, discountSen, discountRemark } = contractLineEdits(amLines, origItems);
+              if (edits.length + adds.length > 0 || discountSen !== undefined) {
                 amendCreatedRes = await authedFetch(`/renovation/sales-orders/${encodeURIComponent(docNo)}/line-edits`, {
-                  method: "POST", body: JSON.stringify({ edits, adds, title: "Changed on the sales order" }),
+                  method: "POST", body: JSON.stringify({ edits, adds, discountSen, discountRemark, title: "Changed on the sales order" }),
                 });
               }
             } catch (e) {
@@ -2392,13 +2421,13 @@ export function MobileNewSO({
               <div className="card-h"><span className="card-t">Customer</span></div>
               <div className="card-b" style={{ display: "flex", flexDirection: "column", gap: 9 }}>
                 <Field label="Customer Name *" error={touched && nameErr} scanned={scanned("name", name)}>
-                  <input className="fld-i" value={name} disabled={identityLocked} onChange={(e) => setName(e.target.value)} placeholder="e.g. Lim Mei Hua" />
+                  <input className="fld-i" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Lim Mei Hua" />
                 </Field>
                 <Field label="Phone *" error={touched && phoneErr} scanned={scanned("phone", phone)}>
-                  <PhoneInput className="fld-i" value={phone} disabled={identityLocked} onChange={setPhone} placeholder="1X-XXX XXXX" />
+                  <PhoneInput className="fld-i" value={phone} onChange={setPhone} placeholder="1X-XXX XXXX" />
                 </Field>
                 <Field label="Email" error={touched && emailErr}>
-                  <input className="fld-i" type="email" value={email} disabled={identityLocked} onChange={(e) => setEmail(e.target.value)} placeholder="Optional" />
+                  <input className="fld-i" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Optional" />
                 </Field>
                 <div style={{ display: "flex", gap: 9 }}>
                   {/* FIX A — Customer Type from so_dropdown_options (was hardcoded). */}
@@ -2446,11 +2475,11 @@ export function MobileNewSO({
               <div className="card-h"><span className="card-t">Emergency Contact</span><span className="card-sub">If we can't reach the customer</span></div>
               <div className="card-b" style={{ display: "flex", flexDirection: "column", gap: 9 }}>
                 <Field label="Contact Name">
-                  <input className="fld-i" value={ecName} disabled={identityLocked} onChange={(e) => setEcName(e.target.value)} placeholder="e.g. Lim Mei Hua" />
+                  <input className="fld-i" value={ecName} onChange={(e) => setEcName(e.target.value)} placeholder="e.g. Lim Mei Hua" />
                 </Field>
                 {/* FIX A — Relationship from so_dropdown_options (was hardcoded). */}
                 <Field label="Relationship">
-                  <select className="fld-i" value={ecRel} disabled={identityLocked} onChange={(e) => setEcRel(e.target.value)}>
+                  <select className="fld-i" value={ecRel} onChange={(e) => setEcRel(e.target.value)}>
                     <option value="">—</option>
                     {ecRel && !relationshipOpts.some((o) => o.value === ecRel) && (
                       <option value={ecRel}>{ecRel}</option>
@@ -2459,7 +2488,7 @@ export function MobileNewSO({
                   </select>
                 </Field>
                 <Field label="Phone">
-                  <PhoneInput className="fld-i" value={ecPhone} disabled={identityLocked} onChange={setEcPhone} placeholder="1X-XXX XXXX" />
+                  <PhoneInput className="fld-i" value={ecPhone} onChange={setEcPhone} placeholder="1X-XXX XXXX" />
                 </Field>
               </div>
             </div>
@@ -2544,7 +2573,7 @@ export function MobileNewSO({
                     ? "Changing a date here submits a VO — it applies once approved."
                     : "Set both dates together, or leave both empty to keep this a draft."}
                 </div>
-                <Field label="Note" scanned={scanned("note", note)}>
+                <Field label="Remarks" scanned={scanned("note", note)}>
                   <input className="fld-i" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Internal notes — SO detail only" />
                 </Field>
                 <div style={{ display: "flex", gap: 9 }}>
@@ -2569,11 +2598,11 @@ export function MobileNewSO({
                     all-at-once problems list, the field `*` + red mark below, and
                     the persistent "Can't save — N to fix" pill by Save. The rule
                     itself is unchanged (still in the backend collector). */}
-                <Field label={addressRequired ? "Address Line 1 *" : "Address Line 1"} error={touched && addressRequired && !addr1.trim()} scanned={scanned("addr1", addr1)}>
-                      <input className="fld-i" value={addr1} disabled={identityLocked} {...addressLineProps(setAddr1, { value: addr2, set: setAddr2 })} onChange={(e) => setAddr1(e.target.value)} placeholder="Unit, street, area" />
+                <Field label={addressRequired ? `${ADDRESS_LINE_1_LABEL} *` : ADDRESS_LINE_1_LABEL} error={touched && addressRequired && !addr1.trim()} scanned={scanned("addr1", addr1)}>
+                      <input className="fld-i" value={addr1} {...addressLineProps(setAddr1, { value: addr2, set: setAddr2 })} onChange={(e) => setAddr1(e.target.value)} placeholder={ADDRESS_LINE_1_PLACEHOLDER} />
                     </Field>
-                    <Field label="Address Line 2">
-                      <input className="fld-i" value={addr2} disabled={identityLocked} {...addressLineProps(setAddr2, null)} onChange={(e) => setAddr2(e.target.value)} placeholder="Apt, floor, building (optional)" />
+                    <Field label={ADDRESS_LINE_2_LABEL}>
+                      <input className="fld-i" value={addr2} {...addressLineProps(setAddr2, null)} onChange={(e) => setAddr2(e.target.value)} placeholder={ADDRESS_LINE_2_PLACEHOLDER} />
                     </Field>
                     {/* FIX A — cascading State → City → Postcode from my_localities
                         (desktop parity). When the dataset is present these are
@@ -2808,9 +2837,18 @@ export function MobileNewSO({
           <SaveBlockedIndicator problems={soBlockingProblems} onOpen={openSoBlockingList} />
         </div>
       )}
+      {!loading && isDraftOnly && (
+        <p style={{ margin: 0, padding: "0 16px 9px", textAlign: "center", fontSize: 11.5, lineHeight: 1.45, color: "var(--mut)" }}>
+          Saved as a draft here. Add its project and payment schedule on the computer, then confirm it there.
+        </p>
+      )}
       {!loading && (
         <footer id="nso-footer" className="actbar" style={{ display: "flex", gap: 9 }}>
-          {mode === "edit" ? (
+          {isDraftOnly ? (
+            <button className="btn" disabled={submitting} onClick={() => save(true)} style={{ flex: 1, opacity: submitting ? 0.6 : 1 }}>
+              {submitting ? "Saving…" : "Save draft"}
+            </button>
+          ) : mode === "edit" ? (
             <button className="btn" disabled={submitting || migratedLocked} onClick={() => save(false)} style={{ flex: 1, opacity: submitting || migratedLocked ? 0.6 : 1 }}>
               {submitting ? (amendmentMode && !voOrder ? "Submitting…" : "Saving…") : migratedLocked ? "View only" : voOrder ? "Save" : amendmentMode ? "Submit Amendment" : "Save Changes"}
             </button>
@@ -2865,6 +2903,9 @@ export function MobileNewSO({
             itemGroup: group,
             name: (sku.name ?? "").trim() || code,
             cat: nextCat,
+            uom: sku.uom ?? "",
+            /* A whole qty on a SKU not sold by size: a decimal typed for the previous SKU drops to its whole part. */
+            qty: isMeasuredUom(sku.uom) ? base.qty : String(Math.max(1, Math.trunc(num(base.qty) || 1))),
             price: fromSen(sku.unitPriceSen),
             priceAuthored: false, // seeded, not typed (BUG-63)
             variants: seededVariants,
@@ -3268,7 +3309,10 @@ function LineCard({
             <div className="qty-step">
               <button type="button" aria-label="Decrease qty" disabled={(num(line.qty) || 1) <= 1}
                 onClick={() => onChange({ qty: String(Math.max(1, (num(line.qty) || 1) - 1)) })}>{"−"}</button>
-              <input className="fld-i" inputMode="numeric" aria-label="Qty" value={line.qty} onChange={(e) => onChange({ qty: e.target.value })} />
+              {/* A SKU sold by length or area takes a size such as 20.5 (owner, 2 Dec 2026); others stay whole. */}
+              <input className="fld-i" inputMode={isMeasuredUom(line.uom) ? "decimal" : "numeric"} aria-label="Qty" value={line.qty}
+                onChange={(e) => onChange({ qty: e.target.value.replace(/[^0-9.]/g, "").replace(/(\..*)\./g, "$1") })}
+                onBlur={() => { if (!isMeasuredUom(line.uom) && !line.measured) onChange({ qty: String(Math.max(1, Math.trunc(num(line.qty)) || 1)) }); }} />
               <button type="button" aria-label="Increase qty"
                 onClick={() => onChange({ qty: String((num(line.qty) || 1) + 1) })}>{"+"}</button>
             </div>

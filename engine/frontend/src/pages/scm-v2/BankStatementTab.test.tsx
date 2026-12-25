@@ -13,7 +13,8 @@
 //   • leaving a movement out demands a reason, because it leaves the difference
 //     for ever.
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, test, vi, afterEach } from 'vitest';
 import type { BankLine, Reconciliation, LedgerEntry } from './bank-queries';
 
@@ -78,10 +79,11 @@ let unmatched: LedgerEntry[] = [];
 let statementPeriod = { period_from: '2026-08-01', period_to: '2026-08-12' };
 const periodMutate = vi.fn();
 const autoMatchMutate = vi.fn();
-let autoMatchResult: { matched: number; jeNos: string[]; contraPairs: number } | undefined;
+let autoMatchResult: { matched: number; jeNos: string[]; contraPairs: number; bookingComLeft?: string[]; ownersLeft?: string[] } | undefined;
 afterEach(() => { unmatched = []; recon = RECON; lines = [LINE, SPLIT, OTHER]; statementPeriod = { period_from: '2026-08-01', period_to: '2026-08-12' }; });
 
-vi.mock('./bank-queries', () => ({
+vi.mock('./bank-queries', async (importOriginal) => ({
+  leftForYou: (await importOriginal<typeof import('./bank-queries')>()).leftForYou,
   useBankSetup: () => ({ data: { accounts: [{ account_code: '310-0010', bank_code: 'MBB', account_no: '0000564418610346', statement_format: 'CSV', is_active: true, ready: true }], recognises: ['MBB', 'PBB', 'AEON', 'HLB'] }, isLoading: false }),
   useBankStatements: () => ({ data: { statements: [{ id: 1, account_code: '310-0010', file_name: 'aug.csv', period_from: '2026-08-01', period_to: '2026-08-12', line_count: 9, skipped_lines: 1, in_sen: 3032963, out_sen: 352894, opening_balance_sen: null, closing_balance_sen: null, status: 'OPEN', uploaded_by: 'Tester', created_at: '', open_count: 3, open_sen: 312306, open_payout_count: 2 }] }, isLoading: false }),
   useBankStatement: () => ({
@@ -96,6 +98,7 @@ vi.mock('./bank-queries', () => ({
   useUploadBankStatement: () => ({ mutate: uploadMutate, isPending: false }),
   useBookBankReceipt: () => ({ mutate: bookMutate, mutateAsync: bookMutateAsync, isPending: false, isError: false, error: null }),
   useMatchBankLine: () => ({ mutate: matchMutate, isPending: false, isError: false, error: null }),
+  useConfirmBankReceipt: () => ({ mutate: vi.fn(), isPending: false, isError: false, error: null, data: undefined }),
   useMatchBankGroup: () => ({ mutate: groupMutate, isPending: false, isError: false, error: null }),
   useSetStatementPeriod: () => ({ mutate: periodMutate, isPending: false, isError: false, error: null }),
   useAutoMatchStatement: () => ({ mutate: autoMatchMutate, isPending: false, isError: false, error: null, data: autoMatchResult }),
@@ -103,10 +106,23 @@ vi.mock('./bank-queries', () => ({
   useUndoBankLine: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
+/* Where a kept charge may be booked (owner 2026-09-30) — read lazily, so the
+   list below is only reached once a test opens that form. */
+vi.mock('./settlement-queries', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./settlement-queries')>()),
+  useChargeChoices: () => ({
+    data: {
+      chargeAccounts: [{ accountCode: '900-T003', accountName: 'TERMINAL RENTAL CHARGES' }, { accountCode: '900-T009', accountName: 'MERCHANT FEE' }],
+      feeAccountByAcquirer: { GHL: '900-T009' },
+    },
+    isError: false, error: null,
+  }),
+}));
+
 import { BankStatementTab } from './BankStatementTab';
 
 const openStatement = () => {
-  render(<BankStatementTab />);
+  render(<MemoryRouter><BankStatementTab /></MemoryRouter>);
   fireEvent.click(screen.getByText('Reconcile'));
 };
 
@@ -145,13 +161,11 @@ describe('what the books hold that the bank has not shown', () => {
   test('a candidate entry names its document and its customer when the server has them (docs/bugs/0918)', () => {
     lines = [{ ...IN_BOOKS, entryCandidates: [{ ...IN_BOOKS.entryCandidates[0]!, reference: '2990DraftOR-2608-005 · 2990-SO-2608-067', who: 'NG KAH YEE' }] }];
     openStatement();
-    expect(screen.getByText(/2990DraftOR-2608-005 · 2990-SO-2608-067 · NG KAH YEE/)).toBeTruthy();
+    /* The same words, the order a door to itself (owner 2026-11-10: 我希望这里也可以点开so). */
+    const order = screen.getByRole('link', { name: '2990-SO-2608-067' });
+    expect(order.getAttribute('href')).toBe('/scm/sales-orders/2990-SO-2608-067');
+    expect(order.closest('div')!.textContent).toBe('2990DraftOR-2608-005 · 2990-SO-2608-067 · NG KAH YEE');
     lines = [LINE, SPLIT, OTHER];
-  });
-
-  test('the month box says a dated file it names covers the whole month', () => {
-    render(<BankStatementTab />);
-    expect(screen.getByText(/covers that whole month/)).toBeTruthy();
   });
 });
 
@@ -312,10 +326,31 @@ describe('matching the obvious ones', () => {
     openStatement();
     fireEvent.click(screen.getByText('Match the obvious ones now'));
     expect(autoMatchMutate.mock.calls[0]?.[0]).toBe(1);
-    expect(screen.getByText(/3 matched by amount and name/)).toBeTruthy();
+    /* Matched by the voucher a line names or by amount and name: the count and the entries (owner 2026-11-10). */
+    expect(screen.getByText(/3 matched — JE-1, JE-2, JE-3/)).toBeTruthy();
+    expect(screen.getByText(/carry a voucher's number/)).toBeTruthy();
     /* And the pair the bank reversed (docs/bugs/0817). */
     expect(screen.getByText(/1 pair the bank reversed left out/)).toBeTruthy();
     autoMatchResult = undefined;
+  });
+
+  /* Owners paid on one voucher are a line each on the bank: it is matched when all are there, and says when not. */
+  test('what it could not finish is said in the server\'s words', () => {
+    autoMatchResult = { matched: 0, jeNos: [], contraPairs: 0, bookingComLeft: ['BKG-TEST-1: no stay for it.'], ownersLeft: ['PV-TEST-1 pays 3 units and the bank shows 1 of them, so it is not matched yet.'] };
+    openStatement();
+    expect(screen.getByText('BKG-TEST-1: no stay for it.')).toBeTruthy();
+    expect(screen.getByText(/PV-TEST-1 pays 3 units/)).toBeTruthy();
+    autoMatchResult = undefined;
+  });
+
+  test('a line matched or posted by itself for another reason names it', () => {
+    for (const [reason, said] of [['owners', /a unit on the voucher that pays the owners/], ['booking.com', /the Booking.com stay it pays/], ['receipt+name', /its receipt confirmed by itself/]] as const) {
+      lines = [{ ...OTHER, state: 'POSTED', posted_je_no: 'JE-TEST-1', matches: [{ je_no: 'JE-TEST-1', amount_sen: -2500, match_reason: reason }] }];
+      openStatement();
+      fireEvent.click(screen.getByText('Show'));
+      expect(screen.getByText(said)).toBeTruthy();
+      cleanup();
+    }
   });
 
   test('a movement matched by the rule says so where it is listed as dealt with', () => {
@@ -324,31 +359,44 @@ describe('matching the obvious ones', () => {
     fireEvent.click(screen.getByText('Show'));
     expect(screen.getByText(/matched by amount and name/)).toBeTruthy();
   });
-});
 
-describe('the year-and-month box', () => {
-  test('says it also files a statement that carries no transactions', () => {
-    render(<BankStatementTab />);
-    expect(screen.getByLabelText('Statement month')).toBeTruthy();
-    expect(screen.getByText(/no transactions at all/)).toBeTruthy();
+  /* Owner 2026-11-10: 银行单上写着 PV 号码的，直接配那张 PV，不管差几天. */
+  test('a movement matched to the voucher its line names says so', () => {
+    lines = [{ ...OTHER, state: 'POSTED', posted_je_no: '2990-JE-2610-0362', matches: [{ je_no: '2990-JE-2610-0362', amount_sen: -2500, match_reason: 'amount+document' }] }];
+    openStatement();
+    fireEvent.click(screen.getByText('Show'));
+    expect(screen.getByText(/matched by the voucher number on the bank's line/)).toBeTruthy();
+    expect(screen.queryByText(/matched by amount and name/)).toBeNull();
+  });
+
+  /* Owner 2026-11-17: 他应该和 merchant 一样我只要对一边 — a QR credit its report accounts for matched itself. */
+  test('a QR credit that matched itself says the merchant report agrees', () => {
+    lines = [{ ...OTHER, state: 'POSTED', posted_je_no: '2990-JE-2611-0430', matches: [{ je_no: '2990-JE-2611-0430', amount_sen: 61500, match_reason: 'qr+report' }] }];
+    openStatement();
+    fireEvent.click(screen.getByText('Show'));
+    expect(screen.getByText(/matched by itself: the merchant report agrees/)).toBeTruthy();
   });
 });
 
 describe('the list of statements read', () => {
   test('says how much of each is still undecided, and how much of that is card money', () => {
-    render(<BankStatementTab />);
+    render(<MemoryRouter><BankStatementTab /></MemoryRouter>);
     expect(screen.getByText('3 of 9 · 2 card payout(s)')).toBeTruthy();
   });
 
-  test('names which acquirers can be recognised at all', () => {
-    render(<BankStatementTab />);
-    expect(screen.getByText(/Card money is recognised for MBB, PBB, AEON, HLB/)).toBeTruthy();
+  /* The upload is the page's Upload drawer now (BankUpload.test.tsx); the list keeps one door to it. */
+  test('opens the Upload drawer, and carries no upload box of its own', () => {
+    const onUpload = vi.fn();
+    render(<BankStatementTab onUpload={onUpload} />);
+    expect(screen.queryByLabelText('Bank statement file')).toBeNull();
+    fireEvent.click(screen.getByText('Upload statement'));
+    expect(onUpload).toHaveBeenCalledTimes(1);
   });
 
   /* One account's files at a time (owner 2026-09-13: 无法分辨), the tab
      naming the bank the way the upload box does. */
   test('lists the files one account at a time, the tab naming the bank', () => {
-    render(<BankStatementTab />);
+    render(<MemoryRouter><BankStatementTab /></MemoryRouter>);
     const tab = screen.getByRole('tab', { name: 'MBB · 310-0010' });
     expect(tab.getAttribute('aria-selected')).toBe('true');
     expect(screen.getByText('aug.csv')).toBeTruthy();
@@ -535,10 +583,54 @@ describe('a movement still to decide', () => {
   });
 });
 
+/* Owner 2026-09-30 (这个RM54 是charges 来的，和之前的public bank一样): GHL paid
+   RM 3,128.40 against a report owed RM 3,182.40, and sends no advice to book the
+   RM 54.00 on — the credit books with the charge, or not at all. */
+describe('a credit short by a charge the acquirer kept', () => {
+  const KEPT: BankLine = {
+    ...LINE, id: 4, line_no: 11, acquirer_code: 'GHL', amount_sen: 312840, kind: 'PAYOUT_UNSURE', matched_batch_id: null,
+    candidates: [{ id: 9, acquirerCode: 'GHL', fileName: 'ghl-2908.csv', periodFrom: '2026-08-29', periodTo: '2026-08-29', payableSen: 318240, outstandingSen: 318240 }],
+  };
+
+  test('offers to book what the bank kept, and sends the credit and the charge together', () => {
+    lines = [KEPT];
+    openStatement();
+    fireEvent.click(screen.getByLabelText('Report ghl-2908.csv for line 11'));
+    expect(screen.getByText('RM 54.00 too much')).toBeTruthy();
+    const button = screen.getByText('Money received').closest('button') as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+
+    fireEvent.click(screen.getByLabelText('The bank kept RM 54.00 for line 11'));
+    /* The acquirer's fee account first; the one Finance picks wins. */
+    const account = screen.getByLabelText('Charge account for line 11') as HTMLSelectElement;
+    expect(account.value).toBe('900-T009');
+    fireEvent.change(account, { target: { value: '900-T003' } });
+    /* Not without saying what it was for. */
+    expect(button.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('What the bank kept it for, line 11'), { target: { value: 'GHL terminal rental' } });
+    expect(button.disabled).toBe(false);
+
+    fireEvent.click(button);
+    expect(bookMutate).toHaveBeenCalledWith({
+      lineId: 4,
+      allocations: [{ batchId: 9, amountSen: 312840 }],
+      charge: { batchId: 9, amountSen: 5400, accountCode: '900-T003', note: 'GHL terminal rental' },
+    });
+  });
+
+  test('offers nothing when the credit is MORE than the report — that is not a charge', () => {
+    lines = [{ ...KEPT, amount_sen: 318240 + 5400 }];
+    openStatement();
+    fireEvent.click(screen.getByLabelText('Report ghl-2908.csv for line 11'));
+    expect(screen.getByText('RM 54.00 short')).toBeTruthy();
+    expect(screen.queryByLabelText('The bank kept RM 54.00 for line 11')).toBeNull();
+  });
+});
+
 describe('what is in the books and not on the statement', () => {
   test('is its own section, named, not a count', () => {
     lines = [LINE];
-    render(<BankStatementTab />);
+    render(<MemoryRouter><BankStatementTab /></MemoryRouter>);
     fireEvent.click(screen.getByText('Reconcile'));
     /* With none, the section stays off the screen rather than showing a zero. */
     expect(screen.queryByText(/In the books, not on this statement/)).toBeNull();
@@ -714,37 +806,6 @@ describe('every certain payout at once', () => {
   });
 });
 
-/* ── The bank's monthly statement PDF (owner 2026-09-14: 也支持 csv，也支持 pdf;
-   docs/bugs/0869): the browser reads its text with positions and the upload
-   carries it marked as a PDF; a CSV goes as it always did. ────────────────── */
-describe('uploading a statement PDF', () => {
-  const pick = async (file: File) => {
-    render(<BankStatementTab />);
-    fireEvent.change(screen.getByLabelText('Bank account'), { target: { value: '310-0010' } });
-    const input = screen.getByLabelText('Bank statement file') as HTMLInputElement;
-    expect(input.accept).toContain('.pdf');
-    fireEvent.change(input, { target: { files: [file] } });
-    const go = () => screen.getByText('Upload bank statement').closest('button') as HTMLButtonElement;
-    await waitFor(() => expect(go().disabled).toBe(false));
-    fireEvent.click(go());
-    expect(uploadMutate).toHaveBeenCalledTimes(1);
-    return uploadMutate.mock.calls[0]![0] as { fileName: string; format: string; content: string; accountCode: string };
-  };
-
-  test('a picked .pdf is sent as its extracted text, marked PDF', async () => {
-    uploadMutate.mockReset();
-    const sent = await pick(new File(['%PDF-1.4'], 'MBBcurrent_564418759397_2026-08-31.pdf', { type: 'application/pdf' }));
-    expect(sent).toMatchObject({ accountCode: '310-0010', fileName: 'MBBcurrent_564418759397_2026-08-31.pdf', format: 'PDF' });
-    expect(JSON.parse(sent.content)).toMatchObject({ kind: 'houzs-pdf-text/1', pages: [{ lines: [{ y: 693 }] }] });
-  });
-
-  test('a picked .csv is sent as its text, marked CSV, as it always was', async () => {
-    uploadMutate.mockReset();
-    const sent = await pick(new File(['EFFECT DATE|AMOUNT\n20260605|100'], 'aug.csv', { type: 'text/csv' }));
-    expect(sent).toMatchObject({ fileName: 'aug.csv', format: 'CSV', content: 'EFFECT DATE|AMOUNT\n20260605|100' });
-  });
-});
-
 /* ── A decision that changes under an open row (docs/bugs/0870). The matcher
    decides every line again on each read; a row drawn as "check which" whose
    decision becomes "one payout for several reports" must show the reports
@@ -763,7 +824,7 @@ describe('a row whose decision changes under it', () => {
       ],
     };
     lines = [before];
-    const r = render(<BankStatementTab />);
+    const r = render(<MemoryRouter><BankStatementTab /></MemoryRouter>);
     fireEvent.click(screen.getByText('Reconcile'));
     /* Undecided: every report offered, nothing ticked, the button dead. */
     expect(screen.getAllByRole('checkbox', { name: /Report .* for line 12/ })).toHaveLength(4);
@@ -775,7 +836,7 @@ describe('a row whose decision changes under it', () => {
       split: [{ batchId: 21, amountSen: 166869 }, { batchId: 22, amountSen: 312660 }, { batchId: 23, amountSen: 333640 }],
       note: '3 of PBB\'s reports add up to RM 8,131.69 exactly — 2990HOMESB_CSV_20260703.csv RM 1,668.69 + 2990HOMESB_CSV_20260704.csv RM 3,126.60 + 2990HOMESB_CSV_20260705.csv RM 3,336.40. Check them and record it.',
     }];
-    r.rerender(<BankStatementTab />);
+    r.rerender(<MemoryRouter><BankStatementTab /></MemoryRouter>);
     const ticked = screen.getAllByRole('checkbox', { name: /Report .* for line 12/ }) as HTMLInputElement[];
     expect(ticked.map((c) => [c.getAttribute('aria-label'), c.checked])).toEqual([
       ['Report 2990HOMESB_CSV_20260703.csv for line 12', true],
@@ -790,5 +851,64 @@ describe('a row whose decision changes under it', () => {
       lineId: 12,
       allocations: [{ batchId: 21, amountSen: 166869 }, { batchId: 22, amountSen: 312660 }, { batchId: 23, amountSen: 333640 }],
     });
+  });
+});
+
+/* The bank's DuitNow QR credit (owner 2026-11-09: 0000PP 是 qr direct 去 bank 的，
+   不算卡机的 → 「A 照传，做」). Hong Leong pays a day's QR money as one credit; the
+   money is already in the books through the QR sales, so the row names those
+   sales and matches the credit to their entries in one press — and never offers
+   to book it again as a card payout. */
+describe('a DuitNow QR credit', () => {
+  const QR: BankLine = {
+    ...LINE, id: 21, line_no: 42, booked_on: '2026-11-02', description: 'CA Credit Advice', reference: '00005992284 MERCHAN T 20261031',
+    amount_sen: 550000, charge_sen: 0, kind: 'QR', acquirer_code: 'HLB', trading_date: '2026-10-31', merchant_no: '00005992284',
+    matched_batch_id: null, candidates: [], entryCandidates: [],
+    note: 'DuitNow QR money for 2026-10-31 — 00005992284_20261031.CSV: 2990-SO-2611-077 RM 3,500.00 + 2990-SO-2611-019 RM 2,000.00, already in the books on this account. These are those entries.',
+    qr_sales: {
+      batchId: 384, fileName: '00005992284_20261031.CSV', tradingDate: '2026-10-31',
+      sales: [
+        { docNo: '2990-SO-2611-077', amountSen: 350000, jeNo: '2990-JE-2611-0500' },
+        { docNo: '2990-SO-2611-019', amountSen: 200000, jeNo: '2990-JE-2610-0448' },
+      ],
+      waiting: [], jeNos: ['2990-JE-2611-0500', '2990-JE-2610-0448'], ready: true,
+      clue: 'DuitNow QR money for 2026-10-31 — 00005992284_20261031.CSV: … These are those entries.',
+    },
+  };
+
+  test('it reads as QR money, names its sales, and one press matches it to their entries', () => {
+    lines = [QR];
+    openStatement();
+    expect(screen.getByText('DuitNow QR money')).toBeTruthy();
+    expect(screen.getByText('2990-SO-2611-019')).toBeTruthy();
+    expect(screen.queryByText('Money received')).toBeNull();
+    fireEvent.click(screen.getByText('These are the QR sales'));
+    expect(groupMutate).toHaveBeenCalledWith({ lineIds: [21], jeNos: ['2990-JE-2611-0500', '2990-JE-2610-0448'] });
+  });
+
+  test('while a QR line has no sale linked it says so, and offers no press', () => {
+    lines = [{
+      ...QR,
+      note: 'DuitNow QR money for 2026-10-31 — 00005992284_20261031.CSV: link the sale for line 17 (RM 3,500.00) on Merchant Recon first.',
+      qr_sales: { ...QR.qr_sales!, ready: false, jeNos: [], waiting: [{ lineNo: 17, txnDate: '2026-10-31', grossSen: 350000 }],
+        clue: 'DuitNow QR money for 2026-10-31 — 00005992284_20261031.CSV: link the sale for line 17 (RM 3,500.00) on Merchant Recon first.' },
+    }];
+    openStatement();
+    expect(screen.getAllByText(/link the sale for line 17/)).toHaveLength(1);
+    expect(screen.getByText(/line 17 · RM 3,500.00 — no sale linked yet/)).toBeTruthy();
+    expect(screen.queryByText('These are the QR sales')).toBeNull();
+  });
+});
+
+/* Owner 2026-11-10 (2990 October): 我希望这里也可以点开so, 点开后也可以返回这里 — the file
+   screen's outstanding list carries the same doors as the month's. */
+describe("an order in an entry's document", () => {
+  test('opens the whole order; the receipt stays text', () => {
+    unmatched = [{ jeNo: '2990-JE-2610-0093', entryDate: '2026-10-07', sourceType: 'SOPAY', sourceDocNo: 'p-1', debitSen: 210000, creditSen: 0, reference: '2990-DraftOR-2610-019 · 2990-SO-2609-016', partyName: null, carried: false }];
+    render(<MemoryRouter><BankStatementTab /></MemoryRouter>);
+    fireEvent.click(screen.getByText('Reconcile'));
+    const list = screen.getByText(/Outstanding items — in the books, not yet on the bank/).closest('section') as HTMLElement;
+    expect(within(list).getByRole('link', { name: '2990-SO-2609-016' }).getAttribute('href')).toBe('/scm/sales-orders/2990-SO-2609-016');
+    expect(within(list).queryByRole('link', { name: '2990-DraftOR-2610-019' })).toBeNull();
   });
 });

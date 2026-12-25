@@ -1,9 +1,11 @@
 // Conts only (not part of Houzs's code): /scm/petty-cash/:id — one department's float: the balance, and every receipt
 // handed in on it for a month, with photos (finance, chew 28 Oct 2026: 收据照片、按月份筛选和导出 Excel). Finance checks
 // each receipt (choosing the account), rejects with a reason, records money repaid or returned, writes off, tops the
-// float up, and exports the month to Excel. SOP 6; design §4.5, §4.7.
+// float up, and exports the month to Excel. SOP 6; design §4.5, §4.7. A receipt that is no formal invoice is marked
+// so (No formal invoice): the person sends the formal invoice from My claims (chew, 18 Dec 2026; FormalInvoiceControl).
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { writeScmHandoff } from "../lib/scmHandoffStorage";
 import { PageHeader } from "../components/Layout";
 import { Button } from "../components/Button";
 import { StatCard } from "../components/StatCard";
@@ -13,10 +15,13 @@ import { useChoice } from "../vendor/scm/components/ChoiceDialog";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { useAuth } from "../auth/AuthContext";
 import { fmtSenPlain } from "../vendor/shared/format";
-import { RECEIPT_STATUS, financeReceiptFileUrl, pettyPath, useFinanceAction, useFloatReceipts, type Receipt } from "./claimsQueries";
+import { RECEIPT_STATUS, financeReceiptFileUrl, pettyPath, useFinanceAction, useFloatReceipts, type ClaimLine, type Receipt } from "./claimsQueries";
 import { FileButtons, Money, thisMonth, useChooseBank, usePettyOptions } from "./ClaimsParts";
 import { useLineDepartmentLabel } from "./SubDepartmentSelect";
 import { exportPettyCash } from "./pettyCashExport";
+import { FormalInvoiceControl, formalInvoiceLine } from "./FormalInvoiceControl";
+import { projectLabel } from "./Pickers";
+import { useProjectOptions } from "./projectLimitQueries";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
 
 const ringgitToSen = (v: string): number | null => {
@@ -25,6 +30,8 @@ const ringgitToSen = (v: string): number | null => {
 };
 /** As ringgitToSen, but 0 (or blank) is allowed: the cash a keeper held at the start may be nothing. */
 const ringgitToSen0 = (v: string): number | null => (v.trim() === "" || Number(v.replace(/[,\s]/g, "").replace(/^RM/i, "")) === 0 ? 0 : ringgitToSen(v));
+/** What the lines say, each thing once: a claim for several POs often repeats itself. */
+const eachOnce = (said: (string | null | undefined)[]): string => [...new Set(said.filter(Boolean))].join("; ");
 
 export function PettyCashFloat() {
   const { id = "" } = useParams();
@@ -54,21 +61,45 @@ export function PettyCashFloat() {
 
   const f = q.data?.float;
   const receipts = q.data?.receipts ?? [];
+  /* A line's project by its name and code, on screen and in the export (finance, 9 Dec 2026: "project 315" said
+     nothing about which project it was). */
+  const projects = useProjectOptions();
+  const projectName = (id: number) => {
+    const p = projects.data?.projects.find((x) => x.id === id);
+    return p ? projectLabel(p) : `project ${id}`;
+  };
+  /** A line's amount and the project it is for: a PO for two projects has a line for each, with the same words. */
+  const lineAmount = (l: ClaimLine) => `RM ${fmtSenPlain(l.amountSen)}${l.projectId != null ? ` for ${projectName(l.projectId)}` : ""}`;
   const waiting = receipts.filter((r) => r.status === "HANDED_IN");
   const accountName = (code: string | null) => (code ? opts.data?.expenseAccounts.find((a) => a.code === code)?.name ?? code : "—");
 
+  /** An account for each of these lines, asked one by one; the first one chosen can go on the rest, as a claim for
+      several POs has a line for each (chew, 16 Dec 2026). Null when finance closes the list. */
+  const askAccounts = async (lines: ClaimLine[], ask: (l: ClaimLine) => { title: string; body: string }): Promise<string[] | null> => {
+    const options = (opts.data?.expenseAccounts ?? []).map((a) => ({ value: a.code, label: `${a.code} ${a.name}` }));
+    const codes: string[] = [];
+    for (const l of lines) {
+      const code = await choose({ ...ask(l), options });
+      if (!code) return null;
+      codes.push(code);
+      const rest = lines.length - 1;
+      if (codes.length > 1 || rest === 0) continue;
+      const how = await choose({
+        title: `${code} ${accountName(code)} for the other ${rest === 1 ? "line" : `${rest} lines`} too?`,
+        options: [{ value: "all", label: rest === 1 ? "Yes, for both" : `Yes, for all ${lines.length}` }, { value: "each", label: "No, choose for each line" }],
+      });
+      if (!how) return null;
+      if (how === "all") return lines.map(() => code);
+    }
+    return codes;
+  };
   /** Finance chooses the account for every line that has none, then the receipt is checked and booked. */
   const linesWithAccounts = async (r: Receipt) => {
-    const out = [];
-    for (const l of r.lines) {
-      const code = l.accountCode ?? await choose({
-        title: `What was ${l.description ?? r.vendorName ?? r.receiptNo} for?`, body: `RM ${fmtSenPlain(l.amountSen)} — handed in by ${r.submitterName}`,
-        options: (opts.data?.expenseAccounts ?? []).map((a) => ({ value: a.code, label: `${a.code} ${a.name}` })),
-      });
-      if (!code) return null;
-      out.push({ ...l, accountCode: code });
-    }
-    return out;
+    const open = r.lines.filter((l) => !l.accountCode);
+    const codes = await askAccounts(open, (l) => ({
+      title: `What was ${l.description ?? r.vendorName ?? r.receiptNo} for?`, body: `${lineAmount(l)} — handed in by ${r.submitterName}`,
+    }));
+    return codes && r.lines.map((l) => ({ ...l, accountCode: l.accountCode ?? codes[open.indexOf(l)] }));
   };
   const check = async (r: Receipt) => {
     const lines = await linesWithAccounts(r);
@@ -87,6 +118,20 @@ export function PettyCashFloat() {
     const ask = waiting.length - ready.length;
     if (!(await confirm({ title: `Check ${ready.length} receipt${ready.length === 1 ? "" : "s"}?`, body: ask ? `${ask} more need an account chosen first; check those one by one.` : "Each is booked on the account it names.", confirmLabel: "Check" }))) return;
     if (ready.length) await run(`${pettyPath}/receipts/check`, { items: ready.map((r) => ({ id: r.id })) });
+  };
+  /** Finance changes a line's account after it was first saved (finance, 9 Dec 2026): before the check, or after it,
+      when the receipt's journal is reversed and booked again on the new account, on the day it was booked. */
+  const changeAccount = async (r: Receipt) => {
+    const saved = r.lines.filter((l) => l.id);
+    const codes = await askAccounts(saved, (l) => ({
+      title: `Account for ${l.description ?? r.vendorName ?? r.receiptNo}`,
+      body: `${lineAmount(l)} — now ${l.accountCode ? `${l.accountCode} ${accountName(l.accountCode)}` : "no account"}`,
+    }));
+    if (!codes) return;
+    const lines = saved.map((l, i) => ({ id: l.id, accountCode: codes[i] }));
+    if (!lines.length || lines.every((x) => r.lines.find((l) => l.id === x.id)?.accountCode === x.accountCode)) return;
+    if (r.status === "CHECKED" && !(await confirm({ title: `Book ${r.receiptNo} again?`, body: "Its journal is reversed and booked again on the new account, on the same date.", confirmLabel: "Change account" }))) return;
+    await run(`${pettyPath}/receipts/${r.id}/accounts`, { lines });
   };
   const reject = async (r: Receipt) => {
     const reason = await prompt({ title: `Reject ${r.receiptNo}?`, body: `${r.submitterName} owes the float RM ${fmtSenPlain(r.amountSen)} until a proper receipt or the money comes back.`,
@@ -113,7 +158,7 @@ export function PettyCashFloat() {
   };
   const changeFloat = async () => {
     if (!f) return;
-    const how = await choose({ title: "Change the float", options: [{ value: "amount", label: "The amount" }, { value: "keeper", label: "Who keeps it" }, { value: "account", label: "The account" }, { value: "opening", label: "Cash at the start" }, { value: "close", label: "Close this float" }] });
+    const how = await choose({ title: "Change the float", options: [{ value: "amount", label: "The amount" }, { value: "keeper", label: "Who keeps it" }, { value: "account", label: "The account" }, { value: "opening", label: "Cash at the start" }, { value: "po", label: f.canIssuePo ? "Purchase orders: on" : "Purchase orders: off" }, { value: "close", label: "Close this float" }] });
     if (how === "amount") {
       const v = await prompt({ title: "The new float", defaultValue: fmtSenPlain(f.floatSen).replace(/,/g, ""), validate: (x) => (ringgitToSen(x) == null ? "Enter an amount in RM." : null) });
       if (v != null) await run(`${pettyPath}/floats/${id}`, { floatSen: ringgitToSen(v) }, "PATCH");
@@ -130,9 +175,25 @@ export function PettyCashFloat() {
       const v = await prompt({ title: "Cash the keeper held at the start", body: "Only before any receipt, top-up or cash returned on this float.", defaultValue: fmtSenPlain(f.openingSen ?? 0).replace(/,/g, ""),
         validate: (x) => (ringgitToSen0(x) == null ? "Enter an amount in RM, or 0." : null) });
       if (v != null) await run(`${pettyPath}/floats/${id}`, { openingSen: ringgitToSen0(v) }, "PATCH");
+    } else if (how === "po") {
+      /* Finance only (finance, 11 Dec 2026): when on, each receipt offers "Issue PO". */
+      const on = await choose({ title: "Issue purchase orders from this float's receipts?", body: "When on, finance sees Issue PO on each receipt: a new purchase order filled from the receipt, which then names it.",
+        options: [{ value: "on", label: "On" }, { value: "off", label: "Off" }] });
+      if (on) await run(`${pettyPath}/floats/${id}`, { canIssuePo: on === "on" }, "PATCH");
     } else if (how === "close") {
       if (await confirm({ title: "Close this float?", body: "Receipts can no longer be handed in on it. Record the cash given back first.", confirmLabel: "Close", danger: true })) await run(`${pettyPath}/floats/${id}`, { active: false }, "PATCH");
     }
+  };
+
+  /* Issue PO (finance, 11 Dec 2026): the receipt rides to the New purchase order page, which fills itself from it and,
+     once saved, has the receipt name the PO. */
+  const issuePo = (r: Receipt) => {
+    const ok = writeScmHandoff("poFromReceipt", {
+      receiptId: r.id, receiptNo: r.receiptNo, keeperName: f?.keeperName ?? "", vendorName: r.vendorName, supplierId: r.supplierId ?? null, floatId: r.floatId, spendDate: r.spendDate,
+      lines: r.lines.map((l) => ({ description: l.description ?? "", amountSen: l.amountSen, projectId: l.projectId ?? null })),
+    });
+    if (!ok) { setNote("This browser could not pass the receipt on. Free some browser storage and try again."); return; }
+    navigate(`/scm/purchase-orders/new?fromReceipt=${r.id}`);
   };
 
   const columns = useMemo<Column<Receipt>[]>(() => [
@@ -143,14 +204,24 @@ export function PettyCashFloat() {
       key: "what", label: "For", getValue: (r) => r.vendorName ?? "",
       render: (r) => (
         <span>
-          {[r.vendorName, r.lines.map((l) => l.description).filter(Boolean).join("; ")].filter(Boolean).join(" — ") || "—"}
+          {[r.vendorName, eachOnce(r.lines.map((l) => l.description))].filter(Boolean).join(" — ") || "—"}
           <span className="block text-xs text-ink-muted">
-            {r.lines.map((l) => [deptLabel(l), l.maintenanceIssueId ? "maintenance job" : null, l.projectId != null ? `project ${l.projectId}` : null].filter(Boolean).join(" · ")).join("; ")}
+            {r.lines.map((l) => [deptLabel(l), l.maintenanceIssueId ? "maintenance job" : null, l.projectId != null ? projectName(l.projectId) : null].filter(Boolean).join(" · ")).join("; ")}
           </span>
+          {r.note?.trim() && (
+            <span className="block text-xs text-ink-muted whitespace-pre-line" data-testid="receipt-note">Note: {r.note.trim()}</span>
+          )}
         </span>
       ),
     },
-    { key: "account", label: "Account", render: (r) => r.lines.map((l) => accountName(l.accountCode)).join("; "), getValue: (r) => r.lines[0]?.accountCode ?? "" },
+    { key: "account", label: "Account", render: (r) => (
+      <span>
+        {eachOnce(r.lines.map((l) => accountName(l.accountCode)))}
+        {edit && r.status === "HANDED_IN" && r.lines.some((l) => l.accountCode) && (
+          <button type="button" className="block text-xs underline text-ink-muted" disabled={act.isPending} onClick={() => void changeAccount(r)}>Change</button>
+        )}
+      </span>
+    ), getValue: (r) => r.lines[0]?.accountCode ?? "" },
     { key: "amount", label: "Amount", align: "right", render: (r) => <Money sen={r.amountSen} strong />, getValue: (r) => r.amountSen },
     { key: "files", label: "Receipt", render: (r) => <FileButtons files={r.files} open={(fid, mime) => financeReceiptFileUrl(r.id, fid, mime)} />, getValue: (r) => r.files.length },
     {
@@ -160,6 +231,9 @@ export function PettyCashFloat() {
           {RECEIPT_STATUS[r.status]}
           {r.rejectReason && <span className="block text-xs text-ink-muted">{r.rejectReason}</span>}
           {r.overLimit && <span className="block text-xs text-err">Project over its limit</span>}
+          {r.poNumber && <span className="block text-xs text-ink-muted">PO {r.poNumber}</span>}
+          {formalInvoiceLine(r.formalInvoice) && <span className="block text-xs text-err">{formalInvoiceLine(r.formalInvoice)}</span>}
+          {r.formalInvoice && r.formalInvoice.state !== "CHECKED" && r.formalInvoice.note && <span className="block text-xs text-ink-muted">Asked for: {r.formalInvoice.note}</span>}
         </span>
       ),
     },
@@ -170,13 +244,16 @@ export function PettyCashFloat() {
           {edit && r.status === "HANDED_IN" && <Button className="h-8" disabled={act.isPending} onClick={() => void check(r)}>Check</Button>}
           {edit && r.status === "HANDED_IN" && r.lines.length === 1 && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void correct(r)}>Correct amount</Button>}
           {edit && r.status === "HANDED_IN" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void reject(r)}>Reject</Button>}
+          {edit && r.status === "CHECKED" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void changeAccount(r)}>Change account</Button>}
           {edit && r.status === "REJECTED" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void repaid(r)}>Repaid</Button>}
           {full && r.status === "REJECTED" && <Button className="h-8" variant="ghost" disabled={act.isPending} onClick={() => void writeOff(r)}>Write off</Button>}
+          {edit && f?.canIssuePo && r.status !== "REJECTED" && !r.poNumber && <Button className="h-8" variant="secondary" onClick={() => issuePo(r)}>Issue PO</Button>}
+          <FormalInvoiceControl compact kind="receipt" id={r.id} no={r.receiptNo} closed={r.status === "REJECTED" || r.status === "REPLACED"} formalInvoice={r.formalInvoice} />
         </span>
       ),
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the actions read the latest options and permissions through closures
-  ], [edit, full, act.isPending, opts.data]);
+  ], [edit, full, act.isPending, opts.data, projects.data, f?.canIssuePo, f?.keeperName]);
 
   const spent = receipts.filter((r) => r.status !== "REPLACED").reduce((n, r) => n + r.amountSen, 0);
   return (
@@ -186,7 +263,7 @@ export function PettyCashFloat() {
         back="/scm/petty-cash"
         actions={
           <span style={{ display: "inline-flex", gap: 8, flexWrap: "wrap" }}>
-            <Button variant="secondary" disabled={!receipts.length} onClick={() => void exportPettyCash(f?.departmentName ?? "float", month, receipts)}>Export to Excel</Button>
+            <Button variant="secondary" disabled={!receipts.length} onClick={() => void exportPettyCash(f?.departmentName ?? "float", month, receipts, { project: projectName })}>Export to Excel</Button>
             {edit && <Button variant="secondary" onClick={() => void returned()}>Cash returned</Button>}
             {full && <Button variant="secondary" onClick={() => void changeFloat()}>Change float</Button>}
             {full && <Button disabled={!f || act.isPending || !f.accountCode} title={f && !f.accountCode ? "Choose this float's account first (Change float → The account)." : undefined} onClick={() => void topUp()}>Top up</Button>}

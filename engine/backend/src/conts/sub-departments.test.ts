@@ -6,7 +6,7 @@
      · a staff department nobody mapped falls back to the department's built-in row. */
 import { describe, expect, test } from 'vitest';
 import { fakeSb, publicTablesOnly } from '../scm/lib/fake-postgrest';
-import { checkProjectsFit, defaultSubDepartment, loadSubDepartments, projectMismatch, projectRenoKind, resolveLineSub, resolveLinesSub, subForStaffDepartment, type SubDepartment } from './sub-departments';
+import { checkProjectsFit, cleaningTeam, defaultSubDepartment, loadSubDepartments, maintenanceTeam, projectMismatch, projectRenoKind, resolveLineSub, resolveLinesSub, subForStaffDepartment, type SubDepartment } from './sub-departments';
 
 const CO = 1;
 const row = (id: string, department: string, name: string, over: Record<string, unknown> = {}) =>
@@ -51,6 +51,16 @@ describe('sub-departments', () => {
     expect(defaultSubDepartment(l, 'rental').fixedKey).toBe('rental_general');
     expect(defaultSubDepartment(l, 'supply').fixedKey).toBe('dreamcrafter');
     expect(defaultSubDepartment(l, 'shared').fixedKey).toBe('company');
+  });
+
+  test('Rental’s Cleaning and Maintenance teams, by their names: an active one first', async () => {
+    const l = await list();
+    expect(cleaningTeam(l)?.id).toBe('s-cln');
+    expect(maintenanceTeam(l)).toBeNull();
+    const team = (id: string, over: Partial<SubDepartment>): SubDepartment => ({ ...cleaningTeam(l)!, id, name: 'Maintenance', ...over });
+    const teams = [...l, team('old', { active: false, sort: 1 }), team('now', { sort: 50 }), team('reno', { department: 'supply', sort: 0 })];
+    expect(maintenanceTeam(teams)?.id).toBe('now');
+    expect(cleaningTeam(teams)?.id).toBe('s-cln');
   });
 
   test('no sub-department reads as the department default', async () => {
@@ -102,7 +112,7 @@ describe('sub-departments', () => {
 
 /* Final review: the project must fit the sub-department on every document, not only on vouchers. */
 describe('a project fits its line', () => {
-  const S = (fixedKey: SubDepartment['fixedKey'], department: SubDepartment['department']): SubDepartment => ({ id: 'x', department, name: 'x', fixedKey, staffDepartmentId: null, active: true, sort: 0 });
+  const S = (fixedKey: SubDepartment['fixedKey'], department: SubDepartment['department']): SubDepartment => ({ id: 'x', department, name: 'x', fixedKey, staffDepartmentId: null, active: true, sort: 0, renoReview: false });
   const customer = { name: 'SKYLINE', funding: 'customer', internal_department: null };
   const ownUnit = { name: 'A-3-1 FIT-OUT', funding: 'internal', internal_department: 'rental' };
   test('the side, then the brand; Company names none; no sub-department checks nothing', () => {
@@ -122,5 +132,26 @@ describe('a project fits its line', () => {
     expect(await checkProjectsFit(sb, CO, l, [{ subDepartmentId: 's-dc', department: 'supply', projectId: 10 }])).toBeNull();
     expect(await checkProjectsFit(sb, CO, l, [{ subDepartmentId: null, department: 'supply', projectId: null }, { subDepartmentId: 's-tc', department: 'supply', projectId: 10 }]))
       .toBe('Line 2: SKYLINE is a Dream Crafter project.');
+  });
+});
+
+describe('before migration 0379 adds reno_review', () => {
+  const ROWS = [{ id: 's1', department: 'supply', name: 'In-house Reno (The Conts)', fixed_key: 'theconts', staff_department_id: null, active: true, sort: 1 }];
+  const withoutRenoReview = () => {
+    const asked: string[] = [];
+    const sb = { from: () => ({ select: (cols: string) => ({ eq: async () => {
+      asked.push(cols);
+      return cols.includes('reno_review')
+        ? { data: null, error: { code: '42703', message: 'column acc_sub_departments.reno_review does not exist' } }
+        : { data: ROWS, error: null };
+    } }) }) };
+    return { sb, asked };
+  };
+
+  test('the list still loads, and nothing waits for review', async () => {
+    const { sb, asked } = withoutRenoReview();
+    const r = await loadSubDepartments(sb, CO);
+    expect(r.ok && r.list.map((s) => [s.name, s.renoReview])).toEqual([['In-house Reno (The Conts)', false]]);
+    expect(asked).toHaveLength(2);
   });
 });

@@ -20,8 +20,10 @@ import { pwpRules } from "./routes/pwp-rules";
 import { pwpCodes } from "./routes/pwp-codes";
 import { specialAddons } from "./routes/special-addons";
 import { fabricLibrary } from "./routes/fabric-library";
-import { mfgProducts } from "./routes/mfg-products";
+import { mfgProducts, skuWriteBypass } from "./routes/mfg-products";
 import { renovationCatalogSettings } from "./routes/renovation-catalog-settings";
+import { renovationCommission } from "./routes/renovation-commission";
+import { commissionPayoutRead } from "./routes/commission-payout-read";
 import { productModels } from "./routes/product-models";
 import { sofaCompartmentPhotos } from "./routes/sofa-compartment-photos";
 import { maintenanceConfig } from "./routes/maintenance-config";
@@ -31,6 +33,7 @@ import { suppliers } from "./routes/suppliers";
 import { mfgPurchaseOrders } from "./routes/mfg-purchase-orders";
 import { mfgPurchaseOrdersListEnrichment } from "./routes/mfg-purchase-orders-list-enrichment";
 import { poLineImport } from "./routes/po-line-import";
+import { poProject } from "./routes/po-project";
 import { purchaseOrderItemPhotos } from "./routes/purchase-order-item-photos";
 import { purchaseOrderExports } from "./routes/purchase-order-exports";
 import {
@@ -42,6 +45,7 @@ import {
   soCancelRequests,
 } from "./routes/document-cancel-routes";
 import { grns } from "./routes/grns";
+import { soReceiptPrintBypass } from "./routes/mfg-sales-orders/payment-receipts";
 import { grnsListEnrichment } from "./routes/grns-list-enrichment";
 import { grnExports } from "./routes/grn-exports";
 import { purchaseInvoices } from "./routes/purchase-invoices";
@@ -92,7 +96,10 @@ import { warehouse } from "./routes/warehouse";
 import { stockTransfers } from "./routes/stock-transfers";
 import { stockTakes } from "./routes/stock-takes";
 import { accounting } from "./routes/accounting";
+import { auditWrites } from "../middleware/auditWrites";
+import { accountingRecordReads } from "./routes/accounting-record-reads";
 import { mrp } from "./routes/mrp";
+import { hinlimStock } from "./routes/hinlim-stock";
 import { mrpLeadTimes } from "./routes/mrp-lead-times";
 import { mrpSupplierLeadTimes } from "./routes/mrp-supplier-lead-times";
 import { outstanding } from "./routes/outstanding";
@@ -172,6 +179,7 @@ scm.use('/*', scmWriteFreeze());
    are the zero-loss guarantee and this is only the accelerator. Cost of an idle
    kick, and what it cannot see: lib/venture-portal-kick.ts. */
 scm.use('/*', venturePortalKick());
+scm.use('/*', irCrmKick()); // Conts: a changed SKU or price reaches the IR CRM at once (mig 0530)
 
 /* Read-only view of that value for the operator making the go/no-go call —
    GET, so the freeze never blocks it, and no area guard because it is not an
@@ -261,10 +269,13 @@ scm.use("/special-addons/*", scmAreaGuard("scm.procurement.products", { openRead
 scm.route("/special-addons", specialAddons);
 scm.use("/fabric-library/*", scmAreaGuard("scm.procurement.products", { openRead: true }));
 scm.route("/fabric-library", fabricLibrary);
-scm.use("/mfg-products/*", scmAreaGuard("scm.procurement.products", { openRead: true }));
+scm.use("/mfg-products/*", scmAreaGuard("scm.procurement.products", { openRead: true, writeBypass: skuWriteBypass }));
 scm.route("/mfg-products", mfgProducts);
 scm.use("/renovation-catalog/*", scmAreaGuard("scm.procurement.products", { openRead: true }));
 scm.route("/renovation-catalog", renovationCatalogSettings);
+// Sales commission on renovation contracts (Conts, owner 25 Nov 2026): management only, gated in the route.
+scm.route("/commission", commissionPayoutRead); // one payout, for the AI connector (gap brief)
+scm.route("/commission", renovationCommission);
 scm.use("/product-models/*", scmAreaGuard("scm.procurement.products", { openRead: true }));
 scm.route("/product-models", productModels);
 // POS repoint (cutover P2) — the 2990 POS reads its whole catalog + configurator
@@ -359,6 +370,7 @@ scm.route("/mfg-purchase-orders", purchaseOrderExports);
 scm.route("/mfg-purchase-orders", poCancelRequests);
 scm.route("/mfg-purchase-orders", purchaseOrderAttachments); // photos and documents (mig 0119)
 scm.route("/mfg-purchase-orders", renovationPoInfo); // renovation mode (mig 0116): GET /:id/renovation-info
+scm.route("/mfg-purchase-orders", poProject); // the project of a PO raised by hand: /project-options, /:id/project
 scm.route("/mfg-purchase-orders", mfgPurchaseOrders);
 // Per-line photo WRITES (upload / delete PO-owned keys) — separate file because
 // the main router is at its size ceiling; same prefix, same area guard.
@@ -409,9 +421,11 @@ scm.route("/purchase-invoices", purchaseInvoices);
 // signs level 2 with Sales Orders at `view` and must still be able to run the
 // cancel they just approved (docs/bugs/0717).
 scm.use("/mfg-sales-orders/:docNo/status", cancelApprovalGuard("SO"));
+/* Printing a payment's receipt is a POST that changes nothing on the order: `view` is enough (soReceiptPrintBypass). */
+const soCancelBypass = cancelExecutionBypass("SO");
 scm.use("/mfg-sales-orders/*", scmAreaGuard("scm.sales.orders", {
   openReadPaths: [CANCEL_REQUEST_OPEN_READ_PATH],
-  writeBypass: cancelExecutionBypass("SO"),
+  writeBypass: (c) => soCancelBypass(c) || soReceiptPrintBypass(c),
 }));
 /* MIGRATED sales orders are READ-ONLY while the cutover finishes (owner
    2026-09-08, 「只开新单，旧单暂时不能改」). A NEW order saves normally; one
@@ -431,6 +445,7 @@ scm.use("/mfg-sales-orders/*", migratedSoReadonly());
 // computes on its critical path (READY source-PO chips + readiness/planning
 // verdicts). Mounted BEFORE the main router so its static `/list-mrp-enrichment`
 // path resolves ahead of `/:docNo`. Shares the guard above via the path prefix.
+scm.route("/mfg-sales-orders/ir-quote", irQuoteOrders); // Conts: a quotation from the IR CRM (mig 0529), before /:docNo
 scm.route("/mfg-sales-orders", salesOrderAttachments); // photos and documents (mig 0119)
 scm.route("/mfg-sales-orders", mfgSalesOrdersListEnrichment);
 // The list's line export (every page the filters match) — a static /export/...
@@ -459,7 +474,7 @@ scm.route("/mfg-sales-orders", mfgSalesOrders);
 // SO amendment / revision workflow — SO-centric, so it rides the same L2 area
 // guard as Sales Orders (GET=view, PATCH=edit); the finer scm.amendment.* gates
 // layer on inside the handlers.
-scm.use("/so-amendments/*", scmAreaGuard("scm.sales.orders"));
+scm.use("/so-amendments/*", scmAreaGuard("scm.sales.amendments", { readInheritsFrom: "scm.sales.orders" }));
 /* MIGRATED sales orders are READ-ONLY here too — the SECOND door onto the same
    document. `POST /mfg-sales-orders/:docNo/amendments` (raise one) is already
    behind the guard on that prefix, but every GATE lives here, and approve-so is
@@ -630,7 +645,9 @@ scm.route("/stock-takes", stockTakes);
 // ── SCM Finance (scm.finance.accounting) ────────────────────────────────────
 scm.use("/accounting/*", scmAreaGuard("scm.finance.accounting"));
 scm.use("/accounting/*", requireLedgerAccess({ except: ACCOUNTING_OPEN_PATHS })); // Conts: the Ledger area
+scm.use("/accounting/*", auditWrites("accounting"));
 scm.route("/accounting", officialReceiptAttachments); // photos and documents (mig 0119)
+scm.route("/accounting", accountingRecordReads); // one movement, settlement line or credit, for the AI connector (gap brief)
 scm.route("/accounting", aiUsageRoutes); // AI usage: what the bill reader costs (mig 0298)
 scm.route("/accounting", accounting);
 // Payment Vouchers — standalone AP cash-out doc (port of 2990 0189/0202, Phase
@@ -755,6 +772,8 @@ scm.route("/hr", hr);
 // ── MRP (scm.procurement.mrp) ───────────────────────────────────────────────
 scm.use("/mrp/*", scmAreaGuard("scm.procurement.mrp"));
 scm.route("/mrp", mrp);
+scm.use("/hinlim-stock/*", scmAreaGuard("scm.procurement.hinlim_stock"));
+scm.route("/hinlim-stock", hinlimStock);
 scm.use("/mrp-lead-times/*", scmAreaGuard("scm.procurement.mrp"));
 scm.route("/mrp-lead-times", mrpLeadTimes);
 scm.use("/mrp-supplier-lead-times/*", scmAreaGuard("scm.procurement.mrp"));
@@ -1037,6 +1056,10 @@ scm.route("/site-receipts", siteReceipts);
 // scm.renovation.* key inside routes/renovation.ts.
 import { renovation } from "./routes/renovation";
 import { renovationPackages } from "./routes/renovation-packages";
+scm.use("/renovation/quotations/*", scmAreaGuard("scm.sales.quotations", { readInheritsFrom: "scm.sales.orders" }));
+scm.use("/renovation/templates/*", scmAreaGuard("scm.sales.quotations", { readInheritsFrom: "scm.sales.orders" }));
+scm.use("/renovation/packages/*", scmAreaGuard("scm.sales.packages", { readInheritsFrom: "scm.sales.orders" }));
+scm.use("/renovation/variation-orders/*", scmAreaGuard("scm.sales.amendments", { readInheritsFrom: "scm.sales.orders" }));
 scm.use("/renovation/*", scmAreaGuard("scm.sales.orders", { writeLevel: "view" }));
 scm.route("/renovation", renovationPackages); // the Packages module (mig 0347): /packages*
 scm.route("/renovation", quotationAttachments); // photos and documents (mig 0119)
@@ -1055,6 +1078,8 @@ import {
   paymentVoucherAttachments, apInvoiceAttachments,
 } from "./routes/doc-attachments";
 import { renovationDoInfo, renovationGrInfo, renovationPoInfo, renovationSiInfo } from "./routes/renovation-doc-flow";
+import { irQuoteOrders } from "./routes/ir-quote-orders"; // Conts
+import { irCrmKick } from "../conts/ir-crm/push";
 import { ACCOUNTING_OPEN_PATHS, PAYMENT_VOUCHER_OPEN_PATHS, requireLedgerAccess } from "../conts/ledger-access";
 // Import document files (mig 0119): the check that turns document numbers into documents. Reads only; each upload
 // then goes through its document's own prefix and guard.

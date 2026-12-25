@@ -3,6 +3,7 @@
 // Outstanding-as-hero, but flipped — this is what WE owe to the supplier.
 
 import { takeBack } from '../../lib/backTrail';
+import { PHONE_MORE_BUTTON, phoneMoreHeaderClass } from "../../components/scm-v2/phoneMoreActions";
 import { lazy, useMemo, useState, type ReactNode } from "react";
 import { buildVariantSummary, fmtDate, fmtMoneySen, orderLineIdentity, fmtQty } from "@2990s/shared";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -37,7 +38,9 @@ import {
   usePurchaseInvoiceDetail,
   useCancelPurchaseInvoice,
   usePostPurchaseInvoice,
+  PURCHASE_INVOICE_REF,
 } from "../../vendor/scm/lib/purchase-invoice-queries";
+import { useDocNumberInAddress } from "../../lib/docRef";
 import { useAuth as useHouzsAuth } from "../../auth/AuthContext";
 import { apPaymentHrefFor, canOpenApPayment, piAwaitsPayment } from "../../vendor/scm/lib/pi-payment-path";
 import { useSupplierDetail } from "../../vendor/scm/lib/suppliers-queries";
@@ -58,6 +61,7 @@ import { LinePoRefLink } from "../../vendor/scm/components/LinePoRefLink";
 import { PoPriceReference } from "../../vendor/scm/components/PoPriceReference";
 import { ADD_LINE_LABEL, addLineHref } from "../../vendor/scm/lib/add-line-handoff";
 import { DocAttachments, LineFilesButton } from "../../components/doc-attachments/DocAttachments";
+import { PiLinesEditDialog } from "./PiLinesEditDialog";
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 type PiStatus =
@@ -126,6 +130,8 @@ type PiItem = {
   /* The line's own remark (purchase_invoice_items.notes) — carried from the GRN
      line at conversion. Owner 2026-09-12: the remark travels with the line. */
   notes?: string | null;
+  /* The account a line books to, when it names one (a line keyed by account; changed at any stage, chew 2 Dec 2026). */
+  account_code?: string | null;
 };
 
 /* Landed-cost allocation (Phase 1-A) — human labels for the freight basis. */
@@ -150,8 +156,9 @@ const supplierCodeOf = (h: PiHeader): string => h.supplier?.code || "—";
 const sourceOf = (h: PiHeader): string =>
   h.grn?.grn_number || h.purchase_order?.po_number || "—";
 
+/* A cancelled invoice owes nothing (click sweep G17): it showed "Owed" in red. */
 const outstandingOf = (h: PiHeader): number =>
-  Math.max(0, (h.total_sen ?? 0) - (h.paid_sen ?? 0));
+  (h.status || "").toUpperCase() === "CANCELLED" ? 0 : Math.max(0, (h.total_sen ?? 0) - (h.paid_sen ?? 0));
 
 // PI effective lifecycle.
 type Effective = "draft" | "posted" | "partial" | "paid" | "overdue" | "cancelled" | "on_hold";
@@ -285,17 +292,18 @@ function OwedHeroCard({ header }: { header: PiHeader }) {
   const total = header.total_sen ?? 0;
   const paid = header.paid_sen ?? 0;
   const outstanding = outstandingOf(header);
-  const isPaid = outstanding === 0;
+  const cancelled = eff === "cancelled";
+  const isPaid = !cancelled && outstanding === 0;
   // Multi-currency (Phase 1-A) — MYR-equivalent for a foreign PI (no-op for MYR).
   const isForeign = String(header.currency ?? "MYR").toUpperCase() !== "MYR";
   const rate = resolveFxRate(header.exchange_rate);
   return (
     <div className="rounded-lg bg-sidebar px-5 py-5 text-sidebar-ink shadow-stone">
       <div className="font-mono text-[10px] font-semibold uppercase tracking-brand text-sidebar-ink-muted">
-        {isPaid ? "Paid in full" : "Owed to supplier"}
+        {cancelled ? "Cancelled" : isPaid ? "Paid in full" : "Owed to supplier"}
       </div>
       <div className={cn("mt-1.5 font-money text-[28px] font-bold leading-none tracking-tight text-white")}>
-        {fmtMoney(isPaid ? total : outstanding, header.currency)}
+        {fmtMoney(isPaid || cancelled ? total : outstanding, header.currency)}
       </div>
       <div className="mt-3 flex items-center gap-2">
         <span
@@ -381,11 +389,14 @@ export function PurchaseInvoiceDetailV2() {
 }
 
 function PurchaseInvoiceDetailV2ReadOnly() {
-  const { id } = useParams<{ id: string }>();
+  const [moreOpen, setMoreOpen] = useState(false);
+  const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
   const navigate = useNavigate();
 
-  const detail = usePurchaseInvoiceDetail(id ?? null);
+  const detail = usePurchaseInvoiceDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.purchaseInvoice?.id;
+  useDocNumberInAddress(PURCHASE_INVOICE_REF, docRef, detail.data);
   const cancelPi = useCancelPurchaseInvoice();
   const postPi = usePostPurchaseInvoice();
   const { can, pageAccess } = useHouzsAuth();
@@ -402,6 +413,8 @@ function PurchaseInvoiceDetailV2ReadOnly() {
   /* Every source note this invoice bills (owner 2026-08-06 multi-note) — the
      backend derives it from the LINES, so it covers notes the header's single
      grn_id doesn't name. Empty on a manual PI. */
+  /* Conts: the AutoCount purchase invoice an opening bill is the balance of, line by line (migration 0370). */
+  const autocountPi = (detail.data as { autocountPi?: AutocountPi | null } | undefined)?.autocountPi ?? null;
   const sourceGrns = useMemo(
     () => ((detail.data as { sourceGrns?: Array<{ id: string; grn_number: string; delivery_note_ref: string | null }> } | undefined)?.sourceGrns ?? []),
     [detail.data]
@@ -444,6 +457,8 @@ function PurchaseInvoiceDetailV2ReadOnly() {
      nothing in this file reads, so it changed the URL and nothing else — while
      the backend had been recording this invoice's every change all along. */
   const [historyOpen, setHistoryOpen] = useState(false);
+  /* Edit lines (chew, 2 Dec 2026: 我要什么阶段都可以改): each line's account and description, a paid invoice too. */
+  const [linesOpen, setLinesOpen] = useState(false);
   const overdueDays = purchaseInvoice ? daysPast(purchaseInvoice.due_date) : -1;
   const isOverdue = overdueDays > 0 && outstanding > 0;
 
@@ -452,11 +467,11 @@ function PurchaseInvoiceDetailV2ReadOnly() {
   // browser history happens to point). The list restores its own sticky
   // filters, so the prior filtered view comes back — no context lost.
   const goBack = () => navigate(takeBack(`${window.location.pathname}${window.location.search}`) ?? scmListReturnTo("/scm/purchase-invoices"));
-  const goEdit = () => id && navigate(`/scm/purchase-invoices/${id}?edit=1`);
+  const goEdit = () => docRef && navigate(`${PURCHASE_INVOICE_REF.pagePath(docRef)}?edit=1`);
   /* "Add line" from the page you START on — the affordance lived only
      inside the editor, under a different name per document, so it read as
      missing (docs/bugs/0853). */
-  const goAddLine = () => id && navigate(addLineHref(`/scm/purchase-invoices/${id}`));
+  const goAddLine = () => docRef && navigate(addLineHref(PURCHASE_INVOICE_REF.pagePath(docRef)));
   // Render + download the PI PDF via the shared jspdf generator (client-side),
   // mirroring the V1 PurchaseInvoiceDetail handler. The old `?print=1`
   // navigation was dead — nothing consumed that param — so the button did nothing.
@@ -496,7 +511,7 @@ function PurchaseInvoiceDetailV2ReadOnly() {
     if (!purchaseInvoice) return;
     if (await askConfirm({
       title: `Cancel invoice ${purchaseInvoice.invoice_number}?`,
-      body: "Any posted revenue will be reversed via a contra JE.",
+      body: "Any posted purchase entry will be reversed via a contra JE.",
       confirmLabel: "Cancel invoice",
       danger: true,
     })) {
@@ -665,7 +680,7 @@ function PurchaseInvoiceDetailV2ReadOnly() {
     },
   ];
 
-  if (!id) {
+  if (!docRef) {
     return <div className="p-8 text-center text-ink-muted">No purchase invoice specified.</div>;
   }
   if (detail.isPending) {
@@ -699,13 +714,16 @@ function PurchaseInvoiceDetailV2ReadOnly() {
 
   return (
     <div className="pb-24 md:pb-0">
+      {linesOpen && (
+        <PiLinesEditDialog piId={String(purchaseInvoice.id)} currency={purchaseInvoice.currency} items={items} onClose={() => setLinesOpen(false)} />
+      )}
       <div className="sticky top-0 z-20 -mx-4 -mt-4 bg-sidebar text-sidebar-ink shadow-slab md:hidden">
         <div className="flex items-center justify-between gap-3 px-4 pt-3">
           <button type="button" onClick={goBack} className="inline-flex items-center gap-1 text-[14px] font-semibold text-accent-bright" aria-label="Back to Purchase Invoices">
             <ArrowLeft size={16} /> PIs
           </button>
           <span className="font-mono text-[12.5px] font-semibold text-sidebar-ink">{purchaseInvoice.invoice_number}</span>
-          <button type="button" className="text-sidebar-ink-muted" aria-label="More actions">
+          <button type="button" className={PHONE_MORE_BUTTON} aria-label="More actions" aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)}>
             <MoreHorizontal size={18} />
           </button>
         </div>
@@ -726,7 +744,7 @@ function PurchaseInvoiceDetailV2ReadOnly() {
         </div>
       </div>
 
-      <div className="sticky top-0 z-10 -mx-4 hidden border-b border-border bg-bg/95 px-4 py-4 backdrop-blur-sm sm:-mx-6 sm:px-6 md:block">
+      <div className={phoneMoreHeaderClass(moreOpen)}>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
             <button
@@ -793,8 +811,15 @@ function PurchaseInvoiceDetailV2ReadOnly() {
             {canRecordPayment && (
               <Button variant="secondary" icon={<Wallet size={14} />} onClick={goRecordPayment}>Record payment</Button>
             )}
-            <Button variant="secondary" icon={<Plus size={14} />} onClick={goAddLine}>{ADD_LINE_LABEL}</Button>
-            <Button variant="primary" icon={<Edit3 size={14} />} onClick={goEdit}>Edit</Button>
+            {!isCancelled && (
+              <>
+                <Button variant="secondary" icon={<Plus size={14} />} onClick={goAddLine}>{ADD_LINE_LABEL}</Button>
+                {items.length > 0 && (
+                  <Button variant="secondary" icon={<Edit3 size={14} />} onClick={() => setLinesOpen(true)}>Edit lines</Button>
+                )}
+                <Button variant="primary" icon={<Edit3 size={14} />} onClick={goEdit}>Edit</Button>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -802,9 +827,9 @@ function PurchaseInvoiceDetailV2ReadOnly() {
       <div className="py-5">
         <div className="mb-3 rounded-lg border border-border bg-surface p-4 shadow-stone md:hidden">
           <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
-            {outstanding === 0 ? "Paid in full" : "Owed to supplier"}
+            {isCancelled ? "Cancelled" : outstanding === 0 ? "Paid in full" : "Owed to supplier"}
           </div>
-          <div className={cn("mt-1 font-money text-[26px] font-bold leading-none tracking-tight", outstanding === 0 ? "text-synced" : "text-err")}>
+          <div className={cn("mt-1 font-money text-[26px] font-bold leading-none tracking-tight", isCancelled ? "text-ink-muted line-through" : outstanding === 0 ? "text-synced" : "text-err")}>
             {fmtMoney(outstanding === 0 ? purchaseInvoice.total_sen : outstanding, purchaseInvoice.currency)}
           </div>
           <div className="mt-1.5 text-[12px] text-ink-muted">
@@ -895,7 +920,7 @@ function PurchaseInvoiceDetailV2ReadOnly() {
 
               {purchaseInvoice.notes && (
                 <div className="mt-4 rounded-lg border border-warning-text/25 bg-warning-bg px-4 py-3">
-                  <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-warning-text">Note</div>
+                  <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-warning-text">Remarks</div>
                   <p className="mt-1.5 text-[13px] leading-relaxed text-warning-text">{purchaseInvoice.notes}</p>
                 </div>
               )}
@@ -912,6 +937,7 @@ function PurchaseInvoiceDetailV2ReadOnly() {
                 emptyLabel="No line items"
               />
             </Section>
+            {autocountPi && <AutocountPiSection pi={autocountPi} currency={purchaseInvoice.currency} />}
             <DocAttachments docType="purchase_invoice" docId={purchaseInvoice.id} canEdit={!isCancelled} />
           </DetailMain>
 
@@ -984,7 +1010,7 @@ function PurchaseInvoiceDetailV2ReadOnly() {
             <button type="button" onClick={goRecordPayment} className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary text-[13.5px] font-bold text-white shadow-sm hover:bg-primary-ink">
               <Wallet size={16} /> Record payment
             </button>
-          ) : (
+          ) : isCancelled ? null : (
             <button type="button" onClick={goEdit} className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary text-[13.5px] font-bold text-white shadow-sm hover:bg-primary-ink">
               <Edit3 size={16} /> Edit
             </button>
@@ -1025,6 +1051,50 @@ function PurchaseInvoiceDetailV2ReadOnly() {
         {...print.handlers}
       />
     </div>
+  );
+}
+
+type AutocountPi = {
+  piNo: string; date: string; supplierRef: string | null; totalSen: number;
+  lines: { description: string | null; project: string | null; accountCode: string; accountDesc: string | null; amountSen: number }[];
+};
+
+/** What AutoCount's purchase invoice said, view only: it is in the ledger already, by its AutoCount journal. */
+function AutocountPiSection({ pi, currency }: { pi: AutocountPi; currency: string }) {
+  return (
+    <Section title={`AutoCount ${pi.piNo} · ${pi.lines.length} line${pi.lines.length === 1 ? "" : "s"}`}>
+      <p className="mb-3 text-[12.5px] text-ink-muted">
+        {fmtDate(pi.date)}{pi.supplierRef ? ` · supplier's no. ${pi.supplierRef}` : ""} · view only, already in the ledger from AutoCount
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[13px]">
+          <thead>
+            <tr className="border-b border-border text-left font-mono text-[10px] uppercase tracking-brand text-ink-muted">
+              <th className="py-2 pr-3 font-semibold">Description</th>
+              <th className="py-2 pr-3 font-semibold">Project</th>
+              <th className="py-2 pr-3 font-semibold">Account</th>
+              <th className="py-2 text-right font-semibold">Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {pi.lines.map((l, i) => (
+              <tr key={i} className="border-b border-border/60 align-top">
+                <td className="py-2 pr-3">{l.description || "—"}</td>
+                <td className="py-2 pr-3 whitespace-nowrap">{l.project || "—"}</td>
+                <td className="py-2 pr-3"><span className="font-mono">{l.accountCode}</span>{l.accountDesc ? <span className="text-ink-muted"> · {l.accountDesc}</span> : null}</td>
+                <td className="py-2 text-right font-mono whitespace-nowrap">{fmtMoney(l.amountSen, currency)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colSpan={3} className="py-2 pr-3 text-right font-semibold">Total</td>
+              <td className="py-2 text-right font-mono font-semibold whitespace-nowrap">{fmtMoney(pi.totalSen, currency)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </Section>
   );
 }
 

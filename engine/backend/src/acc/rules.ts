@@ -251,8 +251,8 @@ export type RuleLine = {
   /** The Rental unit a cost line was paid for (public.conts_units id; finance only, never charged to the owner): the
       Rental costs by unit report reads it (chew 2 Nov 2026). */
   unitId?: string | null;
-  /** The line's sub-department (scm.acc_sub_departments id; SOP 1.1, chew 4 Nov 2026): cost lines only — null reads
-      as its department's built-in row. */
+  /** The line's sub-department (scm.acc_sub_departments id; SOP 1.1, chew 4 Nov 2026): cost lines, the revenue of an
+      inhouse renovation contract and cleaning billed to an outside client — null reads as its department's built-in row. */
   subDepartmentId?: string | null;
 };
 
@@ -262,23 +262,28 @@ export type RuleLine = {
     SALES OF SOFA / BEDDING / DINING / … as separate leaves and its 500-0000
     is inactive). The credits arrive in MYR sen already summing EXACTLY to the
     total (acc/item-group-split owns the rounding remainder), the mirror of
-    piLines below. */
+    piLines below.
+    Conts: a group may name the department and sub-department its income belongs
+    to (cleaning billed to an outside client: Rental's Cleaning); none is Supply
+    chain, as before. The customer is debited per department (one line when the
+    invoice has one), so each balances. */
 export function siLines(
   roles: RoleCodes,
   si: { invoice_number: string; debtor_code: string | null; debtor_name: string | null },
-  groupCredits: Array<{ groupCode: string; accountCode: string; myrSen: number }>,
+  groupCredits: Array<{ groupCode: string; accountCode: string; myrSen: number; department?: Department | null; subDepartmentId?: string | null }>,
 ): RuleLine[] {
-  const totalSen = groupCredits.reduce((s, g) => s + g.myrSen, 0);
+  const receivable = splitByDepartment(groupCredits.map((g) => ({ department: g.department, sen: g.myrSen }))).filter((p) => p.sen !== 0);
   return [
-    {
+    ...receivable.map((p) => ({
       accountCode: roles.AR,
-      debitSen: totalSen,
+      debitSen: p.sen,
       creditSen: 0,
       partyType: 'CUSTOMER',
       partyCode: si.debtor_code,
       partyName: si.debtor_name,
       notes: `AR for ${si.invoice_number}`,
-    },
+      department: p.department,
+    })),
     ...groupCredits.map((g) => ({
       accountCode: g.accountCode,
       debitSen: 0,
@@ -287,6 +292,8 @@ export function siLines(
       partyCode: null,
       partyName: null,
       notes: `Sales — ${g.groupCode} on ${si.invoice_number}`,
+      department: g.department ?? DEFAULT_DEPARTMENT,
+      subDepartmentId: g.subDepartmentId ?? null,
     })),
   ];
 }
@@ -379,7 +386,7 @@ export function apInvoiceLines(
   roles: RoleCodes,
   inv: { invoice_number: string },
   supplier: { code: string | null; name: string | null; control_account?: string | null },
-  debits: Array<{ accountCode: string; myrSen: number; description: string | null; department?: Department | null; projectId?: number | null; subDepartmentId?: string | null }>,
+  debits: Array<{ accountCode: string; myrSen: number; description: string | null; department?: Department | null; projectId?: number | null; unitId?: string | null; subDepartmentId?: string | null }>,
 ): RuleLine[] {
   return [
     ...debits.map((d) => ({
@@ -392,6 +399,9 @@ export function apInvoiceLines(
       notes: d.description ?? `AP invoice ${inv.invoice_number}`,
       department: d.department ?? DEFAULT_DEPARTMENT,
       projectId: d.projectId ?? null,
+      // A Rental line's unit, as on a voucher (pvLines): the bill's line names it (from its payment request), and
+      // the ledger keeps it (chew, 4 Dec 2026: the General Ledger shows each line's unit). Only Rental lines carry one.
+      unitId: (d.department ?? DEFAULT_DEPARTMENT) !== 'rental' ? null : (d.unitId ?? null),
       subDepartmentId: d.subDepartmentId ?? null,
     })),
     // Conts: the supplier's AP is credited per department (one line when the bill has one), so each balances.
@@ -412,9 +422,8 @@ export function piLines(
   roles: RoleCodes,
   pi: { invoice_number: string },
   supplier: { code: string | null; name: string | null; control_account?: string | null },
-  groupDebits: Array<{ groupCode: string; accountCode: string; myrSen: number }>,
-  /** The project the invoice's PO (or GRN) was raised for: its cost legs carry it. */
-  projectId: number | null = null,
+  /** `projectId`: the project this part of the cost was bought for (the invoice's PO, or GRN). */
+  groupDebits: Array<{ groupCode: string; accountCode: string; myrSen: number; projectId?: number | null }>,
 ): RuleLine[] {
   const totalSen = groupDebits.reduce((s, g) => s + g.myrSen, 0);
   return [
@@ -426,7 +435,7 @@ export function piLines(
       partyCode: null,
       partyName: null,
       notes: `Purchases — ${g.groupCode} on ${pi.invoice_number}`,
-      projectId,
+      projectId: g.projectId ?? null,
     })),
     {
       accountCode: apControlOf(roles, supplier),
@@ -446,7 +455,8 @@ export function piLines(
  * so the entry balances exactly regardless of per-line FX rounding.
  */
 export function pvLines(
-  pv: { pv_number: string; payee_name: string; credit_account_code: string },
+  /** `owner_month`: it pays owners, a unit a line (Conts, conts/owner-payments.ts). */
+  pv: { pv_number: string; payee_name: string; credit_account_code: string; owner_month?: string | null },
   debitLegs: Array<{ description: string | null; debit_account_code: string; myrSen: number; department?: Department | null; project_id?: number | null; unit_id?: string | null; sub_department_id?: string | null }>,
   supplier: { code: string | null; name: string | null; control_account?: string | null },
   /** The supplier's own AP control (a supplier payment): the Dr leg on it IS
@@ -468,8 +478,9 @@ export function pvLines(
       department: l.department ?? DEFAULT_DEPARTMENT,
       // A direct expense keeps its line's project; settling a bill carries none (the bill booked the cost).
       projectId: onControl ? null : (l.project_id ?? null),
-      // A Rental line's unit, the same way; only Rental lines carry one (chew 2 Nov 2026).
-      unitId: onControl || (l.department ?? DEFAULT_DEPARTMENT) !== 'rental' ? null : (l.unit_id ?? null),
+      // A Rental line's unit, the same way; only Rental lines carry one (chew 2 Nov 2026). Paying owners settles each
+      // unit's own debt, so there the control keeps it, as the bill's side has it.
+      unitId: (onControl && !pv.owner_month) || (l.department ?? DEFAULT_DEPARTMENT) !== 'rental' ? null : (l.unit_id ?? null),
       // And its sub-department (SOP 1.1): the cost's; a leg settling bills carries none (the bill's lines do).
       subDepartmentId: onControl ? null : (l.sub_department_id ?? null),
     };
@@ -560,6 +571,9 @@ export function customerPaymentLines(
     moneyAccountCode?: string | null;
     customerCode?: string | null;
     customerName?: string | null;
+    /* Conts: the departments the invoice's own customer lines sit in, adding up
+       to the payment (settlementDepartments); none given is Supply chain. */
+    departments?: ReadonlyArray<{ department: Department; sen: number }>;
   },
   amountSen: number,
 ): RuleLine[] {
@@ -569,25 +583,28 @@ export function customerPaymentLines(
     : p.method === 'cash' ? roles.CASH
     : p.method === 'transfer' ? roles.BANK_DEFAULT
     : (p.transitAccountCode || roles.TRANSIT_EDC);
+  const parts = p.departments?.length ? p.departments : [{ department: DEFAULT_DEPARTMENT, sen: amountSen }];
   return [
-    {
+    ...parts.map((part) => ({
       accountCode: debitAccount,
-      debitSen: amountSen,
+      debitSen: part.sen,
       creditSen: 0,
       partyType: null,
       partyCode: null,
       partyName: null,
       notes: `Payment received (${p.method}) — ${p.docNo}`,
-    },
-    {
+      department: part.department,
+    })),
+    ...parts.map((part) => ({
       accountCode: roles.AR,
       debitSen: 0,
-      creditSen: amountSen,
+      creditSen: part.sen,
       partyType: 'CUSTOMER',
       partyCode: p.customerCode ?? null,
       partyName: p.customerName ?? null,
       notes: `Settles ${p.docNo}`,
-    },
+      department: part.department,
+    })),
   ];
 }
 

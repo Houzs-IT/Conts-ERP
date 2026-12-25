@@ -44,14 +44,15 @@
 // source_type='PV' + the pv_number; a cancel reverses that JE (contra) keyed on
 // the original JE's reversed flag — re-cancels / retries no-op.
 
-import { payBackBank, savedBanksOf } from '../../conts/petty-cash-routes';
-import { Hono } from 'hono';
+import { replaceRowsInOneTransaction } from '../lib/replace-rows';
+import { PV_DUE_SOON_DAYS, paymentListingHandler, payeeBanksOf, voucherSources, pvIdsMatching, sortByComputed, utilityPvIds, pvIdsDueOn, pvIdsOverdue, pvIdsDueSoon, PV_COMPUTED_SORT_COLS, type PayeeBank } from './payment-vouchers-listing';
+import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
 import { docMonthTag, mintMonthlyDocNo, insertWithDocNoRetry } from '../lib/doc-no';
 import { isDocumentHeld } from '../lib/document-hold';
 import { dateOrNull } from '../lib/date-coerce';
-import { postJournal, reverseJournal } from '../../acc/engine';
+import { postJournal, reverseJournal, validateJournal } from '../../acc/engine';
 import { apControlOf, pvLines, customerRefundLines, resolveRoles, settlementDepartments, DEFAULT_DEPARTMENT, isDepartment, type Department } from '../../acc/rules';
 import { resolveDebtorRoles } from '../../conts/parties';
 import { customerPartyCode } from '../../acc/payments';
@@ -59,22 +60,29 @@ import { refundSourceHandler, refundCreateGuard, refundOwnControl, bookRefundCre
 import { refundDepositInvoicesBestEffort, releaseRefundNotesBestEffort } from '../../acc/deposit-refunds';
 import { mirrorRefundBestEffort, removeMirrorRowsBestEffort } from '../lib/so-payment-row';
 import { CASH_SERIES_LETTER } from '../../acc/receipts';
-import { settleApInvoicePaidSen } from '../lib/ap-invoice-settlement';
 import { allocationHeadroomBreach, pendingReservationsHandler } from '../lib/pv-reservations';
-import { uploadPvFileHandler, listPvFilesHandler, streamPvFileHandler, deletePvFileHandler, printPvBundleHandler } from './pv-files';
+import { uploadPvFileHandler, listPvFilesHandler, streamPvFileHandler, deletePvFileHandler, reorderPvFilesHandler, printPvBundleHandler } from './pv-files';
+import { escapeForOr } from '../lib/postgrest-search';
+import { withTargetLabels } from '../../conts/claims-lines';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
+import { PAYMENT_VOUCHER_DOC, resolveDocId } from '../lib/doc-ref';
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { postNowHandler } from '../../conts/pv-post-now';
-import { afterVoucherCancelledBestEffort, afterVoucherPostedBestEffort } from "../../conts/claims-voucher-hooks";
-import { checkClaimLinks, linkClaimsToVoucher } from "../../conts/combined-voucher";
+import { afterVoucherCancelledBestEffort, afterVoucherPostedBestEffort, settleRequestsOfBillBestEffort } from "../../conts/claims-voucher-hooks";
+import { checkClaimLinks, checkClaimsOnVoucher, lineSources, linkClaimsToVoucher, linksAfterEdit, whoOf, type ClaimLink } from "../../conts/combined-voucher";
 import { copyPapers, toVoucher } from "../../conts/copy-papers";
 import { syncFromVoucherBestEffort } from "../../conts/voucher-sync";
+import { recoveriesOf } from "../../conts/owner-recovery";
+import { carryOwnerCharges, type ChargeMove } from "../../conts/owner-charges-carry";
+import { ownersBillRefusal } from "../../conts/owner-vouchers";
+import { payOwnersHandler, type OwnersPaid } from "../../conts/owner-payments";
+import { runScmPgCommand } from '../lib/pg-supabase-transaction';
 import { normalizeCurrency, normalizeExchangeRate, masterRateForCurrency } from '../lib/fx';
 import { todayMyt } from '../lib/my-time';
 import { recordEntityAudit, diffFields, compactChanges, fieldChange, statusChange, assertAuditWritable, auditUnavailableBody } from '../lib/entity-audit';
 import { pvCanEdit, pvCanPrepare, pvCanCheck, pvCanApprove, pvCanReject, pvCanWithdraw, pvCanPost, type PvApprovalShape } from '../lib/pv-approval';
-import { settlePiPaidSen } from '../lib/pi-settlement';
+import { settlePvAllocation, unsettlePvAllocation, voucherAdvanceSen } from '../lib/pv-allocation-settle';
 import { extractBillsHandler, splitPdfHandler } from './pv-extract';
 import { normalizeVendor } from '../../acc/bill-extract';
 import { requireLeafAccount } from './accounting-chart';
@@ -103,9 +111,11 @@ const PV_AUDIT_FIELDS: Array<[string, string]> = [
 ];
 
 const HEADER =
-  'id, pv_number, voucher_date, payee_name, supplier_id, credit_account_code, currency, exchange_rate, purpose, notes, total_sen, status, posted_at, created_at, created_by, updated_at, company_id, submitted_at, submitted_by, checked_at, checked_by, approved_at, approved_by, refund_source_type, refund_source_doc_no, customer_id, debtor_code';
+  'id, pv_number, voucher_date, payee_name, supplier_id, credit_account_code, currency, exchange_rate, purpose, notes, total_sen, status, posted_at, created_at, created_by, updated_at, company_id, submitted_at, submitted_by, checked_at, checked_by, approved_at, approved_by, refund_source_type, refund_source_doc_no, customer_id, debtor_code, payment_request_id, staff_receipt_id, petty_cash_float_id, owner_month, owner_kind';
 
-const LINE = 'id, pv_id, line_no, description, debit_account_code, amount_sen, created_at, department, project_id, unit_id, sub_department_id';
+const PV_LIST_SELECT = `${HEADER}, supplier:suppliers(id, code, name, bank_name, bank_account_no, bank_account_name)`;
+
+const LINE = 'id, pv_id, line_no, description, debit_account_code, amount_sen, created_at, department, project_id, unit_id, sub_department_id, payment_request_id, staff_receipt_id, owner_statement_id';
 
 /* Migration 0202 — the PV purpose. Only SUPPLIER_PAYMENT settles AP (its
    allocations decrement the linked PIs' paid_sen); FREIGHT / OTHER post the GL
@@ -323,6 +333,40 @@ export async function lineProjects(sb: any, companyId: number, rows: Array<PvLin
   return { ok: true };
 }
 
+/** Conts (3 Dec 2026): an AP payment may name the unit it pays for instead of a project. Bills that belong to a project
+    pay that project (its limit counts them), so a unit on a voucher paying them is refused. */
+export function unitOnProjectBills(rows: ReadonlyArray<{ unit_id?: string | null }>, paysBills: boolean, voucherProject: number | null | undefined, split: boolean): Record<string, unknown> | null {
+  if (!paysBills || !rows.some((r) => r.unit_id)) return null;
+  if (voucherProject == null && !split) return null;
+  return { error: 'unit_and_project', message: 'The invoices this voucher pays belong to a project. Leave Unit empty: the payment goes to that project.' };
+}
+
+/** A voucher made from a payment request, a claim or a petty cash top-up keeps its lines (each pays what its source
+ *  owes, on its project and unit), but finance chooses the account (chew, 7 Dec 2026). The edit must name the same
+ *  lines with the same amount, description, unit, project and sub-department; only the accounts may differ. Returns
+ *  the accounts that change, or the refusal. A field the edit does not send is unchanged. */
+export async function madeFromAccountsOnly(
+  sb: any, pvId: string, rows: readonly PvLineRow[], // eslint-disable-line @typescript-eslint/no-explicit-any -- PostgREST client
+): Promise<{ changes: Array<{ lineNo: number; code: string }>; lines: Array<{ line_no: number; debit_account_code: string }> } | { resp: { body: Record<string, unknown>; status: 400 | 409 | 500 } }> {
+  const { data, error } = await sb.from('payment_voucher_lines')
+    .select('line_no, description, debit_account_code, amount_sen, unit_id, project_id, sub_department_id').eq('pv_id', pvId).order('line_no');
+  if (error) return { resp: { body: { error: 'load_failed', reason: error.message }, status: 500 } };
+  const had = (data ?? []) as Array<{ line_no: number; description: string | null; debit_account_code: string; amount_sen: number; unit_id: string | null; project_id: number | null; sub_department_id: string | null }>;
+  const refuse = { resp: { body: { error: 'lines_fixed', message: 'This voucher was made from a request, a receipt or a petty cash top-up: only each line\'s account can change here. To change anything else, cancel it and make it again from there.' }, status: 409 as const } };
+  if (had.length !== rows.length) return refuse;
+  const text = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim();
+  const changes: Array<{ lineNo: number; code: string }> = [];
+  for (const [i, r] of rows.entries()) {
+    const h = had[i]!;
+    if (Number(h.amount_sen) !== r.amount_sen || text(h.description) !== text(r.description)) return refuse;
+    if (r.unit_id !== undefined && (r.unit_id ?? null) !== (h.unit_id ?? null)) return refuse;
+    if (r.project_id !== undefined && (r.project_id ?? null) !== (h.project_id == null ? null : Number(h.project_id))) return refuse;
+    if (r.sub_department_id !== undefined && (r.sub_department_id ?? null) !== (h.sub_department_id ?? null)) return refuse;
+    if (r.debit_account_code !== h.debit_account_code) changes.push({ lineNo: Number(h.line_no), code: r.debit_account_code });
+  }
+  return { changes, lines: had.map((h, i) => ({ line_no: Number(h.line_no), debit_account_code: rows[i]!.debit_account_code })) };
+}
+
 export function buildLines(
   raw: unknown,
 ): { rows: Array<PvLineRow>; total: number } | { error: string } {
@@ -520,8 +564,245 @@ const ALLOCATION_ON_HOLD = (ids: string[]) => ({
 /* GET / — the list. Each row also says what remains of its ADVANCE (owner
    2026-09-06: 如果这个 prepay 还没有 knock off 单,在 listing 要特别显示):
    acc_supplier_advances for the page's vouchers, remaining = amount − applied,
-   only when > 0 — the list paints those rows and offers a chip for them. */
+   only when > 0 — the list paints those rows and offers a chip for them.
+
+   The PRESENCE of `page` switches server paging on (page 0-based, pageSize
+   default 50, capped 100) and returns `total`; `export=1` reads the SAME filters
+   with no page, for the list's Export. Without either, the query is the legacy
+   500-row read other callers rely on. */
+type PvListFilterable = {
+  eq(col: string, val: unknown): PvListFilterable;
+  is(col: string, val: null): PvListFilterable;
+  not(col: string, op: string, val: null): PvListFilterable;
+  in(col: string, vals: string[]): PvListFilterable;
+  or(filters: string): PvListFilterable;
+  gte(col: string, val: string): PvListFilterable;
+  lte(col: string, val: string): PvListFilterable;
+  order(col: string, opts: { ascending: boolean }): PvListFilterable;
+  range(from: number, to: number): PvListFilterable;
+};
+
+type PvCtx = Context<{ Bindings: Env; Variables: Variables }>;
+type PvSupabase = PvCtx['var']['supabase'];
+
+type PvListFilters = {
+  chip: string;
+  q: string;
+  from: string | null;
+  to: string | null;
+  paidFrom: string[];
+  sort: string | null;
+  /** Payments or Utility bills (finance, 11 Dec 2026); null is both. */
+  group: 'payments' | 'utilities' | null;
+  /** Only the vouchers still to pay that fall due on this day; the chip and group then do not apply. */
+  due: string | null;
+  /** Only the vouchers still to pay that fell due before this day (overdue); as `due`, the chip and group do not apply. */
+  overdue: string | null;
+  /** Only the vouchers still to pay due in the few days after this day (Due soon). */
+  soon: string | null;
+};
+
+type PvAdvanceRow = { pv_id: string; amount_sen: number; applied_sen: number };
+
+const PV_SORT_COLS = new Set(['pv_number', 'voucher_date', 'total_sen', 'credit_account_code', 'payee_name', 'status']);
+const PV_LIST_PAGE_SIZE_DEFAULT = 50;
+/* 1000: the list's "All" (finance, 8 Dec 2026), one read of the database's own row cap. */
+const PV_LIST_PAGE_SIZE_MAX = 1000;
+const PV_LIST_EXPORT_CHUNK = 1000;
+const PV_LIST_EXPORT_MAX_ROWS = 10_000;
+const PV_ENRICH_CHUNK = 200;
+const PV_NO_MATCH_ID = '00000000-0000-0000-0000-000000000000';
+const PV_ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function readPvListFilters(query: (key: string) => string | undefined): PvListFilters {
+  let paidFrom: string[] = [];
+  try {
+    const parsed = JSON.parse(query('paidFrom') || '[]') as unknown;
+    if (Array.isArray(parsed)) paidFrom = parsed.filter((v): v is string => typeof v === 'string' && v.length > 0);
+  } catch {
+    paidFrom = [];
+  }
+  return {
+    chip: query('chip') || 'all',
+    q: escapeForOr(query('q') ?? ''),
+    from: PV_ISO_DATE.test(query('from') ?? '') ? (query('from') ?? null) : null,
+    to: PV_ISO_DATE.test(query('to') ?? '') ? (query('to') ?? null) : null,
+    paidFrom,
+    sort: query('sort') || null,
+    group: query('group') === 'utilities' ? 'utilities' : query('group') === 'payments' ? 'payments' : null,
+    due: PV_ISO_DATE.test(query('due') ?? '') ? (query('due') ?? null) : null,
+    overdue: PV_ISO_DATE.test(query('overdue') ?? '') && !PV_ISO_DATE.test(query('due') ?? '') ? (query('overdue') ?? null) : null,
+    soon: PV_ISO_DATE.test(query('soon') ?? '') && !PV_ISO_DATE.test(query('due') ?? '') && !PV_ISO_DATE.test(query('overdue') ?? '') ? (query('soon') ?? null) : null,
+  };
+}
+
+/* The chip's meaning is the page's own (PaymentVouchers.tsx chipMatches): Prepared and Checked are DRAFTs wearing marks. */
+function filterPvList(q: PvListFilterable, f: PvListFilters, advancePvIds: string[], supplierIds: string[], matchedPvIds: string[] = [], dueIds: string[] = []): PvListFilterable {
+  let out = q;
+  const dueOnly = f.due != null || f.overdue != null || f.soon != null;
+  if (dueOnly) out = out.in('id', dueIds.length > 0 ? dueIds : [PV_NO_MATCH_ID]);
+  switch (dueOnly ? 'all' : f.chip) {
+    case 'all': break;
+    case 'DRAFT': out = out.eq('status', 'DRAFT').is('submitted_at', null); break;
+    case 'PREPARED': out = out.eq('status', 'DRAFT').not('submitted_at', 'is', null).is('checked_at', null); break;
+    case 'CHECKED': out = out.eq('status', 'DRAFT').not('checked_at', 'is', null); break;
+    case 'ADVANCE': out = out.in('id', advancePvIds.length > 0 ? advancePvIds : [PV_NO_MATCH_ID]); break;
+    default: out = out.eq('status', f.chip);
+  }
+  if (f.q) {
+    out = out.or([
+      `pv_number.ilike.%${f.q}%`, `payee_name.ilike.%${f.q}%`, `credit_account_code.ilike.%${f.q}%`,
+      ...(supplierIds.length > 0 ? [`supplier_id.in.(${supplierIds.join(',')})`] : []),
+      /* What it pays: a request or claim number, a requester, a unit or project (pvIdsMatching). */
+      ...(matchedPvIds.length > 0 ? [`id.in.(${matchedPvIds.join(',')})`] : []),
+      ...(PV_ISO_DATE.test(f.q) ? [`voucher_date.eq.${f.q}`] : []),
+    ].join(','));
+  }
+  if (f.from) out = out.gte('voucher_date', f.from);
+  if (f.to) out = out.lte('voucher_date', f.to);
+  if (f.paidFrom.length > 0) out = out.in('credit_account_code', f.paidFrom);
+  const [rawCol = 'voucher_date', rawDir] = (f.sort ?? 'voucher_date:desc').split(':');
+  const sortCol = PV_SORT_COLS.has(rawCol) ? rawCol : 'voucher_date';
+  const ascending = rawDir === 'asc';
+  return out.order(sortCol, { ascending }).order('id', { ascending });
+}
+
+/* Voucher ids whose advance still has money left: the amount − applied test cannot be written as a PostgREST filter. */
+async function openAdvancePvIds(sb: PvSupabase, c: PvCtx): Promise<{ ids: string[]; error: string | null }> {
+  const remaining = new Map<string, number>();
+  for (let from = 0; ; from += PV_LIST_EXPORT_CHUNK) {
+    const { data, error } = await scopeToCompany(
+      sb.from('acc_supplier_advances').select('pv_id, amount_sen, applied_sen').order('pv_id').range(from, from + PV_LIST_EXPORT_CHUNK - 1), c,
+    );
+    if (error) return { ids: [], error: error.message };
+    const batch = data as PvAdvanceRow[];
+    for (const a of batch) remaining.set(a.pv_id, (remaining.get(a.pv_id) ?? 0) + Number(a.amount_sen) - Number(a.applied_sen));
+    if (batch.length < PV_LIST_EXPORT_CHUNK) break;
+  }
+  return { ids: [...remaining].filter(([, left]) => left > 0).map(([pvId]) => pvId), error: null };
+}
+
+async function supplierIdsByName(sb: PvSupabase, term: string): Promise<{ ids: string[]; error: string | null }> {
+  if (!term) return { ids: [], error: null };
+  const { data, error } = await sb.from('suppliers').select('id').ilike('name', `%${term}%`).limit(500);
+  if (error) return { ids: [], error: error.message };
+  return { ids: (data as Array<{ id: string }>).map((r) => r.id), error: null };
+}
+
+async function enrichPvRows(sb: PvSupabase, c: PvCtx, rows: Array<Record<string, unknown> & { id: string }>): Promise<{ rows: Array<Record<string, unknown>>; error: string | null }> {
+  const remaining = new Map<string, number>();
+  const banks = new Map<string, PayeeBank>();
+  for (let at = 0; at < rows.length; at += PV_ENRICH_CHUNK) {
+    const chunk = rows.slice(at, at + PV_ENRICH_CHUNK);
+    const { data: adv, error: advErr } = await scopeToCompany(
+      sb.from('acc_supplier_advances').select('pv_id, amount_sen, applied_sen').in('pv_id', chunk.map((r) => r.id)), c,
+    );
+    if (advErr) return { rows: [], error: advErr.message };
+    for (const a of adv as PvAdvanceRow[]) {
+      const left = Number(a.amount_sen) - Number(a.applied_sen);
+      if (left > 0) remaining.set(a.pv_id, (remaining.get(a.pv_id) ?? 0) + left);
+    }
+    for (const [id, bank] of await payeeBanksOf(sb, activeCompanyId(c) ?? null, chunk)) banks.set(id, bank);
+  }
+  const targets = await voucherSources(sb, c, rows);
+  return { rows: rows.map((r) => ({ ...r, advance_remaining_sen: remaining.get(r.id) ?? 0, payee_bank: banks.get(r.id) ?? null, targets: targets.get(r.id)?.targets ?? [], wanted_on: targets.get(r.id)?.wantedOn ?? null, requesters: targets.get(r.id)?.requesters ?? [], requester_emails: targets.get(r.id)?.requesterEmails ?? [] })), error: null };
+}
+
+async function listPaymentVouchersFiltered(c: PvCtx, paginate: boolean): Promise<Response> {
+  const sb = c.get('supabase');
+  const filters = readPvListFilters((k) => c.req.query(k));
+  const noIds = Promise.resolve({ ids: [] as string[], error: null as string | null });
+  const [advances, suppliers, matched, due, utilities] = await Promise.all([
+    filters.chip === 'ADVANCE' && !filters.due && !filters.overdue && !filters.soon ? openAdvancePvIds(sb, c) : noIds,
+    supplierIdsByName(sb, filters.q),
+    filters.q ? pvIdsMatching(sb, c, c.req.query('q') ?? '') : Promise.resolve([] as string[]),
+    filters.due ? pvIdsDueOn(sb, c, filters.due) : filters.overdue ? pvIdsOverdue(sb, c, filters.overdue) : filters.soon ? pvIdsDueSoon(sb, c, filters.soon) : noIds,
+    filters.group && !filters.due && !filters.overdue && !filters.soon ? utilityPvIds(sb, c) : Promise.resolve({ ids: null as Set<string> | null, error: null as string | null }),
+  ]);
+  const loadError = advances.error ?? suppliers.error ?? due.error ?? utilities.error;
+  if (loadError) return c.json({ error: 'load_failed', reason: loadError }, 500);
+  const base = (select: string = PV_LIST_SELECT) => filterPvList(
+    scopeToCompany(sb.from('payment_vouchers').select(select, { count: 'exact' }) as unknown as PvListFilterable, c),
+    filters, advances.ids, suppliers.ids, matched, due.ids,
+  );
+  /* Payments or Utility bills (finance, 11 Dec 2026: "the utilities payments are too many"). Which vouchers pay
+     utilities is worked out (utilityPvIds), so the split is made on the ids the other filters match, and the page cut
+     after it. Both tabs' counts ride along. */
+  const utilityIds = utilities.ids;
+  const inGroup = (id: string): boolean => utilityIds == null || (filters.group === 'utilities') === utilityIds.has(id);
+  const groupCounts = (ids: readonly string[]) => (utilityIds == null ? undefined : {
+    payments: ids.filter((id) => !utilityIds.has(id)).length, utilities: ids.filter((id) => utilityIds.has(id)).length,
+  });
+  /* A column the list works out (Requester, Unit / Project, Wanted by, Bank Account) sorts the whole list here, not the
+     page shown (finance, 7 Dec 2026). */
+  const [sortKey = '', sortDir] = (filters.sort ?? '').split(':');
+  const computedSort = PV_COMPUTED_SORT_COLS.has(sortKey) ? { key: sortKey, ascending: sortDir === 'asc' } : null;
+  const readAll = async (): Promise<{ rows: Array<Record<string, unknown> & { id: string }>; error: string | null }> => {
+    const all: Array<Record<string, unknown> & { id: string }> = [];
+    for (let from = 0; from < PV_LIST_EXPORT_MAX_ROWS; from += PV_LIST_EXPORT_CHUNK) {
+      const { data, error } = await base().range(from, from + PV_LIST_EXPORT_CHUNK - 1) as unknown as { data: Array<Record<string, unknown> & { id: string }> | null; error: { message: string } | null };
+      if (error) return { rows: [], error: error.message };
+      all.push(...(data ?? []));
+      if ((data?.length ?? 0) < PV_LIST_EXPORT_CHUNK) break;
+    }
+    return { rows: all, error: null };
+  };
+
+  if (paginate) {
+    const page = Math.max(0, Math.trunc(Number(c.req.query('page'))) || 0);
+    const sizeRaw = Number(c.req.query('pageSize'));
+    const pageSize = Number.isFinite(sizeRaw) && sizeRaw > 0 ? Math.min(PV_LIST_PAGE_SIZE_MAX, Math.max(1, Math.trunc(sizeRaw))) : PV_LIST_PAGE_SIZE_DEFAULT;
+    if (computedSort) {
+      const read = await readAll();
+      if (read.error) return c.json({ error: 'load_failed', reason: read.error }, 500);
+      const enrichedAll = await enrichPvRows(sb, c, read.rows.filter((r) => inGroup(r.id)));
+      if (enrichedAll.error) return c.json({ error: 'load_failed', reason: enrichedAll.error }, 500);
+      const sorted = sortByComputed(enrichedAll.rows, computedSort.key, computedSort.ascending);
+      return c.json({ paymentVouchers: sorted.slice(page * pageSize, page * pageSize + pageSize), total: sorted.length, page, pageSize, groupCounts: groupCounts(read.rows.map((r) => r.id)) });
+    }
+    if (utilityIds != null) {
+      /* The ids in list order, split, then the page's rows read whole. */
+      const allIds: string[] = [];
+      for (let from = 0; from < PV_LIST_EXPORT_MAX_ROWS; from += PV_LIST_EXPORT_CHUNK) {
+        const { data, error } = await base('id').range(from, from + PV_LIST_EXPORT_CHUNK - 1) as unknown as { data: Array<{ id: string }> | null; error: { message: string } | null };
+        if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+        allIds.push(...(data ?? []).map((r) => String(r.id)));
+        if ((data?.length ?? 0) < PV_LIST_EXPORT_CHUNK) break;
+      }
+      const mine = allIds.filter(inGroup);
+      const pageIds = mine.slice(page * pageSize, page * pageSize + pageSize);
+      let pageRows: Array<Record<string, unknown> & { id: string }> = [];
+      if (pageIds.length > 0) {
+        const { data, error } = await scopeToCompany(sb.from('payment_vouchers').select(PV_LIST_SELECT), c).in('id', pageIds) as unknown as { data: Array<Record<string, unknown> & { id: string }> | null; error: { message: string } | null };
+        if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+        const at = new Map(pageIds.map((id, i) => [id, i]));
+        pageRows = [...(data ?? [])].sort((a, b) => (at.get(String(a.id)) ?? 0) - (at.get(String(b.id)) ?? 0));
+      }
+      const enrichedPage = await enrichPvRows(sb, c, pageRows);
+      if (enrichedPage.error) return c.json({ error: 'load_failed', reason: enrichedPage.error }, 500);
+      return c.json({ paymentVouchers: enrichedPage.rows, total: mine.length, page, pageSize, groupCounts: groupCounts(allIds) });
+    }
+    const { data, error, count } = await base().range(page * pageSize, page * pageSize + pageSize - 1) as unknown as { data: Array<Record<string, unknown> & { id: string }> | null; error: { message: string } | null; count: number | null };
+    if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+    const enriched = await enrichPvRows(sb, c, data ?? []);
+    if (enriched.error) return c.json({ error: 'load_failed', reason: enriched.error }, 500);
+    return c.json({ paymentVouchers: enriched.rows, total: count ?? (data?.length ?? 0), page, pageSize });
+  }
+
+  const read = await readAll();
+  if (read.error) return c.json({ error: 'load_failed', reason: read.error }, 500);
+  const all = read.rows.filter((r) => inGroup(r.id));
+  const enriched = await enrichPvRows(sb, c, all);
+  if (enriched.error) return c.json({ error: 'load_failed', reason: enriched.error }, 500);
+  const exported = computedSort ? sortByComputed(enriched.rows, computedSort.key, computedSort.ascending) : enriched.rows;
+  return c.json({ paymentVouchers: exported, truncated: read.rows.length >= PV_LIST_EXPORT_MAX_ROWS });
+}
+
 export const listPaymentVouchersHandler = async (c: any): Promise<Response> => {
+  const pageRaw = c.req.query('page');
+  if ((pageRaw !== undefined && pageRaw !== '') || c.req.query('export') === '1') {
+    return listPaymentVouchersFiltered(c, pageRaw !== undefined && pageRaw !== '');
+  }
   const sb = c.get('supabase');
   let q = sb.from('payment_vouchers')
     .select(`${HEADER}, supplier:suppliers(id, code, name, bank_name, bank_account_no, bank_account_name)`)
@@ -545,58 +826,48 @@ export const listPaymentVouchersHandler = async (c: any): Promise<Response> => {
       if (left > 0) remaining.set(a.pv_id, (remaining.get(a.pv_id) ?? 0) + left);
     }
   }
-  const banks = await payeeBanksOf(sb, activeCompanyId(c) ?? null, rows);
-  return c.json({ paymentVouchers: rows.map((r) => ({ ...r, advance_remaining_sen: remaining.get(r.id) ?? 0, payee_bank: banks.get(r.id) ?? null })) });
+  const [banks, targets] = await Promise.all([payeeBanksOf(sb, activeCompanyId(c) ?? null, rows), voucherSources(sb, c, rows)]);
+  return c.json({ paymentVouchers: rows.map((r) => ({ ...r, advance_remaining_sen: remaining.get(r.id) ?? 0, payee_bank: banks.get(r.id) ?? null, targets: targets.get(r.id)?.targets ?? [], wanted_on: targets.get(r.id)?.wantedOn ?? null, requesters: targets.get(r.id)?.requesters ?? [], requester_emails: targets.get(r.id)?.requesterEmails ?? [] })) });
 };
 paymentVouchers.get('/', listPaymentVouchersHandler);
 
-type PayeeBank = { bankName: string; accountNo: string; accountName: string | null };
-/** The bank each voucher's money goes to (chew, 18 Nov 2026: the voucher list shows the account number): a supplier's
- *  own bank (suppliers.bank_*), or, for a claim paid back, the bank given on the claim, else the person's saved one.
- *  Best effort: a failed read leaves the column empty, never the list. */
-async function payeeBanksOf(sb: any, companyId: number | null, rows: Array<Record<string, unknown> & { id: string }>): Promise<Map<string, PayeeBank>> {
-  const out = new Map<string, PayeeBank>();
-  for (const r of rows) {
-    const s = r.supplier as { bank_name?: string | null; bank_account_no?: string | null; bank_account_name?: string | null } | null;
-    if (s?.bank_account_no) out.set(r.id, { bankName: s.bank_name ?? '', accountNo: s.bank_account_no, accountName: s.bank_account_name ?? null });
-  }
-  const rest = rows.filter((r) => !out.has(r.id)).map((r) => r.id);
-  if (!rest.length || companyId == null) return out;
-  try {
-    const { data } = await sb.from('staff_receipts').select('payback_pv_id, submitter_user_id, payee_bank_name, payee_account_no, payee_account_name')
-      .eq('company_id', companyId).in('payback_pv_id', rest);
-    const claims = (data ?? []) as Array<{ payback_pv_id: string; submitter_user_id: string; payee_bank_name: string | null; payee_account_no: string | null; payee_account_name: string | null }>;
-    const saved = await savedBanksOf(sb, companyId, claims.map((x) => String(x.submitter_user_id)));
-    for (const x of claims) {
-      if (out.has(x.payback_pv_id)) continue;
-      const b = payBackBank(x, saved.get(String(x.submitter_user_id)) ?? null);
-      if (b) out.set(x.payback_pv_id, { bankName: b.bankName, accountNo: b.accountNo, accountName: b.accountName });
-    }
-  } catch (e) {
-    console.error('[payment-vouchers] payee banks not read:', e instanceof Error ? e.message : e);
-  }
-  return out;
-}
+/** How many vouchers still to pay fall due on a day (finance, 11 Dec 2026: the "Due today" count on the list). */
+export const dueOnHandler = async (c: PvCtx): Promise<Response> => {
+  const on = c.req.query('on') ?? '';
+  if (!PV_ISO_DATE.test(on)) return c.json({ error: 'bad_date' }, 400);
+  const [due, overdue, soon] = await Promise.all([pvIdsDueOn(c.get('supabase'), c, on), pvIdsOverdue(c.get('supabase'), c, on), pvIdsDueSoon(c.get('supabase'), c, on)]);
+  const error = due.error ?? overdue.error ?? soon.error;
+  if (error) return c.json({ error: 'load_failed', reason: error }, 500);
+  /* overdue: still to pay, Wanted by before the day (finance, 11 Dec 2026). */
+  return c.json({ on, count: due.ids.length, overdue: overdue.ids.length, soon: soon.ids.length, soonDays: PV_DUE_SOON_DAYS });
+};
+paymentVouchers.get('/due-on', dueOnHandler);
 
 /* PV attachments (0352) — the bill lives with its voucher. Registered BEFORE
    GET /:id so /:id/files never falls into the detail matcher. */
 /* print-bundle sits with the other literal paths, BEFORE '/:id'. */
 paymentVouchers.post('/print-bundle', printPvBundleHandler);
+/* The Payment listing (ported from Houzs): the vouchers to pay, a line each, with the bank each pays into. */
+paymentVouchers.get('/listing', paymentListingHandler);
 paymentVouchers.get('/refund-source', refundSourceHandler); // the document a Customer Refund refunds (lib/pv-refund.ts)
 paymentVouchers.post('/:id/files', uploadPvFileHandler);
 paymentVouchers.get('/:id/files', listPvFilesHandler);
 paymentVouchers.get('/:id/files/:fileId', streamPvFileHandler);
 paymentVouchers.delete('/:id/files/:fileId', deletePvFileHandler);
+paymentVouchers.put('/:id/files/order', reorderPvFilesHandler);
 
 paymentVouchers.get('/:id', async (c) => {
-  const sb = c.get('supabase'); const id = c.req.param('id');
+  const sb = c.get('supabase');
+  const resolved = await resolveDocId(PAYMENT_VOUCHER_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
   const [h, i, a] = await Promise.all([
     scopeToCompany(sb.from('payment_vouchers').select(`${HEADER}, supplier:suppliers(id, code, name)`).eq('id', id), c).maybeSingle(),
     scopeToCompany(sb.from('payment_voucher_lines').select(LINE).eq('pv_id', id), c).order('line_no'),
     /* PV→PI settlement (0202) — the PIs this PV applies to, joined for the PI
        number + the live total/paid so the detail page can show "Apply to PI". */
     scopeToCompany(sb.from('pv_allocations')
-      .select('id, amount_sen, pi:purchase_invoices(id, invoice_number, supplier_invoice_ref, currency, total_sen, paid_sen, status), api:ap_invoices(id, invoice_number, supplier_invoice_ref, currency, total_sen, paid_sen, status)')
+      .select('id, amount_sen, applied_sen, settled_at, pi:purchase_invoices(id, invoice_number, supplier_invoice_ref, currency, total_sen, paid_sen, status), api:ap_invoices(id, invoice_number, supplier_invoice_ref, currency, total_sen, paid_sen, status)')
       .eq('pv_id', id), c),
   ]);
   if (h.error) return c.json({ error: 'load_failed', reason: h.error.message }, 500);
@@ -605,7 +876,7 @@ paymentVouchers.get('/:id', async (c) => {
      a row settles a purchase invoice OR an AP invoice; `kind` says which. */
   type Inv = { id: string; invoice_number: string; supplier_invoice_ref: string | null; currency: string | null; total_sen: number; paid_sen: number; status: string };
   const allocations = ((a.data ?? []) as Array<{
-    id: string; amount_sen: number;
+    id: string; amount_sen: number; applied_sen?: number | null; settled_at?: string | null;
     pi: Inv | Inv[] | null;
     api?: Inv | Inv[] | null;
   }>).map((row) => {
@@ -615,6 +886,8 @@ paymentVouchers.get('/:id', async (c) => {
     return {
       id: row.id,
       amountSen: Number(row.amount_sen ?? 0),
+      /* What the invoice actually took when the voucher posted (the clamp may refuse part); null until settled. */
+      appliedSen: row.settled_at ? Number(row.applied_sen ?? 0) : null,
       kind: pi ? 'PI' : api ? 'API' : null,
       piId: pi?.id ?? null,
       apInvoiceId: api?.id ?? null,
@@ -626,7 +899,40 @@ paymentVouchers.get('/:id', async (c) => {
       status: inv?.status ?? null,
     };
   });
-  return c.json({ paymentVoucher: h.data, lines: i.data ?? [], allocations });
+  /* A post or cancel that did not finish (D1/D2, #1126): the page offers the button that finishes it. A posted supplier
+     payment with an allocation never settled, or a cancelled voucher still carrying an applied allocation or an
+     un-reversed journal. */
+  const head = h.data as { status?: string; purpose?: string | null; pv_number?: string; company_id?: number | null };
+  const rawAllocs = (a.data ?? []) as Array<{ applied_sen?: number | null; settled_at?: string | null }>;
+  let unfinished: 'post' | 'cancel' | null = null;
+  if (head.status === 'POSTED' && normalizePurpose(head.purpose ?? null) === 'SUPPLIER_PAYMENT' && rawAllocs.some((r) => !r.settled_at)) unfinished = 'post';
+  if (head.status === 'CANCELLED') {
+    if (rawAllocs.some((r) => Number(r.applied_sen ?? 0) > 0)) unfinished = 'cancel';
+    else if (head.pv_number) {
+      let jq = sb.from('journal_entries').select('id').eq('source_type', 'PV').eq('source_doc_no', head.pv_number).or('reversed.is.null,reversed.eq.false');
+      if (head.company_id != null) jq = jq.eq('company_id', head.company_id);
+      const { data: liveJe } = await jq.limit(1);
+      if (((liveJe ?? []) as unknown[]).length > 0) unfinished = 'cancel';
+    }
+  }
+  /* The unit or project each line names, by line id (finance, 11 Dec 2026: printed under the line's description), as
+     the list's Unit / Project column names them. Best effort: a failed read prints none. */
+  const lineRows = (i.data ?? []) as Array<{ id: string; unit_id?: string | null; project_id?: number | string | null; payment_request_id?: string | null; staff_receipt_id?: string | null }>;
+  const lineTargets: Record<string, string> = {};
+  const coId = activeCompanyId(c);
+  if (coId != null && lineRows.some((l) => l.unit_id || l.project_id != null)) {
+    try {
+      const [labelled] = await withTargetLabels(sb, coId, [{ lines: lineRows.map((l) => ({ unitId: l.unit_id ?? null, maintenanceIssueId: null, projectId: l.project_id == null ? null : Number(l.project_id) })) }]);
+      labelled!.lines.forEach((l, k) => { if (l.targetLabel) lineTargets[lineRows[k]!.id] = l.targetLabel; });
+    } catch (e) {
+      console.warn('[payment-vouchers] line units and projects not read:', e instanceof Error ? e.message : e);
+    }
+  }
+  /* The request or claim each line pays, by line id (chew, 17 Dec 2026): on a voucher for several, the page says it on
+     each line. Best effort, as above. */
+  let paysNo: Record<string, string> = {};
+  try { paysNo = await lineSources(sb, lineRows); } catch (e) { console.warn('[payment-vouchers] what each line pays not read:', e instanceof Error ? e.message : e); }
+  return c.json({ paymentVoucher: h.data, lines: i.data ?? [], allocations, unfinished, lineTargets, lineSources: paysNo });
 });
 
 /* ────────────────────────────────────────────────────────────────────────
@@ -759,8 +1065,9 @@ export const createPaymentVoucherHandler = async (c: any) => {
   try { body = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }
   return createPaymentVoucherCore(c, body);
 };
-/** The voucher raised from a body already in hand — the door above, and lib/so-money's refund draft (docs/bugs/0927). */
-export const createPaymentVoucherCore = async (c: any, body: Record<string, unknown>) => {
+/** The voucher raised from a body already in hand — the door above, and lib/so-money's refund draft (docs/bugs/0927).
+    `owners` (Conts): whom it pays, when Paid on the Unit report raises it (conts/owner-payments.ts); never off the wire. */
+export const createPaymentVoucherCore = async (c: any, body: Record<string, unknown>, owners: OwnersPaid | null = null) => {
   const payeeName = (body.payeeName as string | undefined)?.trim();
   if (!payeeName) return c.json({ error: 'payee_required' }, 400);
   const creditAccountCode = (body.creditAccountCode as string | undefined)?.trim();
@@ -845,6 +1152,8 @@ export const createPaymentVoucherCore = async (c: any, body: Record<string, unkn
     if (held.length > 0) return c.json(ALLOCATION_ON_HOLD(held), 409);
     const outsideApi = await allocationApInvoicesOutsideCompany(sb, c, apInvoiceIdsOf(allocBuilt.rows));
     if (outsideApi.length > 0) return c.json(ALLOCATION_NOT_THIS_COMPANY(outsideApi), 404);
+    const owned = owners ? null : await ownersBillRefusal(sb, activeCompanyId(c) ?? null, apInvoiceIdsOf(allocBuilt.rows));
+    if (owned) return c.json(owned.body, owned.status);
     /* Headroom (docs/bugs/0653): what other unposted vouchers already applied
        to these invoices is spoken for. */
     const breach = await allocationHeadroomBreach(sb, c, allocBuilt.rows, null);
@@ -854,6 +1163,10 @@ export const createPaymentVoucherCore = async (c: any, body: Record<string, unkn
   const vp = await resolveVoucherProject(sb, activeCompanyId(c) ?? 0, body.projectId, { piIds: piIdsOf(allocBuilt.rows), apInvoiceIds: apInvoiceIdsOf(allocBuilt.rows) });
   if (!vp.ok) return c.json(vp.body, vp.status);
   const voucherProject = vp.projectId;
+  {
+    const clash = unitOnProjectBills(built.rows as Array<PvLineRow>, allocBuilt.rows.length > 0, voucherProject, vp.split);
+    if (clash) return c.json(clash, 409);
+  }
   /* Bills of two or more projects: its AP line split by project (chew 11 Nov 2026), worked out before anything is written. */
   let lineRows = built.rows as Array<PvLineRow>;
   if (vp.split && allocBuilt.rows.length > 0) {
@@ -899,6 +1212,7 @@ export const createPaymentVoucherCore = async (c: any, body: Record<string, unkn
       status:              'DRAFT',
       created_by:          user.id,
       ...(refund && refund.ok ? refund.fields : {}),
+      ...(owners ? { owner_month: owners.month, owner_kind: owners.kind } : {}),
     }).select(HEADER).single(),
   );
   if (hErr) return c.json({ error: 'insert_failed', reason: hErr.message }, 500);
@@ -917,7 +1231,7 @@ export const createPaymentVoucherCore = async (c: any, body: Record<string, unkn
      voucher's lines keep the project each names; the header's (an older caller) fills the lines that name neither a
      unit nor a project. */
   const paysBills = allocBuilt.rows.length > 0;
-  const rowsWithId = lineRows.map((r) => ({ ...r, pv_id: h.id,
+  const rowsWithId = lineRows.map((r, i) => ({ ...r, pv_id: h.id, ...(owners ? { owner_statement_id: owners.statementIds[i] ?? null } : {}),
     project_id: paysBills ? (vp.split ? r.project_id ?? null : voucherProject)
       : r.project_id != null ? r.project_id
       : r.unit_id ? null : voucherProject }));
@@ -962,7 +1276,9 @@ export const createPaymentVoucherCore = async (c: any, body: Record<string, unkn
       await sb.from('payment_vouchers').update({ status: 'CANCELLED', updated_at: new Date().toISOString() }).eq('id', h.id).eq('status', 'DRAFT');
       return c.json({ error: 'already_vouchered', message: lost }, 409);
     }
-    /* What finance changed on the form goes back to them (chew, 16 Nov 2026). */
+    /* A handed-in claim is checked by its voucher (chew, 30 Nov 2026), then what finance changed on the form goes back
+       to them (chew, 16 Nov 2026). */
+    await checkClaimsOnVoucher(sb, h.id, [...new Set(claims.links.map((l) => l.staffReceiptId).filter((x): x is string => !!x))], whoOf(c));
     await syncFromVoucherBestEffort(sb, h.id);
     /* The papers handed in with them come onto the voucher (chew, 16 Nov 2026). */
     if (claimCo != null) {
@@ -980,6 +1296,8 @@ export const createPaymentVoucherCore = async (c: any, body: Record<string, unkn
   return c.json({ id: h.id, pvNumber: h.pv_number }, 201);
 };
 paymentVouchers.post('/', createPaymentVoucherHandler);
+// Conts: Paid on the Unit report, called by Property OS as the person who pressed it (conts/owner-payments.ts).
+paymentVouchers.post('/owners', payOwnersHandler);
 
 /* ────────────────────────────────────────────────────────────────────────
    Update — DRAFT only (a POSTED / CANCELLED voucher is read-only)
@@ -1020,6 +1338,10 @@ export const updatePaymentVoucherHandler = async (c: any) => {
      what gets paid. Withdraw first; it then needs approval again. */
   const editable = pvCanEdit(before as PvApprovalShape);
   if (!editable.ok) return c.json({ error: editable.error, message: editable.message }, 409);
+  /* Conts: each of its lines pays one unit's owner, as the Unit report had it (conts/owner-payments.ts). */
+  if (before.owner_month) {
+    return c.json({ error: 'pays_owners', message: 'Paid on the Unit report made this voucher, a line for each unit. To change it, cancel it and press Paid there again.' }, 409);
+  }
 
   /* Conts (finance phase 1.5; SOP 3.4): the project it pays, settled before anything is written — named in this edit,
      else the one it named before, checked against the bills it will pay. */
@@ -1039,6 +1361,8 @@ export const updatePaymentVoucherHandler = async (c: any) => {
       if ('error' in ab) return c.json({ error: ab.error }, 400);
       bills = { piIds: piIdsOf(ab.rows), apInvoiceIds: apInvoiceIdsOf(ab.rows) };
       billAllocs = ab.rows;
+      const owned = await ownersBillRefusal(sb, co.companyId, bills.apInvoiceIds);
+      if (owned) return c.json(owned.body, owned.status);
     } else {
       const { data: al } = await sb.from('pv_allocations').select('pi_id, ap_invoice_id, amount_sen').eq('company_id', co.companyId).eq('pv_id', id);
       const rows = (al ?? []) as Array<{ pi_id: string | null; ap_invoice_id: string | null; amount_sen: number }>;
@@ -1116,11 +1440,27 @@ export const updatePaymentVoucherHandler = async (c: any) => {
        with (each carries its request line's project and unit, and pays only what is owed). Cancel it and make it again. */
     const { data: made } = await sb.from('payment_vouchers').select('payment_request_id, staff_receipt_id, petty_cash_float_id').eq('id', id).maybeSingle();
     const m = made as { payment_request_id?: string | null; staff_receipt_id?: string | null; petty_cash_float_id?: string | null } | null;
-    if (m?.payment_request_id || m?.staff_receipt_id || m?.petty_cash_float_id) {
-      return c.json({ error: 'lines_fixed', message: 'This voucher was made from a request, a receipt or a petty cash top-up, so its lines are fixed. Cancel it and make it again from there.' }, 409);
-    }
     const built = buildLines(body.lines);
     if ('error' in built) return c.json({ error: built.error }, 400);
+    /* Finance chooses the account, not the person who asked (chew, 7 Dec 2026: "the account code is decided by
+       finance, not by the submitter"): on such a voucher each line's account may change, and nothing else. */
+    if (m?.payment_request_id || m?.staff_receipt_id || m?.petty_cash_float_id) {
+      const fixed = await madeFromAccountsOnly(sb, id, built.rows);
+      if ('resp' in fixed) return c.json(fixed.resp.body, fixed.resp.status);
+      const effective = updates.credit_account_code != null ? String(updates.credit_account_code) : String(before.credit_account_code ?? '');
+      if (fixed.changes.some((x) => x.code === effective)) {
+        return c.json({ error: 'same_account', message: 'A line cannot debit the Paid From account itself — pick a different destination.' }, 400);
+      }
+      for (const code of [...new Set(fixed.changes.map((x) => x.code))]) {
+        const leafErr = await requireLeafAccount(c, co.companyId, code);
+        if (leafErr) return leafErr;
+      }
+      for (const x of fixed.changes) {
+        const { error: aErr } = await sb.from('payment_voucher_lines').update({ debit_account_code: x.code }).eq('pv_id', id).eq('line_no', x.lineNo);
+        if (aErr) return c.json({ error: 'lines_update_failed', reason: aErr.message }, 500);
+      }
+      newLines = fixed.lines;
+    } else {
     {
       const bad = await unknownUnits(sb, built.rows);
       if (!Array.isArray(bad)) return c.json({ error: 'load_failed', reason: bad.error }, 500);
@@ -1131,6 +1471,8 @@ export const updatePaymentVoucherHandler = async (c: any) => {
       if (!ls.ok) return c.json(ls.body, ls.status);
       const lp = await lineProjects(sb, co.companyId, built.rows, (r) => { const o = old.get(r.line_no); return o && o.project_id === r.project_id ? o.department : null; }, ls.list);
       if (!lp.ok) return c.json(lp.body, lp.status);
+      const clash = unitOnProjectBills(built.rows, paysBills, voucherProject, splitBills);
+      if (clash) return c.json(clash, 409);
     }
     /* Same self-debit door as the create path, against the EFFECTIVE Paid
        From (the incoming one when this edit changes it, else the stored). */
@@ -1159,9 +1501,14 @@ export const updatePaymentVoucherHandler = async (c: any) => {
     /* A line the edit does not name a unit or a project for keeps the one it had (by line number): the unit unless it
        is no longer Rental, the project unless it now names a unit. A voucher paying bills pays its one project on every
        line; on a plain voucher a project named in the header (an older caller) fills only lines naming neither. */
-    const { data: hadLines } = await sb.from('payment_voucher_lines').select('line_no, unit_id, project_id, department, sub_department_id, payment_request_id, staff_receipt_id').eq('pv_id', id);
-    const had = new Map(((hadLines ?? []) as Array<{ line_no: number; unit_id: string | null; project_id: number | null; department: Department; sub_department_id?: string | null; payment_request_id?: string | null; staff_receipt_id?: string | null }>).map((l) => [Number(l.line_no), l]));
-    const keptRows = built.rows.map((r) => {
+    const { data: hadLines, error: hadErr } = await sb.from('payment_voucher_lines').select('line_no, description, amount_sen, unit_id, project_id, department, sub_department_id, payment_request_id, staff_receipt_id').eq('pv_id', id).order('line_no');
+    if (hadErr) return c.json({ error: 'load_failed', reason: hadErr.message }, 500);
+    const hadRows = (hadLines ?? []) as Array<{ line_no: number; description: string | null; amount_sen: number; unit_id: string | null; project_id: number | null; department: Department; sub_department_id?: string | null; payment_request_id?: string | null; staff_receipt_id?: string | null }>;
+    const had = new Map(hadRows.map((l) => [Number(l.line_no), l]));
+    /* Conts (0330): the payment request or claim each line pays, through the edit (conts/combined-voucher.ts). */
+    const pays = paysBills ? { ok: true as const, links: [] as ClaimLink[] } : linksAfterEdit(hadRows, built.rows, body.claimLinks);
+    if (!pays.ok) return c.json(pays.body, 400);
+    const keptRows = built.rows.map((r, i) => {
       const unit_id = r.unit_id !== undefined ? r.unit_id : r.department === 'rental' && r.project_id == null ? had.get(r.line_no)?.unit_id ?? null : null;
       const project_id = paysBills ? voucherProject ?? null
         : r.project_id !== undefined ? r.project_id
@@ -1171,12 +1518,8 @@ export const updatePaymentVoucherHandler = async (c: any) => {
       /* The sub-department too (SOP 1.1): kept when the edit names none and the line stays in its department. */
       const h0 = had.get(r.line_no);
       const sub_department_id = r.sub_department_id !== undefined ? r.sub_department_id : h0 && h0.department === r.department ? h0.sub_department_id ?? null : null;
-      /* Conts (0330): a line keeps the payment request or claim it pays, by line number, through the edit. */
-      const pays = paysBills ? {} : {
-        ...(h0?.payment_request_id ? { payment_request_id: h0.payment_request_id } : {}),
-        ...(h0?.staff_receipt_id ? { staff_receipt_id: h0.staff_receipt_id } : {}),
-      };
-      return { ...r, unit_id, project_id, sub_department_id, ...pays };
+      const link = pays.links.at(i);
+      return { ...r, unit_id, project_id, sub_department_id, ...(link ? { payment_request_id: link.paymentRequestId, staff_receipt_id: link.staffReceiptId } : {}) };
     });
     /* Bills of two or more projects: the AP line split over them (chew 11 Nov 2026), before the old lines go. */
     let finalRows = keptRows;
@@ -1185,12 +1528,13 @@ export const updatePaymentVoucherHandler = async (c: any) => {
       if (!sp.ok) return c.json(sp.body, sp.status);
       finalRows = sp.rows;
     }
-    await sb.from('payment_voucher_lines').delete().eq('pv_id', id);
-    const { error: lErr } = await sb.from('payment_voucher_lines').insert(stampCompany(finalRows.map((r) => ({ ...r, pv_id: id })), c));
-    if (lErr) return c.json({ error: 'lines_update_failed', reason: lErr.message }, 500);
+    // One transaction (review of #1768): the voucher's lines are the new ones or still the old ones, never none.
+    const replaced = await replaceRowsInOneTransaction(c, 'payment_voucher_lines', { pv_id: id }, stampCompany(finalRows.map((r) => ({ ...r, pv_id: id })), c));
+    if (!replaced.ok) return c.json({ error: 'lines_update_failed', reason: replaced.reason }, 500);
     updates.total_sen = built.total;
     newTotal = built.total;
     newLines = built.rows;
+    }
   }
 
   // Allocations (optional, 0202) — full replace. Σ ≤ the effective PV total.
@@ -1219,11 +1563,9 @@ export const updatePaymentVoucherHandler = async (c: any) => {
       const breach = await allocationHeadroomBreach(sb, c, allocBuilt.rows, id);
       if (breach) return c.json(breach, breach.error === 'load_failed' ? 500 : 409);
     }
-    await sb.from('pv_allocations').delete().eq('pv_id', id);
-    if (allocBuilt.rows.length > 0) {
-      const { error: aErr } = await sb.from('pv_allocations').insert(stampCompany(allocBuilt.rows.map((r) => ({ ...r, pv_id: id })), c));
-      if (aErr) return c.json({ error: 'allocations_update_failed', reason: aErr.message }, 500);
-    }
+    // One transaction (review of #1768): the bills it pays are the new set or still the old one, never none.
+    const replacedAllocs = await replaceRowsInOneTransaction(c, 'pv_allocations', { pv_id: id }, allocBuilt.rows.length > 0 ? stampCompany(allocBuilt.rows.map((r) => ({ ...r, pv_id: id })), c) : []);
+    if (!replacedAllocs.ok) return c.json({ error: 'allocations_update_failed', reason: replacedAllocs.reason }, 500);
   }
 
   const { data, error } = await sb.from('payment_vouchers').update(updates).eq('id', id).select(HEADER).single();
@@ -1288,6 +1630,221 @@ export const updatePaymentVoucherHandler = async (c: any) => {
 paymentVouchers.patch('/:id', updatePaymentVoucherHandler);
 
 /* ────────────────────────────────────────────────────────────────────────
+   Lines — what each line is for, at any stage (chew, 2 Dec 2026: 我要什么阶段都可以改)
+   ──────────────────────────────────────────────────────────────────────── */
+
+type PvEditLine = PvLineRow & { payment_request_id?: string | null; staff_receipt_id?: string | null };
+const LINE_FIELDS: Array<[keyof PvEditLine, string]> = [
+  ['debit_account_code', 'account'], ['description', 'description'], ['department', 'department'],
+  ['sub_department_id', 'subDepartment'], ['project_id', 'project'], ['unit_id', 'unit'],
+];
+const same = (a: unknown, b: unknown) => String(a ?? '') === String(b ?? '');
+/** Absent = unchanged; null or blank = none. */
+const optText = (v: unknown): string | null | undefined => (v === undefined ? undefined : v === null || String(v).trim() === '' ? null : String(v).trim());
+
+/** PATCH /:id/lines — each line's account, description, sub-department (and with it the department), project and unit,
+ *  at any stage: draft at any layer (a voucher made from a request, a claim or a top-up too, whose lines the full edit
+ *  keeps), approved, or posted (chew, 2 Dec 2026). Never an amount, a line added or removed, the bank, the payee or the
+ *  date: the money moved as it was (cancel the voucher for that). A voucher paying supplier bills or refunding a customer
+ *  changes only its descriptions: its lines sit on a control account, and the bill booked the cost (change that on the
+ *  AP invoice). A voucher whose journal entry is in changes that entry IN PLACE, in one transaction: the same entry and
+ *  number (bank reconciliation claims an entry by its number), its lines rebuilt from the voucher's lines as posting
+ *  builds them, so the bank is credited the same account and amount, split by department again. An entry that would
+ *  come out with other totals is refused. The audit trail keeps each line's before and after. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Hono context, untyped as every handler in this file
+export const updatePvLinesHandler = async (c: any) => {
+  if (!hasHouzsPerm(c, 'scm.payment_voucher.write')) {
+    return c.json({ error: "You don't have permission to do that." }, 403);
+  }
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  let body: Record<string, unknown>;
+  try { body = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }
+  if (!Array.isArray(body.lines) || body.lines.length === 0) return c.json({ error: 'lines_required' }, 400);
+  const id = c.req.param('id');
+  const sb = c.get('supabase');
+  const { data: pvRaw } = await scopeToCompanyId(sb.from('payment_vouchers')
+    .select(`${HEADER}, supplier:suppliers(code, name, control_account)`).eq('id', id), co.companyId).maybeSingle();
+  if (!pvRaw) return c.json(NOT_THIS_COMPANY, 404);
+  const pv = pvRaw as unknown as {
+    id: string; pv_number: string; voucher_date: string; payee_name: string; credit_account_code: string; exchange_rate: string | number | null;
+    status: string; purpose: string | null; company_id: number | null; owner_month?: string | null; supplier: { code: string | null; name: string | null; control_account?: string | null } | null;
+  };
+  if (pv.status === 'CANCELLED') return c.json({ error: 'cancelled', message: 'This voucher is cancelled.' }, 409);
+
+  const { data: curRaw, error: curErr } = await sb.from('payment_voucher_lines')
+    .select('line_no, description, debit_account_code, amount_sen, department, project_id, unit_id, sub_department_id, payment_request_id, staff_receipt_id')
+    .eq('pv_id', id).order('line_no');
+  if (curErr) return c.json({ error: 'load_failed', reason: curErr.message }, 500);
+  const before = ((curRaw ?? []) as PvEditLine[]).map((l) => ({ ...l, line_no: Number(l.line_no), amount_sen: Number(l.amount_sen) }));
+  const next = before.map((l) => ({ ...l }));
+  const purpose = normalizePurpose(pv.purpose);
+  /* A supplier payment's and a refund's lines sit on a control account: only their descriptions change. */
+  const descriptionOnly = purpose === 'SUPPLIER_PAYMENT' || purpose === 'CUSTOMER_REFUND';
+
+  for (const raw of body.lines as Array<Record<string, unknown>>) {
+    const n = Number(raw.lineNo);
+    const at = next.find((l) => l.line_no === n);
+    if (!at) return c.json({ error: 'line_unknown', message: `Line ${String(raw.lineNo)} is not on this voucher.` }, 400);
+    if (raw.amountSen !== undefined && parseAmountSen(raw.amountSen) !== at.amount_sen) {
+      return c.json({ error: 'amount_fixed', message: `Line ${n}: the amount stays as it is. Cancel the voucher to pay another amount.` }, 400);
+    }
+    if (raw.description !== undefined) at.description = optText(raw.description) ?? null;
+    const account = optText(raw.debitAccountCode);
+    const sub = optText(raw.subDepartmentId);
+    const unit = optText(raw.unitId);
+    const projectRaw = raw.projectId;
+    const project = projectRaw === undefined ? undefined : projectRaw === null || projectRaw === '' ? null : Number(projectRaw);
+    if (project != null && (!Number.isInteger(project) || project <= 0)) return c.json({ error: 'project_invalid' }, 400);
+    const moves = (account !== undefined && !same(account, at.debit_account_code)) || (sub !== undefined && !same(sub, at.sub_department_id))
+      || (unit !== undefined && !same(unit, at.unit_id)) || (project !== undefined && !same(project, at.project_id));
+    if (moves && descriptionOnly) {
+      return c.json({ error: 'description_only', message: purpose === 'CUSTOMER_REFUND'
+        ? 'A refund line stays on the customer’s account: only its description changes.'
+        : 'A supplier payment’s lines stay on the supplier’s account: change the account, project or unit on the bill it pays.' }, 400);
+    }
+    if (account !== undefined) {
+      if (!account) return c.json({ error: 'debit_account_required' }, 400);
+      at.debit_account_code = account;
+    }
+    if (sub !== undefined) at.sub_department_id = sub;
+    if (unit !== undefined) at.unit_id = unit;
+    if (project !== undefined) at.project_id = project;
+    if (at.unit_id && at.project_id != null) return c.json({ error: 'unit_and_project', message: `Line ${n}: a unit or a project, not both.` }, 400);
+    if (at.unit_id) at.department = 'rental';
+  }
+
+  const changed = next.filter((l, i) => LINE_FIELDS.some(([k]) => !same(l[k], before[i]![k])));
+  if (changed.length === 0) return c.json({ ok: true, changed: 0 });
+
+  if (!descriptionOnly) {
+    const bad = await unknownUnits(sb, next);
+    if (!Array.isArray(bad)) return c.json({ error: 'load_failed', reason: bad.error }, 500);
+    if (bad.length > 0) return c.json({ error: 'unit_unknown', message: 'Choose the unit from the list.' }, 400);
+    const was = new Map(before.map((l) => [l.line_no, l]));
+    const ls = await lineSubs(sb, co.companyId, next, (r) => was.get(r.line_no)?.sub_department_id ?? null);
+    if (!ls.ok) return c.json(ls.body, ls.status);
+    const lp = await lineProjects(sb, co.companyId, next, (r) => { const o = was.get(r.line_no); return o && o.project_id === r.project_id ? o.department : null; }, ls.list);
+    if (!lp.ok) return c.json(lp.body, lp.status);
+    if (next.some((r) => r.debit_account_code === pv.credit_account_code)) {
+      return c.json({ error: 'same_account', message: 'A line cannot debit the Paid From account itself — pick a different destination.' }, 400);
+    }
+    for (const code of [...new Set(changed.map((r) => r.debit_account_code))]) {
+      const leafErr = await requireLeafAccount(c, co.companyId, code);
+      if (leafErr) return leafErr;
+    }
+    /* An owner already charged back for a unit (0352, 0363) stays charged for it: a line paying that request or claim
+       keeps its unit, and the owner's statement takes the correction. */
+    const unitMoved = next.filter((l, i) => !same(l.unit_id, before[i]!.unit_id) && before[i]!.unit_id && (l.payment_request_id || l.staff_receipt_id));
+    if (unitMoved.length) {
+      const [byReq, byRec] = await Promise.all([
+        recoveriesOf(sb, [...new Set(unitMoved.map((l) => l.payment_request_id).filter((x): x is string => !!x))]),
+        recoveriesOf(sb, [...new Set(unitMoved.map((l) => l.staff_receipt_id).filter((x): x is string => !!x))], 'receipt'),
+      ]);
+      for (const l of unitMoved) {
+        const old = before.find((b) => b.line_no === l.line_no)!;
+        const rec = l.payment_request_id ? byReq.get(l.payment_request_id) : byRec.get(String(l.staff_receipt_id));
+        if ((rec ?? []).some((r) => r.charged && r.unitId === old.unit_id)) {
+          return c.json({ error: 'unit_charged', message: `Line ${l.line_no}: its unit's owner was already charged back for it. Keep the unit, and correct the owner's statement.` }, 409);
+        }
+      }
+    }
+  }
+
+  const pf = await assertAuditWritable(sb, { entityType: 'PAYMENT_VOUCHER', entityId: id, action: 'UPDATE', companyId: pv.company_id ?? null });
+  if (!pf.ok) return c.json(auditUnavailableBody(), 409);
+
+  /* The voucher's journal entry, when it is in: posted, or approved and posted halfway. */
+  const { data: jes, error: jeErr } = await scopeToCompanyId(sb.from('journal_entries')
+    .select('id, je_no, total_debit_sen, total_credit_sen, reversed').eq('source_type', 'PV').eq('source_doc_no', pv.pv_number), co.companyId);
+  if (jeErr) return c.json({ error: 'load_failed', reason: jeErr.message }, 500);
+  const je = ((jes ?? []) as Array<{ id: string; je_no: string; total_debit_sen: number | null; total_credit_sen: number | null; reversed: boolean | null }>).find((j) => !j.reversed) ?? null;
+  let journalRows: Array<Record<string, unknown>> | null = null;
+  /* A refund's entry is written from its refund, not its lines' descriptions: it stays as it is. */
+  if (je && purpose !== 'CUSTOMER_REFUND') {
+    const rawRate = Number(pv.exchange_rate ?? 1);
+    const rate = Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 1;
+    const debitLegs = next.map((l) => ({ ...l, myrSen: Math.round(Number(l.amount_sen) * rate) }));
+    const supplier = pv.supplier ?? { code: null, name: null };
+    const companyId = pv.company_id ?? null;
+    const apControlCode = purpose === 'SUPPLIER_PAYMENT' && supplier.code ? apControlOf(await resolveRoles(sb, companyId), supplier) : null;
+    const rule = pvLines(pv, apControlCode && !pv.owner_month ? await settledDepartmentLegs(sb, companyId, id, debitLegs, apControlCode, rate) : debitLegs, supplier, apControlCode);
+    const checked = await validateJournal(sb, { companyId, entryDate: pv.voucher_date, sourceType: 'PV', sourceDocNo: pv.pv_number, narration: '', lines: rule });
+    if (!checked.ok) return c.json({ error: 'journal_invalid', message: `The journal entry would not balance or names an account it cannot: ${checked.reason ?? checked.status}` }, 400);
+    if (Number(je.total_debit_sen ?? checked.totalSen) !== checked.totalSen) {
+      return c.json({ error: 'journal_total_changed', message: `${je.je_no} would come out at another total. Nothing was changed.` }, 409);
+    }
+    journalRows = rule.map((l, i) => ({
+      ...(companyId != null ? { company_id: companyId } : {}),
+      journal_entry_id: je.id, line_no: i + 1, account_code: l.accountCode, debit_sen: l.debitSen, credit_sen: l.creditSen,
+      party_type: l.partyType ?? null, party_code: l.partyCode ?? null, party_name: l.partyName ?? null, notes: l.notes ?? null,
+      department: l.department ?? DEFAULT_DEPARTMENT, project_id: l.projectId ?? null,
+      ...(l.unitId ? { unit_id: l.unitId } : {}), ...(l.subDepartmentId ? { sub_department_id: l.subDepartmentId } : {}),
+    }));
+  }
+  /* What finance charged owners on the entry's lines (Maintenance spend, Paid by finance) moves to the rebuilt lines,
+     so the O2 charges and deductions it made stay as they are (conts/owner-charges-carry.ts). */
+  let chargeMoves: ChargeMove[] = [];
+  if (journalRows && je) {
+    try {
+      const carried = await carryOwnerCharges(sb, je.id, journalRows);
+      if (!carried.ok) return c.json({ error: 'owner_charged', message: carried.message }, 409);
+      journalRows = carried.rows;
+      chargeMoves = carried.moves;
+    } catch (e) {
+      return c.json({ error: 'load_failed', reason: e instanceof Error ? e.message : String(e) }, 500);
+    }
+  }
+
+  const written = await runScmPgCommand(c, async (tx) => {
+    for (const l of changed) {
+      const { error } = await tx.from('payment_voucher_lines').update({
+        debit_account_code: l.debit_account_code, description: l.description, department: l.department,
+        sub_department_id: l.sub_department_id ?? null, project_id: l.project_id ?? null, unit_id: l.unit_id ?? null,
+      }).eq('pv_id', id).eq('line_no', l.line_no);
+      if (error) return c.json({ error: 'lines_update_failed', reason: error.message }, 500);
+    }
+    if (journalRows && je) {
+      const gone = await tx.from('journal_entry_lines').delete().eq('journal_entry_id', je.id);
+      if (gone.error) return c.json({ error: 'journal_update_failed', reason: gone.error.message }, 500);
+      const ins = await tx.from('journal_entry_lines').insert(journalRows);
+      if (ins.error) return c.json({ error: 'journal_update_failed', reason: ins.error.message }, 500);
+      for (const m of chargeMoves) {
+        const moved = await tx.from('ledger_owner_charges').update({ line_id: m.to }).eq('line_id', m.from);
+        if (moved.error) return c.json({ error: 'journal_update_failed', reason: moved.error.message }, 500);
+      }
+    }
+    return c.json({ ok: true });
+  });
+  if (!written.ok) return written;
+
+  await recordEntityAudit(sb, {
+    entityType: 'PAYMENT_VOUCHER',
+    entityId: id,
+    entityDocNo: pv.pv_number,
+    action: 'UPDATE',
+    actor: c.get('houzsUser'),
+    companyId: pv.company_id ?? null,
+    statusSnapshot: pv.status,
+    note: journalRows && je
+      ? `Lines changed; journal ${je.je_no} rewritten in place (same entry and number, bank unchanged)${chargeMoves.length ? '; the owner charges on its lines kept on the rebuilt lines' : ''}`
+      : 'Lines changed',
+    fieldChanges: compactChanges(changed.flatMap((l) => {
+      const b = before.find((x) => x.line_no === l.line_no)!;
+      return LINE_FIELDS.map(([k, label]) => fieldChange(`line${l.line_no}.${label}`, b[k] ?? null, l[k] ?? null));
+    })),
+  });
+  if (changed.some((l) => !same(l.debit_account_code, before.find((b) => b.line_no === l.line_no)!.debit_account_code))) {
+    await learnVendorMemory(sb, c, { payeeName: pv.payee_name, purpose: pv.purpose, lines: next });
+  }
+  /* A draft's corrections go back to the requests and claims it pays, as the full edit's do (voucher-sync.ts); a paid
+     request or claim keeps what it was paid as. */
+  await syncFromVoucherBestEffort(sb, id);
+  return c.json({ ok: true, changed: changed.length, journal: journalRows && je ? { id: je.id, jeNo: je.je_no, rewritten: true } : null });
+};
+paymentVouchers.patch('/:id/lines', updatePvLinesHandler);
+
+/* ────────────────────────────────────────────────────────────────────────
    POST /:id/post — write the balanced GL entry, flip DRAFT → POSTED
    ──────────────────────────────────────────────────────────────────────── */
 
@@ -1325,7 +1882,7 @@ export const postPaymentVoucherHandler = async (c: any) => {
     id: string; pv_number: string; voucher_date: string; payee_name: string;
     credit_account_code: string; total_sen: number; currency: string | null;
     exchange_rate: string | number | null; status: string; purpose: string | null;
-    company_id: number | null;
+    company_id: number | null; owner_month?: string | null;
     supplier: { code: string | null; name: string | null } | null;
   };
   if (pv.status === 'CANCELLED') return c.json({ error: 'cannot_post', message: 'Voucher is cancelled' }, 409);
@@ -1349,13 +1906,17 @@ export const postPaymentVoucherHandler = async (c: any) => {
   const active = ((existingRows ?? []) as Array<{ id: string; je_no: string; reversed: boolean | null }>).find((r) => !r.reversed);
   if (active) {
     if (pv.status !== 'POSTED') {
-      await scopeToCompanyId(sb.from('payment_vouchers')
+      const { error: flipErr } = await scopeToCompanyId(sb.from('payment_vouchers')
         .update({ status: 'POSTED', posted_at: new Date().toISOString(), updated_at: new Date().toISOString() })
-        .eq('id', id), co.companyId);
+        .eq('id', id), co.companyId).neq('status', 'CANCELLED');
+      if (flipErr) return c.json({ error: 'post_failed', message: `The journal is in, but the voucher could not be marked posted: ${flipErr.message}. Press Post again.` }, 500);
     }
-    /* Conts: a post that died after its journal settles here, on the retry (idempotent; conts/claims-voucher-hooks.ts). */
-    await afterVoucherPostedBestEffort(sb, id);
-    return c.json({ ok: true, alreadyPosted: true, jeNo: active.je_no, jeId: active.id });
+    /* D1 (#1126): a post that died after its journal resumes here. Every step below is idempotent - each allocation
+       settles once (settled_at, mig 0355), the advance is UNIQUE per voucher, the refund hooks key on the voucher -
+       so pressing Post again finishes what the first press left, instead of answering "already posted" over
+       invoices that were never settled. */
+    const finished = await finishPostedVoucher(c, sb, pvRaw as Record<string, unknown>, { id, totalSen: Number(pv.total_sen), companyId: pv.company_id ?? null });
+    return c.json({ ok: true, alreadyPosted: true, jeNo: active.je_no, jeId: active.id, ...finished });
   }
 
   /* PHASE 3 GATE — the one door money leaves through. Placed AFTER the
@@ -1419,7 +1980,7 @@ export const postPaymentVoucherHandler = async (c: any) => {
     narration: isRefund(pv.purpose) ? `Customer refund ${pv.pv_number} — ${pv.payee_name} (${refundPv.refund_source_doc_no ?? '?'})` : `Payment voucher ${pv.pv_number} — ${pv.payee_name}`,
     lines: isRefund(pv.purpose)
       ? customerRefundLines({ ...pv, refund_source_doc_no: refundPv.refund_source_doc_no ?? null }, refundArControl, { code: refundParty, name: pv.payee_name }, totalSen)
-      : pvLines(pv, apControlCode ? await settledDepartmentLegs(sb, companyId, id, debitLegs, apControlCode, rate) : debitLegs, supplier, apControlCode),
+      : pvLines(pv, apControlCode && !pv.owner_month ? await settledDepartmentLegs(sb, companyId, id, debitLegs, apControlCode, rate) : debitLegs, supplier, apControlCode),
   });
   if (!r.ok) {
     if (r.status === 'before_ledger_start') return c.json({ error: r.reason }, 409);
@@ -1429,15 +1990,14 @@ export const postPaymentVoucherHandler = async (c: any) => {
   }
   const je = { id: r.jeId, je_no: r.jeNo };
 
-  await sb.from('payment_vouchers').update({
+  /* Checked, and the posting stops here on a miss: the journal is in, and Post pressed again resumes through the
+     already-posted branch above, which finishes every step below. */
+  const { error: flipErr } = await sb.from('payment_vouchers').update({
     status: 'POSTED', posted_at: new Date().toISOString(), updated_at: new Date().toISOString(),
-  }).eq('id', id);
-  if (isRefund(pv.purpose)) await bookRefundCredit(sb, { ...pv, debtor_code: refundPv.debtor_code ?? null }, 'refund');
-  /* The deposit-invoice half of a refund (docs/bugs/0860): a credit note per invoice it draws on. */
-  await refundDepositInvoicesBestEffort(sb, refundHookInput({ ...pv, ...refundPv, id, company_id: companyId }, totalSen, approvalActor(c)));
-  await mirrorRefundBestEffort(sb, refundHookInput({ ...pv, ...refundPv, id, company_id: companyId }, totalSen, approvalActor(c)));
-  /* Conts: a top-up, a staff pay-back or a payment request settles with its voucher (conts/claims-voucher-hooks.ts). */
-  await afterVoucherPostedBestEffort(sb, id);
+  }).eq('id', id).neq('status', 'CANCELLED');
+  if (flipErr) {
+    return c.json({ error: 'post_failed', message: `Journal ${je.je_no} is in, but the voucher could not be marked posted: ${flipErr.message}. Press Post again to finish.` }, 500);
+  }
 
   /* The money-out event. Recorded here rather than after the PI settlement loop
      below so a settlement hiccup cannot cost us the record that the GL was
@@ -1460,75 +2020,95 @@ export const postPaymentVoucherHandler = async (c: any) => {
     ]),
   });
 
-  /* PV→PI settlement (migration 0202) — a SUPPLIER_PAYMENT PV decrements each
-     linked PI's paid_sen at FACE VALUE. Runs EXACTLY ONCE (the active-JE
-     idempotency guard above early-returns on a re-post). Cap each allocation at
-     the PI's remaining outstanding. Best-effort. FREIGHT / OTHER settle nothing. */
+  const finished = await finishPostedVoucher(c, sb, pvRaw as Record<string, unknown>, { id, totalSen: Number(pv.total_sen), companyId, postedTotalSen: totalSen });
+  return c.json({ ok: true, jeNo: je.je_no, jeId: je.id, totalSen, ...finished });
+};
+paymentVouchers.post('/:id/post', postPaymentVoucherHandler);
+
+/* Everything a voucher post does after its journal: the refund's credit, deposit notes and mirror row, the claim
+   hooks, each invoice settled, the rate work, and the supplier advance. Shared by a fresh post and by Post pressed
+   again on a voucher whose journal is already in, so a post that died part-way is finished, not skipped (D1, #1126).
+   Every step is idempotent: allocations settle once (settled_at, mig 0355), the advance is UNIQUE per voucher, and
+   the refund and claim hooks key on the voucher. What did not finish is returned as settleErrors, never dropped. */
+async function finishPostedVoucher(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Hono context and the PostgREST client are untyped across this route file, as in every handler above
+  c: any, sb: any,
+  pvRaw: Record<string, unknown>,
+  o: { id: string; totalSen: number; companyId: number | null; postedTotalSen?: number },
+): Promise<{ advanceSen?: number; overAllocated?: string[]; rateAdopted?: string[]; rateMismatch?: string[]; settleErrors?: string[] }> {
+  const id = o.id;
+  const companyId = o.companyId;
+  const pv = pvRaw as {
+    pv_number: string; voucher_date: string; payee_name: string; purpose: string | null; currency: string | null;
+    exchange_rate: string | number | null; total_sen: number; company_id: number | null; supplier_id?: string | null;
+    refund_source_type?: string | null; refund_source_doc_no?: string | null; debtor_code?: string | null;
+  };
+  const settleErrors: string[] = [];
+  const rawRate = Number(pv.exchange_rate ?? 1);
+  const postedTotalSen = o.postedTotalSen ?? Math.round(Number(pv.total_sen) * (Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 1));
+
+  if (isRefund(pv.purpose)) {
+    await bookRefundCredit(sb, { id, pv_number: pv.pv_number, company_id: companyId, debtor_code: pv.debtor_code ?? null, payee_name: pv.payee_name, total_sen: Number(pv.total_sen) }, 'refund');
+    /* The deposit-invoice half of a refund (docs/bugs/0860): a credit note per invoice it draws on. */
+    const hook = refundHookInput({ ...pv, id, company_id: companyId }, postedTotalSen, approvalActor(c));
+    await refundDepositInvoicesBestEffort(sb, hook);
+    /* D14 (#1126): the order's mirror row. Idempotent on the voucher; a miss is said, and Post again writes it. */
+    const mirrorErr = await mirrorRefundBestEffort(sb, hook);
+    if (mirrorErr) settleErrors.push(mirrorErr);
+  }
+  /* Conts: a top-up, a staff pay-back or a payment request settles with its voucher (conts/claims-voucher-hooks.ts). */
+  await afterVoucherPostedBestEffort(sb, id);
+
+  /* PV→PI settlement (migration 0202) — a SUPPLIER_PAYMENT PV moves each linked invoice's paid_sen at FACE VALUE,
+     ONCE per allocation (mig 0355): the database clamps at the invoice's outstanding at write time and stamps what
+     it APPLIED on the allocation in the same transaction - a later cancel reverses exactly that figure. FREIGHT /
+     OTHER settle nothing. */
   const overAllocated: string[] = [];
   /* "The payment defines the FX rate" (owner, 2026-07-30) — see lib/pv-rate-adoption.
      rateAdopted names the invoices whose un-rated foreign rate this payment filled
      in (and whose GRN was therefore re-costed); rateMismatch names the ones that
      already carried a DIFFERENT deliberate rate and were LEFT ALONE. Both are
-     handed back to the caller for the same reason overAllocated is: they are money
-     facts an operator has to be able to see, not implementation detail. */
+     handed back to the caller: they are money facts an operator has to see. */
   const rateAdopted: string[] = [];
   const rateMismatch: string[] = [];
+  let allSettled = true;
   if (normalizePurpose(pv.purpose) === 'SUPPLIER_PAYMENT') {
-    const { data: allocs } = await sb.from('pv_allocations')
-      .select('id, pi_id, ap_invoice_id, amount_sen').eq('pv_id', id);
-    for (const a of (allocs ?? []) as Array<{ id: string; pi_id: string | null; ap_invoice_id: string | null; amount_sen: number }>) {
-      const want = Math.max(0, Number(a.amount_sen ?? 0));
-      if (want <= 0) continue;
-      /* An AP INVOICE row (the non-stock supplier bill) settles through its
-         own twin of the clamp; nothing below (FX adoption, GRN re-cost) is
-         about it — a bill for rent carries no stock. */
-      if (a.ap_invoice_id) {
-        const settledApi = await settleApInvoicePaidSen(sb, a.ap_invoice_id, want);
-        await sb.from('pv_allocations').update({ applied_sen: settledApi.appliedSen }).eq('id', a.id);
-        if (settledApi.clampedSen > 0) overAllocated.push(`AP invoice ${a.ap_invoice_id}: ${fmtSen(settledApi.clampedSen)} refused`);
+    const { data: allocs, error: allocErr } = await sb.from('pv_allocations')
+      .select('id, pi_id, ap_invoice_id, amount_sen, from_advance').eq('pv_id', id);
+    if (allocErr) {
+      allSettled = false;
+      settleErrors.push(`The invoices this voucher pays could not be read, so none was settled: ${allocErr.message}. Press Post again to finish.`);
+    }
+    for (const a of (allocs ?? []) as Array<{ id: string; pi_id: string | null; ap_invoice_id: string | null; amount_sen: number; from_advance: boolean | null }>) {
+      if (a.from_advance === true) continue;
+      const settled = await settlePvAllocation(sb, a);
+      if (!settled.ok) {
+        allSettled = false;
+        /* eslint-disable-next-line no-console */
+        console.error('[pv-settle] allocation left unsettled:', pv.pv_number, a.id, settled.reason);
+        settleErrors.push(`${a.pi_id ? 'Purchase invoice' : 'AP invoice'} ${a.pi_id ?? a.ap_invoice_id} was not settled: ${settled.reason ?? 'unknown error'}. Press Post again to finish.`);
         continue;
       }
-      if (!a.pi_id) continue;
-      /* The full allocation goes to settlePiPaidSen and the CAP is applied by
-         the database, at write time, against the row as it then stands. This
-         used to read the PI here, compute `outstanding = total - paid`, and cap
-         the allocation itself — a cap that a second voucher settling the same
-         invoice made stale before this one wrote, so both applied their full
-         share and the invoice ended up paid twice over. The DRAFT/CANCELLED
-         skip moved into the same call for the same reason: it was a separate
-         read of a value that could change underneath it. */
-      const settled = await settlePiPaidSen(sb, a.pi_id, want);
-      /* Record EXACTLY what was applied — not what was asked for. A later
-         cancel reverses this figure, so recording the request after the
-         database clamped it smaller would un-apply money that never moved,
-         swapping an over-payment for an under-payment. */
-      await sb.from('pv_allocations').update({ applied_sen: settled.appliedSen }).eq('id', a.id);
-
-      /* A clamp is a real event, not an implementation detail: somebody tried
-         to pay a supplier more than the invoice asks for, and the difference
-         did NOT go onto the invoice. Absorbing that silently would replace the
-         over-payment lie with a "your voucher settled in full" lie, so it is
-         logged and handed back to the caller. The voucher itself stays POSTED —
-         the GL entry above is correct and already committed, and the money did
-         leave; what is in question is only how much of it this invoice
-         absorbed. */
-      if (settled.clampedSen > 0) {
+      if (settled.alreadySettled) continue;
+      const clampedSen = settled.askedSen - settled.appliedSen;
+      /* A clamp is a real event: somebody tried to pay a supplier more than the invoice asks for, and the difference
+         did NOT go onto the invoice. It stays in AP as this voucher's advance (below) and is handed back here. */
+      if (clampedSen > 0) {
         /* eslint-disable-next-line no-console */
-        console.error('[pv-settle-pi] allocation exceeded the invoice outstanding — clamped:',
-          pv.pv_number, 'pi', a.pi_id, 'requested', want, 'applied', settled.appliedSen);
-        overAllocated.push(`${a.pi_id}: asked ${fmtSen(want)}, applied ${fmtSen(settled.appliedSen)}`);
+        console.error('[pv-settle] allocation exceeded the invoice outstanding — clamped:',
+          pv.pv_number, a.pi_id ?? a.ap_invoice_id, 'requested', settled.askedSen, 'applied', settled.appliedSen);
+        overAllocated.push(a.ap_invoice_id
+          ? `AP invoice ${a.ap_invoice_id}: ${fmtSen(clampedSen)} refused`
+          : `${a.pi_id}: asked ${fmtSen(settled.askedSen)}, applied ${fmtSen(settled.appliedSen)}`);
       }
-      if (!settled.ok) {
-        /* eslint-disable-next-line no-console */
-        console.error('[pv-settle-pi] settlement failed — PI left unsettled:', pv.pv_number, 'pi', a.pi_id, settled.reason);
-      }
+      if (!a.pi_id || a.ap_invoice_id) continue;
 
       /* ── THE PAYMENT DEFINES THE FX RATE (owner-approved, 2026-07-30) ────────
          The knock-off is the moment the true MYR-per-foreign-unit figure becomes
          known, so it is the moment an un-rated foreign invoice gets its rate and
          its GRN gets re-costed. The whole decision is in planPvRateAdoption, which
          is pure — see lib/pv-rate-adoption.ts for the table and the reasoning.
-
+  
          BEST-EFFORT BY CONTRACT, and this is not a preference. By the time we are
          here the journal entry is committed and the money has left the bank; there
          is no transaction to roll back into and nothing about a costing refresh
@@ -1556,7 +2136,7 @@ export const postPaymentVoucherHandler = async (c: any) => {
               },
             });
             const piLabel = piRow.invoice_number ?? a.pi_id;
-
+  
             if (plan.action === 'adopt') {
               const { error: rateErr } = await sb.from('purchase_invoices')
                 .update({ exchange_rate: plan.rate, updated_at: new Date().toISOString() })
@@ -1653,58 +2233,61 @@ export const postPaymentVoucherHandler = async (c: any) => {
     });
   }
 
+
   /* ── 预付挂在 supplier (the owner, 2026-08-30) ─────────────────────────────
-     Whatever this supplier voucher paid BEYOND its allocations is an advance:
-     the GL already debited the whole amount into AP, so the supplier's ledger
-     runs ahead — record by how much, on the voucher that did it. Written
-     AFTER the GL and the settles because it is bookkeeping about them; the
-     UNIQUE(pv_id) makes a re-post echo harmless. */
+     Whatever this supplier voucher paid BEYOND what its invoices took is an advance: the GL already debited the
+     whole amount into AP, so the supplier's ledger runs ahead. Counted from applied_sen (D12, #1126): money an
+     invoice refused is still in AP and belongs here, not to nobody. Recorded only once every allocation is settled,
+     so an unsettled one is never booked as advance and then settled as well on the retry. UNIQUE(pv_id) makes a
+     resumed post harmless. */
   let advanceSen = 0;
-  {
-    const supplierId = (pvRaw as { supplier_id?: string | null }).supplier_id ?? null;
-    if (normalizePurpose(pv.purpose) === 'SUPPLIER_PAYMENT' && supplierId) {
-      const { data: allocRows, error: alErr } = await sb.from('pv_allocations')
-        .select('amount_sen').eq('pv_id', id).eq('from_advance', false);
-      if (alErr) {
-        /* eslint-disable-next-line no-console */
-        console.error('[pv-advance] allocation read failed — advance NOT recorded:', pv.pv_number, alErr.message);
-      } else {
-        const allocatedSen = ((allocRows ?? []) as Array<{ amount_sen: number }>)
-          .reduce((s, r) => s + Number(r.amount_sen || 0), 0);
-        advanceSen = Math.max(0, Number(pv.total_sen) - allocatedSen);
-        if (advanceSen > 0) {
-          const { error: advErr } = await sb.from('acc_supplier_advances').insert({
-            company_id: companyId, supplier_id: supplierId,
-            pv_id: id, pv_number: pv.pv_number, amount_sen: advanceSen, applied_sen: 0,
+  if (normalizePurpose(pv.purpose) === 'SUPPLIER_PAYMENT' && pv.supplier_id && allSettled) {
+    const { data: allocRows, error: alErr } = await sb.from('pv_allocations')
+      .select('applied_sen, from_advance').eq('pv_id', id);
+    const { data: hadAdv, error: hadErr } = await sb.from('acc_supplier_advances').select('id').eq('pv_id', id).limit(1);
+    if (hadErr) {
+      settleErrors.push(`The supplier advance was not checked (${hadErr.message}). Press Post again to finish.`);
+    } else if (((hadAdv ?? []) as unknown[]).length > 0) {
+      /* Recorded by an earlier press; UNIQUE(pv_id) would refuse a second anyway. */
+    } else if (alErr) {
+      settleErrors.push(`The supplier advance was not recorded (allocations unreadable: ${alErr.message}). Press Post again to finish.`);
+    } else {
+      advanceSen = voucherAdvanceSen(Number(pv.total_sen), (allocRows ?? []) as Array<{ applied_sen: number; from_advance: boolean | null }>);
+      if (advanceSen > 0) {
+        const { error: advErr } = await sb.from('acc_supplier_advances').insert({
+          company_id: companyId, supplier_id: pv.supplier_id,
+          pv_id: id, pv_number: pv.pv_number, amount_sen: advanceSen, applied_sen: 0,
+        });
+        const dup = advErr && (String(advErr.code ?? '') === '23505' || /duplicate key/i.test(String(advErr.message ?? '')));
+        if (advErr && !dup) {
+          /* eslint-disable-next-line no-console */
+          console.error('[pv-advance] advance NOT recorded:', pv.pv_number, advErr.message);
+          settleErrors.push(`The supplier advance of ${fmtSen(advanceSen)} was not recorded: ${advErr.message}. Press Post again to finish.`);
+          advanceSen = 0;
+        } else if (dup) {
+          advanceSen = 0;
+        } else {
+          await recordEntityAudit(sb, {
+            entityType: 'PAYMENT_VOUCHER', entityId: id, entityDocNo: pv.pv_number,
+            action: 'UPDATE', actor: c.get('houzsUser'), companyId,
+            statusSnapshot: 'POSTED',
+            note: `Paid ${fmtSen(advanceSen)} ahead of any invoice — recorded as this supplier's advance, to knock off against invoices to come`,
+            fieldChanges: compactChanges([fieldChange('supplierAdvanceSen', null, advanceSen)]),
           });
-          const dup = advErr && (String(advErr.code ?? '') === '23505' || /duplicate key/i.test(String(advErr.message ?? '')));
-          if (advErr && !dup) {
-            /* eslint-disable-next-line no-console */
-            console.error('[pv-advance] advance NOT recorded:', pv.pv_number, advErr.message);
-            advanceSen = 0;
-          } else if (!dup) {
-            await recordEntityAudit(sb, {
-              entityType: 'PAYMENT_VOUCHER', entityId: id, entityDocNo: pv.pv_number,
-              action: 'UPDATE', actor: c.get('houzsUser'), companyId,
-              statusSnapshot: 'POSTED',
-              note: `Paid ${fmtSen(advanceSen)} ahead of any invoice — recorded as this supplier's advance, to knock off against invoices to come`,
-              fieldChanges: compactChanges([fieldChange('supplierAdvanceSen', null, advanceSen)]),
-            });
-          }
         }
       }
     }
   }
 
-  return c.json({
-    ok: true, jeNo: je.je_no, jeId: je.id, totalSen,
+  return {
     ...(advanceSen > 0 ? { advanceSen } : {}),
     ...(overAllocated.length > 0 ? { overAllocated } : {}),
     ...(rateAdopted.length > 0 ? { rateAdopted } : {}),
     ...(rateMismatch.length > 0 ? { rateMismatch } : {}),
-  });
-};
-paymentVouchers.post('/:id/post', postPaymentVoucherHandler);
+    ...(settleErrors.length > 0 ? { settleErrors } : {}),
+  };
+}
+
 
 /* ────────────────────────────────────────────────────────────────────────
    Phase 3 — the approval cycle. Markers on the DRAFT, never new statuses
@@ -1938,8 +2521,14 @@ export const cancelPaymentVoucherHandler = async (c: any) => {
     currency: string | null; exchange_rate: string | number | null; company_id: number | null;
     total_sen: number; payee_name: string; debtor_code?: string | null;
   };
-  // Idempotent — already cancelled, echo back.
-  if (head.status === 'CANCELLED') return c.json({ paymentVoucher: { id, status: 'CANCELLED' } });
+  /* Already cancelled: finish what an earlier cancel left (D2, #1126). Before, this echoed success, so a cancel
+     whose ledger reversal or invoice unwind had failed could never be completed - the voucher read CANCELLED while
+     its journal stood and its invoices still showed paid. Every step below is idempotent, so a cancel that did
+     finish changes nothing here. */
+  if (head.status === 'CANCELLED') {
+    const finished = await finishCancelledVoucher(c, sb, head, { id, companyId: co.companyId, resumed: true });
+    return c.json({ paymentVoucher: { id, status: 'CANCELLED' }, ...finished });
+  }
 
   /* An advance that has been SPENT pins its voucher: the knock-offs settled
      real invoices with this voucher's money, and cancelling would reverse a
@@ -1982,7 +2571,11 @@ export const cancelPaymentVoucherHandler = async (c: any) => {
   const cancelled = data as { id: string; status: string; pv_number: string };
 
   /* The (unspent — the guard above) advance goes with its voucher. */
-  await sb.from('acc_supplier_advances').delete().eq('pv_id', id).eq('applied_sen', 0);
+  const { error: advDelErr } = await sb.from('acc_supplier_advances').delete().eq('pv_id', id).eq('applied_sen', 0);
+  if (advDelErr) {
+    /* eslint-disable-next-line no-console */
+    console.error('[pv-advance] cancelled voucher kept its unspent advance:', cancelled.pv_number, advDelErr.message);
+  }
 
   /* Recorded immediately after the ATOMIC flip won the race, so exactly one
      CANCEL row is ever written for a voucher — the losing concurrent call
@@ -1997,39 +2590,69 @@ export const cancelPaymentVoucherHandler = async (c: any) => {
     fieldChanges: statusChange(head.status, 'CANCELLED'),
   });
 
-  // Reverse the GL post if one exists. Best-effort (audit-DLQ): a reversal
-  // failure never un-cancels the voucher; the contra is idempotent.
-  const rev = await reversePvAccounting(sb, cancelled.pv_number);
-  if (rev.ok && isRefund(head.purpose)) await bookRefundCredit(sb, head, 'reversal');
-  if (rev.ok && isRefund(head.purpose)) await releaseRefundNotesBestEffort(sb, { companyId: co.companyId, pvId: id, pvNumber: cancelled.pv_number, actor: approvalActor(c) });
-  if (rev.ok && isRefund(head.purpose)) await removeMirrorRowsBestEffort(sb, { companyId: co.companyId, match: { refund_pv_id: id }, why: `refund voucher ${cancelled.pv_number} cancelled` });
+  const finished = await finishCancelledVoucher(c, sb, head, { id, companyId: co.companyId, resumed: false });
+  return c.json({
+    paymentVoucher: { id: cancelled.id, status: cancelled.status },
+    ...finished,
+  });
+};
+paymentVouchers.post('/:id/cancel', cancelPaymentVoucherHandler);
+
+/* Everything a voucher cancel does after the status flip: the journal contra, the refund's credit, notes and mirror
+   rows, the claim hooks, and each invoice unwound by exactly what it took. Run by the first cancel and again by
+   Cancel pressed on a voucher already CANCELLED (D2, #1126), so a cancel that died or failed part-way can be
+   finished. Every step is idempotent: the contra keys on the original entry, an allocation unwinds once (mig 0355),
+   the mirror and note hooks key on the voucher. What did not finish is returned as settleErrors - never a bare 200. */
+async function finishCancelledVoucher(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Hono context and the PostgREST client are untyped across this route file, as in every handler above
+  c: any, sb: any,
+  head: {
+    pv_number: string; purpose: string | null; currency: string | null; exchange_rate: string | number | null;
+    company_id: number | null; total_sen: number; payee_name: string; debtor_code?: string | null;
+  },
+  o: { id: string; companyId: number; resumed: boolean },
+): Promise<{ fxRateRetained?: string[]; settleErrors?: string[] }> {
+  const id = o.id;
+  const settleErrors: string[] = [];
+
+  // Reverse the GL post if one exists. The contra is idempotent.
+  const rev = await reversePvAccounting(sb, head.pv_number);
+  if (rev.ok && isRefund(head.purpose)) {
+    await bookRefundCredit(sb, { id, ...head }, 'reversal');
+    await releaseRefundNotesBestEffort(sb, { companyId: o.companyId, pvId: id, pvNumber: head.pv_number, actor: approvalActor(c) });
+    const missed = await removeMirrorRowsBestEffort(sb, { companyId: o.companyId, match: { refund_pv_id: id }, why: `refund voucher ${head.pv_number} cancelled` });
+    for (const m of missed) settleErrors.push(`${m} Press Cancel again to finish.`);
+  }
   /* Conts: undo what posting settled (a top-up, a staff pay-back, a payment request). */
   if (rev.ok) await afterVoucherCancelledBestEffort(sb, id);
   if (!rev.ok) {
     // eslint-disable-next-line no-console
-    console.error(`[pv-accounting] reversal failed for ${cancelled.pv_number}:`, rev.status, rev.reason);
+    console.error(`[pv-accounting] reversal failed for ${head.pv_number}:`, rev.status, rev.reason);
+    settleErrors.push(`The voucher is cancelled, but its journal was NOT reversed (${rev.status}${rev.reason ? `: ${rev.reason}` : ''}). Press Cancel again to finish.`);
   }
-  /* A SEPARATE row from the CANCEL above, not a duplicate of it: the cancel is a
-     document-status event, this is a LEDGER event with its own JE number, and a
-     cancel whose reversal failed must be distinguishable from one whose
-     reversal landed. `rev.status` carries which of the two happened. */
-  await recordEntityAudit(sb, {
-    entityType: 'PAYMENT_VOUCHER',
-    entityId: id,
-    entityDocNo: cancelled.pv_number,
-    action: 'REVERSE',
-    actor: c.get('houzsUser'),
-    statusSnapshot: 'CANCELLED',
-    note: rev.ok ? `GL reversal: ${rev.status}` : `GL reversal FAILED: ${rev.status} — ${rev.reason ?? 'no reason given'}`,
-    fieldChanges: compactChanges([
-      fieldChange('reversalJeNo', null, rev.jeNo ?? null),
-      fieldChange('reversalOk', null, rev.ok),
-    ]),
-  });
+  /* A SEPARATE row from the CANCEL, not a duplicate of it: the cancel is a document-status event, this is a LEDGER
+     event with its own JE number, and a cancel whose reversal failed must be distinguishable from one whose reversal
+     landed. A resumed cancel writes it only when the ledger moved or failed again, so pressing Cancel on a finished
+     voucher adds no history. */
+  if (!o.resumed || !rev.ok || rev.status === 'reversed') {
+    await recordEntityAudit(sb, {
+      entityType: 'PAYMENT_VOUCHER',
+      entityId: id,
+      entityDocNo: head.pv_number,
+      action: 'REVERSE',
+      actor: c.get('houzsUser'),
+      statusSnapshot: 'CANCELLED',
+      note: rev.ok ? `GL reversal: ${rev.status}` : `GL reversal FAILED: ${rev.status} — ${rev.reason ?? 'no reason given'}`,
+      fieldChanges: compactChanges([
+        fieldChange('reversalJeNo', null, rev.jeNo ?? null),
+        fieldChange('reversalOk', null, rev.ok),
+      ]),
+    });
+  }
 
-  /* PV→PI settlement reversal (0202) — un-apply what this PV settled. Decrement
-     each linked PI's paid_sen by the EXACT applied_sen recorded at post.
-     Only a SUPPLIER_PAYMENT PV ever moved paid_sen. Best-effort. */
+  /* PV→PI settlement reversal (0202) — un-apply what this PV settled: each invoice drops by the EXACT applied_sen
+     recorded at post, and the allocation is zeroed in the same transaction (mig 0355), so a retry never takes it
+     off twice. Only a SUPPLIER_PAYMENT PV ever moved paid_sen. */
   /* FX-RATE RETENTION on cancel (2026-07-30) — the invoices still carrying the rate
      this voucher established, named so the History panel says so out loud. See
      lib/pv-rate-adoption.ts (isRateRetainedFromPv) for WHY the rate and the re-cost
@@ -2038,18 +2661,13 @@ export const cancelPaymentVoucherHandler = async (c: any) => {
      back through every lot, DO and SI the recost had corrected. */
   const fxRateRetained: string[] = [];
   if (normalizePurpose(head.purpose) === 'SUPPLIER_PAYMENT') {
-    const { data: allocs } = await sb.from('pv_allocations')
+    const { data: allocs, error: allocErr } = await sb.from('pv_allocations')
       .select('id, pi_id, ap_invoice_id, applied_sen').eq('pv_id', id);
+    if (allocErr) settleErrors.push(`The invoices this voucher paid could not be read, so none was unwound: ${allocErr.message}. Press Cancel again to finish.`);
     for (const a of (allocs ?? []) as Array<{ id: string; pi_id: string | null; ap_invoice_id: string | null; applied_sen: number }>) {
       const applied = Math.max(0, Number(a.applied_sen ?? 0));
       if (applied <= 0) continue;
-      /* An AP invoice unwinds by exactly what was applied — no FX story. */
-      if (a.ap_invoice_id) {
-        await settleApInvoicePaidSen(sb, a.ap_invoice_id, -applied);
-        continue;
-      }
-      if (!a.pi_id) continue;
-
+      if (a.pi_id && !a.ap_invoice_id) {
       /* Read BEFORE the reversal: the settle moves paid_sen and status, never the
          rate, but reading first keeps this notice about the state the operator was
          looking at when they pressed Cancel. */
@@ -2075,51 +2693,42 @@ export const cancelPaymentVoucherHandler = async (c: any) => {
             action: 'UPDATE',
             actor: c.get('houzsUser'),
             companyId: head.company_id ?? null,
-            note: `Payment voucher ${cancelled.pv_number} cancelled — the exchange rate it established is RETAINED and inventory is not re-costed back`,
+            note: `Payment voucher ${head.pv_number} cancelled — the exchange rate it established is RETAINED and inventory is not re-costed back`,
             /* NOT recorded as an exchangeRate from->to pair: nothing moved, and
                fieldChange collapses an equal pair to null anyway. The point of this
                row is that the value STAYED, so it is recorded as its own field. */
             fieldChanges: compactChanges([
               fieldChange('exchangeRateRetained', null, roundRate6(piRow.exchange_rate)),
-              fieldChange('fxRateRetainedFromPv', null, cancelled.pv_number),
+              fieldChange('fxRateRetainedFromPv', null, head.pv_number),
             ]),
           });
         }
       } catch (e) {
         /* eslint-disable-next-line no-console */
-        console.error('[pv-fx-rate] retention notice skipped — cancel continues:', cancelled.pv_number, 'pi', a.pi_id, e);
+        console.error('[pv-fx-rate] retention notice skipped — cancel continues:', head.pv_number, 'pi', a.pi_id, e);
+      }
       }
 
-      const reversed = await settlePiPaidSen(sb, a.pi_id, -applied);
-      /* Only zero the allocation when the reversal actually landed. Clearing it
-         after a failed settle would erase the one record of how much is still
-         sitting on the PI, and no later run could put it back. */
-      if (reversed.ok) {
-        /* A negative clamp means the floor bit: this allocation claimed more had
-           been applied to the PI than the PI was actually carrying, so part of
-           the reversal had nothing to take off. That is a standing disagreement
-           between the allocation and the invoice — the kind of thing the old
-           silent Math.max(0, ...) is why nobody ever noticed. */
-        if (reversed.clampedSen < 0) {
-          /* eslint-disable-next-line no-console */
-          console.error('[pv-settle-pi] reversal exceeded what the invoice was carrying:',
-            cancelled.pv_number, 'pi', a.pi_id, 'recorded', applied, 'reversed', -reversed.appliedSen);
-        }
-        await sb.from('pv_allocations').update({ applied_sen: 0 }).eq('id', a.id);
-      } else {
+      const reversed = await unsettlePvAllocation(sb, a);
+      if (!reversed.ok) {
         /* eslint-disable-next-line no-console */
-        console.error('[pv-settle-pi] reversal failed — PI still carries this payment:',
-          cancelled.pv_number, 'pi', a.pi_id, 'applied', applied, reversed.reason);
+        console.error('[pv-settle] reversal failed — invoice still carries this payment:', head.pv_number, a.pi_id ?? a.ap_invoice_id, 'applied', applied, reversed.reason);
+        settleErrors.push(`${a.pi_id ? 'Purchase invoice' : 'AP invoice'} ${a.pi_id ?? a.ap_invoice_id} still shows ${fmtSen(applied)} paid by this voucher: ${reversed.reason ?? 'unknown error'}. Press Cancel again to finish.`);
+      } else if (reversed.reversedSen < reversed.recordedSen) {
+        /* The floor bit: the allocation claimed more than the invoice was carrying. A standing disagreement worth a log. */
+        /* eslint-disable-next-line no-console */
+        console.error('[pv-settle] reversal exceeded what the invoice was carrying:',
+          head.pv_number, a.pi_id ?? a.ap_invoice_id, 'recorded', reversed.recordedSen, 'reversed', reversed.reversedSen);
       }
     }
   }
 
-  return c.json({
-    paymentVoucher: { id: cancelled.id, status: cancelled.status },
+  return {
     ...(fxRateRetained.length > 0 ? { fxRateRetained } : {}),
-  });
-};
-paymentVouchers.post('/:id/cancel', cancelPaymentVoucherHandler);
+    ...(settleErrors.length > 0 ? { settleErrors } : {}),
+  };
+}
+
 
 /* ── Supplier advances — 预付挂在 supplier (owner, 2026-08-30) ────────────────
    The ledger of vouchers that paid AHEAD of any invoice, and the knock-off
@@ -2199,6 +2808,8 @@ export const applyAdvanceHandler = async (c: any) => {
   if (outside.length > 0) return c.json(ALLOCATION_NOT_THIS_COMPANY(outside), 404);
   const held = await allocationPisOnHold(sb, c, piIds);
   if (held.length > 0) return c.json(ALLOCATION_ON_HOLD(held), 409);
+  const owned = await ownersBillRefusal(sb, co.companyId, apIds);
+  if (owned) return c.json(owned.body, owned.status);
   /* Conts (finance phase 1.5; SOP 3.4): an advance paid ahead with no project takes the project of the bills it now
      settles, so its money counts on that project's limit. One that already names a project keeps it; bills of
      another project, or of two, are refused as a voucher's are. */
@@ -2213,39 +2824,34 @@ export const applyAdvanceHandler = async (c: any) => {
     }
   }
 
-  let appliedSen = 0;
-  const results: Array<{ piId: string | null; apInvoiceId: string | null; askedSen: number; appliedSen: number }> = [];
-  for (const w of wants) {
-    const settled = w.apInvoiceId
-      ? await settleApInvoicePaidSen(sb, w.apInvoiceId, w.amountSen)
-      : await settlePiPaidSen(sb, w.piId, w.amountSen);
-    const got = settled.ok ? settled.appliedSen : 0;
-    appliedSen += got;
-    results.push({ piId: w.piId || null, apInvoiceId: w.apInvoiceId || null, askedSen: w.amountSen, appliedSen: got });
-    if (got > 0) {
-      await sb.from('pv_allocations').insert({
-        company_id: co.companyId, pv_id: id, pi_id: w.piId || null, ap_invoice_id: w.apInvoiceId || null,
-        amount_sen: got, applied_sen: got, from_advance: true,
-      });
+  /* D12 (#1126): one database call does the whole knock-off - lock the advance, re-check what remains, settle each
+     invoice (clamped), write the from-advance allocations already settled, burn the advance by what landed. Before,
+     the invoices were settled first and the burn was a compare-and-set afterwards: two applies at once both settled
+     their invoices, the second burn missed, and one advance paid two sets of invoices. Now the second waits on the
+     lock and is refused when nothing is left. */
+  const { data: rows, error: applyErr } = await sb.rpc('apply_supplier_advance', {
+    p_pv_id: id,
+    p_company_id: co.companyId,
+    p_wants: wants.map((w) => ({ pi_id: w.piId || null, ap_invoice_id: w.apInvoiceId || null, amount_sen: w.amountSen })),
+  });
+  if (applyErr) {
+    if (String((applyErr as { code?: string }).code ?? '') === 'P0415') {
+      return c.json({ error: 'exceeds_advance', message: `${applyErr.message} Refresh and check the remaining figure.` }, 409);
     }
+    return c.json({ error: 'apply_failed', message: `Nothing was applied: ${applyErr.message}` }, 500);
+  }
+  type ApplyRow = { pi_id: string | null; ap_invoice_id: string | null; asked: number; applied: number; remaining: number | null };
+  const all = ((Array.isArray(rows) ? rows : []) as ApplyRow[]);
+  const summary = all.find((r) => r.remaining != null);
+  const results = all.filter((r) => r.remaining == null).map((r) => ({
+    piId: r.pi_id, apInvoiceId: r.ap_invoice_id, askedSen: Number(r.asked), appliedSen: Number(r.applied),
+  }));
+  const appliedSen = Number(summary?.applied ?? results.reduce((s, r) => s + r.appliedSen, 0));
+  for (const r of results) {
+    if (r.apInvoiceId && r.appliedSen > 0) await settleRequestsOfBillBestEffort(sb, r.apInvoiceId);
   }
 
-  /* Burn the advance by what actually landed — optimistic, so two concurrent
-     applies cannot both spend the same ringgit: the second one's guard misses
-     and it reports instead of overdrawing. */
   if (appliedSen > 0) {
-    const { data: burned, error: burnErr } = await sb.from('acc_supplier_advances')
-      .update({ applied_sen: Number(adv.applied_sen) + appliedSen, updated_at: new Date().toISOString() })
-      .eq('id', adv.id).eq('applied_sen', adv.applied_sen)
-      .select('id').maybeSingle();
-    if (burnErr || !burned) {
-      /* eslint-disable-next-line no-console */
-      console.error('[pv-advance] burn write missed (concurrent apply?) — invoices settled, advance NOT decremented:', adv.pv_number, burnErr?.message ?? 'row moved');
-      return c.json({
-        error: 'burn_conflict',
-        message: 'The invoices were settled but the advance record was updated by someone else at the same moment — refresh and check the remaining figure before applying more.',
-      }, 409);
-    }
     await recordEntityAudit(sb, {
       entityType: 'PAYMENT_VOUCHER', entityId: id, entityDocNo: adv.pv_number,
       action: 'UPDATE', actor: c.get('houzsUser'), companyId: co.companyId,
@@ -2259,7 +2865,7 @@ export const applyAdvanceHandler = async (c: any) => {
   return c.json({
     ok: true,
     appliedSen,
-    remainingSen: remaining - appliedSen,
+    remainingSen: summary?.remaining != null ? Number(summary.remaining) : remaining - appliedSen,
     results,
   });
 };

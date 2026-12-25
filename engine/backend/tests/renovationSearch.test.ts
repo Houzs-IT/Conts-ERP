@@ -87,7 +87,7 @@ describe("the search reads only the kinds opened, and names the ones it could no
     };
     const r = await renovationSearch(db, "tan", { ...NONE, projects: "view", serviceCases: "view" }, { active: () => "", allowed: () => "" }, { limit: 6 });
     expect(r.degraded).toEqual(["service_case"]);
-    expect(r.hits.find((h) => h.kind === "project")?.path).toBe("/beta/projects/7");
+    expect(r.hits.find((h) => h.kind === "project")?.path).toBe("/renovation/projects/7");
     expect(seen.some((s) => s.includes("mfg_sales_orders"))).toBe(false);
     expect(seen.some((s) => s.includes("scm.customers"))).toBe(true);
   });

@@ -61,7 +61,7 @@ function QuotationLinesExpansion({ id }: { id: string }) {
 function ViewToggle({ value, onChange }: { value: ListView; onChange: (v: ListView) => void }) {
   const btn = (which: ListView, label: string, Icon: typeof TableIcon) => (
     <button type="button" onClick={() => onChange(which)} aria-pressed={value === which}
-      className={cn('inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-colors',
+      className={cn('inline-flex items-center gap-1.5 rounded px-3 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-colors',
         value === which ? 'bg-primary text-white shadow-sm' : 'text-ink-secondary hover:bg-primary-soft hover:text-primary')}>
       <Icon size={13} />{label}
     </button>
@@ -102,7 +102,8 @@ const COLUMNS: Column<QuotationListRow>[] = [
     render: (r) => <span className="font-mono font-semibold text-primary">{r.docNo}</span> },
   { key: 'date', label: 'Date', width: '136px', getValue: (r) => r.docDate, filterType: 'date', dateValue: (r) => r.docDate, filterLabel: fmtDate,
     render: (r) => <span className="inline-block min-w-[92px] whitespace-nowrap text-ink-secondary">{fmtDate(r.docDate)}</span> },
-  { key: 'customer', label: 'Debtor Name', getValue: (r) => r.customerName || '', render: (r) => <span className="font-semibold">{r.customerName || '—'}</span> },
+  { key: 'customer', label: 'Owner Name', getValue: (quotation) => quotation.customerName || '',
+    render: (quotation) => <span className="font-semibold">{quotation.customerName || '-'}</span> },
   { key: 'branding', label: 'Branding', width: '150px', getValue: (r) => r.brandName ?? '',
     render: (r) => (r.brandName ? <Badge tone={brandingToneForLabel(r.brandName)} variant="soft" size="xs">{r.brandName.toUpperCase()}</Badge> : <span className="text-ink-muted">—</span>) },
   { key: 'projectCode', label: 'Project ID', getValue: (r) => r.projectCode ?? '', render: (r) => <span className="font-mono text-[12px] text-ink-secondary">{r.projectCode ?? '—'}</span> },
@@ -228,12 +229,26 @@ function QuotationDrawer({ row, onClose }: { row: QuotationListRow | null; onClo
   );
 }
 
+const LIST_VIEW_KEY = 'renovation-quotations.list-view';
+function savedListView(): { status: string; q: string } {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(LIST_VIEW_KEY) ?? 'null') as { status?: unknown; q?: unknown } | null;
+    return { status: typeof v?.status === 'string' ? v.status : '', q: typeof v?.q === 'string' ? v.q : '' };
+  } catch {
+    return { status: '', q: '' };
+  }
+}
+
 const sumSen = (rows: QuotationListRow[]) => rows.reduce((s, r) => s + r.totalSen, 0);
 
 export function QuotationsList() {
   const navigate = useNavigate();
-  const [status, setStatus] = useState('');
-  const [q, setQ] = useState('');
+  /* Kept for the session, so coming back from a quotation finds the list as it was left (staff, 24 Dec 2026). */
+  const [status, setStatus] = useState(() => savedListView().status);
+  const [q, setQ] = useState(() => savedListView().q);
+  useEffect(() => {
+    try { sessionStorage.setItem(LIST_VIEW_KEY, JSON.stringify({ status, q })); } catch { /* storage off: the list just starts fresh */ }
+  }, [status, q]);
   const [params] = useSearchParams();
   const newFor = Number(params.get('newFor')) || null;
   useEffect(() => { if (newFor) navigate(`/scm/renovation/quotations/new?projectId=${newFor}`, { replace: true }); }, [newFor, navigate]);
@@ -266,11 +281,11 @@ export function QuotationsList() {
         ]}
       />
 
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard pending={pending} {...failed} label="Total Quotations" value={all.length.toLocaleString('en-MY')} subtitle="All matching quotations" rail="bg-primary" active />
-        <StatCard pending={pending} {...failed} label="Open Value" value={rm(sumSen([...of('DRAFT'), ...of('SENT')]))} subtitle={`${of('DRAFT').length + of('SENT').length} draft or sent`} rail="bg-accent" />
-        <StatCard pending={pending} {...failed} label="Accepted" value={rm(sumSen(of('ACCEPTED')))} subtitle={`${of('ACCEPTED').length} quotations`} tone="success" rail="bg-synced" />
-        <StatCard pending={pending} {...failed} label="Rejected / Expired" value={rm(sumSen([...of('REJECTED'), ...of('EXPIRED')]))} subtitle={`${of('REJECTED').length + of('EXPIRED').length} quotations`} tone="error" rail="bg-err" />
+      <div className="mb-3 flex flex-wrap gap-2">
+        <StatCard compact pending={pending} {...failed} label="Total Quotations" value={all.length.toLocaleString('en-MY')} subtitle="All matching quotations" active />
+        <StatCard compact pending={pending} {...failed} label="Open Value" value={rm(sumSen([...of('DRAFT'), ...of('SENT')]))} subtitle={`${of('DRAFT').length + of('SENT').length} draft or sent`} />
+        <StatCard compact pending={pending} {...failed} label="Accepted" value={rm(sumSen(of('ACCEPTED')))} subtitle={`${of('ACCEPTED').length} quotations`} tone="success" />
+        <StatCard compact pending={pending} {...failed} label="Rejected / Expired" value={rm(sumSen([...of('REJECTED'), ...of('EXPIRED')]))} subtitle={`${of('REJECTED').length + of('EXPIRED').length} quotations`} tone="error" />
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
@@ -280,7 +295,7 @@ export function QuotationsList() {
           onChange={setStatus}
         />
         <div className="flex-1" />
-        {view === 'cards' && <input aria-label="Search quotations" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search number, customer, building…" className="h-9 w-64 max-w-full rounded-md border border-border bg-surface px-3 text-[13px] text-ink focus:border-primary focus:outline-none" />}
+        {view === 'cards' && <input aria-label="Search quotations" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search number, customer, building, project…" className="h-9 w-64 max-w-full rounded-md border border-border bg-surface px-3 text-[13px] text-ink focus:border-primary focus:outline-none" />}
         <ViewToggle value={view} onChange={changeView} />
       </div>
 
@@ -299,13 +314,14 @@ export function QuotationsList() {
         columns={COLUMNS}
         getRowKey={(r) => r.id}
         onRowClick={setSelected}
+        onRowDoubleClick={(r) => navigate(`/scm/renovation/quotations/${r.id}`)}
         expandable={{ render: (r) => <QuotationLinesExpansion id={r.id} /> }}
         mobileCard={{ primary: 'docNo', cells: ['status', 'customer', 'unit', 'date', 'total'] }}
         emptyLabel={q || status ? 'No quotations match.' : 'No quotations yet.'}
         search={{
           value: q,
           onChange: setQ,
-          placeholder: 'Search number, customer, building…',
+          placeholder: 'Search number, customer, building, project…',
           scope: 'server',
           totalRecords: rows.length,
           countPending: list.isLoading,

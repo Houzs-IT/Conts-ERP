@@ -14,16 +14,22 @@ import {
   REMEMBER_TTL_SECONDS,
 } from "../services/auth";
 import { bustUserSessions } from "../services/sessionCache";
+import { lookupKeys, storedTokenKey } from "../services/token-hash";
+import { isServiceKey } from "../middleware/auth";
 import { isFinanceViewer, isProductCostViewer } from "../services/pmsAccess";
 import { userCanWriteScmConfig } from "../services/positionPolicy";
 import { resolveCapabilities } from "../services/capabilities";
 import { isCostingDisplayEnabled } from "../scm/lib/costing-enabled";
 import { sendEmail, publicUrl, resetEmailHtml, inviteEmailHtml, erpProductName } from "../services/email";
 import { getBrandingForCompany } from "../services/branding";
+import { provisionPersonalMailbox } from "../lib/mail-provision";
 import { defaultCompanyCodeForHost } from "../middleware/companyContext";
 import { validatePasswordStrength } from "../services/passwordStrength";
 import { verifyTotp, consumeBackupCode } from "../services/totp";
 import { checkRateLimit, clearRateLimit, clientIp } from "../middleware/rateLimit";
+import { revokeUserTokens } from "../conts/mcp/store";
+import { LOGIN_LOCK_SECONDS, clearLoginLock, lockAccount, takeLoginTry } from "../services/login-lock";
+import { SIGN_IN_THROUGH_PROPERTY_OS, isContsSsoAccount } from "../conts/sso-account";
 
 /**
  * Auth routes — UNAUTHENTICATED entry points.
@@ -114,16 +120,17 @@ app.post("/login", async (c) => {
   }
   const email = body.email.toLowerCase().trim();
 
-  // Brute-force speed bump: 10 attempts / 15 min per email+IP. Fail-open.
+  // Brute-force speed bump: 10 attempts / 15 min per email+IP. Fail-open; the account's own lock below holds when the
+  // address changes or the KV store is down.
   const rlKey = `${email}:${clientIp(c)}`;
   const limited = await checkRateLimit(c, "login", rlKey);
   if (limited) return limited;
 
   const user = await c.env.DB.prepare(
-    `SELECT id, password_hash, status, totp_enabled FROM users WHERE email = ?`
+    `SELECT id, password_hash, status, totp_enabled, sso_source FROM users WHERE email = ?`
   )
     .bind(email)
-    .first<{ id: number; password_hash: string; status: string; totp_enabled: number }>();
+    .first<{ id: number; password_hash: string; status: string; totp_enabled: number; sso_source: string | null }>();
 
   /* Two account-existence oracles used to live here, and both are closed below.
      Telling someone WHICH half of the pair was wrong hands anyone holding a list
@@ -148,18 +155,30 @@ app.post("/login", async (c) => {
 
      The rate limiter is NOT a mitigation for either: it is keyed email+IP, so an
      attacker walking a list of addresses gets a fresh budget per address. */
+  const attempt = user?.password_hash ? await takeLoginTry(c.env, user.id) : null;
+  if (attempt?.refused) {
+    return c.json({ error: "Too many attempts. Please wait a few minutes and try again.", retryAfterSec: LOGIN_LOCK_SECONDS }, 429);
+  }
+
   const stored = user?.password_hash || TIMING_EQUALISER_HASH;
   const ok = await verifyPassword(body.password, stored);
 
   if (!user || !user.password_hash || !ok) {
+    if (user && attempt?.last) await lockAccount(c.env, user.id);
     /* ONE message for both halves — owner-approved 2026-07-19. Note it also
        stops the frontend telling a user who mistyped their EMAIL that their
        password was wrong, which sent people off resetting a password that was
        never the problem. */
     return c.json({ error: "Email or password is incorrect." }, 401);
   }
+  await clearLoginLock(c.env, user.id);
   if (user.status !== "active") {
     return c.json({ error: "Account is disabled" }, 403);
+  }
+  // An account Property OS owns has no standalone login, even with a password set before this rule (DC-02): its
+  // access must end when Property OS ends it. Checked after the password, like the status, so it discloses nothing.
+  if (isContsSsoAccount(user)) {
+    return c.json({ error: SIGN_IN_THROUGH_PROPERTY_OS }, 403);
   }
 
   // Clear the counter — the password was correct, so this isn't a brute force.
@@ -330,7 +349,7 @@ app.post("/forgot-password", async (c) => {
 
   const user = await c.env.DB.prepare(
     `SELECT u.id, u.email, u.name, u.status, u.role_id, u.department_id,
-            u.position_id, u.manager_id, r.name AS role_name
+            u.position_id, u.manager_id, u.sso_source, r.name AS role_name
        FROM users u LEFT JOIN roles r ON r.id = u.role_id
       WHERE u.email = ?`
   )
@@ -344,9 +363,14 @@ app.post("/forgot-password", async (c) => {
       department_id: number | null;
       position_id: number | null;
       manager_id: number | null;
+      sso_source: string | null;
       role_name: string | null;
     }>();
   if (!user) return done();
+
+  // An account Property OS owns never gets a password, a reset link or an invitation from here (DC-02): that is how a
+  // person switched off in Property OS kept a standalone engine login. Same silent {ok} as an unknown address.
+  if (isContsSsoAccount(user)) return done();
 
   // Never-joined accounts ('invited') have no password to reset — a reset
   // link would dead-end, and the old behavior (silent no-op) left invitees
@@ -442,7 +466,7 @@ app.post("/forgot-password", async (c) => {
     `INSERT INTO password_resets (user_id, token, requested_by, expires_at)
      VALUES (?, ?, NULL, ?)`
   )
-    .bind(user.id, token, expiresAt)
+    .bind(user.id, await storedTokenKey(token), expiresAt)
     .run();
 
   const name = (user.name || user.email.split("@")[0]).split(" ")[0];
@@ -559,7 +583,7 @@ app.post("/accept-invite", async (c) => {
          status = 'active',
          joined_at = datetime('now'),
          role_id = COALESCE(role_id, ?)
-     WHERE email = ? AND status = 'invited'`
+     WHERE email = ? AND status = 'invited' AND sso_source IS NULL`
   )
     .bind(body.name?.trim() || null, hash, inv.role_id, inv.email)
     .run();
@@ -580,6 +604,17 @@ app.post("/accept-invite", async (c) => {
   )
     .bind(inv.id)
     .run();
+
+  await clearLoginLock(c.env, user.id);
+
+  // An invite from before DEV-03, or one sent without a name, has no address
+  // yet; the name is known now. The account is already live, so best-effort.
+  // (Conts: staff normally arrive by sign-on from Property OS, conts/sso.ts, which provisions too.)
+  try {
+    await provisionPersonalMailbox(c.env, user.id);
+  } catch (e) {
+    console.error("[auth] accept-invite mailbox provisioning failed:", e);
+  }
 
   const token = await createSession(c.env, user.id);
   const sessionPass = await mintSessionPass(c.env, token, Date.now());
@@ -607,7 +642,7 @@ app.get("/me", async (c) => {
   if (!token) return c.json({ error: "Unauthorized" }, 401);
 
   // Legacy shared key — service identity, no DB lookup.
-  if (c.env.DASHBOARD_API_KEY && timingSafeEqualStr(token, c.env.DASHBOARD_API_KEY)) {
+  if (isServiceKey(c.env, token) && c.env.DASHBOARD_API_KEY && timingSafeEqualStr(token, c.env.DASHBOARD_API_KEY)) {
     return c.json({
       user: {
         id: 0,
@@ -701,6 +736,15 @@ app.get("/me", async (c) => {
   });
 });
 
+/** Every reset link this account was sent before stops working, once its password is set. */
+async function cancelResetLinks(env: Env, userId: number): Promise<void> {
+  await env.DB.prepare(
+    `UPDATE password_resets SET consumed_at = datetime('now') WHERE user_id = ? AND consumed_at IS NULL`
+  )
+    .bind(userId)
+    .run();
+}
+
 /**
  * GET /api/auth/reset/:token
  * Public — verifies a reset token and returns the email it's for so
@@ -709,14 +753,16 @@ app.get("/me", async (c) => {
 app.get("/reset/:token", async (c) => {
   const token = c.req.param("token");
   if (!token) return c.json({ error: "Bad token" }, 400);
+  const keys = await lookupKeys(token);
+  if (!keys) return c.json({ error: "Invalid or expired link" }, 404);
   const row = await c.env.DB.prepare(
     `SELECT pr.id, pr.user_id, pr.expires_at, pr.consumed_at,
-            u.email, u.name
+            u.email, u.name, u.sso_source
        FROM password_resets pr
        JOIN users u ON u.id = pr.user_id
-      WHERE pr.token = ?`
+      WHERE pr.token IN (?, ?)`
   )
-    .bind(token)
+    .bind(...keys)
     .first<{
       id: number;
       user_id: number;
@@ -724,8 +770,11 @@ app.get("/reset/:token", async (c) => {
       consumed_at: string | null;
       email: string;
       name: string | null;
+      sso_source: string | null;
     }>();
   if (!row) return c.json({ error: "Invalid or expired link" }, 404);
+  // A link sent before the rule, or by an admin, never opens an account Property OS owns (DC-02).
+  if (isContsSsoAccount(row)) return c.json({ error: SIGN_IN_THROUGH_PROPERTY_OS }, 410);
   if (row.consumed_at) return c.json({ error: "This link has already been used" }, 410);
   if (row.expires_at < new Date().toISOString()) {
     return c.json({ error: "This link has expired" }, 410);
@@ -746,21 +795,25 @@ app.post("/reset/:token", async (c) => {
   if (!body.password) {
     return c.json({ error: "password is required" }, 400);
   }
+  const keys = await lookupKeys(token);
+  if (!keys) return c.json({ error: "Invalid or expired link" }, 404);
   const row = await c.env.DB.prepare(
-    `SELECT pr.id, pr.user_id, pr.expires_at, pr.consumed_at, u.email
+    `SELECT pr.id, pr.user_id, pr.expires_at, pr.consumed_at, u.email, u.sso_source
        FROM password_resets pr
        JOIN users u ON u.id = pr.user_id
-      WHERE pr.token = ?`
+      WHERE pr.token IN (?, ?)`
   )
-    .bind(token)
+    .bind(...keys)
     .first<{
       id: number;
       user_id: number;
       expires_at: string;
       consumed_at: string | null;
       email: string;
+      sso_source: string | null;
     }>();
   if (!row) return c.json({ error: "Invalid or expired link" }, 404);
+  if (isContsSsoAccount(row)) return c.json({ error: SIGN_IN_THROUGH_PROPERTY_OS }, 410);
   if (row.consumed_at) return c.json({ error: "This link has already been used" }, 410);
   if (row.expires_at < new Date().toISOString()) {
     return c.json({ error: "This link has expired" }, 410);
@@ -768,16 +821,21 @@ app.post("/reset/:token", async (c) => {
   const strength = validatePasswordStrength(body.password, row.email);
   if (!strength.ok) return c.json({ error: strength.error }, 400);
   const hash = await hashPassword(body.password);
+  // Marked used in the same step that checks it is not, before the password changes: opened twice, it works once.
+  const claimed = await c.env.DB.prepare(
+    `UPDATE password_resets SET consumed_at = datetime('now') WHERE id = ? AND consumed_at IS NULL`
+  )
+    .bind(row.id)
+    .run();
+  if (!claimed.meta.changes) return c.json({ error: "This link has already been used" }, 410);
   await c.env.DB.prepare(
     `UPDATE users SET password_hash = ? WHERE id = ?`
   )
     .bind(hash, row.user_id)
     .run();
-  await c.env.DB.prepare(
-    `UPDATE password_resets SET consumed_at = datetime('now') WHERE id = ?`
-  )
-    .bind(row.id)
-    .run();
+  await clearLoginLock(c.env, row.user_id);
+  await cancelResetLinks(c.env, row.user_id);
+  await revokeUserTokens(c.env.DB, row.user_id);
   // Belt + braces: kill any remaining sessions. Bust their cached-user entries
   // BEFORE the delete (reads the live tokens) so a reset password can't ride a
   // still-cached session for up to 60s.
@@ -855,11 +913,14 @@ app.post("/me/password", async (c) => {
   // measure (if the old password was compromised elsewhere). Bust their
   // cached-user entries first (keeping this session's), so the revoked
   // sessions can't ride the 60s cache.
+  await clearLoginLock(c.env, auth.user.id);
+  await cancelResetLinks(c.env, auth.user.id);
+  await revokeUserTokens(c.env.DB, auth.user.id);
   await bustUserSessions(c.env, auth.user.id, auth.token);
   await c.env.DB.prepare(
-    `DELETE FROM sessions WHERE user_id = ? AND token != ?`
+    `DELETE FROM sessions WHERE user_id = ? AND token NOT IN (?, ?)`
   )
-    .bind(auth.user.id, auth.token)
+    .bind(auth.user.id, await storedTokenKey(auth.token), auth.token)
     .run();
   return c.json({ ok: true });
 });

@@ -39,6 +39,8 @@ export interface ProjectView {
   hold: { flag: HoldFlag; note: string | null; at: string | null } | null;
   /** contract total (SO incl. VOs) and received so far, from the SO's billing; never stored on the project */
   money: { contractSen: number | null; receivedSen: number | null; receivedPct: number | null };
+  /** Live purchase orders raised for the project's sales order lines (owner, 24 Nov 2026: the To do drops "Order the main items" once there are some). */
+  poCount: number;
   keyHolder: KeyHolder | null;
   vo: VoSummary | null;
 }
@@ -50,7 +52,10 @@ export function stageInputsOf(f: ProjectFacts): StageInputs {
   return {
     hasSo: !!f.so || !!f.signedSo,
     payment: f.so && f.billing.available
-      ? { contractSen: f.billing.contractSen ?? 0, receivedSen: received, paidInstalments: f.billing.instalments.filter((i) => i.billed && (i.dueSen ?? 0) > 0 && (i.receivedSen ?? 0) >= (i.dueSen ?? 0)).length }
+      ? {
+        contractSen: f.billing.contractSen ?? 0, receivedSen: received, waitingSen: f.billing.waitingTotalSen ?? 0,
+        paidInstalments: f.billing.instalments.filter((i) => i.billed && (i.dueSen ?? 0) > 0 && (i.receivedSen ?? 0) >= (i.dueSen ?? 0)).length,
+      }
       : null,
     workTypes: LEGACY_WORK_TYPES, measuredOn: null, appointments: [], works: [], files: [], notes: [], reviews: [],
     variants: { lines: 0, missing: 0 },
@@ -69,12 +74,17 @@ export function flowDetailOf(f: ProjectFacts, today: string): FlowDetail {
   const categories = renovationCategories(s);
   const on = categories.filter((c) => c.onProject);
   const billingContract = f.billing.available ? f.billing.contractSen : (f.so?.local_total_sen ?? null);
+  /* Design opens once the first payment is recorded on the sales order, before finance confirms it (chew, 18 Dec 2026).
+     Every money figure still counts only the money finance has confirmed (chew, 21 Nov 2026). */
+  const confirmedSen = s.payment?.receivedSen ?? f.billing.receivedTotalSen ?? 0;
+  const waitingSen = s.payment ? (s.payment.waitingSen ?? 0) : (f.billing.waitingTotalSen ?? 0);
   return {
     designSteps: design,
     categories,
     facts: {
       hasSo: s.hasSo,
-      firstPaymentReceived: (s.payment?.receivedSen ?? f.billing.receivedTotalSen ?? 0) > 0,
+      firstPaymentReceived: confirmedSen > 0 || waitingSen > 0,
+      paymentWaitingFinance: confirmedSen <= 0 && waitingSen > 0,
       designDone: design.length > 0 && design.every((d) => d.done),
       hasVo: s.voCount > 0,
       renovationDone: on.length > 0 && on.every((c) => c.done),
@@ -108,9 +118,11 @@ export function computeProjectView(f: ProjectFacts, today: string): ProjectView 
   const byKey = new Map(f.checklist.filter((c) => c.item_key).map((c) => [c.item_key!, c]));
   const soConfirmed = isSoConfirmed(f.so?.status);
   const shop = byKey.get("shop_drawings_signed");
+  const stagePayment = f.stage?.payment;
+  const isFirstPaymentIn = !!stagePayment && stagePayment.paidInstalments + (stagePayment.recordedInstalments ?? 0) > 0;
   const gate = evaluateHardwareGate({
     soStatus: f.so?.status ?? null,
-    instalment1Received: instalmentOneReceived(f.billing),
+    instalment1Received: isFirstPaymentIn || instalmentOneReceived(f.billing),
     shopDrawingsSigned: shop ? shop.status === "done" : null,
     permit: permitStateOf(byKey.get("renovation_permit")),
   });
@@ -156,6 +168,7 @@ export function computeProjectView(f: ProjectFacts, today: string): ProjectView 
     stageLayers: stageLayersOf(flow.stages, detail.designSteps, detail.categories),
     hold: holdFlag ? { flag: holdFlag, note: f.project.hold_note ?? null, at: f.project.hold_at ?? null } : null,
     money: moneyOf(f),
+    poCount: new Set(f.poLines.map((l) => l.purchase_order_id)).size,
     keyHolder: f.keyHolder ?? null,
     vo: f.vo ?? null,
     stages,

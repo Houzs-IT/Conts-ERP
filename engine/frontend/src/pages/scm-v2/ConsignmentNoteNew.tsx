@@ -30,7 +30,8 @@ import { useAddLineHotkey } from '../../vendor/scm/lib/useAddLineHotkey';
 import { Button } from '@2990s/design-system';
 import { PhoneInput } from '../../vendor/scm/components/PhoneInput';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
-import { useIdempotencyKey } from '../../lib/idempotency';
+import { contentKeyFor, settleOutcome, unansweredSaveQuestion, useContentBoundIdempotencyKey } from '../../lib/idempotency';
+import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { readScmHandoff, removeScmHandoff } from '../../lib/scmHandoffStorage';
 import {
   useCreateConsignmentNote, useAddConsignmentNotePayment,
@@ -57,6 +58,7 @@ import styles from './SalesOrderDetail.module.css';
 import { PageHeader } from '../../components/Layout';
 import { fmtMoneySen } from '@2990s/shared';
 import { DateField } from "../../vendor/scm/components/DateField";
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -78,11 +80,10 @@ export const ConsignmentNoteNew = () => {
   const fromConsignmentOrder = searchParams.get('fromConsignmentOrder');
   const fromPicks = searchParams.get('fromPicks') === '1';
 
-  /* One key for the one note this page is open to raise (lib/idempotency.ts).
-     Route-level form, navigates to the note detail on success, so the MOUNT is
-     exactly one note: stable across re-renders and across a re-press after a
-     stalled submit, fresh on remount. */
-  const idemKey = useIdempotencyKey();
+  /* One key per consignment note CONTENT (lib/idempotency.ts createContentBoundKey): the same form re-pressed after a stall
+     replays the first answer instead of raising a second document; a save the server refused releases the key, so
+     the corrected form is a new request instead of a replay of the refusal (audit 20 Nov 2026, items 19-24). */
+  const idemKeys = useContentBoundIdempotencyKey();
   const create = useCreateConsignmentNote();
   const addPayment = useAddConsignmentNotePayment();
   const driversQ = useDrivers();
@@ -298,9 +299,8 @@ export const ConsignmentNoteNew = () => {
       return;
     }
 
-    create.mutate(
-      {
-        idempotencyKey: idemKey,
+    void (async () => {
+    const payload = {
         doDate: doDate || undefined,
         debtorName,
         debtorCode: debtorCode || undefined,
@@ -341,8 +341,12 @@ export const ConsignmentNoteNew = () => {
           variants: l.variants,
           consignmentSoItemId: l.soItemId,
         })),
-      },
-      {
+    };
+    const key = await contentKeyFor(idemKeys, payload, () => serviceConfirm(unansweredSaveQuestion('consignment note', 'Consignment > Consignment Notes')));
+    if (!key) return;
+    create.mutate(
+      { ...payload, idempotencyKey: key },
+      settleOutcome(idemKeys, {
         onSuccess: async (res: { id: string; doNumber: string }) => {
           const { failed } = await flushPaymentDrafts(res.id);
           if (failed > 0) {
@@ -358,8 +362,9 @@ export const ConsignmentNoteNew = () => {
           navigate(`/scm/consignment-notes/${res.id}`);
         },
         onError: (err) => notify({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
-      },
+      }),
     );
+    })();
   };
 
   return (
@@ -434,7 +439,7 @@ export const ConsignmentNoteNew = () => {
                   value={salespersonId}
                   onChange={setSalespersonId}
                   options={[
-                    ...sortByText(staffList).map((s) => ({ value: s.id, label: `${s.name} (${s.staffCode})` })),
+                    ...sortByText(staffList).map((s) => ({ value: s.id, label: s.name })),
                     ...(salespersonId && !staffList.some((s) => s.id === salespersonId)
                       ? [{ value: salespersonId, label: '(former staff)' }]
                       : []),
@@ -547,12 +552,12 @@ export const ConsignmentNoteNew = () => {
         <div className={styles.cardBody}>
           <div className={styles.formGrid4}>
             <label className={styles.field} style={{ gridColumn: 'span 4' }}>
-              <span className={styles.fieldLabel}>Address Line 1</span>
-              <input className={styles.fieldInput} value={address1} onChange={(e) => setAddress1(e.target.value)} placeholder="Unit, street, area" />
+              <span className={styles.fieldLabel}>{ADDRESS_LINE_1_LABEL}</span>
+              <input className={styles.fieldInput} value={address1} onChange={(e) => setAddress1(e.target.value)} placeholder={ADDRESS_LINE_1_PLACEHOLDER} />
             </label>
             <label className={styles.field} style={{ gridColumn: 'span 4' }}>
-              <span className={styles.fieldLabel}>Address Line 2</span>
-              <input className={styles.fieldInput} value={address2} onChange={(e) => setAddress2(e.target.value)} placeholder="Apt, floor, building (optional)" />
+              <span className={styles.fieldLabel}>{ADDRESS_LINE_2_LABEL}</span>
+              <input className={styles.fieldInput} value={address2} onChange={(e) => setAddress2(e.target.value)} placeholder={ADDRESS_LINE_2_PLACEHOLDER} />
             </label>
             {/* Owner spec 2026-07-23 — StatePicker (MY-default, click Others for CN/SG, Search). Same shared component as Warehouse / Supplier / Venue / MobileNewSO / SalesOrderNew. No `(legacy)` sneak-through, no free-text fallback. */}
             <label className={styles.field}>

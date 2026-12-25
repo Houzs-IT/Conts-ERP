@@ -10,6 +10,7 @@
 //
 // Mounted at '/delivery-orders-mfg' in apps/api/src/index.ts.
 
+import { preferredTripOfStops } from '../lib/trip-stop-pick';
 import { lineDiscountShare } from '../shared/line-discount-share';
 import { Hono } from 'hono';
 import { propagateDoCrewToTrip } from '../lib/trip-crew-sync';
@@ -74,7 +75,9 @@ import { maybeSendDeliveryOrderEmail } from '../lib/do-email';
 import { warehouseLabel } from '../lib/warehouse-label';
 import { todayMyt } from '../lib/my-time';
 import { paginateAll, chunkIn } from '../lib/paginate-all';
-import { netDeliveredBySoItem } from '../lib/do-unlinked-coverage';
+import { netDeliveredBySoItem, readLinkedDoLinesBySoDoc, readReturnedBySoItem, readUnlinkedDoLines } from '../lib/do-unlinked-coverage';
+import { eager } from '../lib/concurrency';
+import { measureStep, type StepTimer } from '../lib/step-timer';
 import { buildDoListRows } from '../lib/do-list-rows';
 import { attachDoLines } from '../lib/do-list-lines';
 import {
@@ -91,6 +94,7 @@ import { enrichLinesWithFabricSupplierCode } from '../lib/fabric-supplier-code';
 import { scopeToCompany, scopeToAllowedCompanies, activeCompanyId, stampCompany, companyDocPrefix, docPrefixForCode, companyCodeMap,
   isCrossCompanySource, crossCompanyConversionBlocked,
   requireActiveCompanyId, scopeToCompanyId, scopeToCompanyIdOrOpen, NOT_THIS_COMPANY } from '../lib/companyScope';
+import { DELIVERY_ORDER_DOC, resolveDocId } from '../lib/doc-ref';
 import { stampSoRefsCamel } from '../lib/so-ref-lookup';
 import type { getSupabaseService } from '../../db/supabase';
 import { SO_CONVERT_HEADER, soHeaderToDoSource, missingSourceFields } from '../lib/so-to-do-fields';
@@ -132,6 +136,8 @@ import { withSoRefDocNos } from '../lib/so-ref-search';
 import { dbWriteFailure } from '../lib/pg-rule-error';
 import { readDistinctCustomerNames } from '../lib/customer-names';
 import { DOC_BATCH, MAX_ROUNDS, parseDeliverablePageQuery, readCandidateDocs, takeWholeOrders } from '../lib/deliverable-so-page';
+import { addUp } from '../lib/onsite-twin-rules';
+import { onSiteLinesWithNothingComing, orderedSoItemIds } from '../lib/renovation-onsite-po-cover';
 
 export const deliveryOrdersMfg = new Hono<{ Bindings: Env; Variables: Variables }>();
 deliveryOrdersMfg.use('*', supabaseAuth);
@@ -1072,6 +1078,16 @@ async function checkDoStockAvailability(
   const unitBound = companyId === HARD_BOUND_COMPANY_ID ? await loadUnitBoundCodes(sb, companyId, active.map((l) => l.itemCode)) : NO_UNIT_BOUND_CODES;
   const shortages: StockShortage[] = [];
   const byWh = new Map<string, Array<{ itemCode: string; productName: string | null; variantKey: string; qty: number }>>();
+  const onSiteLines = active.flatMap((l) => { const wh = lineWh.get(l.lineRef) ?? null; return wh && onSite.has(wh) && unitBound.has(l.itemCode) ? [{ ...l, warehouseId: wh }] : []; });
+  if (onSiteLines.length > 0) {
+    const { data: bal } = await sb.from('inventory_balances').select('warehouse_id, item_code, qty').in('warehouse_id', [...onSite]).in('item_code', [...new Set(onSiteLines.map((l) => l.itemCode))]);
+    const onHand = addUp((bal ?? []) as Array<{ warehouse_id: string; item_code: string; qty: number }>, (b) => `${b.warehouse_id}::${b.item_code}`, (b) => Number(b.qty));
+    const ordered = await orderedSoItemIds(sb, onSiteLines.map((l) => l.soItemId).filter((x): x is string => !!x));
+    for (const l of onSiteLinesWithNothingComing(onSiteLines, unitBound, ordered, onHand)) {
+      const available = Math.max(0, onHand.get(`${l.warehouseId}::${l.itemCode}`) ?? 0);
+      shortages.push({ itemCode: l.itemCode, productName: l.productName, variantKey: l.variantKey, warehouseId: l.warehouseId, warehouseName: null, needed: Number(l.qty), available, short: Number(l.qty) - available, alternatives: [] });
+    }
+  }
   for (const l of active) {
     const wh = lineWh.get(l.lineRef) ?? null;
     if (!wh || onSite.has(wh)) continue;
@@ -1246,7 +1262,21 @@ export async function deductInventoryForDo(sb: any, deliveryOrderId: string, per
     .eq('source_doc_type', 'DO')
     .eq('source_doc_id', deliveryOrderId)
     .eq('movement_type', 'OUT');
-  if ((existing ?? 0) > 0) return []; // already deducted — no-op
+  if ((existing ?? 0) > 0) {
+    /* D6 (#1126): a revert to Draft retires its ship-and-return cycle (fn_retire_do_stock_cycle, migration 0360),
+       so a re-ship normally finds no OUT here and deducts afresh. Landing here with a reversal on file means that
+       retire failed (the revert reported it): say so instead of reading as clean. */
+    const { count: reversed, error: revErr } = await sb
+      .from('inventory_movements')
+      .select('id', { head: true, count: 'exact' })
+      .eq('source_doc_type', 'ADJUSTMENT')
+      .eq('source_doc_id', deliveryOrderId);
+    if (revErr) return [`Could not check whether this delivery order's stock was returned by an earlier revert: ${revErr.message}`];
+    if ((reversed ?? 0) > 0) {
+      return ['Stock was NOT taken out again: this delivery order was reverted to Draft earlier (its stock was returned) and its old stock record was not cleared, so this ship did not take the stock out. Tell IT so the stock can be adjusted by hand.'];
+    }
+    return []; // already deducted — no-op
+  }
 
   /* Forward-compat (mig 0057): is_dropship column may not exist yet — retry without it. */
   let doHeaderRes = await sb.from('delivery_orders')
@@ -1357,8 +1387,8 @@ export async function deductInventoryForDo(sb: any, deliveryOrderId: string, per
     /* B2C SO auto-allocation — stock just went out; other PENDING/READY SOs
        might lose their claim. Best-effort. */
     try {
-      const { recomputeSoStockAllocation } = await import('../lib/so-stock-allocation');
-      await recomputeSoStockAllocation(sb);
+      const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
+      await queueAllocationRecompute(sb, 'post-do-ship');
     } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-do-ship failed:', e); }
   }
   /* REC P4 — physical RACK stock-out. The DO just shipped, so pull the goods off
@@ -1947,8 +1977,8 @@ export async function resyncInventoryForDo(sb: any, deliveryOrderId: string, per
     await restampDoActualCost(sb, deliveryOrderId);
     /* Resync changed stock — re-walk SO allocation. Best-effort. */
     try {
-      const { recomputeSoStockAllocation } = await import('../lib/so-stock-allocation');
-      await recomputeSoStockAllocation(sb);
+      const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
+      await queueAllocationRecompute(sb, 'post-do-resync');
     } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-do-resync failed:', e); }
   }
 }
@@ -2234,9 +2264,13 @@ type DeliverableLine = {
 export async function soDeliverableRemaining(
   sb: any,
   soDocNos: string[],
+  { stepTimer, readLinkedBySoNumber = false }: { stepTimer?: StepTimer; readLinkedBySoNumber?: boolean } = {},
 ): Promise<Map<string, DeliverableLine>> {
   const out = new Map<string, DeliverableLine>();
   if (soDocNos.length === 0) return out;
+  const unlinkedDoLinesRead = measureStep(stepTimer, 'deliverable-unlinked', readUnlinkedDoLines(sb, soDocNos));
+  const linkedDoLinesRead = readLinkedBySoNumber ? measureStep(stepTimer, 'deliverable-linked-by-so', readLinkedDoLinesBySoDoc(sb, soDocNos)) : undefined;
+  const headersRead = eager(measureStep(stepTimer, 'deliverable-headers', chunkIn<{ doc_no: string; debtor_code: string | null; debtor_name: string | null }>([...new Set(soDocNos)], (batch, from, to) => sb.from('mfg_sales_orders').select('doc_no, debtor_code, debtor_name').in('doc_no', batch).order('doc_no').range(from, to))));
 
   // 1. Load the non-cancelled SO lines of the requested SOs and re-derive
   //    each SO's listing order from the rows themselves (Loo 2026-06-12:
@@ -2246,7 +2280,7 @@ export async function soDeliverableRemaining(
   /* CHUNKED on doc_no — paginateAll bounds the ROWS back; the doc numbers go OUT in the URL
      unbounded. One SO's lines stay in one batch and the walk below re-derives their order
      regardless ("the walk MUST run per doc"), so the split is invisible downstream. */
-  const { data: soItems } = await chunkIn<Record<string, unknown>>([...new Set(soDocNos)], (batch, from, to) => sb.from('mfg_sales_order_items')
+  const { data: soItems } = await measureStep(stepTimer, 'deliverable-so-lines', chunkIn<Record<string, unknown>>([...new Set(soDocNos)], (batch, from, to) => sb.from('mfg_sales_order_items')
     .select(
       'id, doc_no, debtor_code, debtor_name, item_code, item_group, description, description2, ' +
       'uom, qty, unit_price_sen, unit_cost_sen, discount_sen, variants, ' +
@@ -2258,7 +2292,7 @@ export async function soDeliverableRemaining(
     .order('line_no', { ascending: true, nullsFirst: false })
     .order('created_at')
     .order('id')
-    .range(from, to));
+    .range(from, to)));
   /* A credit note's row is money on the order, not goods: nothing to deliver, and no SKU a DO could carry. */
   const rawLines = (soItems as Array<Record<string, unknown> & { id: string; doc_no: string; item_code: string; qty: number }>)
     .filter((l) => l.item_code !== 'RENO-CREDIT');
@@ -2278,7 +2312,7 @@ export async function soDeliverableRemaining(
   {
     /* chunkIn: unbounded at BOTH ends before; unpaged, the 1001st header silently
        dropped, swapping the header debtor for the drifted line copy above. */
-    const { data: soHeads } = await chunkIn<{ doc_no: string; debtor_code: string | null; debtor_name: string | null }>([...new Set(rawLines.map((l) => l.doc_no))], (batch, from, to) => sb.from('mfg_sales_orders').select('doc_no, debtor_code, debtor_name').in('doc_no', batch).order('doc_no').range(from, to));
+    const { data: soHeads } = (await headersRead)();
     for (const h of soHeads) {
       headerDebtor.set(h.doc_no, { code: h.debtor_code ?? null, name: h.debtor_name ?? null });
     }
@@ -2305,7 +2339,7 @@ export async function soDeliverableRemaining(
         lib/do-unlinked-coverage.ts (moved out of here: this file is over its
         size ceiling, and a coverage engine is not a route). */
   const { deliveredBySoItem, doLineToSoItem } = await netDeliveredBySoItem(
-    sb, soDocNos, lines.map((l) => ({ id: l.id, docNo: l.doc_no, itemCode: l.item_code, qty: Number(l.qty ?? 0) })),
+    sb, soDocNos, lines.map((l) => ({ id: l.id, docNo: l.doc_no, itemCode: l.item_code, qty: Number(l.qty ?? 0) })), { unlinkedDoLines: unlinkedDoLinesRead, linkedDoLines: linkedDoLinesRead }, stepTimer,
   );
 
   // 3. Σ returned — DR lines whose do_item_id traces (via the active DO line)
@@ -2315,21 +2349,7 @@ export async function soDeliverableRemaining(
   //    ONE round-trip. The non-cancelled decision stays in JS (.toUpperCase()),
   //    and an orphan DR line (no parent) is excluded exactly as before (its id
   //    was never in activeDrIds), so the returned sum is byte-identical.
-  const returnedBySoItem = new Map<string, number>();
-  const activeDoLineIds = [...doLineToSoItem.keys()];
-  if (activeDoLineIds.length > 0) {
-    /* CHUNKED + PAGED, mirroring the delivered hop: one DO-LINE uuid per shipped line of
-       every order in the batch, all in one URL. Under-reading is the bad direction here —
-       a dropped return leaves the order no longer asking for goods that came back. */
-    const { data: drLines } = await chunkIn<{ do_item_id: string | null; qty_returned: number; parent: { status: string | null } | null }>(activeDoLineIds, (batch, from, to) => sb.from('delivery_return_items').select('do_item_id, qty_returned, parent:delivery_returns(status)').in('do_item_id', batch).order('id').range(from, to));
-    for (const l of drLines) {
-      if (!l.do_item_id || !l.parent) continue;
-      if ((l.parent.status ?? '').toUpperCase() === 'CANCELLED') continue;
-      const soItemId = doLineToSoItem.get(l.do_item_id);
-      if (!soItemId) continue;
-      returnedBySoItem.set(soItemId, (returnedBySoItem.get(soItemId) ?? 0) + Number(l.qty_returned ?? 0));
-    }
-  }
+  const returnedBySoItem = await readReturnedBySoItem(sb, doLineToSoItem, stepTimer);
 
   // 4. Assemble per-line descriptors with the live remaining. lineSeq counts
   //    per SO so the picker / DO create can keep each SO's listing order.
@@ -3047,7 +3067,10 @@ deliveryOrdersMfg.get('/so-source/:docNo', async (c) => {
 
 // ── Detail ──────────────────────────────────────────────────────────────
 deliveryOrdersMfg.get('/:id', async (c) => {
-  const sb = c.get('supabase'); const id = c.req.param('id');
+  const sb = c.get('supabase');
+  const resolved = await resolveDocId(DELIVERY_ORDER_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
   const [h, i] = await Promise.all([
     // Company-scoped (owner 2026-08-10 audit) — a bare uuid must not read
     // another company's delivery order.
@@ -5613,8 +5636,8 @@ export const patchDeliveryOrderStatusHandler = async (c: any) => {
     } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-sync] post-do-cancel failed:', e); }
     /* DO cancel freed stock — re-walk SO lines so PENDING orders flip back to READY. Best-effort. */
     try {
-      const { recomputeSoStockAllocation } = await import('../lib/so-stock-allocation');
-      await recomputeSoStockAllocation(sb);
+      const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
+      await queueAllocationRecompute(sb, 'post-do-cancel');
     } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-do-cancel failed:', e); }
     /* ERP -> AutoCount cancel. Reached only past doHasDownstream (checked above),
        so this can never ask AutoCount to cancel an invoiced delivery. */
@@ -5633,10 +5656,11 @@ export const patchDeliveryOrderStatusHandler = async (c: any) => {
      is accepted) — only once the DO itself saved, and never failing the save. */
   if (startsRun) {
     try {
-      const { data: stop, error: stopErr } = await sb.from('trip_stops').select('trip_id').eq('do_id', id)
-        .order('created_at', { ascending: false }).limit(1).maybeSingle();
+      // The run the DO rides now (a COMPLETED run's stop can still be there after a redelivery; review of #1768).
+      const { data: stops, error: stopErr } = await sb.from('trip_stops').select('trip_id, created_at').eq('do_id', id)
+        .order('created_at', { ascending: false });
       if (stopErr) throw new Error(stopErr.message);
-      await startTripIfPlanned(sb, (stop as { trip_id: string | null } | null)?.trip_id ?? null);
+      await startTripIfPlanned(sb, await preferredTripOfStops(sb, (stops ?? []) as Array<{ trip_id: string | null; created_at?: string | null }>));
     } catch (e) { console.error('[do-status] could not start the trip:', e); }
   }
 

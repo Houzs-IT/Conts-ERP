@@ -44,6 +44,8 @@ export type AmendmentQueueRow = {
   /** The SO's customer reference, by the Sales Order list's own rule — carried
    *  for BOTH kinds of row since the cancellation endpoint began sending it. */
   reference: string;
+  /** The order's project code and name, searched with the SO number; '' when it has none. */
+  project: string;
   /** "A3" for an amendment, the SO's number for a cancellation. */
   numberLabel: string;
   /** Whose signature it waits on, and the badge colour for it. `approverKey`
@@ -85,7 +87,7 @@ export const cancelBucketOf = (status: string | null | undefined): AmendmentBuck
 
 /** Red, not one of the approver blues: a cancellation is the destructive row in
  *  this queue and must never read as a fourth lane. */
-export const CANCEL_TONE = { bg: 'rgba(184, 51, 31, 0.13)', fg: '#B8331F' };
+export const CANCEL_TONE = { bg: 'var(--badge-cancel-bg, rgba(184, 51, 31, 0.13))', fg: 'var(--badge-cancel-fg, #A12C18)' };
 
 /** Which desk a cancellation waits on — level 1 is the Sales Director, level 2
  *  the Purchaser (backend/src/scm/shared/document-cancel.ts CANCEL_APPROVE_KEY).
@@ -103,16 +105,20 @@ export const cancelApproverKey = (row: Pick<CancelRequestRow, 'status'>): string
   return level == null ? 'CANCEL' : `CANCEL_L${level}`;
 };
 
+export const soAmendmentDeskLabelOf = (a: AmendmentRow): string =>
+  a.resolution === 'RENOVATION_VO' ? 'Applied directly' : AMENDMENT_APPROVER_LABEL[soAmendmentApprover(a.lane)];
+
 export const amendmentQueueRowOf = (a: AmendmentRow, reference: string): AmendmentQueueRow => ({
   key: `amendment:${a.id}`,
   kind: 'AMENDMENT',
   kindLabel: 'Amendment',
   soDocNo: a.so_doc_no,
   reference,
+  project: a.so_project ?? '',
   numberLabel: String(a.amendment_no ?? '').trim() || '—',
   approverKey: soAmendmentApprover(a.lane),
   /* A renovation contract's VO applies on the spot and waits on nobody; it has no lane, which read as Legacy. */
-  approverLabel: a.resolution === 'RENOVATION_VO' ? 'Applied directly' : AMENDMENT_APPROVER_LABEL[soAmendmentApprover(a.lane)],
+  approverLabel: soAmendmentDeskLabelOf(a),
   approverTone: AMENDMENT_APPROVER_TONE[soAmendmentApprover(a.lane)],
   requestedByStaffId: a.requested_by ?? null,
   requestedByName: null,
@@ -135,6 +141,7 @@ export const cancelQueueRowOf = (r: CancelRequestRow): AmendmentQueueRow => ({
   kindLabel: 'Cancellation',
   soDocNo: r.doc_number || r.doc_key,
   reference: cancelRequestReferenceOf(r),
+  project: '',
   numberLabel: 'Cancel',
   approverKey: cancelApproverKey(r),
   approverLabel: cancelApproverLabel(r),

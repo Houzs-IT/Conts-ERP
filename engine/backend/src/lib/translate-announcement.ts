@@ -29,7 +29,7 @@ import {
 import { bumpConfigVersion } from "../services/configCache";
 import type { ConfigCacheEnv } from "../services/configCache";
 
-const CLAUDE_MODEL = "claude-sonnet-4-6";
+const CLAUDE_MODEL = "claude-sonnet-5-5";
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 
 // Anthropic returns transient 429 rate-limits and 529 "Overloaded" / 5xx spikes

@@ -19,8 +19,9 @@ import {
 } from '../../../lib/branding';
 import { canonicalizeSinglePhone, formatPhone } from '../../shared/phone';
 import { drawDocLetterhead, getDocLetterhead } from '../../../lib/renovation/renovation-doc-theme';
-import { pushEscape } from '../../../lib/escapeStack';
+import { pushEscape } from '../../../lib/escapeStack';
 import { stampWatermark } from '../../../lib/renovation/doc-watermark';
+import { archivePrintedPdf, markDocumentNumber } from '../../../lib/printedPdfArchive';
 
 /* HOUZS letterhead — name / reg no / address / phone / email now come from the
    centralised Branding config (one editable record in Settings → Branding),
@@ -248,7 +249,7 @@ const collectCodepoints = (value: unknown, into: Set<number>, depth = 0): void =
    one spread of that size blows the call stack. */
 const fetchFaceBase64 = async (url: FontAssetUrl): Promise<string> => {
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url} → ${res.status}`);
+  if (!res.ok) throw new Error('The PDF could not be made because a font did not load. Check your connection and try again.');
   const bytes = new Uint8Array(await res.arrayBuffer());
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) {
@@ -387,8 +388,9 @@ export async function ensurePdfCjkFont(
 }
 
 /* ── Amount in words (AutoCount footer convention) ─────────────────────
-   "RINGGIT MALAYSIA ONE THOUSAND TWO HUNDRED THIRTY-FOUR AND SEN
-    FIFTY-SIX ONLY" — integer ringgit + sen, both spelled out. */
+   "RINGGIT MALAYSIA ONE THOUSAND TWO HUNDRED THIRTY-FOUR AND CENTS
+    FIFTY-SIX ONLY" — integer ringgit + sen, both spelled out. The sen
+   part reads CENTS (finance, 7 Dec 2026), not AutoCount's SEN. */
 const ONES = [
   'ZERO', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE',
   'TEN', 'ELEVEN', 'TWELVE', 'THIRTEEN', 'FOURTEEN', 'FIFTEEN', 'SIXTEEN',
@@ -434,12 +436,12 @@ export const intToWords = (n: number): string => {
   return parts.join(' ');
 };
 
-/** Sen amount → "RINGGIT MALAYSIA … AND SEN … ONLY" (AutoCount footer). */
+/** Sen amount → "RINGGIT MALAYSIA … AND CENTS … ONLY". */
 export const amountInWordsMyr = (centi: number | null | undefined): string => {
   const v = Math.max(0, Math.round(centi ?? 0));
   const rm = Math.floor(v / 100);
   const sen = v % 100;
-  const senPart = sen > 0 ? ` AND SEN ${intToWords(sen)}` : '';
+  const senPart = sen > 0 ? ` AND CENTS ${intToWords(sen)}` : '';
   return `RINGGIT MALAYSIA ${intToWords(rm)}${senPart} ONLY`;
 };
 
@@ -592,6 +594,12 @@ export function drawInfoColumns(
   return Math.max(ly, ry) + 4;
 }
 
+/* "Page x of y" counted within ONE document. A batch print renders many
+   documents into one file; counting the file's pages made the second invoice's
+   first page read "Page 3 of 7". */
+export const docPageLabel = (page: number, startPage: number, pageCount: number): string =>
+  `Page ${page - startPage + 1} of ${pageCount - startPage + 1}`;
+
 // Two dashed signature boxes side by side
 export function drawSignatureBoxes(
   doc: import('jspdf').jsPDF,
@@ -679,8 +687,13 @@ export function deliverPdf(
   action: PdfAction = 'save',
 ): void {
   stampWatermark(doc);
+  // Conts: the document number in the PDF's properties, where the engine looks for it (text drawn in the CJK font is glyph
+  // codes, not letters).
+  markDocumentNumber(doc, filename);
   if (action === 'save') {
     doc.save(filename);
+    // Conts: keep the copy the person just saved (lib/printedPdfArchive.ts); rendered after the save, off its path.
+    archivePrintedPdf(() => doc.output('blob'), filename);
     return;
   }
   deliverPdfBlob(doc.output('blob'), filename, action);
@@ -695,6 +708,8 @@ export function deliverPdfBlob(
   filename: string,
   action: PdfAction = 'save',
 ): void {
+  // Conts: the exact PDF delivered becomes the document's latest kept copy (lib/printedPdfArchive.ts), in the background.
+  archivePrintedPdf(blob, filename);
   if (action === 'save') {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

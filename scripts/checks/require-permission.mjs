@@ -19,11 +19,14 @@ const MIDDLEWARE = 'functions/api/_middleware.ts';
 
 export const allow = {
   'functions/api/[[path]].ts': 'Catch-all 404 for unknown /api paths; it returns no data.',
+  'functions/api/public/meetings/[[path]].ts': 'Public: a guest booking a meeting room through a link; the link code or the private booking token is the credential, and the IT Hub shows a guest only when rooms are taken, never what or by whom.',
   'functions/api/auth/login.ts': 'Public: signing in is how a session is made.',
   'functions/api/auth/login-2fa.ts': 'Public: second sign-in step; the short-lived challenge from login is the credential.',
+  'functions/api/connect/users.ts': 'Server to server for Houzs Connect; gated on CONNECT_LOGIN_KEY before any account is listed.',
   'functions/api/connect/verify-login.ts': 'Server to server for Houzs Connect; gated on CONNECT_LOGIN_KEY before anything about an account is said.',
   'functions/api/auth/login-pin.ts': 'Public: the field app signs in with phone number and PIN here.',
   'functions/api/auth/forgot-password.ts': 'Public: answers the same whether or not the email exists.',
+  'functions/api/auth/forgot-pin.ts': 'Public: a worker who cannot sign in; it only emails their own saved address or asks the office for a new PIN.',
   'functions/api/auth/reset-password.ts': 'Public: the emailed one-time token is the credential.',
   'functions/api/auth/logout.ts': 'Only clears the caller\'s own cookie.',
   'functions/api/auth/change-password.ts': 'Changes only the signed-in person\'s own password (verified current password).',
@@ -34,6 +37,12 @@ export const allow = {
   'functions/api/supply-chain/engine.ts': 'Says only whether the supply chain engine is switched on (true/false) for the menu.',
   'functions/api/table-layouts/index.ts': 'A person\'s own saved table views; company views are management-only inside (mayShare).',
   'functions/api/coverage-fleet/index.ts': 'Supply chain (Transportation): field and owner accounts are refused by the middleware; same data as drivers/vehicles.',
+  'functions/api/supply-chain/mcp-recheck.ts': 'Server to server for the Dream Crafter AI Connector: the engine\'s signed statement is the credential; the answer applies this person\'s own rules (active, mayUseScmEngine, AI Connector approval, levelsFor).',
+  'functions/api/supply-chain/pnl-rental-split.ts': 'Server to server for the engine\'s Profit and loss · Rental: the engine\'s signed statement is the credential; the answer applies this person\'s own rules (active, and may open the Unit report: accessFor + canManage on /api/portfolio/owner-report).',
+  'functions/api/mcp/index.ts': 'The AI Connector (MCP): the connector token is the credential, and every read runs as its person through the session middleware, so their own access applies to every handler.',
+  'functions/api/mcp/oauth/register.ts': 'OAuth client registration for the AI Connector, called by the AI app before anyone signs in; registering grants nothing.',
+  'functions/api/mcp/oauth/authorize.ts': 'OAuth authorize step for the AI Connector: checks the AI app and sends the browser to /ai-connect, where the person signs in and presses Allow (api/ai-connector/consent, signed in).',
+  'functions/api/mcp/oauth/token.ts': 'OAuth token step for the AI Connector, called by the AI app; the one-time code with its PKCE verifier, or a refresh token, is the credential, and the person must still be active and allowed.',
 };
 
 /** Path segments under /api that an area in access.ts claims. */

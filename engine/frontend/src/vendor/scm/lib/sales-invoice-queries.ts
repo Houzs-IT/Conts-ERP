@@ -21,10 +21,19 @@ import { writeFailed, writeFailedAs } from './mutation-error';
 import { idempotentInit } from '../../../lib/idempotency';
 import { serviceNotify } from './dialog-service';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
+import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 
 // Re-export the DO-side prefill hook the New-SI page pulls from this module in
 // the source (it lives in the vendored DO slice — single source of truth).
 export { useMfgDeliveryOrderDetail } from './delivery-order-queries';
+
+/** The SI list's Customer Name funnel choices: the invoices' own distinct names, under the list's scope (audit 20 Nov 2026). */
+export const useSiCustomerNames = () => useQuery({
+  queryKey: ['sales-invoices', 'customer-names'],
+  queryFn: () => authedFetch<{ names: string[] }>(`/sales-invoices/customer-names`).then((r) => r.names),
+  staleTime: 5 * 60_000,
+  retry: retryUnlessClientError,
+});
 
 /* ── Sales Invoice ───────────────────────────────────────────────────── */
 export const useSalesInvoices = (status?: string) =>
@@ -60,11 +69,16 @@ export function useSalesInvoicesPaged(params: { from?: string; to?: string; page
     retryDelay: 800,
   });
 }
-export const useSalesInvoiceDetail = (id: string | null) => useQuery({
-  queryKey: ['sales-invoice-detail', id],
-  queryFn: () => authedFetch<{ salesInvoice: any; items: any[] }>(`/sales-invoices/${id}`),
-  enabled: Boolean(id), staleTime: 30_000, retry: retryUnlessClientError, retryDelay: 800,
-});
+type SalesInvoiceDetail = { salesInvoice: any; items: any[] };
+export const SALES_INVOICE_REF: DocRefSpec<SalesInvoiceDetail> = {
+  detailKey: (recordId) => ['sales-invoice-detail', recordId],
+  refKey: (docNumber) => ['sales-invoice-ref', docNumber],
+  fetchDetail: (ref) => authedFetch<SalesInvoiceDetail>(`/sales-invoices/${encodeURIComponent(ref)}`),
+  recordIdOf: (detail) => String(detail.salesInvoice.id),
+  docNumberOf: (detail) => detail.salesInvoice.invoice_number ?? null,
+  pagePath: (ref) => `/scm/sales-invoices/${encodeURIComponent(ref)}`,
+};
+export const useSalesInvoiceDetail = (ref: string | null) => useDocByRef(SALES_INVOICE_REF, ref);
 /* Create a Sales Invoice (header + line items). The server posts revenue on
    create (idempotent), so invalidate the GL queries too. */
 /* `idempotencyKey` is OPTIONAL and must be destructured OUT of the body — the

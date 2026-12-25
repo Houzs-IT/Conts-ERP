@@ -37,6 +37,18 @@ export function costStageOf(category: string, description: string | null): CostS
 /** No month before this can be locked: September 2026 and earlier come from the owner workbook and are paid. */
 export const LOCK_FROM = '2026-10';
 
+/** Whether a locked `month` carries its late changes on to a later month. A month before `lateFrom` (settings
+ *  report.lateFrom, lateFromOf) was paid outside the system: October 2026 was paid from the owner workbook on 9 Nov 2026,
+ *  before the system's figures were checked, so a later month must not pay or charge the difference again (chew, 30 Nov
+ *  2026: "对，不要调整到11月"; C-15-13's owner stay was never paid, D-25-11's offline month was). A change to such a month
+ *  is made on the month itself: unlocking its category brings it to today's data. No setting: every month carries. */
+export const carriesLate = (month: string, lateFrom: string | null = null): boolean => !lateFrom || month >= lateFrom;
+/** The report.lateFrom setting as a month, or null when unset or not a month. */
+export const lateFromOf = (value: unknown): string | null => {
+  const v = String(value ?? '').trim();
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(v) ? v : null;
+};
+
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 /** Why `month` cannot be locked on `today` (YYYY-MM-DD, Malaysia time), or null. A month still running would freeze
@@ -170,8 +182,10 @@ export const editedText = (unitLabel: string, label: string, stage: CostStage): 
   `${lockedText(stage, unitLabel, label)} The ${label} statement keeps the old amount; the difference goes to the next open month as an owner adjustment.`;
 /** A reservation added, changed or cancelled in a month whose income is locked: the month keeps its locked figures and
  *  the difference goes on. `toLabel`: the month it goes to, when there is one locked month to name it from. */
-export const incomeNoticeText = (unitLabel: string, lockedLabels: string[], toLabel: string | null): string =>
-  `${lockedLabels.join(' and ')} income ${lockedLabels.length > 1 ? 'are' : 'is'} locked for ${unitLabel}. The difference goes to ${lockedLabels.length === 1 && toLabel ? toLabel : 'the next open month'}.`;
+export const incomeNoticeText = (unitLabel: string, lockedLabels: string[], toLabel: string | null, paidOutside = false): string =>
+  paidOutside
+    ? `${lockedLabels.join(' and ')} income ${lockedLabels.length > 1 ? 'are' : 'is'} locked for ${unitLabel}. ${lockedLabels.length > 1 ? 'They were' : 'It was'} paid from the owner workbook, so the difference does not go to a later month: unlock the income to bring it in.`
+    : `${lockedLabels.join(' and ')} income ${lockedLabels.length > 1 ? 'are' : 'is'} locked for ${unitLabel}. The difference goes to ${lockedLabels.length === 1 && toLabel ? toLabel : 'the next open month'}.`;
 /** Something a locked month holds cannot be removed or changed until the step is unlocked. */
 export const refusedText = (stage: Stage, unitLabel: string, label: string): string =>
   `${lockedText(stage, unitLabel, label)} Ask someone who can unlock a step to unlock ${plural(stage) ? 'them' : 'it'} first.`;
@@ -249,10 +263,15 @@ export type FinalUnlock = { kind: 'draft'; cancelPayout: string | null } | { kin
  *    not paid (final, or sent with the payout pending or failed): back to draft, the payout cancelled;
  *    the transfer under way (processing): refused until it is paid or has failed;
  *    paid: the statement and its payout stay; the month is worked out again and the difference goes to the next open
- *          month as an owner adjustment. */
-export function unlockFinalPlan(statementState: string, payout: { id: string; state: string } | null): FinalUnlock {
+ *          month as an owner adjustment.
+ *  `voucher`: the one that pays a unit of it (ownersOwed.ts). In the ledger, the statement counts as paid; while it waits
+ *  to be approved nothing may change under it.
+ *  `sentOn`: an earlier unlock sent its difference to a later month. That voucher may be cancelled since, but the statement
+ *  stays as it is: as a draft, made final again, it would hold the difference a second time. */
+export function unlockFinalPlan(statementState: string, payout: { id: string; state: string } | null, voucher: { no: string; posted: boolean } | null = null, sentOn = false): FinalUnlock {
   if (statementState === 'provisional') return { kind: 'refused', problem: 'This statement is a draft, so there is nothing to unlock.' };
-  if (statementState === 'paid' || payout?.state === 'paid') return { kind: 'paid' };
+  if (statementState === 'paid' || payout?.state === 'paid' || voucher?.posted || sentOn) return { kind: 'paid' };
+  if (voucher) return { kind: 'refused', problem: `${voucher.no} pays this statement and waits to be approved. Unlock the statement once it is approved, or cancel the voucher first.` };
   if (payout?.state === 'processing') return { kind: 'refused', problem: 'The payout is being transferred. Unlock the statement once the transfer is paid or has failed.' };
   return { kind: 'draft', cancelPayout: payout && (payout.state === 'pending' || payout.state === 'failed') ? payout.id : null };
 }

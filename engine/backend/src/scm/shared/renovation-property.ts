@@ -22,6 +22,7 @@ export interface PropertyValue {
   propertyType: string;
   layoutLabel: string;
   bedrooms: number | null;
+  bedroomsText?: string;
   bathrooms: number | null;
   builtUpSqft: number | null;
   /** Landed only (owner, 5 Nov 2026). The quotation does not ask for these. */
@@ -71,6 +72,7 @@ export const SHARED_FIELDS: ReadonlyArray<{ key: SharedFieldKey; project: string
   { key: 'propertyType', project: 'property_type', so: 'property_type', kind: 'text' },
   { key: 'layoutLabel', project: 'layout_label', so: 'layout_label', kind: 'text' },
   { key: 'bedrooms', project: 'bedrooms', so: 'bedrooms', kind: 'int' },
+  { key: 'bedroomsText', project: 'bedrooms_text', so: 'bedrooms_text', kind: 'text' },
   { key: 'bathrooms', project: 'bathrooms', so: 'bathrooms', kind: 'int' },
   { key: 'builtUpSqft', project: 'built_up_sqft', so: 'built_up_sqft', kind: 'numeric' },
   { key: 'landAreaSqft', project: 'land_area_sqft', so: 'land_area_sqft', kind: 'numeric' },
@@ -81,7 +83,7 @@ export const SHARED_FIELDS: ReadonlyArray<{ key: SharedFieldKey; project: string
 export const STRUCTURED_PROJECT_COLUMNS: readonly string[] = ['salesperson_staff_id', 'address1', 'address2', 'state', 'city', 'postcode', 'country', 'sales_location'];
 
 /** The same required fields on the SO and the project, by their form label. */
-export const REQUIRED_FIELDS: readonly string[] = ['Customer name', 'Phone number', 'Address line 1', 'Property type', 'Layout', 'Built-up sq ft'];
+export const REQUIRED_FIELDS: readonly string[] = ['Customer name', 'Phone number', 'Address line 1', 'Address line 2', 'State', 'City', 'Postcode', 'Unit', 'Property type', 'Layout'];
 
 /** The project's single address text from the structured address: the lines, "postcode city", then the state. */
 export function siteAddressFromParts(a: { address1?: string; address2?: string; postcode?: string; city?: string; state?: string }): string {
@@ -106,6 +108,22 @@ export function parseCount(v: unknown): number | null {
   return Number.isInteger(n) && n >= 0 && n <= 20 ? n : Number.NaN;
 }
 
+// The count is the bedroom part only: "1+1" is one bedroom and a study, so its room sections make one bedroom.
+export function parseBedrooms(v: unknown): { count: number | null; text: string } {
+  const s = text(v);
+  if (s === '') return { count: null, text: '' };
+  const m = /^(\d{1,2})(?:\+(\d{1,2}))?$/.exec(s);
+  if (!m || Number(m[1]) > 20 || Number(m[2] || 0) > 20) return { count: Number.NaN, text: '' };
+  return { count: Number(m[1]), text: s };
+}
+
+// The count and its text are separate columns: a text left behind by an older count is not believed.
+export function bedroomsAsTyped(count: number | null, typed: unknown): string {
+  if (count === null) return '';
+  const parsed = parseBedrooms(typed);
+  return parsed.count === count ? parsed.text : String(count);
+}
+
 /** Square feet > 0 with at most 2 decimals (commas allowed), null when blank, NaN when invalid. */
 export function parseSqft(v: unknown): number | null {
   const s = text(v).replace(/,/g, '');
@@ -119,11 +137,12 @@ export function parseSqft(v: unknown): number | null {
 export function readPropertyInput(raw: Record<string, unknown> | null | undefined): { value: PropertyValue; problems: PropertyProblem[] } {
   const b = raw ?? {};
   const problems: PropertyProblem[] = [];
-  const bedrooms = parseCount(b.bedrooms);
+  const bed = parseBedrooms(b.bedrooms);
+  const bedrooms = bed.count;
   const bathrooms = parseCount(b.bathrooms);
   const builtUpSqft = parseSqft(b.builtUpSqft);
   const landAreaSqft = parseSqft(b.landAreaSqft);
-  if (Number.isNaN(bedrooms)) problems.push({ code: 'bedrooms_invalid', message: 'Bedrooms must be a whole number from 0 to 20.', field: 'Bedrooms' });
+  if (Number.isNaN(bedrooms)) problems.push({ code: 'bedrooms_invalid', message: 'Bedrooms must be a whole number from 0 to 20, or like 1+1.', field: 'Bedrooms' });
   if (Number.isNaN(bathrooms)) problems.push({ code: 'bathrooms_invalid', message: 'Bathrooms must be a whole number from 0 to 20.', field: 'Bathrooms' });
   if (Number.isNaN(builtUpSqft)) problems.push({ code: 'sqft_invalid', message: 'Built-up area must be a number of square feet above 0.', field: 'Built-up sq ft' });
   if (Number.isNaN(landAreaSqft)) problems.push({ code: 'land_area_invalid', message: 'Land area must be a number of square feet above 0.', field: 'Land area sq ft' });
@@ -132,6 +151,7 @@ export function readPropertyInput(raw: Record<string, unknown> | null | undefine
       propertyType: text(b.propertyType).slice(0, 80),
       layoutLabel: text(b.layoutLabel).slice(0, 80),
       bedrooms: Number.isNaN(bedrooms) ? null : bedrooms,
+      bedroomsText: bed.text,
       bathrooms: Number.isNaN(bathrooms) ? null : bathrooms,
       builtUpSqft: Number.isNaN(builtUpSqft) ? null : builtUpSqft,
       landAreaSqft: Number.isNaN(landAreaSqft) ? null : landAreaSqft,
@@ -141,12 +161,19 @@ export function readPropertyInput(raw: Record<string, unknown> | null | undefine
   };
 }
 
-/** What a renovation sales order must carry before it is saved (not a draft):
-    customer name, phone, address line 1, property type, layout (with its counts), sq ft. The project asks the same. */
+// What a renovation sales order must carry before it is saved (not a draft): customer name, phone, address line 1,
+// unit, property type, layout. A new record also needs address line 2, state, city and postcode, so an old
+// record with blanks still saves. The project asks the same.
 export function renoSoRequiredProblems(f: {
   customerName: string;
   phone: string;
   address1: string;
+  address2?: string;
+  state?: string;
+  city?: string;
+  postcode?: string;
+  unitNo: string;
+  isNew?: boolean;
   property: PropertyValue;
 }): PropertyProblem[] {
   const out: PropertyProblem[] = [];
@@ -154,10 +181,21 @@ export function renoSoRequiredProblems(f: {
   need(f.customerName.trim() !== '', 'Customer name');
   need(f.phone.trim() !== '', 'Phone number');
   need(f.address1.trim() !== '', 'Address line 1');
+  if (f.isNew) {
+    need((f.address2 ?? '').trim() !== '', 'Address line 2');
+    need((f.state ?? '').trim() !== '', 'State');
+    need((f.city ?? '').trim() !== '', 'City');
+    need((f.postcode ?? '').trim() !== '', 'Postcode');
+  }
+  need(f.unitNo.trim() !== '', 'Unit');
   need(f.property.propertyType.trim() !== '', 'Property type');
-  /* The layout (from the Project Maintenance list) brings the bedroom and bathroom counts with it. */
-  need(f.property.layoutLabel.trim() !== '' && f.property.bedrooms !== null && f.property.bathrooms !== null, 'Layout');
-  need(f.property.builtUpSqft !== null, 'Built-up sq ft');
+  /* A listed layout brings its bedroom and bathroom counts; "Others" is a typed name and its counts are typed too, as the
+     sales order makes one room section per bedroom and bathroom from them. */
+  need(f.property.layoutLabel.trim() !== '', 'Layout');
+  if (f.isNew && f.property.layoutLabel.trim() !== '') {
+    need(f.property.bedrooms !== null, 'Bedrooms');
+    need(f.property.bathrooms !== null, 'Bathrooms');
+  }
   if (isLanded(f.property.propertyType)) {
     need(f.property.landAreaSqft != null, 'Land area sq ft');
     need((f.property.landSize ?? '').trim() !== '', 'Land size');

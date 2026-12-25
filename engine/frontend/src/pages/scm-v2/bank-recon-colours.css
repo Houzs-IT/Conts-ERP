@@ -1,0 +1,49 @@
+/* The colour names Houzs Century's bank reconciliation screens are written in (--hz-c-*, --fin-*), pointed at
+   The Conts' own palette (index.css --eng-*, design-system tokens.css --c-*), so the screens brought over on
+   14 Dec 2026 (BankStatements, UploadDrawer, FinanceTasks module CSS) paint in The Conts' colours. The --hz-dk-*
+   names are dark-mode only in Houzs and stay undefined here: each use carries its own light fallback. */
+:root {
+  --hz-c-bg: rgb(var(--eng-bg));
+  --hz-c-surface: rgb(var(--eng-surface));
+  --hz-c-surface-2: rgb(var(--eng-surface-2));
+  --hz-c-surface-dim: rgb(var(--eng-surface-dim));
+  --hz-c-border: rgb(var(--eng-border));
+  --hz-c-border-subtle: rgb(var(--eng-border-subtle));
+  --hz-c-border-strong: rgb(var(--eng-border-strong));
+  --hz-c-ink: rgb(var(--eng-ink));
+  --hz-c-ink-secondary: rgb(var(--eng-ink-secondary));
+  --hz-c-ink-muted: rgb(var(--eng-ink-muted));
+  --hz-c-ink-soft: rgb(var(--eng-ink-muted));
+  --hz-c-primary: var(--c-orange);
+  --hz-c-primary-soft: rgb(var(--eng-primary-soft));
+  --hz-c-primary-ink: rgb(var(--eng-primary-ink));
+  --hz-c-accent: rgb(var(--eng-accent-ink));
+  --hz-c-accent-soft: rgb(var(--eng-accent-soft));
+  --hz-c-accent-ink: rgb(var(--eng-accent-ink));
+  --hz-c-synced: var(--c-success);
+  --hz-c-synced-bg: rgb(var(--eng-synced-bg));
+  --hz-c-err: var(--c-error);
+  --hz-c-err-bg: rgb(var(--eng-err-bg));
+  --hz-c-warning-bg: rgb(var(--eng-warning-bg));
+  --hz-c-warning-text: rgb(var(--eng-warning-text));
+  --hz-c-row-hover: rgb(var(--eng-surface-2));
+
+  --fin-ink: var(--hz-c-ink);
+  --fin-text: var(--hz-c-ink-secondary);
+  --fin-detail: var(--hz-c-ink-secondary);
+  --fin-muted: var(--hz-c-ink-muted);
+  --fin-line: var(--hz-c-border);
+  --fin-rule: var(--hz-c-border-subtle);
+  --fin-rule-soft: var(--hz-c-bg);
+  --fin-input: var(--hz-c-border-strong);
+  --fin-paper: var(--hz-c-surface-2);
+  --fin-row: var(--hz-c-surface-2);
+  --fin-surface: var(--hz-c-surface);
+  --fin-petrol: var(--hz-c-primary);
+  --fin-petrol-ink: var(--hz-c-primary-ink);
+  --fin-petrol-pale: var(--hz-c-primary-soft);
+  --fin-petrol-line: var(--hz-c-border-strong);
+  --fin-petrol-hover: var(--hz-c-primary-soft);
+  --fin-brass: var(--hz-c-accent);
+  --fin-green: var(--c-success);
+}

@@ -1,6 +1,6 @@
 // Page totals against the owner's sample PDFs:
 //   AVA Residence B31-09 (Dream Crafter, format 1, six pages): 11,418 / 11,830 / 6,057.5 / 10,080 / 6,561 / -40,
-//     GRAND TOTAL 45,906.5. Every line transcribed from the PDF; page breaks where the sample breaks.
+//     TOTAL 45,906.5 (the sample's GRAND TOTAL). Every line transcribed from the PDF; page breaks where the sample breaks.
 //   D'Clover A-3A-3A (Dream Crafter, format 3): page 1 transcribed line by line (net 20,577.71 against list
 //     37,215.52, each discounted line rounded to the sen); pages 2-8 as one line per page carrying that page's
 //     list and net totals (typed amount); last page TOTAL 137,866.56 / DISCOUNT 42,623.42 / FINAL 95,243.14.
@@ -22,9 +22,9 @@ describe('AVA Residence B31-09, format 1 (amount only)', () => {
     expect(layout.pages.map((p) => rmGrouped(pageTotalSen(d, p)!))).toEqual(['11,418.00', '11,830.00', '6,057.50', '10,080.00', '6,561.00', '-40.00']);
   });
 
-  test('GRAND TOTAL 45,906.5 on the last page; no closing page needed', () => {
+  test('TOTAL 45,906.5 on the last page; no closing page needed', () => {
     expect(layout.closing.summary.finalSen).toBe(RM(45906.5));
-    expect(summaryRows(d, layout.closing.summary)).toEqual([{ label: 'GRAND TOTAL', sen: RM(45906.5), tone: 'final' }]);
+    expect(summaryRows(d, layout.closing.summary)).toEqual([{ label: 'TOTAL (RM)', sen: RM(45906.5), tone: 'final' }]);
     expect(layout.closing.ownPage).toBe(false);
     expect(layout.pages.at(-1)!.isLast).toBe(true);
   });
@@ -66,11 +66,11 @@ describe("D'Clover A-3A-3A, format 3 (discount detail)", () => {
     expect(layout.pages.slice(1, 8).map((p) => [p.listSen, p.netSen])).toEqual(DC_REST.map(([l, n]) => [RM(l), RM(n)]));
   });
 
-  test('last page: TOTAL 137,866.56 -> DISCOUNT 42,623.42 -> FINAL TOTAL 95,243.14', () => {
+  test('last page: SUBTOTAL 137,866.56 -> DISCOUNT 42,623.42 -> TOTAL 95,243.14', () => {
     expect(summaryRows(d, layout.closing.summary)).toEqual([
-      { label: 'TOTAL (RM)', sen: RM(137866.56), tone: 'plain' },
+      { label: 'SUBTOTAL (RM)', sen: RM(137866.56), tone: 'plain' },
       { label: 'DISCOUNT (RM)', sen: RM(42623.42), tone: 'discount' },
-      { label: 'FINAL TOTAL (RM)', sen: RM(95243.14), tone: 'final' },
+      { label: 'TOTAL (RM)', sen: RM(95243.14), tone: 'final' },
     ]);
   });
 
@@ -107,13 +107,19 @@ describe('the other formats', () => {
     expect(layoutDocument(d).closing.summary.finalSen).toBe(RM(14600));
   });
 
-  test('unit price format; FOC prints FOC; document discount adds TOTAL -> DISCOUNT -> GRAND TOTAL', () => {
+  test('unit price format; FOC prints FOC; document discount adds SUBTOTAL -> TOTAL DISCOUNT -> TOTAL', () => {
     const d = doc('UNIT_PRICE', [section('X', [item('LOOPING NEW LIGHTING POINT', 65, { qty: 31 }), item('DESIGN', 800, { isFoc: true })])], { docDiscountSen: RM(15), docDiscountLabel: 'Showroom discount' });
     const rows = buildRows(d).filter((r) => r.type === 'line');
     expect([rows[0].cells.unit, rows[0].cells.amount]).toEqual(['65.00', '2,015.00']);
     expect(rows[1].cells.amount).toBe('FOC');
     const s = layoutDocument(d).closing.summary;
-    expect(summaryRows(d, s).map((r) => [r.label, r.sen])).toEqual([['TOTAL (RM)', RM(2015)], ['SHOWROOM DISCOUNT (RM)', RM(15)], ['GRAND TOTAL', RM(2000)]]);
+    expect(summaryRows(d, s).map((r) => [r.label, r.sen])).toEqual([['SUBTOTAL (RM)', RM(2015)], ['SHOWROOM DISCOUNT (RM)', RM(15)], ['TOTAL (RM)', RM(2000)]]);
+  });
+
+  test("discount detail with a document discount: the lines' DISCOUNT and the TOTAL DISCOUNT print apart and add up", () => {
+    const d = doc('DISCOUNT', [section('X', [item('WALL CABINET', 1000, { discountBp: 1000 })])], { docDiscountSen: RM(50) });
+    const s = layoutDocument(d).closing.summary;
+    expect(summaryRows(d, s).map((r) => [r.label, r.sen])).toEqual([['SUBTOTAL (RM)', RM(1000)], ['DISCOUNT (RM)', RM(100)], ['TOTAL DISCOUNT (RM)', RM(50)], ['TOTAL (RM)', RM(850)]]);
   });
 
   test('a long document breaks by itself and never leaves a band alone at a page foot', () => {

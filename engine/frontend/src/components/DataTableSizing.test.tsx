@@ -61,6 +61,23 @@ describe("DataTable sizing", () => {
     expect(header(/^Delivery Remark/).style.width).toBe("150px");
   });
 
+  it("keeps the exact width the browser gave a column: rounded down, its longest amount would lose its end", () => {
+    Element.prototype.getBoundingClientRect = function () {
+      return { width: this.tagName === "TH" ? 96.469 : 0, height: 20, top: 0, left: 0, right: 96.469, bottom: 20, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    };
+    render(<DataTable tableId="size-f" columns={columns} rows={rows} getRowKey={(r) => r.id} />);
+    expect(header(/^Customer Name/).style.width).toBe("96.469px");
+    // What a person sets, and what the drawer says, stays in whole pixels.
+    fireEvent.mouseDown(header(/^Customer Name/).querySelector('[role="separator"]')!, { clientX: 100 });
+    fireEvent.mouseMove(window, { clientX: 140 });
+    fireEvent.mouseUp(window);
+    expect(header(/^Customer Name/).style.width).toBe("136px");
+    expect(JSON.parse(localStorage.getItem("dt:widths:size-f")!)).toEqual({ name: 136 });
+    fireEvent.click(screen.getByTitle(/^Columns —/));
+    expect(screen.getByText("136px")).toBeTruthy();
+    expect(screen.getByText("96px")).toBeTruthy();
+  });
+
   it("stays in the auto layout while nothing is laid out (a hidden tab)", () => {
     Element.prototype.getBoundingClientRect = realRect;
     render(<DataTable tableId="size-c" columns={columns} rows={rows} getRowKey={(r) => r.id} />);

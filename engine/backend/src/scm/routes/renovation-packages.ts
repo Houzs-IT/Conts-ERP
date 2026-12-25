@@ -9,7 +9,7 @@ import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
 import { normaliseSections } from '../lib/renovation-validate';
 import {
-  createPackage, expandPackage, getPackage, listPackages, nextCode, normalisePackageHeader, savePackage, searchPackages, type PackageBody,
+  createPackage, duplicatePackage, expandPackage, getPackage, listPackages, nextCode, normalisePackageHeader, packageKindOf, savePackage, searchPackages, type PackageBody,
 } from '../lib/renovation-packages';
 import { loadUomsSql } from './renovation-catalog-settings';
 import { actorOf, handle, json, need, param } from './renovation';
@@ -26,7 +26,7 @@ renovationPackages.get('/packages/search', handle(null, async (c, { sqlRead }) =
   c.json({ packages: await searchPackages(sqlRead, actorOf(c).companyId, c.req.query('q') ?? '') })));
 
 renovationPackages.get('/packages/next-code', handle(null, async (c, { sqlRead }) =>
-  c.json({ code: await nextCode(sqlRead, actorOf(c).companyId, c.req.query('kind') === 'KIT' ? 'KIT' : 'PACKAGE') })));
+  c.json({ code: await nextCode(sqlRead, actorOf(c).companyId, packageKindOf(c.req.query('kind'))) })));
 
 renovationPackages.get('/packages/:id', handle(null, async (c, { sqlRead }) => c.json(await getPackage(sqlRead, param(c, 'id'), actorOf(c).companyId))));
 
@@ -43,6 +43,9 @@ renovationPackages.post('/packages', handle(QUOTE, async (c, { tx, sqlRead }) =>
   const body = await bodyOf(c, sqlRead, false);
   return c.json(await tx((db) => createPackage(db, actorOf(c), body)), 201);
 }));
+
+renovationPackages.post('/packages/:id/duplicate', handle(QUOTE, async (c, { tx }) =>
+  c.json(await tx((db) => duplicatePackage(db, actorOf(c), param(c, 'id'))), 201)));
 
 renovationPackages.put('/packages/:id', handle(QUOTE, async (c, { tx, sqlRead }) => {
   const body = await bodyOf(c, sqlRead, true);

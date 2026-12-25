@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "../lib/utils";
 
@@ -23,6 +24,9 @@ export function Pagination({
   perPageOptions = DEFAULT_PER_PAGE_OPTIONS,
 }: Props) {
   const totalPages = Math.max(1, Math.ceil(total / perPage));
+  useEffect(() => {
+    if (total > 0 && page > totalPages) onPageChange(totalPages);
+  }, [total, page, totalPages, onPageChange]);
   const start = total === 0 ? 0 : (page - 1) * perPage + 1;
   const end = Math.min(page * perPage, total);
 
@@ -64,10 +68,11 @@ export function Pagination({
       </div>
       <div className="flex items-center gap-1 sm:ml-1">
         <button
+          aria-label="Previous page"
           disabled={page <= 1}
           onClick={() => onPageChange(page - 1)}
           className={cn(
-            "flex h-8 w-8 items-center justify-center rounded-md border border-border bg-surface transition-colors sm:h-7 sm:w-7",
+            "flex h-11 w-11 items-center justify-center rounded-md border border-border bg-surface transition-colors sm:h-7 sm:w-7",
             page <= 1
               ? "text-ink-muted opacity-40"
               : "hover:border-accent/40 hover:bg-accent-soft/50 hover:text-accent"
@@ -80,9 +85,10 @@ export function Pagination({
         </span>
         <button
           disabled={page >= totalPages}
+          aria-label="Next page"
           onClick={() => onPageChange(page + 1)}
           className={cn(
-            "flex h-8 w-8 items-center justify-center rounded-md border border-border bg-surface transition-colors sm:h-7 sm:w-7",
+            "flex h-11 w-11 items-center justify-center rounded-md border border-border bg-surface transition-colors sm:h-7 sm:w-7",
             page >= totalPages
               ? "text-ink-muted opacity-40"
               : "hover:border-accent/40 hover:bg-accent-soft/50 hover:text-accent"

@@ -59,7 +59,7 @@ type Level = "none" | "view" | "edit" | "full";
 export type RenoSearchAccess = Record<string, Level | undefined>;
 
 /** The Property OS area whose level opens each kind (conts/access.ts maps the areas to the engine's pages). */
-const AREA_OF: Record<RenoSearchKind, string[]> = {
+export const AREA_OF: Record<RenoSearchKind, string[]> = {
   project: ["projects"],
   customer: ["scSales", "projects"],
   quotation: ["scSales"],
@@ -134,6 +134,8 @@ export interface CompanyFragments {
   active: (col: string) => string;
   /** The service cases' scope: the caller's allowed companies (routes/assr.ts assrCompanySql). */
   allowed: (col: string) => string;
+  /** ` AND ...` on `projects p`: the projects of the other company's brand left out (services/projectBrandScope.ts). */
+  projectBrand?: string;
 }
 
 const s = (v: unknown): string => (v == null ? "" : String(v).trim());
@@ -166,13 +168,13 @@ const SOURCES: Source[] = [
         ["p.code", "p.customer_phone"]);
       const r = await rows(db, `SELECT p.id, p.code, p.name, p.customer_name, p.customer_phone, p.building, p.unit_no, p.reno_stage
           FROM projects p
-         WHERE p.project_kind = 'renovation' AND p.archived_at IS NULL${co.active("p.company_id")} AND ${m.sql}
+         WHERE p.project_kind = 'renovation' AND p.archived_at IS NULL${co.active("p.company_id")}${co.projectBrand ?? ""} AND ${m.sql}
          ORDER BY p.id DESC LIMIT ${limit}`, m.args);
       return r.map((x) => ({
         kind: "project" as const, id: s(x.id),
         label: join(x.code, x.name) || `Project ${s(x.id)}`,
         sub: join(x.customer_name, [s(x.building), s(x.unit_no)].filter(Boolean).join(" "), x.customer_phone),
-        date: null, path: `/beta/projects/${encodeURIComponent(s(x.id))}`,
+        date: null, path: `/renovation/projects/${encodeURIComponent(s(x.id))}`,
       }));
     },
   },
@@ -188,7 +190,7 @@ const SOURCES: Source[] = [
         kind: "customer" as const, id: s(x.id), label: s(x.name) || "Customer",
         sub: join(x.phone, x.email, x.city), date: null,
         // The renovation project list, searched for the customer: their projects, quotations and orders hang off it.
-        path: `/beta/projects?q=${encodeURIComponent(s(x.name))}`,
+        path: `/renovation/projects?q=${encodeURIComponent(s(x.name))}`,
       }));
     },
   },
@@ -227,9 +229,11 @@ const SOURCES: Source[] = [
   {
     kind: "delivery_order",
     async run(db, t, co, limit) {
-      const m = matchSql(t, ["d.do_number", "d.so_doc_no", "d.debtor_name", "d.ref"], ["d.do_number", "d.so_doc_no", "d.phone"]);
+      const m = matchSql(t, ["d.do_number", "d.so_doc_no", "d.debtor_name", "d.ref", "p.code", "p.name"], ["d.do_number", "d.so_doc_no", "d.phone"]);
       const r = await rows(db, `SELECT d.id, d.do_number, d.so_doc_no, d.debtor_name, d.do_date
           FROM scm.delivery_orders d
+          LEFT JOIN scm.mfg_sales_orders so ON so.doc_no = d.so_doc_no
+          LEFT JOIN projects p ON p.id = so.project_id
          WHERE true${co.active("d.company_id")} AND ${m.sql}
          ORDER BY d.do_date DESC NULLS LAST LIMIT ${limit}`, m.args);
       return r.map((x) => ({
@@ -242,9 +246,11 @@ const SOURCES: Source[] = [
   {
     kind: "sales_invoice",
     async run(db, t, co, limit) {
-      const m = matchSql(t, ["i.invoice_number", "i.so_doc_no", "i.debtor_name", "i.ref"], ["i.invoice_number", "i.so_doc_no", "i.phone"]);
+      const m = matchSql(t, ["i.invoice_number", "i.so_doc_no", "i.debtor_name", "i.ref", "p.code", "p.name"], ["i.invoice_number", "i.so_doc_no", "i.phone"]);
       const r = await rows(db, `SELECT i.id, i.invoice_number, i.so_doc_no, i.debtor_name, i.invoice_date
           FROM scm.sales_invoices i
+          LEFT JOIN scm.mfg_sales_orders so ON so.doc_no = i.so_doc_no
+          LEFT JOIN projects p ON p.id = so.project_id
          WHERE true${co.active("i.company_id")} AND ${m.sql}
          ORDER BY i.invoice_date DESC NULLS LAST LIMIT ${limit}`, m.args);
       return r.map((x) => ({

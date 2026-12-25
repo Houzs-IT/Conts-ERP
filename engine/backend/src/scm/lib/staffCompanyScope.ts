@@ -1,5 +1,6 @@
 import { activeCompanyId, houzsCompanyId, mirrorCompanyId } from "./companyScope";
 import type { Env } from "../env";
+import { isSalesUser } from "../../services/pmsAccess";
 
 /* The seeded super_admin system row (mig 0022 / 0066; the SCM auth bridge pins
    every caller to it). Same literal as middleware/auth.ts + staff-mirror.ts —
@@ -150,6 +151,31 @@ export function filterStaffToCompany<T extends StaffScopeRow>(
    attribution is DERIVED. A helper only one file can reach is a helper the next
    file re-derives or skips, so the applied pass lives with the rule now.
    ═══════════════════════════════════════════════════════════════════════════ */
+
+export type OrgRecord = { position_name: string | null; department_name: string | null };
+
+export interface ContsStaffRecord extends OrgRecord {
+  department_side?: string | null;
+  role?: string | null;
+}
+
+const FIELD_DEPARTMENTS = new Set(["cleaning", "maintenance"]);
+const FIELD_ROLES = new Set(["technician", "housekeeper"]);
+
+/* Conts keeps positions in Property OS (public.conts_staff), not in the engine's
+   public.positions, so a person counts as sales when either record says so. Only
+   the picker reads Property OS: writing it into users.position_id would also put
+   them in the engine's sales access cohort. Conts directors also sell, so the
+   Property OS Management department is pickable too, and so is everyone in a
+   The Conts department except the cleaning and maintenance field staff. */
+export function isPickableSalesperson(engineRecord: OrgRecord | undefined, contsRecord: ContsStaffRecord | undefined): boolean {
+  const department = (contsRecord?.department_name ?? "").trim().toLowerCase();
+  const isContsOffice =
+    contsRecord?.department_side === "conts" &&
+    !FIELD_DEPARTMENTS.has(department) &&
+    !FIELD_ROLES.has((contsRecord.role ?? "").trim().toLowerCase());
+  return isSalesUser(engineRecord) || isSalesUser(contsRecord) || department === "management" || isContsOffice;
+}
 
 /** A staff row's linked Houzs user id, reading camelCase ?? snake_case (the
  *  PostgREST driver may camelCase result columns). Null when unlinked. */

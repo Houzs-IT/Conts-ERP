@@ -5,11 +5,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { renoGet, renoSend, sectionsForSave, type DocLine, type DocSection } from './api';
 
-export type PackageKind = 'PACKAGE' | 'KIT';
+export type PackageKind = 'PACKAGE' | 'KIT' | 'PACKAGE_KIT';
 export type PackageStatus = 'DRAFT' | 'ACTIVE' | 'INACTIVE';
 
-export const KIND_LABEL: Record<PackageKind, string> = { PACKAGE: 'Package', KIT: 'Kit' };
-export const KIND_LONG: Record<PackageKind, string> = { PACKAGE: 'Package (areas, a whole unit)', KIT: 'Kit (a few items together)' };
+export const KIND_LABEL: Record<PackageKind, string> = { PACKAGE: 'Package', KIT: 'Kit', PACKAGE_KIT: 'Package and Kit' };
+export const KIND_LONG: Record<PackageKind, string> = { PACKAGE: 'Package (areas, a whole unit)', KIT: 'Kit (a few items together)', PACKAGE_KIT: 'Package and Kit (some rooms, plus no-room lines)' };
+export const kindHasAreas = (kind: PackageKind): boolean => kind !== 'KIT';
 export const STATUS_LABEL: Record<PackageStatus, string> = { DRAFT: 'Draft', ACTIVE: 'Active', INACTIVE: 'Inactive' };
 
 export interface PackageRow {
@@ -17,7 +18,7 @@ export interface PackageRow {
   updatedAt: string; createdAt: string; areas: number; lines: number; totalSen: number; slaSet: boolean; used: number;
 }
 
-export interface PackageLine extends DocLine { skuName?: string | null; skuPriceSen?: number | null; skuActive?: boolean | null }
+export interface PackageLine extends DocLine { skuName?: string | null; skuPriceSen?: number | null; skuActive?: boolean | null; skuCategory?: string | null }
 export interface PackageSection extends Omit<DocSection, 'lines'> { lines: PackageLine[] }
 
 export interface PackageView {
@@ -52,6 +53,7 @@ export function usePackage(id: string | undefined) {
 
 export const searchPackages = (q: string) => renoGet<{ packages: PackageHit[] }>(`/packages/search?q=${encodeURIComponent(q)}`);
 export const expandPackage = (id: string) => renoGet<ExpandedPackage>(`/packages/${encodeURIComponent(id)}/expand`);
+export const getPackage = (id: string) => renoGet<PackageView>(`/packages/${encodeURIComponent(id)}`);
 export const nextPackageCode = (kind: PackageKind) => renoGet<{ code: string }>(`/packages/next-code?kind=${kind}`);
 
 export interface PackageSave {
@@ -62,6 +64,7 @@ export interface PackageSave {
 const body = (b: PackageSave) => ({ ...b, sections: b.sections ? sectionsForSave(b.sections.map(forPackage)) : undefined });
 
 export const createPackage = (b: PackageSave) => renoSend<{ id: string; code: string }>('/packages', 'POST', body(b));
+export const duplicatePackage = (id: string) => renoSend<{ id: string; code: string }>(`/packages/${encodeURIComponent(id)}/duplicate`, 'POST', {});
 export const savePackage = (id: string, b: PackageSave) => renoSend<{ ok: true }>(`/packages/${encodeURIComponent(id)}`, 'PUT', body(b));
 
 /** A package keeps products, quantities and SLA days: prices, costs and suppliers are not sent (the server drops them too). */

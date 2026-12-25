@@ -5,7 +5,8 @@
 // BALANCE B/F row, every line of the period with a running balance, the
 // block's totals; the grand totals at the foot. The columns are his: Date ·
 // Entry · Journal · Other side · Ref. 1 · Ref. 2 · Description · Debit ·
-// Credit · Balance.
+// Credit · Balance, with the line's Unit and Project after the description
+// (chew, 4 Dec 2026: "我要显示每笔还的钱的 unit 和 project").
 //
 // The filters live in the URL (/scm/accounting?tab=gl&accounts=…&from=…&to=…)
 // so a figure on the P&L or the balance sheet opens this page on its account
@@ -16,6 +17,7 @@
 
 import { useMemo, useState } from 'react';
 import { DEPARTMENT_OPTIONS, DepartmentSelect } from '../../conts/department';
+import { ProjectPicker, UnitPicker } from '../../conts/Pickers';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@2990s/design-system';
 import { Download, Printer } from 'lucide-react';
@@ -23,7 +25,7 @@ import { DateField } from '../../vendor/scm/components/DateField';
 import { SearchCombo } from '../../vendor/scm/components/SearchCombo';
 import { useAccounts } from '../../vendor/scm/lib/accounting-queries';
 import {
-  counterLabel, downloadLedgerCsv, fmtLedger, fmtSide, journalLabel, useLedger,
+  LEDGER_COLUMNS, counterLabel, downloadLedgerCsv, fmtLedger, fmtSide, journalLabel, useLedger,
   type LedgerBlock, type LedgerLine, type LedgerParams,
 } from '../../vendor/scm/lib/ledger-queries';
 import { fmtDate } from '../../vendor/shared/format';
@@ -58,10 +60,14 @@ export const ledgerParamsFromSearch = (params: URLSearchParams): LedgerParams =>
     toAccount: params.get('toAccount') ?? '',
     showReversed: ['1', 'true'].includes(params.get('showReversed') ?? ''),
     department: DEPARTMENT_OPTIONS.find((o) => o.value === params.get('department'))?.value ?? '',
+    unit: params.get('unit') ?? '',
+    project: /^\d+$/.test(params.get('project') ?? '') ? Number(params.get('project')) : null,
   };
 };
 
 const REVERSAL_WORD = { reversed: 'reversed', contra: 'contra', '': '' } as const;
+/** The cells before Debit, Credit and Balance, which a BALANCE B/F or TOTAL row spans with its label. */
+const LABEL_SPAN = LEDGER_COLUMNS.length - 3;
 
 const LineRow = ({ l }: { l: LedgerLine }) => (
   <tr data-reversal={l.reversal || undefined} style={l.reversal ? { color: 'var(--text-soft, #8a8578)' } : undefined}>
@@ -77,6 +83,8 @@ const LineRow = ({ l }: { l: LedgerLine }) => (
       {l.description ?? '—'}
       {l.reversal && <span className={styles.codeChip} style={{ marginLeft: 6 }}>{REVERSAL_WORD[l.reversal]}</span>}
     </td>
+    <td style={td} data-col="unit">{l.unit ?? '—'}</td>
+    <td style={td} data-col="project">{l.project ?? '—'}</td>
     <td style={num}>{fmtSide(l.debitSen)}</td>
     <td style={num}>{fmtSide(l.creditSen)}</td>
     <td style={num}>{fmtLedger(l.balanceSen)}</td>
@@ -86,18 +94,18 @@ const LineRow = ({ l }: { l: LedgerLine }) => (
 const Block = ({ b }: { b: LedgerBlock }) => (
   <tbody data-account={b.code}>
     <tr>
-      <td colSpan={10} style={{ padding: '12px 8px 4px', fontWeight: 700, background: 'var(--c-cream-2, rgba(34,31,32,0.03))' }}>
+      <td colSpan={LEDGER_COLUMNS.length} style={{ padding: '12px 8px 4px', fontWeight: 700, background: 'var(--c-cream-2, rgba(34,31,32,0.03))' }}>
         <AccountCell code={b.code} name={b.name} />
       </td>
     </tr>
     <tr>
-      <td colSpan={7} style={{ ...td, fontStyle: 'italic', ...soft }}>BALANCE B/F</td>
+      <td colSpan={LABEL_SPAN} style={{ ...td, fontStyle: 'italic', ...soft }}>BALANCE B/F</td>
       <td style={num} /><td style={num} />
       <td style={{ ...num, fontStyle: 'italic' }}>{fmtLedger(b.openingSen)}</td>
     </tr>
     {b.lines.map((l) => <LineRow key={l.lineId} l={l} />)}
     <tr style={{ borderTop: '1px solid var(--border-weak, #e3e1da)' }}>
-      <td colSpan={7} style={{ ...td, fontWeight: 600 }}>TOTAL</td>
+      <td colSpan={LABEL_SPAN} style={{ ...td, fontWeight: 600 }}>TOTAL</td>
       <td style={{ ...num, fontWeight: 700 }}>{fmtLedger(b.debitSen)}</td>
       <td style={{ ...num, fontWeight: 700 }}>{fmtLedger(b.creditSen)}</td>
       <td style={{ ...num, fontWeight: 700 }}>{fmtLedger(b.closingSen)}</td>
@@ -123,6 +131,8 @@ export const GeneralLedger = () => {
     if (next.toAccount) q.set('toAccount', next.toAccount); else q.delete('toAccount');
     if (next.showReversed) q.set('showReversed', '1'); else q.delete('showReversed');
     if (next.department) q.set('department', next.department); else q.delete('department');
+    if (next.unit) q.set('unit', next.unit); else q.delete('unit');
+    if (next.project != null) q.set('project', String(next.project)); else q.delete('project');
     setParams(q, { replace: true });
   };
 
@@ -140,11 +150,13 @@ export const GeneralLedger = () => {
       <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
         <span style={soft}>From</span><DateField value={p.from} onChange={(v) => update({ from: v })} aria-label="Ledger from" />
         <span style={soft}>To</span><DateField value={p.to} onChange={(v) => update({ to: v })} aria-label="Ledger to" />
-        <span style={{ minWidth: 300, flex: 1 }}>
+        <span className="[&_input]:border-[length:var(--input-border-width,0px)]" style={{ minWidth: 300, flex: 1 }}>
           <SearchCombo options={options} value={adding} placeholder="Add an account — type a code or a name…" aria-label="Add an account"
             onChange={(code) => { setAdding(''); if (code && !picked.includes(code)) update({ accounts: [...picked, code], fromAccount: '', toAccount: '' }); }} />
         </span>
         <DepartmentSelect label="Ledger department" blank="All departments" value={p.department ?? ''} onChange={(d) => update({ department: d })} />
+        <span style={{ minWidth: 200 }}><UnitPicker value={p.unit || null} onChange={(id) => update({ unit: id ?? '' })} ariaLabel="Ledger unit" placeholder="All units" /></span>
+        <span style={{ minWidth: 220 }}><ProjectPicker value={p.project ?? null} onChange={(id) => update({ project: id })} ariaLabel="Ledger project" placeholder="All projects" /></span>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--fs-13)', cursor: 'pointer' }}>
           <input type="checkbox" checked={Boolean(p.showReversed)} onChange={(e) => update({ showReversed: e.target.checked })} aria-label="Show reversed entries" />
           Show reversed entries
@@ -170,8 +182,8 @@ export const GeneralLedger = () => {
         {picked.length === 0 && (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, ...soft }}>
             or a range
-            <span style={{ minWidth: 220 }}><SearchCombo options={options} value={p.fromAccount ?? ''} placeholder="from code" aria-label="From account" onChange={(code) => update({ fromAccount: code })} /></span>
-            <span style={{ minWidth: 220 }}><SearchCombo options={options} value={p.toAccount ?? ''} placeholder="to code" aria-label="To account" onChange={(code) => update({ toAccount: code })} /></span>
+            <span className="[&_input]:border-[length:var(--input-border-width,0px)]" style={{ minWidth: 220 }}><SearchCombo options={options} value={p.fromAccount ?? ''} placeholder="from code" aria-label="From account" onChange={(code) => update({ fromAccount: code })} /></span>
+            <span className="[&_input]:border-[length:var(--input-border-width,0px)]" style={{ minWidth: 220 }}><SearchCombo options={options} value={p.toAccount ?? ''} placeholder="to code" aria-label="To account" onChange={(code) => update({ toAccount: code })} /></span>
             {(p.fromAccount || p.toAccount) && <Button variant="ghost" size="sm" onClick={() => update({ fromAccount: '', toAccount: '' })}>Clear</Button>}
           </span>
         )}
@@ -180,9 +192,9 @@ export const GeneralLedger = () => {
         </span>
       </div>
 
-      {!rangeOk && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)' }}>From is later than To — adjust the dates.</div>}
+      {!rangeOk && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--badge-error-fg, #a33)' }}>From is later than To — adjust the dates.</div>}
       {rangeOk && q.isLoading && <div style={soft}>Working the ledger out…</div>}
-      {rangeOk && q.isError && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)' }}>The ledger did not load — adjust the filters to retry.</div>}
+      {rangeOk && q.isError && <div style={{ fontSize: 'var(--fs-13)', color: 'var(--badge-error-fg, #a33)' }}>The ledger did not load — adjust the filters to retry.</div>}
       {r && r.blocks.length === 0 && <div style={soft}>Nothing moved on these accounts in the period, and nothing was brought forward.</div>}
       {r && r.blocks.length > 0 && (
         <div style={card}>
@@ -196,6 +208,8 @@ export const GeneralLedger = () => {
                 <th style={th}>Ref. 1</th>
                 <th style={th}>Ref. 2</th>
                 <th style={th}>Description</th>
+                <th style={th}>Unit</th>
+                <th style={th}>Project</th>
                 <th style={{ ...th, textAlign: 'right' }}>Debit</th>
                 <th style={{ ...th, textAlign: 'right' }}>Credit</th>
                 <th style={{ ...th, textAlign: 'right' }}>Balance</th>
@@ -204,7 +218,7 @@ export const GeneralLedger = () => {
             {r.blocks.map((b) => <Block key={b.code} b={b} />)}
             <tfoot>
               <tr style={{ borderTop: '2px solid var(--c-ink, #221f20)' }}>
-                <td colSpan={7} style={{ ...td, fontWeight: 700, borderBottom: 0 }}>GRAND TOTAL</td>
+                <td colSpan={LABEL_SPAN} style={{ ...td, fontWeight: 700, borderBottom: 0 }}>GRAND TOTAL</td>
                 <td style={{ ...num, fontWeight: 700, borderBottom: 0 }}>{fmtLedger(r.totals.debitSen)}</td>
                 <td style={{ ...num, fontWeight: 700, borderBottom: 0 }}>{fmtLedger(r.totals.creditSen)}</td>
                 <td style={{ ...num, borderBottom: 0 }} />

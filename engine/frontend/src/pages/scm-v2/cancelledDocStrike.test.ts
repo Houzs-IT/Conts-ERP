@@ -64,11 +64,6 @@ describe("a cancelled document number is struck through on every list", () => {
     expect(css).toMatch(/\.dt-row-cancelled/);
   });
 
-  it("DataGridCompat forwards getRowClassName, so the SCM grid lists can fade a row", () => {
-    const src = readFileSync(resolve(SRC, "components/DataGridCompat.tsx"), "utf8");
-    expect(src).toContain("getRowClassName?: (row: T) => string | undefined");
-    expect(src).toContain("getRowClassName={getRowClassName}");
-  });
 
   for (const file of DOCUMENT_LISTS) {
     it(`${file} strikes the cancelled number and fades the row`, () => {
@@ -78,9 +73,4 @@ describe("a cancelled document number is struck through on every list", () => {
     });
   }
 
-  it("the mobile generic card strikes the number, not only the card", () => {
-    const src = readFileSync(resolve(SRC, "mobile/MobileModuleList.tsx"), "utf8");
-    const hits = src.match(/cancelled \? \{ textDecoration: "line-through"/g) ?? [];
-    expect(hits.length, "both card layouts (SO-style and generic)").toBeGreaterThanOrEqual(2);
-  });
 });

@@ -6,8 +6,11 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { siPaymentIntentSearch } from "./siPaymentIntent";
 import { salesInvoiceRowMenu } from "./row-menus";
 import {
+  siCreditNotesSen,
   siDepositAppliedSen,
   siOutstandingSen,
+  siIsCancelled,
+  siOwesNothing,
 } from "../../vendor/scm/lib/si-outstanding";
 import { brandingToneForLabel } from "../../lib/brandingTone";
 import { transferFromLabel, transferFromColumnLabel } from "../../lib/convertScope";
@@ -52,15 +55,13 @@ import { PullToRefresh } from "../../components/PullToRefresh";
 import { ListErrorPanel, SearchPendingPanel, SearchProgress } from "../../components/SearchProgress";
 import { SearchScopeHint } from "../../components/SearchScopeHint";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
-import { useBranding } from "../../hooks/useBranding";
-import { shortCompanyName } from "../../lib/branding";
 import { useDebouncedSearchTerm, useSearchResultTransition } from "../../hooks/useServerSearch";
 import {
   useSalesInvoicesPaged,
   useSalesInvoiceDetail,
   useUpdateSalesInvoiceStatus,
+  useSiCustomerNames,
 } from "../../vendor/scm/lib/sales-invoice-queries";
-import { useMfgCustomers } from "../../vendor/scm/lib/sales-order-queries";
 import { useServerColumnFunnels, funnelValues } from "../../hooks/useServerColumnFunnels";
 import { conditionDateRange } from "../../components/dataTableConditionFilters";
 import { authedFetch } from "../../vendor/scm/lib/authed-fetch";
@@ -138,6 +139,7 @@ type SiRow = {
      server could not read the order — read as 0, which shows the LARGER
      outstanding. Kept apart from paid_sen: different money, different document. */
   so_deposit_applied_sen?: number | null;
+  credit_notes_sen?: number | null; // customers' credit notes knocked off it (si-credit-notes) — apart from paid_sen too
   bills_for?: string | null;
   status: string;
   currency: string;
@@ -167,6 +169,9 @@ type SiRow = {
 type StatusTab = "all" | "draft" | "sent" | "partial" | "paid" | "cancelled";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
+
+/* A stable empty list while the funnel's names load, so the column set is not rebuilt each render. */
+const EMPTY_NAMES: string[] = [];
 // margin_pct_basis is basis points (margin/total x 10000) → percent string.
 const fmtPctBasis = (basis: number | null | undefined): string =>
   basis == null ? "—" : `${(basis / 100).toFixed(1)}%`;
@@ -227,7 +232,7 @@ const statusFor = (
    Outstanding ledger all have to answer the same number, and until 2026-08-23
    they answered six different ones (vendor/scm/lib/si-outstanding.ts). */
 const outstandingOf = (r: SiRow): number =>
-  siOutstandingSen(r.total_sen || r.local_total_sen || 0, r.paid_sen || 0, siDepositAppliedSen(r));
+  siOwesNothing(r.status) ? 0 : siOutstandingSen(r.total_sen || r.local_total_sen || 0, r.paid_sen || 0, siDepositAppliedSen(r), siCreditNotesSen(r));
 
 // ─── Split-menu dropdown ────────────────────────────────────────────────────
 
@@ -256,7 +261,7 @@ function SplitDropdown({
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="inline-flex h-9 items-center rounded-md border border-primary/60 bg-primary/10 px-2.5 text-primary hover:bg-primary/20"
+        className="inline-flex h-9 items-center rounded-md rounded-l-none border-l border-white/25 bg-primary px-2.5 text-white hover:bg-primary/90"
       >
         <ChevronDown size={14} />
       </button>
@@ -313,7 +318,7 @@ function ViewToggle({
         onClick={() => onChange(which)}
         aria-pressed={active}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-colors",
+          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-colors",
           active
             ? "bg-primary text-white shadow-sm"
             : "text-ink-secondary hover:bg-primary-soft hover:text-primary"
@@ -379,7 +384,7 @@ function CardsGrid({ rows, onOpen }: { rows: SiRow[]; onOpen: (r: SiRow) => void
             <div className="mt-3.5 flex items-end justify-between border-t border-border-subtle pt-3">
               <div className="min-w-0">
                 <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
-                  Outstanding{siDepositAppliedSen(r) > 0 ? " · after SO deposit" : ""}
+                  Outstanding{siDepositAppliedSen(r) > 0 ? " · after SO deposit" : ""}{siCreditNotesSen(r) > 0 ? " · after credit notes" : ""}
                 </div>
                 <div
                   className={cn(
@@ -387,7 +392,7 @@ function CardsGrid({ rows, onOpen }: { rows: SiRow[]; onOpen: (r: SiRow) => void
                     outstanding > 0 ? "text-err" : "text-synced"
                   )}
                 >
-                  {outstanding > 0 ? fmtSen(outstanding) : "Cleared"}
+                  {siIsCancelled(r.status) ? "—" : outstanding > 0 ? fmtSen(outstanding) : "Cleared"}
                 </div>
               </div>
               <span className="font-money text-[15px] font-bold text-ink">
@@ -458,7 +463,7 @@ function DetailDrawer({
   const totalSen = row?.total_sen ?? row?.local_total_sen ?? 0;
   const paidSen = row?.paid_sen ?? 0;
   const depositSen = siDepositAppliedSen(row);
-  const outstanding = siOutstandingSen(totalSen, paidSen, depositSen);
+  const outstanding = siOwesNothing(row?.status) ? 0 : siOutstandingSen(totalSen, paidSen, depositSen, siCreditNotesSen(row));
 
   return (
     <ResizableDetailDrawer
@@ -478,7 +483,7 @@ function DetailDrawer({
                 <XIcon size={18} />
               </button>
               <div className="min-w-0 flex-1">
-                <div className="font-mono text-[14px] font-bold tracking-wide">
+                <div className="truncate whitespace-nowrap font-mono text-[14px] font-bold tracking-wide">
                   {row.invoice_number}
                 </div>
                 <div className="mt-0.5 text-[11px] text-sidebar-ink-muted">Sales Invoice</div>
@@ -488,7 +493,7 @@ function DetailDrawer({
                 onClick={onOpenFull}
                 className="inline-flex items-center gap-1.5 rounded-md border border-accent-bright/40 px-2.5 py-1.5 text-[11.5px] font-semibold text-accent-bright hover:bg-accent-bright/10"
               >
-                Open full page <ExternalLink size={12} />
+                <span className="hidden sm:inline">Open full page</span> <ExternalLink size={12} aria-label="Open full page" />
               </button>
               <Badge tone={st.tone} variant="solid" size="xs">
                 {st.label}
@@ -637,7 +642,7 @@ function DetailDrawer({
                 )}
                 <TotalRow
                   k="Outstanding"
-                  v={outstanding > 0 ? fmtSen(outstanding) : "Cleared"}
+                  v={siIsCancelled(row.status) ? "—" : outstanding > 0 ? fmtSen(outstanding) : "Cleared"}
                   tone={outstanding > 0 ? "error" : "success"}
                 />
               </div>
@@ -840,7 +845,6 @@ export function SalesInvoicesListV2() {
   const { nameOf: salespersonNameOf } = useStaffLookup();
   // Active company (top-bar switcher) — the header subtitle reflects it so a
   // per-company list is never mislabelled as another company's (e.g. Houzs).
-  const branding = useBranding();
   // Finance-viewer gate (auth/me = isFinanceViewer). Finance columns below are
   // DECLARED only for a finance-viewer; the backend also omits their keys from
   // the payload for everyone else (canViewScmFinance).
@@ -864,8 +868,8 @@ export function SalesInvoicesListV2() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [printingDocs, setPrintingDocs] = useState(false);
   // Server-filterable funnels (owner 2026-09-16): Customer Name + Currency → list query (pager over the filtered set); Debtor CODE + line/MRP funnels stay client-side; Customer checklist seeded with every customer.
-  const customersQ = useMfgCustomers();
-  const customerNames = useMemo(() => [...new Set((customersQ.data?.customers ?? []).map((cst) => cst.name).filter((n): n is string => !!n))], [customersQ.data]);
+  const customerNamesQ = useSiCustomerNames();
+  const customerNames = customerNamesQ.data ?? EMPTY_NAMES;
   const { serverFunnels, onColFiltersChange } = useServerColumnFunnels(
     (cf) => ({ ...conditionDateRange(cf["invoice_date"]), debtorNames: funnelValues(cf, "debtor_name"), currencies: funnelValues(cf, "currency") }),
     () => setPageParam(0),
@@ -934,6 +938,8 @@ export function SalesInvoicesListV2() {
     let outstandingSen = 0;
     let paidSen = 0;
     for (const r of visible.rows) {
+      /* A cancelled invoice is worth nothing: not billed, and its receipts became customer credit (F27). */
+      if (siIsCancelled(r.status)) continue;
       const t = r.total_sen ?? r.local_total_sen ?? 0;
       const paid = r.paid_sen ?? 0;
       revenueSen += t;
@@ -941,7 +947,7 @@ export function SalesInvoicesListV2() {
       /* The KPI sums the SAME per-row figure the Outstanding column renders, so
          the card and the table cannot disagree — which is the whole reason this
          block sums the rows on screen rather than asking the server. */
-      outstandingSen += siOutstandingSen(t, paid, siDepositAppliedSen(r));
+      outstandingSen += siOwesNothing(r.status) ? 0 : siOutstandingSen(t, paid, siDepositAppliedSen(r), siCreditNotesSen(r));
     }
     return { revenueSen, outstandingSen, paidSen };
   }, [visible.rows]);
@@ -989,7 +995,10 @@ export function SalesInvoicesListV2() {
     status !== "all" || view !== "table" || search.trim().length > 0;
 
   const onPullToRefresh = async () => {
-    await queryClient.invalidateQueries({ queryKey: ["sales-invoices"] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["sales-invoices"] }),
+      queryClient.invalidateQueries({ queryKey: ["sales-invoices-paged"] }),
+    ]);
   };
 
   /* The ONE Export (owner 2026-09-15): every invoice the list's tab + search +
@@ -1294,6 +1303,7 @@ export function SalesInvoicesListV2() {
       render: (r) => {
         const outstanding = outstandingOf(r);
         const dep = siDepositAppliedSen(r);
+        const credit = siCreditNotesSen(r);
         /* A smaller number with no explanation invites "why is this 2,400 when
            the invoice is 4,400" — so when a deposit is in play the cell SAYS
            so. The marker carries the amount and the order it was taken on, the
@@ -1306,17 +1316,16 @@ export function SalesInvoicesListV2() {
               outstanding > 0 ? "text-err" : "text-synced"
             )}
             title={
-              dep > 0
-                ? `${fmtSen(dep)} was collected on ${r.so_doc_no ?? "the sales order"} and settles this invoice.`
-                : undefined
+              [dep > 0 ? `${fmtSen(dep)} was collected on ${r.so_doc_no ?? "the sales order"} and settles this invoice.` : "",
+                credit > 0 ? `${fmtSen(credit)} was knocked off by credit notes.` : ""].filter(Boolean).join(" ") || undefined
             }
           >
-            {outstanding > 0 ? fmtSen(outstanding) : "Cleared"}
-            {dep > 0 && (
-              <span className="rounded-sm bg-surface-2 px-1 font-mono text-[9px] font-semibold uppercase tracking-brand text-ink-muted">
-                dep
+            {siIsCancelled(r.status) ? "—" : outstanding > 0 ? fmtSen(outstanding) : "Cleared"}
+            {[dep > 0 ? "dep" : "", credit > 0 ? "cn" : ""].filter(Boolean).map((m) => (
+              <span key={m} className="rounded-sm bg-surface-2 px-1 font-mono text-[9px] font-semibold uppercase tracking-brand text-ink-muted">
+                {m}
               </span>
-            )}
+            ))}
           </span>
         );
       },
@@ -1504,7 +1513,7 @@ export function SalesInvoicesListV2() {
     },
     {
       key: "note",
-      label: "Note",
+      label: "Remarks",
       width: "200px",
       defaultHidden: true,
       disableSort: true,
@@ -1728,92 +1737,93 @@ export function SalesInvoicesListV2() {
             Sales invoices
           </h1>
           <div className="mt-0.5 text-[12.5px] text-ink-muted">
-            {total} invoice{total === 1 ? "" : "s"} ·{" "}
-            <span className="font-money">{fmtSen(money.revenueSen)}</span> billed
+            {data === undefined ? "Loading…" : (
+              <>
+                {total} invoice{total === 1 ? "" : "s"} ·{" "}
+                <span className="font-money">{fmtSen(money.revenueSen)}</span> billed
+              </>
+            )}
           </div>
         </div>
       </div>
 
       {/* Desktop sticky page chrome — matches SO/DO listing pattern. */}
+      <div className="hidden md:contents">
+        <PageHeader
+          eyebrow="Sales"
+          title="Sales invoices"
+          dense
+          primaryAction={
+            /* Export lines is a READ under the caller's sales scope, so a
+               reader without write access gets it too. */
+            <div className="flex items-stretch gap-2">
+              {canWriteSi ? (
+                <>
+                  <Button
+                    variant="secondary"
+                    icon={<ArrowRightLeft size={14} />}
+                    onClick={goFromDo}
+                  >
+                    {transferFromLabel('do')}
+                  </Button>
+                  <div className="flex items-stretch">
+                    <Button
+                      variant="primary"
+                      icon={<Plus size={14} />}
+                      onClick={goNewSi}
+                      className="rounded-r-none"
+                    >
+                      New Sales Invoice
+                    </Button>
+                    <SplitDropdown
+                      onFromDo={goFromDo}
+                      onImport={goImport}
+                    />
+                  </div>
+                </>
+              ) : null}
+            </div>
+          }
+          secondaryActions={[
+            { label: "Delivery Orders", icon: Truck, onClick: goDoList },
+            { label: "Outstanding Ledger", icon: Wrench, onClick: goOutstanding },
+          ]}
+        />
+      </div>
       <div className="-mx-4 hidden pb-3 sm:-mx-6 md:block">
         <div className="px-4 sm:px-6">
-          <PageHeader
-            eyebrow="Sales"
-            title="Sales invoices"
-            description={`Every ${shortCompanyName(branding.companyName)} sales invoice — Submitted to Paid. Click any row for the quick view; open the full page to edit or record a payment.`}
-            primaryAction={
-              /* Export lines is a READ under the caller's sales scope, so a
-                 reader without write access gets it too. */
-              <div className="flex items-stretch gap-2">
-                {canWriteSi ? (
-                  <>
-                    <Button
-                      variant="secondary"
-                      icon={<ArrowRightLeft size={14} />}
-                      onClick={goFromDo}
-                    >
-                      {transferFromLabel('do')}
-                    </Button>
-                    <div className="flex items-stretch">
-                      <Button
-                        variant="primary"
-                        icon={<Plus size={14} />}
-                        onClick={goNewSi}
-                        className="rounded-r-none"
-                      >
-                        New Sales Invoice
-                      </Button>
-                      <SplitDropdown
-                        onFromDo={goFromDo}
-                        onImport={goImport}
-                      />
-                    </div>
-                  </>
-                ) : null}
-              </div>
-            }
-            secondaryActions={[
-              { label: "Delivery Orders", icon: Truck, onClick: goDoList },
-              { label: "Outstanding Ledger", icon: Wrench, onClick: goOutstanding },
-            ]}
-          />
-
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="mb-3 flex flex-wrap gap-2">
             {/* Every tile describes the rows ON SCREEN and says so while a
                 column funnel narrows them (owner 2026-08-13). The count tile
                 switches SOURCE, not just wording: `total` is the server's full
                 match count and contradicts the table the moment a client-side
                 funnel hides part of the page. */}
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Total Invoices"
               value={(visible.filtered ? visible.rows.length : total).toLocaleString("en-MY")}
               subtitle={visible.filtered ? "Filtered · shown below" : "All matching invoices"}
-              rail="bg-primary"
               active
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Billed"
               value={fmtSen(money.revenueSen)}
               subtitle={visible.filtered ? "Filtered · sum shown below" : "Sum on this page"}
-              rail="bg-accent"
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Outstanding"
               value={fmtSen(money.outstandingSen)}
               subtitle={visible.filtered ? "Balance · filtered" : "Balance on this page"}
               tone="error"
-              rail="bg-err"
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Paid"
               value={fmtSen(money.paidSen)}
               subtitle={visible.filtered ? "Receipts · filtered" : "Receipts on this page"}
               tone="success"
-              rail="bg-synced"
             />
           </div>
 
@@ -1829,16 +1839,16 @@ export function SalesInvoicesListV2() {
         </div>
       </div>
 
-      <div className="sticky top-0 z-10 -mx-4 mb-3 bg-bg/95 px-4 py-2 backdrop-blur-sm md:hidden">
+      <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">
         <input
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search SI, customer, phone, ref…"
-          className="h-10 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
+          className="h-11 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
         />
         <SearchProgress active={searchTransition.isSearching} label={searchTransition.statusText} className="mt-1.5" />
-        <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1" />
+        <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1 px-1" />
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-3 md:hidden">
@@ -1850,8 +1860,8 @@ export function SalesInvoicesListV2() {
       </div>
 
       <div className="md:hidden">
-        {error ? <ListErrorPanel message={(error as Error).message} /> : searchTransition.resultsAreStale ? <SearchPendingPanel label={searchTransition.statusText} /> : <CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />}
-        {!searchTransition.resultsAreStale && <div className="pb-24">
+        {error ? <ListErrorPanel message={(error as Error).message} /> : data === undefined ? <SearchPendingPanel label="Loading invoices…" /> : searchTransition.resultsAreStale ? <SearchPendingPanel label={searchTransition.statusText} /> : <CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />}
+        {data !== undefined && !searchTransition.resultsAreStale && <div className="pb-24">
           <ListPager
             page={page}
             pageSize={pageSize}
@@ -1909,6 +1919,7 @@ export function SalesInvoicesListV2() {
                 isCancelledDocStatus(r.status) ? "dt-row-cancelled" : undefined
               }
               onRowClick={(r) => setSelected(r)}
+              onRowDoubleClick={goFullPage}
               expandable={{
                 render: (r) => <SiLinesExpansion id={r.id} />,
                 rowKey: (r) => r.id,

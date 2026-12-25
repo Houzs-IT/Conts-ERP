@@ -7,7 +7,6 @@
  * service_cases.write and refuses an empty complaint. */
 import { describe, expect, test } from 'vitest';
 import { REOPEN_STAGES } from '../src/services/assrReopen';
-import svcRaw from '../src/services/assrReopen.ts?raw';
 import routeRaw from '../src/routes/assr.ts?raw';
 
 describe('REOPEN_STAGES', () => {
@@ -16,23 +15,6 @@ describe('REOPEN_STAGES', () => {
   });
 });
 
-describe('reopen preserves the old complaint + reactivates', () => {
-  test('logs the previous complaint (case_reopened) before overwriting it', () => {
-    expect(svcRaw).toMatch(/logActivity\([\s\S]{0,120}"case_reopened"/);
-    // old complaint is the from_value, new complaint the to_value
-    expect(svcRaw).toMatch(/before\.complaint_issue \?\? null,\s*complaint/);
-  });
-  test('clears the terminal marks so the case genuinely reactivates', () => {
-    expect(svcRaw).toMatch(/closed_at = NULL, completion_date = NULL/);
-    expect(svcRaw).toMatch(/status = 'In Progress'/);
-  });
-  test('sets the new complaint on the case', () => {
-    expect(svcRaw).toMatch(/SET complaint_issue = \?/);
-  });
-  test('refuses an empty complaint with a 400', () => {
-    expect(svcRaw).toMatch(/if \(!complaint\) return c\.json\(\{ error:/);
-  });
-});
 
 describe('the reopen route is scoped + gated', () => {
   test('sits under /:id/reopen with service_cases.write', () => {

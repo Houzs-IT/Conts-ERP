@@ -11,8 +11,8 @@
 //   POST   /post/pi/:invoiceNumber    — auto-post a PI: Dr Inventory, Cr AP
 //   GET    /gl                        — flat GL stream (v_gl_entries)
 //   GET    /balances                  — running account balances (v_account_balances)
-//   GET    /ar-aging                  — v_ar_aging
-//   GET    /ap-aging                  — v_ap_aging
+//   GET    /ar-aging                  — debtor aging from the books (conts/aging-routes.ts)
+//   GET    /ap-aging                  — creditor aging from the books (conts/aging-routes.ts)
 //
 // Note: this is intentionally minimal — single legal entity, single currency.
 // ERPNext-style chart hierarchy + cost centres are deferred.
@@ -21,12 +21,13 @@
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
+import { escapeForOr } from '../lib/postgrest-search';
 import { postSiRevenue } from '../lib/post-si-revenue';
 import { MIGRATED_NO_GL_MESSAGE } from '../lib/migrated-chain';
 
 /* Conts, migration 0136: an opening invoice or bill posts nothing itself. */
 const OPENING_NO_GL_MESSAGE = 'An opening balance: its amount is in the opening journal already, so no journal entry was written. Payments against it post as usual.';
-import { paginateAll } from '../lib/paginate-all';
+import { chunkIn, paginateAll } from '../lib/paginate-all';
 import { safeRate, toMyrSen } from '../lib/fx';
 import { todayMyt } from '../lib/my-time';
 import { hasHouzsPerm } from '../lib/houzs-perms';
@@ -35,6 +36,13 @@ import { renoProjectsHandler } from '../../acc/reno-projects';
 import { listUnitsHandler } from '../../conts/units-route';
 import { rentalUnitCostsHandler } from '../../acc/rental-unit-costs';
 import { noUnitCostsHandler, subDepartmentSpendHandler } from '../../acc/sub-department-spend';
+import { cleaningChargeHandler } from '../../acc/cleaning-charge';
+import { cleaningChecksHandler } from '../../acc/cleaning-checks';
+import { maintenanceChargeHandler } from '../../acc/maintenance-charge';
+import { rentalSplitHandler } from '../../conts/pnl-rental-split';
+import { rentalLedgerHandler } from '../../conts/pnl-rental-ledger';
+import { setFinanceChargesHandler } from '../../conts/finance-payments';
+import { chooseJobHandler, maintenanceSpendHandler } from '../../conts/maintenance-spend';
 import {
   changeExpectedCostHandler, expectedCostLogHandler, getAlertSettingsHandler, keepCostAlertHandler, listCostAlertsHandler,
   pendingCostAlertsHandler, putAlertSettingsHandler,
@@ -55,28 +63,29 @@ import { resolveJournalRefs } from '../../acc/journal-refs';
 import { ledgerReport } from './accounting-ledger';
 import {
   settlementSetup, settlementSetupSave, settlementUpload, settlementBatches,
-  settlementBatchDetail, settlementConfirmRow, settlementConfirmMatched, settlementRowUnconfirm,
-  settlementIgnoreRow, settlementWatchlist, settlementExport, settlementInTransit, settlementFindPayments,
+  settlementBatchDetail, settlementConfirmRow, settlementConfirmGroup, settlementConfirmMatched, settlementRowUnconfirm,
+  settlementIgnoreRow, settlementReleaseRow, settlementWatchlist, settlementExport, settlementInTransit, settlementFindPayments,
   settlementBatchReceived, settlementReceiptUndo,
-  settlementMaintenance, settlementMaintenanceMerchant, settlementMaintenanceBank,
+  settlementMaintenance, settlementMaintenanceMerchant, settlementMaintenanceBank, settlementRematch,
 } from './accounting-settlement';
 import {
   bankSetup, bankUpload, bankStatements, bankStatementDetail,
   bankRulesList, bankRuleCreate, bankRuleUpdate,
-  bankLineReceipt, bankLineMatch, bankLineIgnore, bankLineUndo, bankLinesMatchGroup, bankStatementPeriod, bankStatementAutoMatch,
+  bankLineReceipt, bankLineMatch, bankLineConfirmReceipt, bankLineIgnore, bankLineUndo, bankLinesMatchGroup, bankStatementPeriod, bankStatementAutoMatch,
+  bankStatementRepeats,
 } from './accounting-bank';
 import { bankMonths, bankMonthDetail, bankMonthClosing } from './accounting-bank-months';
 import { bankLocks, bankMonthLock, bankMonthUnlock } from './accounting-bank-locks';
 import { paymentCorrections } from './accounting-payment-corrections';
 import { bankConfigList, bankConfigSave } from './accounting-bank-config';
-import { payoutUpload, payoutList, payoutCharge, payoutChargeUndo } from './accounting-payouts';
+import { payoutUpload, payoutList, payoutCharge, payoutChargeUndo, chargeAccountsHandler } from './accounting-payouts';
 import {
   chartUnionHandler, chartTickHandler, chartImportHandler, chartImportMatchHandler,
   chartRenameHandler, chartUpdateHandler, chartDeleteHandler, chartCreateHandler,
 } from './accounting-chart';
 import { itemGroupsList, itemGroupCreate, itemGroupBind, itemGroupPatch, subCategoryBind } from './accounting-item-groups';
 import { piPeriodicBackfill } from './accounting-pi-backfill';
-import { renoOpeningApply, renoOpeningPreview } from './accounting-reno-opening';
+import { renoAutocountContract, renoAutocountReceived, renoOpeningApply, renoOpeningPreview } from './accounting-reno-opening';
 import { stockCloseStatus, stockCloseRun } from './accounting-stock-close';
 import { pnlReport, balanceSheetReport, loadAccounts, loadSums } from './accounting-reports';
 import { importOpeningJournal, importOpeningPayables, importOpeningReceivables, openingCheck, reverseOpeningJournal, cutoverDocuments } from '../../acc/opening';
@@ -85,11 +94,17 @@ import { createDebtorHandler, listDebtorsHandler, patchDebtorHandler } from '../
 import { mergeDebtors } from '../../acc/debtor-merge';
 import { discardDraftJournal } from '../../acc/draft-journal';
 import { AUTOCOUNT_MAX_DOCS, importAutocountJournals, reverseAutocountJournals, type AutocountJournal } from '../../acc/autocount-journals';
+import { AUTOCOUNT_PI_MAX, importAutocountPiLines, type AutocountPiIn } from '../../acc/autocount-pi-lines';
 import { partyLedgerHandler } from '../../conts/party-ledger';
+import { apAgingHandler, arAgingHandler } from '../../conts/aging-routes';
 import { createSubDepartmentHandler, listStaffDepartmentsHandler, listSubDepartmentsHandler, updateSubDepartmentHandler } from '../../conts/sub-department-routes';
 import { approveLimitRequestHandler, createLimitRequestHandler, getLimitSettingsHandler, listEverydayExpenseHandler, listLimitRequestsHandler, listProjectsHandler, projectLimitHandler, rejectLimitRequestHandler, setEverydayExpenseHandler, setLimitSettingsHandler } from '../../conts/project-limit-routes';
-import { projectOfPurchaseInvoice } from '../../conts/project-limit';
+import { projectsOfPurchaseInvoice } from '../../conts/project-limit';
+import { spreadOverProjects } from '../lib/po-project';
 import * as pettyCash from '../../conts/petty-cash-routes';
+import * as formalInvoice from '../../conts/formal-invoice-routes';
+import { listStaffEmailsHandler, putStaffEmailHandler } from '../../conts/staff-emails';
+import { financeTodoCountHandler, financeTodoHandler, todoSettingsGetHandler, todoSettingsPutHandler } from '../../conts/finance-todo-routes';
 import * as paymentRequests from '../../conts/payment-request-routes';
 import * as combinedVoucher from '../../conts/combined-voucher';
 import { assertAuditWritable, auditUnavailableBody, compactChanges, fieldChange, recordEntityAudit, type AuditActor } from '../lib/entity-audit';
@@ -102,9 +117,10 @@ import { performanceReport, savePerformanceSettingsHandler } from './accounting-
 import { forecastFiguresHandler, forecastGetHandler, forecastPutHandler } from './accounting-forecast';
 import { dashboardHandler } from './accounting-dashboard';
 import { numberingGet, numberingPut } from './accounting-numbering';
-import { receiptsList, receiptEnsure, receiptFormalise, receiptConfirmBanks } from './accounting-receipts';
+import { receiptsList, receiptEnsure, receiptFormalise, receiptConfirmBanks, receiptDraftEntriesPlan, receiptDraftEntriesRun } from './accounting-receipts';
 import { receiptsCheck } from './accounting-receipts-check';
 import { receiptsBackfillPlan, receiptsBackfillRun } from './accounting-receipts-backfill';
+import { unmatchedBankLinesHandler, unmatchedPaymentsHandler } from './accounting-unmatched-payments';
 import { ACCOUNT_SECTIONS, defaultSectionFor } from '../lib/account-sections';
 import { dateOrNull } from '../lib/date-coerce';
 
@@ -160,6 +176,10 @@ accounting.post('/settlement/receipts/:id/undo', settlementReceiptUndo);
 accounting.post('/settlement/rows/:id/confirm', settlementConfirmRow);
 accounting.post('/settlement/rows/:id/unconfirm', settlementRowUnconfirm);
 accounting.post('/settlement/rows/:id/ignore', settlementIgnoreRow);
+/* From Houzs's bank reconciliation (14 Dec 2026): confirm a group of rows together, release one, match again. */
+accounting.post('/settlement/rows/confirm-together', settlementConfirmGroup);
+accounting.post('/settlement/rows/:id/release', settlementReleaseRow);
+accounting.post('/settlement/rematch', settlementRematch);
 /* "Find the sale" — the card payments the window could not offer (docs/bugs/0792). */
 accounting.get('/settlement/rows/:id/find', settlementFindPayments);
 accounting.get('/settlement/watchlist', settlementWatchlist);
@@ -168,6 +188,7 @@ accounting.get('/settlement/in-transit', settlementInTransit);
    reports one bank credit pays (owner: 几份 excel 对一份 pdf). */
 accounting.post('/settlement/payouts', payoutUpload);
 accounting.get('/settlement/payouts', payoutList);
+accounting.get('/settlement/charge-accounts', chargeAccountsHandler);
 /* A bank charge deducted from one day of an advice, booked to the account
    Finance picks (docs/bugs/0787); and its undo. */
 accounting.post('/settlement/payouts/:id/days/:settledOn/charge', payoutCharge);
@@ -230,7 +251,13 @@ accounting.get('/receipts/backfill', receiptsBackfillPlan);
 accounting.get('/receipts/check', receiptsCheck);
 accounting.get('/receipts/banks', receiptConfirmBanks);
 accounting.post('/receipts/backfill', receiptsBackfillRun);
+accounting.get('/receipts/draft-entries', receiptDraftEntriesPlan);
+accounting.post('/receipts/draft-entries', receiptDraftEntriesRun);
 accounting.post('/receipts/:id/formalise', receiptFormalise);
+/* Unmatched payments (ported from Houzs): customer payments not confirmed or not on the bank yet, and the bank lines
+   nothing is matched to. Handlers in accounting-unmatched-payments.ts. */
+accounting.get('/unmatched-payments', unmatchedPaymentsHandler);
+accounting.get('/unmatched-bank-lines', unmatchedBankLinesHandler);
 accounting.post('/item-groups', itemGroupCreate);
 accounting.put('/item-groups/:code/accounts', itemGroupBind);
 accounting.patch('/item-groups/:code', itemGroupPatch);
@@ -251,6 +278,26 @@ accounting.get('/rental-unit-costs', rentalUnitCostsHandler);
 /* Spending by sub-department, and a team's costs with no unit (SOP 1.1) — acc/sub-department-spend.ts. */
 accounting.get('/reports/sub-departments', subDepartmentSpendHandler);
 accounting.get('/no-unit-costs', noUnitCostsHandler);
+/* Cleaning's income from Rental: each clean at its internal cost, from the records, never booked (chew 22 Dec 2026) —
+   acc/cleaning-charge.ts. */
+accounting.get('/reports/cleaning-charge', cleaningChargeHandler);
+/* What finance checks beside it: cleans with no price or not charged yet, and cleaning costs saved under Rental (general)
+   (from the Cleaning P&L page, chew 22 Dec 2026) — acc/cleaning-checks.ts. */
+accounting.get('/reports/cleaning-checks', cleaningChecksHandler);
+/* Maintenance's income: the technicians' jobs at the Job list's department charge, and contractors' repairs charged to
+   owners, from the records, never booked (chew 22 Dec 2026) — acc/maintenance-charge.ts. */
+accounting.get('/reports/maintenance-charge', maintenanceChargeHandler);
+/* Profit and loss · Rental by contract type: a month from the Unit report, through Property OS (finance, 18 Dec 2026;
+   chew 22 Dec 2026) — conts/pnl-rental-split.ts. */
+accounting.get('/reports/rental-split', rentalSplitHandler);
+/* ...and the ledger's own lines in the same columns, by the unit on each line (chew 22 Dec 2026) — conts/pnl-rental-ledger.ts. */
+accounting.get('/reports/rental-ledger', rentalLedgerHandler);
+/* Maintenance spend: the month's receipt lines for maintenance jobs or on Maintenance (chew 4 Dec 2026) — conts/maintenance-spend.ts. */
+accounting.get('/reports/maintenance-spend', maintenanceSpendHandler);
+/* ...and a no-job line put on one of its unit's jobs there ("就放在到时让他们选job", chew 4 Dec 2026). */
+accounting.post('/reports/maintenance-spend/lines/:lineId/job', chooseJobHandler);
+/* ...and Charge owner on what finance paid itself on 650-0120 ("每笔让财务自己选", chew 4 Dec 2026) — conts/finance-payments.ts. */
+accounting.put('/reports/maintenance-spend/finance-lines/:lineId/charges', setFinanceChargesHandler);
 accounting.get('/everyday-expense', listEverydayExpenseHandler);
 accounting.put('/everyday-expense', setEverydayExpenseHandler);
 accounting.get('/project-limit-settings', getLimitSettingsHandler);
@@ -265,6 +312,11 @@ accounting.post('/projects/:id/limit-requests', createLimitRequestHandler);
 accounting.get('/limit-requests', listLimitRequestsHandler);
 accounting.post('/limit-requests/:id/approve', approveLimitRequestHandler);
 accounting.post('/limit-requests/:id/reject', rejectLimitRequestHandler);
+/* Conts: Finance's To do (conts/finance-todo-routes.ts) — what waits on finance, and its rule switches. */
+accounting.get('/todo', financeTodoHandler);
+accounting.get('/todo/count', financeTodoCountHandler);
+accounting.get('/todo/settings', todoSettingsGetHandler);
+accounting.put('/todo/settings', todoSettingsPutHandler);
 /* Conts: petty cash floats and staff receipts (conts/petty-cash-routes.ts; SOP 6). */
 accounting.get('/petty-cash/options', pettyCash.optionsHandler);
 accounting.get('/petty-cash/floats', pettyCash.listFloatsHandler);
@@ -275,20 +327,30 @@ accounting.post('/petty-cash/floats/:id/top-up', pettyCash.topUpHandler);
 accounting.post('/petty-cash/floats/:id/returned', pettyCash.returnedHandler);
 accounting.get('/petty-cash/receipts', pettyCash.financeReceiptsHandler);
 accounting.post('/petty-cash/receipts/check', pettyCash.checkReceiptsHandler);
+accounting.post('/petty-cash/receipts/:id/accounts', pettyCash.changeReceiptAccountsHandler);
 accounting.post('/petty-cash/receipts/:id/reject', pettyCash.rejectReceiptHandler);
 accounting.post('/petty-cash/receipts/:id/repaid', pettyCash.repaidReceiptHandler);
+accounting.put('/petty-cash/receipts/:id/purchase-order', pettyCash.linkReceiptPoHandler);
 accounting.post('/petty-cash/receipts/:id/write-off', pettyCash.writeOffReceiptHandler);
 accounting.post('/petty-cash/receipts/:id/voucher', pettyCash.receiptVoucherHandler);
+accounting.put('/petty-cash/receipts/:id/recoveries', pettyCash.setReceiptRecoveryHandler);
+/* A formal invoice owed on a claim or petty cash receipt, or on a request (conts/formal-invoice-routes.ts; chew, 18 Dec 2026). */
+accounting.get('/formal-invoices', formalInvoice.financeFormalInvoicesHandler);
+accounting.post('/petty-cash/receipts/:id/formal-invoice', formalInvoice.receiptFormalInvoiceHandler);
+accounting.post('/payment-requests/:id/formal-invoice', formalInvoice.requestFormalInvoiceHandler);
 accounting.get('/petty-cash/overrides', pettyCash.listOverridesHandler);
 accounting.put('/petty-cash/overrides', pettyCash.putOverridesHandler);
 accounting.get('/staff-banks', pettyCash.listStaffBanksHandler);
 accounting.get('/staff-bank/:userId', pettyCash.getStaffBankHandler);
 accounting.put('/staff-bank/:userId', pettyCash.putStaffBankHandler);
+accounting.get('/staff-emails', listStaffEmailsHandler);
+accounting.put('/staff-email/:userId', putStaffEmailHandler);
 accounting.get('/petty-cash/receipts/:id/files/:fileId', pettyCash.financeReceiptFileHandler);
 /* Conts: payment requests from staff (conts/payment-request-routes.ts; SOP 3.2, 3.5). */
 accounting.get('/payment-requests', paymentRequests.listRequestsHandler);
 accounting.post('/payment-requests/:id/voucher', paymentRequests.requestVoucherHandler);
 accounting.post('/payment-requests/:id/reject', paymentRequests.rejectRequestHandler);
+accounting.put('/payment-requests/:id/recoveries', paymentRequests.setRecoveryHandler);
 accounting.post('/payment-requests/:id/close', paymentRequests.closeRequestHandler);
 accounting.patch('/payment-requests/:id/supplier', paymentRequests.linkSupplierHandler);
 accounting.get('/payment-requests/:id/files/:fileId', paymentRequests.requestFileHandler);
@@ -327,6 +389,7 @@ accounting.get('/bank/statements/:id', bankStatementDetail);
 accounting.post('/bank/statements/:id/period', bankStatementPeriod);
 /* The obvious matches, run over a statement uploaded before the rule (docs/bugs/0814). */
 accounting.post('/bank/statements/:id/auto-match', bankStatementAutoMatch);
+accounting.post('/bank/statements/:id/repeats', bankStatementRepeats);
 /* The same reconciliation asked of a MONTH rather than a file — registered
    BEFORE nothing and after the file doors deliberately: `/bank/months` cannot
    collide with `/bank/statements/:id`, and keeping the two families apart is
@@ -347,6 +410,7 @@ accounting.post('/bank/months/:accountCode/:month/unlock', bankMonthUnlock);
 accounting.post('/bank/months/:accountCode/:month/closing', bankMonthClosing);
 accounting.post('/bank/lines/:id/receipt', bankLineReceipt);
 accounting.post('/bank/lines/:id/match', bankLineMatch);
+accounting.post('/bank/lines/:id/confirm-receipt', bankLineConfirmReceipt);
 accounting.post('/bank/lines/:id/ignore', bankLineIgnore);
 accounting.post('/bank/lines/:id/undo', bankLineUndo);
 /* Several movements are one entry, or one movement is several (docs/bugs/0803). */
@@ -643,6 +707,22 @@ export const autocountReverseHandler = async (c: AccCtx): Promise<Response> => {
 };
 accounting.post('/opening/autocount-journals/reverse', autocountReverseHandler);
 
+/* What AutoCount's purchase invoices said, line by line, view only, and the opening bills they are behind
+   (acc/autocount-pi-lines.ts; chew, 24 Nov 2026). { pis, dryRun }: a dry run stores nothing and says what it would link. */
+export const autocountPiLinesHandler = async (c: AccCtx): Promise<Response> => {
+  if (!requireGlPost(c)) return c.json({ error: "You don't have permission to post to the general ledger." }, 403);
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  let body: Record<string, unknown> | null;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
+  const pis = body?.pis;
+  if (!Array.isArray(pis) || pis.length === 0) return c.json({ error: 'Send the purchase invoices.' }, 400);
+  if (pis.length > AUTOCOUNT_PI_MAX) return c.json({ error: `At most ${AUTOCOUNT_PI_MAX} purchase invoices at a time.` }, 400);
+  const r = await importAutocountPiLines(c.get('supabase'), co.companyId, pis as AutocountPiIn[], body?.dryRun === true);
+  return 'ok' in r ? c.json({ error: r.error }, 409) : c.json(r);
+};
+accounting.post('/opening/autocount-pi-lines', autocountPiLinesHandler);
+
 /* The open documents brought to AutoCount's as at the day it stopped (acc/opening.ts cutoverDocuments; chew, 17 Nov
    2026). { asOf, receivables, payables, dryRun }: a dry run says what it would remove, keep and add. */
 export const cutoverHandler = async (c: AccCtx): Promise<Response> => {
@@ -688,6 +768,10 @@ accounting.post('/opening/deposits/reverse', openingDepositsReverseHandler);
 /* Renovation contracts signed before the ledger start, seeded at go-live (accounting-reno-opening.ts; posts nothing). */
 accounting.post('/renovation-opening/preview', renoOpeningPreview);
 accounting.post('/renovation-opening/apply', renoOpeningApply);
+/* What AutoCount collected on a contract before go-live, from its AR collection list (chew, 25 Nov 2026). */
+accounting.post('/renovation-opening/autocount-received', renoAutocountReceived);
+/* A contract AutoCount booked, entered again after go-live: handed back to AutoCount's figures (acc/reno-autocount-contract). */
+accounting.post('/renovation-opening/autocount-contract', renoAutocountContract);
 
 /* ════════════════════════════════════════════════════════════════════════
    Journal Entries
@@ -700,9 +784,15 @@ export const journalEntriesList = async (c: any): Promise<Response> => {
   const from = c.req.query('from');
   const to = c.req.query('to');
   const posted = c.req.query('posted');
+  const pageRaw = c.req.query('page');
+  const paginate = pageRaw !== undefined && pageRaw !== '';
+  const pageIndex = Math.max(0, Math.trunc(Number(pageRaw)) || 0);
+  const pageSizeRaw = Number(c.req.query('pageSize'));
+  const pageSize = Number.isFinite(pageSizeRaw) && pageSizeRaw > 0 ? Math.min(100, Math.trunc(pageSizeRaw)) : 50;
+  const searchTerm = escapeForOr(String(c.req.query('q') ?? ''));
 
   let q = sb.from('journal_entries')
-    .select('id, je_no, entry_date, source_type, source_doc_no, narration, total_debit_sen, total_credit_sen, posted, posted_at, reversed, created_at')
+    .select('id, je_no, entry_date, source_type, source_doc_no, narration, total_debit_sen, total_credit_sen, posted, posted_at, reversed, created_at', paginate ? { count: 'exact' } : undefined)
     .order('entry_date', { ascending: false })
     .order('je_no', { ascending: false });
 
@@ -712,9 +802,12 @@ export const journalEntriesList = async (c: any): Promise<Response> => {
   if (to)          q = q.lte('entry_date', to);
   if (posted === 'true')  q = q.eq('posted', true);
   if (posted === 'false') q = q.eq('posted', false);
+  if (paginate && searchTerm) {
+    q = q.or(['je_no', 'source_type', 'source_doc_no', 'narration'].map((column) => `${column}.ilike.%${searchTerm}%`).join(','));
+  }
   q = scopeToCompany(q, c); // multi-company: isolate JEs to the active company
 
-  const { data, error } = await q.limit(500);
+  const { data, error, count } = await (paginate ? q.range(pageIndex * pageSize, pageIndex * pageSize + pageSize - 1) : q.limit(500));
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
   /* THE FIVE JOURNALS (GL redesign item 7) — each entry labelled the
@@ -733,12 +826,16 @@ export const journalEntriesList = async (c: any): Promise<Response> => {
   const codesByJe = new Map<unknown, string[]>();
   const linesByJe = new Map<unknown, LineOut[]>();
   if (jeIds.length > 0) {
-    const { data: lineRows, error: lnErr } = await sb
+    /* Batched and paged (chunkIn): 500 entry ids in one `in` list made a ~19KB URL, and 500 entries carry several
+       thousand lines while one read stops at 1,000 — entries past it lost their lines and their journal label. */
+    const { data: lineRows, error: lnErr } = await chunkIn(jeIds as string[], (batch, from, to) => sb
       .from('journal_entry_lines')
-      .select(withLines ? 'journal_entry_id, line_no, account_code, debit_sen, credit_sen, party_name, notes' : 'journal_entry_id, account_code')
-      .in('journal_entry_id', jeIds);
+      .select(withLines ? 'id, journal_entry_id, line_no, account_code, debit_sen, credit_sen, party_name, notes' : 'id, journal_entry_id, account_code')
+      .in('journal_entry_id', batch)
+      .order('id')
+      .range(from, to));
     if (lnErr) return c.json({ error: 'load_failed', reason: lnErr.message }, 500);
-    for (const l of (lineRows ?? []) as Array<{ journal_entry_id: unknown; account_code: string } & Partial<LineOut>>) {
+    for (const l of (lineRows ?? []) as unknown as Array<{ journal_entry_id: unknown; account_code: string } & Partial<LineOut>>) {
       const list = codesByJe.get(l.journal_entry_id) ?? [];
       list.push(l.account_code);
       codesByJe.set(l.journal_entry_id, list);
@@ -757,7 +854,8 @@ export const journalEntriesList = async (c: any): Promise<Response> => {
   }));
   const journal = String(c.req.query('journal') ?? '').trim().toUpperCase();
   const page = journal ? classed.filter((r) => r.journal_class === journal) : classed;
-  if (!withLines || companyId == null) return c.json({ journalEntries: page });
+  const pagedMeta = paginate ? { total: count ?? rows.length, page: pageIndex, pageSize } : {};
+  if (!withLines || companyId == null) return c.json({ journalEntries: page, ...pagedMeta });
 
   const refs = await resolveJournalRefs(sb, companyId, page.map((r) => {
     const ls = (linesByJe.get(r.id) ?? []).sort((a, b) => a.line_no - b.line_no);
@@ -769,6 +867,7 @@ export const journalEntriesList = async (c: any): Promise<Response> => {
       const ref = refs.refs.get(String(r.je_no));
       return { ...r, lines: (linesByJe.get(r.id) ?? []).sort((a, b) => a.line_no - b.line_no), doc: ref?.doc ?? r.source_doc_no ?? null, doc2: ref?.doc2 ?? null, who: ref?.who ?? null, reference: ref?.reference ?? null };
     }),
+    ...pagedMeta,
   });
 };
 accounting.get('/journal-entries', journalEntriesList);
@@ -1008,6 +1107,10 @@ export const postSiHandler = async (c: AccCtx): Promise<Response> => {
   if (r.status === 'invoice_not_found') return c.json({ error: 'invoice_not_found' }, 404);
   if (r.status === 'zero_total')        return c.json({ error: 'zero_total' }, 400);
   if (r.status === 'customer_no_account') return c.json({ error: 'customer_no_account', message: r.reason }, 409);
+  /* The operator can fix these (bind the group, repair the line): a 400 with the sentence, as /post/pi answers. */
+  if (r.status === 'group_unbound' || r.status === 'no_lines' || r.status === 'line_ungrouped') {
+    return c.json({ error: r.status, message: r.reason }, 400);
+  }
   return c.json({ error: r.status, reason: r.reason }, 500);
 };
 accounting.post('/post/si/:invoiceNumber', postSiHandler);
@@ -1118,16 +1221,16 @@ export async function postPiAccounting(sb: any, invoiceNumber: string): Promise<
     totalSen,
   });
   if (!split.ok) return { ok: false, status: split.status, reason: split.reason };
-  const groupDebits = split.groups;
 
   /* Through the ONE gate (acc/engine). The engine owns the idempotency guard
      (fails closed on a read blip — a blip must never book a SECOND payable),
      the je_no mint, and the write sequence; this function owns the PI
      specifics: the fetch, the migrated guard, FX, and the rule's lines. */
-  /* The project the purchase was for (its PO, else its GRN): the renovation completion % reads booked cost by it. */
-  const projectId = companyId != null
-    ? await projectOfPurchaseInvoice(sb, companyId, piRaw as { purchase_order_id?: string | null; grn_id?: string | null })
-    : null;
+  /* The projects the purchase was for (its PO's, else its GRN's): the renovation completion % reads booked cost by them. */
+  const bought = companyId != null
+    ? await projectsOfPurchaseInvoice(sb, companyId, piRaw as { purchase_order_id?: string | null; grn_id?: string | null })
+    : [];
+  const groupDebits = split.groups.flatMap((g) => spreadOverProjects(g.myrSen, bought).map((part) => ({ ...g, myrSen: part.sen, projectId: part.projectId })));
   const roles = await resolveRoles(sb, companyId);
   const r = await postJournal(sb, {
     companyId,
@@ -1135,7 +1238,7 @@ export async function postPiAccounting(sb: any, invoiceNumber: string): Promise<
     sourceType: 'PI',
     sourceDocNo: pi.invoice_number,
     narration: `Purchase invoice ${pi.invoice_number} — ${supplier.name ?? ''}`,
-    lines: piLines(roles, pi, supplier, groupDebits, projectId),
+    lines: piLines(roles, pi, supplier, groupDebits),
   });
   if (r.ok) {
     if (r.status === 'already_posted') return { ok: true, status: 'already_posted', jeNo: r.jeNo, jeId: r.jeId };
@@ -1255,14 +1358,17 @@ export async function reversePiAccounting(
 export async function resyncPiAccounting(
   sb: any,
   invoiceNumber: string,
+  /** `force`: re-post though the total is the same — a line's account changed (chew, 2 Dec 2026). The contra is then
+      dated as the entry it voids, so the invoice's month cancels within itself. */
+  opts: { force?: boolean } = {},
 ): Promise<{ ok: boolean; status: string; reason?: string }> {
   const { data: jeRows, error: jeRowsErr } = await sb
     .from('journal_entries')
-    .select('id, total_debit_sen, reversed')
+    .select('id, total_debit_sen, reversed, entry_date')
     .eq('source_type', 'PI')
     .eq('source_doc_no', invoiceNumber);
   if (jeRowsErr) return { ok: false, status: 'resync_read_failed', reason: `jeRows: ${jeRowsErr.message}` };
-  const active = ((jeRows ?? []) as Array<{ id: string; total_debit_sen: number; reversed: boolean | null }>)
+  const active = ((jeRows ?? []) as Array<{ id: string; total_debit_sen: number; reversed: boolean | null; entry_date?: string | null }>)
     .find((r) => !r.reversed);
   // Not posted to the GL yet → nothing to keep in sync (PI posts only on demand).
   if (!active) return { ok: true, status: 'not_posted' };
@@ -1285,10 +1391,10 @@ export async function resyncPiAccounting(
   // of the (foreign) PI total so a foreign PI doesn't churn a void+repost every
   // edit. MYR ⇒ rate 1, so newTotal === total_sen (unchanged behaviour).
   const newTotal = toMyrSen(Number(piRow?.total_sen ?? 0), safeRate(piRow?.exchange_rate));
-  if (Number(active.total_debit_sen) === newTotal) return { ok: true, status: 'unchanged' };
+  if (!opts.force && Number(active.total_debit_sen) === newTotal) return { ok: true, status: 'unchanged' };
 
-  // Total changed → void the stale JE, then re-post at the new amount.
-  const rev = await reversePiAccounting(sb, invoiceNumber);
+  // Total (or a line's account) changed → void the stale JE, then re-post.
+  const rev = await reversePiAccounting(sb, invoiceNumber, opts.force && active.entry_date ? { entryDate: String(active.entry_date).slice(0, 10) } : undefined);
   if (!rev.ok) return { ok: false, status: rev.status, reason: rev.reason };
   if (newTotal <= 0) return { ok: true, status: 'reversed_to_zero' };
   const post = await postPiAccounting(sb, invoiceNumber);
@@ -1382,45 +1488,12 @@ async function rangeBalances(c: any, sb: any, q: { department: Department | null
   return c.json({ balances });
 }
 
-accounting.get('/ar-aging', async (c) => {
-  const sb = c.get('supabase');
-  /* LEAK GUARD (DRAFT, two-state — 2026-06-25 anchoring diff vs 2990) — v_ar_aging
-     filters CANCELLED/VOID but NOT DRAFT (the view predates the SI two-state). A
-     DRAFT SI has posted no AR yet, so it must never appear in the aging buckets; the
-     view exposes s.status, so filter DRAFT out here at the route (migrations are
-     frozen). */
-  // PostgREST's 1000-row cap silently truncated the aging buckets — page through
-  // so the full AR ledger is bucketed, not just the first 1000 rows. Ordering
-  // stays inside the page factory so every page is consistent.
-  const { data, error } = await paginateAll((from, to) => scopeToCompany(sb
-    .from('v_ar_aging')
-    .select('*')
-    .neq('status', 'DRAFT'), c) // multi-company: isolate AR aging to the active company (view exposes company_id, mig 0106)
-    .order('days_overdue', { ascending: false })
-    .range(from, to));
-  if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
-  return c.json({ arAging: data ?? [] });
-});
-
-accounting.get('/ap-aging', async (c) => {
-  const sb = c.get('supabase');
-  /* LEAK GUARD (DRAFT, PI two-state — 2026-06-25 anchoring diff vs 2990) — v_ap_aging
-     filters CANCELLED/VOID but NOT DRAFT (the view predates the PI two-state). A
-     DRAFT PI has posted no AP yet, so it must never appear in the aging buckets; the
-     view exposes p.status, so filter DRAFT out here at the route (migrations are
-     frozen). Mirrors the /ar-aging DRAFT fix. */
-  // PostgREST's 1000-row cap silently truncated the aging buckets — page through
-  // so the full AP ledger is bucketed, not just the first 1000 rows. Ordering
-  // stays inside the page factory so every page is consistent.
-  const { data, error } = await paginateAll((from, to) => scopeToCompany(sb
-    .from('v_ap_aging')
-    .select('*')
-    .neq('status', 'DRAFT'), c) // multi-company: isolate AP aging to the active company (view exposes company_id, mig 0106)
-    .order('days_overdue', { ascending: false })
-    .range(from, to));
-  if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
-  return c.json({ apAging: data ?? [] });
-});
+/* AR aging / AP aging (Conts, ported from Houzs 21 Nov 2026): the formal debtor and creditor aging, built from the
+   control accounts' own lines (conts/aging-routes.ts), so it ties to the general ledger to the sen. It replaced the
+   reads of v_ar_aging / v_ap_aging, which aged the documents' paid_sen and could disagree with the books (an opening
+   balance, a contract posted at signing, a claim on a supplier control were not in them). */
+accounting.get('/ar-aging', arAgingHandler);
+accounting.get('/ap-aging', apAgingHandler);
 
 /* ════════════════════════════════════════════════════════════════════════
    Phase 1 — chart management, manual-JV reversal, control-account self-check

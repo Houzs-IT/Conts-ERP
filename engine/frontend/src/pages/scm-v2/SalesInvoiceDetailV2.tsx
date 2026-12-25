@@ -32,10 +32,11 @@
 // useUpdateSalesInvoiceStatus).
 
 import { takeBack } from '../../lib/backTrail';
+import { PHONE_MORE_BUTTON, phoneMoreHeaderClass } from "../../components/scm-v2/phoneMoreActions";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { scmListReturnTo } from "../../lib/scmListReturn";
-import { siSettledSen, siOutstandingSen } from "../../vendor/scm/lib/si-outstanding";
+import { siCreditNotesSen, siSettledSen, siOutstandingSen } from "../../vendor/scm/lib/si-outstanding";
 import {
   ArrowLeft,
   History,
@@ -68,6 +69,7 @@ import {
 } from "../../components/DetailLayout";
 import {
   useSalesInvoiceDetail,
+  SALES_INVOICE_REF,
   useUpdateSalesInvoiceStatus,
   useUpdateSalesInvoiceHeader,
   useSalesInvoicePayments,
@@ -76,6 +78,7 @@ import {
 } from "../../vendor/scm/lib/sales-invoice-queries";
 import { useSetBreadcrumbs } from "../../hooks/useBreadcrumbs";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
+import { useDocNumberInAddress } from "../../lib/docRef";
 import { useNotify } from "../../vendor/scm/components/NotifyDialog";
 import { DateField } from "../../vendor/scm/components/DateField";
 import { useSiRelationshipMap } from "./sales-doc-relationship-map";
@@ -114,6 +117,7 @@ import { ActivityRow } from "./ActivityRow";
 import { DocumentHistoryDrawer } from "./DocumentHistoryDrawer";
 import { isFocLine } from '../../vendor/scm/lib/foc-line';
 import { RenovationDocBlock, renoLineColumns, useRenoDocInfo } from "./RenovationDocInfo";
+import { siCancelBody, siHeroLabel } from "./salesInvoiceCancel";
 // ─── Row shapes (subset — see SalesInvoiceDetail.tsx for the full 40-field
 // header) ───────────────────────────────────────────────────────────────
 
@@ -164,6 +168,7 @@ type SiHeader = {
   local_total_sen: number;
   total_sen: number;
   paid_sen: number;
+  credit_notes_sen?: number | null; // credit notes knocked off it (si-credit-notes); null = unread
   line_count: number;
   currency: string;
   // Finance-gated cost / margin fields (served on the detail payload; shown only
@@ -246,6 +251,9 @@ const totalOf = (h: SiHeader, items: SiItem[]): number =>
 type OrderDeposit = {
   so_doc_no: string;
   order_collected_sen: number;
+  /** On a renovation contract AutoCount had: paid there beyond what AutoCount had billed, or (below 0) billed there and
+      not paid, which the order's money pays first. No row of its own. */
+  autocount_sen?: number;
   applied_sen: number;
   transactions: Array<{
     id: string;
@@ -272,11 +280,12 @@ type OrderDeposit = {
    in one place instead of once per formula. */
 const paidOf = (h: SiHeader): number => h.paid_sen ?? 0;
 
+/* The credit notes knocked off it ride the header (credit_notes_sen) — the same three kinds of money the list nets. */
 const settledOf = (h: SiHeader, depositSen: number): number =>
-  siSettledSen(paidOf(h), depositSen);
+  siSettledSen(paidOf(h), depositSen, siCreditNotesSen(h));
 
 const outstandingOf = (h: SiHeader, items: SiItem[], depositSen: number): number =>
-  siOutstandingSen(totalOf(h, items), paidOf(h), depositSen);
+  siOutstandingSen(totalOf(h, items), paidOf(h), depositSen, siCreditNotesSen(h));
 
 // Payment-lifecycle bucket for tone + blurb.
 type Effective = "draft" | "sent" | "partial" | "paid" | "overdue" | "cancelled";
@@ -480,11 +489,12 @@ function OutstandingHeroCard({
   const total = totalOf(header, items);
   const paid = header.paid_sen ?? 0;
   const outstanding = outstandingOf(header, items, depositSen);
-  const isPaid = outstanding === 0;
+  const heroLabel = siHeroLabel(header.status, outstanding);
+  const isPaid = heroLabel !== "Outstanding";
   return (
     <div className="rounded-lg bg-sidebar px-5 py-5 text-sidebar-ink shadow-stone">
       <div className="font-mono text-[10px] font-semibold uppercase tracking-brand text-sidebar-ink-muted">
-        {isPaid ? "Paid in full" : "Outstanding"}
+        {heroLabel}
       </div>
       <div
         className={cn(
@@ -524,6 +534,9 @@ function OutstandingHeroCard({
             v={fmtMoney(depositSen, header.currency)}
             tone="success"
           />
+        )}
+        {siCreditNotesSen(header) > 0 && (
+          <HeroLine k="Credit notes" v={fmtMoney(siCreditNotesSen(header), header.currency)} tone="success" />
         )}
         <HeroLine
           k="Outstanding"
@@ -577,14 +590,17 @@ function HeroLine({
 // ─── Main page ─────────────────────────────────────────────────────────────
 
 export function SalesInvoiceDetailV2() {
-  const { id } = useParams<{ id: string }>();
-  /* Renovation mode (mig 0116): project, building, unit and line rooms copied from the SO / DO. */
-  const reno = useRenoDocInfo("si", id);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const detail = useSalesInvoiceDetail(id ?? null);
+  const detail = useSalesInvoiceDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.salesInvoice?.id;
+  useDocNumberInAddress(SALES_INVOICE_REF, docRef, detail.data);
+  /* Renovation mode (mig 0116): project, building, unit and line rooms copied from the SO / DO. */
+  const reno = useRenoDocInfo("si", id);
   const updateStatus = useUpdateSalesInvoiceStatus();
   const { nameOf: salespersonNameOf } = useStaffLookup();
   const notify = useNotify();
@@ -710,7 +726,7 @@ export function SalesInvoiceDetailV2() {
 
   useSetBreadcrumbs([
     { label: "Sales Invoices", to: "/scm/sales-invoices" },
-    { label: salesInvoice?.invoice_number ?? id ?? "Sales Invoice" },
+    { label: salesInvoice?.invoice_number ?? docRef ?? "Sales Invoice" },
   ]);
 
   const eff = salesInvoice ? effectiveOf(salesInvoice, items, depositSen) : null;
@@ -781,7 +797,7 @@ export function SalesInvoiceDetailV2() {
     if (
       await askConfirm({
         title: `Cancel invoice ${salesInvoice.invoice_number}?`,
-        body: "This reverses any posted revenue via a contra JE. You can reopen it later.",
+        body: siCancelBody(salesInvoice.paid_sen, (sen) => fmtMoney(sen, salesInvoice.currency), salesInvoice.debtor_name),
         confirmLabel: "Cancel invoice",
         danger: true,
       })
@@ -794,6 +810,16 @@ export function SalesInvoiceDetailV2() {
   // transition; both were skipped on draft create. Mirrors the SO/DO Confirm.
   const doConfirm = async () => {
     if (!salesInvoice) return;
+    /* Confirm posts revenue with the SAVED invoice date: with the details still open, a typed date was ignored. */
+    if (editingHeader) {
+      void notify({
+        title: "Save your changes first",
+        body: "You changed the invoice details. Press Save (or Cancel to drop the changes), then Confirm, so the invoice is issued with the date you see.",
+        tone: "info",
+      });
+      headerSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
     if (
       await askConfirm({
         title: `Confirm ${salesInvoice.invoice_number}?`,
@@ -1117,7 +1143,7 @@ export function SalesInvoiceDetailV2() {
   ];
 
   // ── Loading / error states ───────────────────────────────────────────
-  if (!id) {
+  if (!docRef) {
     return (
       <div className="p-8 text-center text-ink-muted">
         No sales invoice specified.
@@ -1187,11 +1213,7 @@ export function SalesInvoiceDetailV2() {
           <span className="font-mono text-[12.5px] font-semibold text-sidebar-ink">
             {salesInvoice.invoice_number}
           </span>
-          <button
-            type="button"
-            className="text-sidebar-ink-muted"
-            aria-label="More actions"
-          >
+          <button type="button" className={PHONE_MORE_BUTTON} aria-label="More actions" aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)}>
             <MoreHorizontal size={18} />
           </button>
         </div>
@@ -1213,7 +1235,7 @@ export function SalesInvoiceDetailV2() {
       </div>
 
       {/* ─── Desktop sticky header ─────────────────────────────────── */}
-      <div className="sticky top-0 z-10 -mx-4 hidden border-b border-border bg-bg/95 px-4 py-4 backdrop-blur-sm sm:-mx-6 sm:px-6 md:block">
+      <div className={phoneMoreHeaderClass(moreOpen)}>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
             <button
@@ -1388,7 +1410,7 @@ export function SalesInvoiceDetailV2() {
                 <DateField fullWidth value={hdrDueDate} onChange={(iso) => setHdrDueDate(iso)} />
               </label>
               <label className="flex flex-col gap-1 sm:col-span-3">
-                <span className="text-[12px] text-ink-muted">Notes</span>
+                <span className="text-[12px] text-ink-muted">Remarks</span>
                 <textarea
                   value={hdrNotes}
                   rows={2}
@@ -1411,16 +1433,16 @@ export function SalesInvoiceDetailV2() {
             On md+ the dark aside hero replaces this. */}
         <div className="mb-3 rounded-lg border border-border bg-surface p-4 shadow-stone md:hidden">
           <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
-            {outstanding === 0 ? "Paid in full" : "Outstanding"}
+            {siHeroLabel(salesInvoice.status, outstanding)}
           </div>
           <div
             className={cn(
               "mt-1 font-money text-[26px] font-bold leading-none tracking-tight",
-              outstanding === 0 ? "text-synced" : "text-err"
+              isCancelled ? "text-ink-muted" : outstanding === 0 ? "text-synced" : "text-err"
             )}
           >
             {fmtMoney(
-              outstanding === 0 ? total : outstanding,
+              isCancelled || outstanding === 0 ? total : outstanding,
               salesInvoice.currency
             )}
           </div>
@@ -1752,6 +1774,18 @@ export function SalesInvoiceDetailV2() {
                   .
                 </p>
                 <div className="divide-y divide-border">
+                  {(orderDeposit.autocount_sen ?? 0) !== 0 && (
+                    <div className="flex items-center justify-between gap-3 px-1 py-2 text-[13px]">
+                      <span className="text-ink-muted">
+                        {(orderDeposit.autocount_sen ?? 0) > 0
+                          ? "Paid in AutoCount before go-live, beyond what AutoCount had billed"
+                          : "Billed in AutoCount and not paid before go-live, so paid first"}
+                      </span>
+                      <span className="font-money font-semibold text-ink">
+                        {fmtMoney(orderDeposit.autocount_sen ?? 0, salesInvoice.currency)}
+                      </span>
+                    </div>
+                  )}
                   {orderDeposit.transactions.map((t) => (
                     <div key={t.id} className="flex items-center justify-between gap-3 px-1 py-2 text-[13px]">
                       <span className="text-ink-muted">

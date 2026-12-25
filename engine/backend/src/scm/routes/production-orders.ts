@@ -4,7 +4,8 @@
    production order shares no state with them: no SO quota (po_qty_picked), no allocations, no AutoCount, no GRN lock, no
    amendments, no email to a supplier. An order made from a PO to INHOUSE is created by the trigger in that migration. */
 
-import { Hono } from 'hono';
+import { runScmPgCommand } from '../lib/pg-supabase-transaction';
+import { Hono, type Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { supabaseAuth } from '../middleware/auth';
 import { PO_STATUS_BUCKETS } from '../lib/po-status-buckets';
@@ -25,6 +26,7 @@ import { todayMyt } from '../lib/my-time';
 import { mintMonthlyDocNo, insertWithDocNoRetry } from '../lib/doc-no';
 import { readStatusCounts } from '../lib/status-counts';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix, requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
+import { PRODUCTION_ORDER_DOC, resolveDocId } from '../lib/doc-ref';
 import { enrichLinesWithFabricSupplierCode } from '../lib/fabric-supplier-code';
 import { signSoItemPhotoUrl, soItemPhotoBindings } from '../lib/r2';
 import { baseKeyOf, thumbKeyFor } from '../../services/photoThumbs';
@@ -44,14 +46,20 @@ import { isBuiltInCategory } from '../lib/unit-bound-sku';
 import { loadLeadBuffers } from '../../services/agents/procurement-learning';
 import { paginateAll, chunkIn } from '../lib/paginate-all';
 import { pgrestInList } from '../lib/pgrest-in-list';
+import { escapeForOr } from '../lib/postgrest-search';
 import { klToday, materialDates } from '../lib/production-material-dates';
 import { scmAreaAllows } from '../middleware/area-guard';
 import { checkReturn, filterProductionTab, holidaySet, materialPoWarehouse, materialVerdict, progressOf, stockStatusOf, validHours, wholeNeed, type MaterialState, type PoLink, type ReturnLine } from '../lib/renovation-production';
-import { filterProductionList } from '../lib/production-list-read';
+import { filterProductionList, withProductionSearch } from '../lib/production-list-read';
+import { materialsToOrder, type PickerMaterial, type PickerOrder, type PickerPoLine, type PickerSupplier } from '../lib/renovation-material-picker';
 import { PRODUCTION_DOC, issueMaterials, returnMaterial, reverseIssues } from '../lib/renovation-production-stock';
+import { deferAllocationRecompute } from '../lib/stock-allocation-job';
 import { voChangeWaiting } from '../lib/renovation-po-change-guard';
 import { refuseWithoutWriting } from '../lib/no-write-refusal';
+import { resolveCreatorStaffId } from '../lib/salesScope';
 import { heldSoBehindLines, soOnHoldResponse } from '../lib/source-document-gates';
+import { projectChange, projectOfSoLines, readNamedProject } from '../lib/po-project';
+import { listProjectsHandler } from '../../conts/project-limit-routes';
 import { actualMinutesByOrder, entryAddHandler, entryDeleteHandler, entryEditHandler, hoursGetHandler, stopRunningTimers, timerStartHandler, timerStopHandler } from './production-hours';
 
 export const productionOrders = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -80,7 +88,8 @@ async function builtInAmong(sb: Variables['supabase'], companyId: number, codes:
 export const builtInRefusal = (code: string) => ({ error: 'built_in_no_production', message: `${code} is Built-in: it goes on a PO from MRP, not a production order.` });
 
 const toProduction = (select: string): string => select.replace('items:purchase_order_items', 'items:production_order_items');
-const PRODUCTION_COLS = 'production_time_days, production_time_hours, plan_start, actual_start_at, project_id, source_po_id';
+// project_id comes with PO_HEADER_COLS, which every read below puts in front of these.
+const PRODUCTION_COLS = 'production_time_days, production_time_hours, plan_start, actual_start_at, source_po_id';
 const PRODUCTION_LIST_SELECT = `${toProduction(PO_LIST_SELECT)}, ${PRODUCTION_COLS}`;
 export const productionListSelect = (f: Parameters<typeof poListSelect>[0]): string => `${toProduction(poListSelect(f))}, ${PRODUCTION_COLS}`;
 
@@ -289,7 +298,7 @@ productionOrders.get('/', async (c) => {
     const psRaw = Number(c.req.query('pageSize'));
     pageSize = Number.isFinite(psRaw) && psRaw > 0 ? Math.min(100, Math.max(1, Math.trunc(psRaw))) : 50;
 
-    const filters = readPoListFilters((k) => c.req.query(k));
+    const filters = await withProductionSearch(supabase, c, readPoListFilters((k) => c.req.query(k)));
     const q = filterProductionList(
       orderPoList(supabase.from('production_orders').select(productionListSelect(filters), { count: 'exact' }), filters.sort),
       filters,
@@ -348,6 +357,22 @@ productionOrders.get('/', async (c) => {
        Date, ...) — the same read the export uses (lib/po-line-export.ts), so the
        screen and the file agree cell for cell. The legacy unpaged path does not
        carry them: its callers never render a line column. */
+    /* Each order's customer, from its lines' sales orders, for the list's "project - customer" heading (owner,
+       24 Nov 2026). A label: a failed read leaves it blank rather than failing the list. */
+    type SoHead = { debtor_name: string | null };
+    type SoLine = { so: SoHead | SoHead[] | null };
+    type OrderSo = { production_order_id: string; so: SoLine | SoLine[] | null };
+    const one = <T,>(v: T | T[] | null): T | null => (Array.isArray(v) ? v[0] ?? null : v);
+    const customers = await chunkIn<OrderSo>(stamped.rows.map((r) => r.id), (batch, from, to) =>
+      supabase.from('production_order_items').select('production_order_id, so:mfg_sales_order_items!inner (so:mfg_sales_orders!inner (debtor_name))')
+        .in('production_order_id', batch).order('id').range(from, to));
+    if (customers.error) console.error('[production-orders list] customers not read; headings show the project only', customers.error.message);
+    const customerOf = new Map<string, string>();
+    for (const l of customers.data) {
+      const name = one(one(l.so)?.so ?? null)?.debtor_name?.trim();
+      if (name && !customerOf.has(l.production_order_id)) customerOf.set(l.production_order_id, name);
+    }
+    for (const r of stamped.rows) (r as Record<string, unknown>).customer_name = customerOf.get(r.id) ?? null;
     const withLines = await attachPoLines(supabase, c, stamped.rows);
     if (withLines.error) return c.json({ error: 'lines_read_failed', reason: withLines.error }, 500);
     await attachMaterialReadiness(c, supabase, withLines.rows as Array<Record<string, unknown>>, activeCompanyId(c) ?? null);
@@ -395,13 +420,13 @@ async function loadLinkedSo(sb: any, c: any, items: Array<{ so_item_id?: string 
 }
 
 productionOrders.get('/export/rows', async (c) => {
-  const out = await buildPoExportRows(c.get('supabase'), c, readPoListFilters((k) => c.req.query(k)), VALID_STATUSES);
+  const out = await buildPoExportRows(c.get('supabase'), c, await withProductionSearch(c.get('supabase'), c, readPoListFilters((k) => c.req.query(k))), VALID_STATUSES);
   if (out.error !== null) return c.json({ error: 'export_failed', reason: out.error }, 500);
   return c.json(out);
 });
 
 productionOrders.get('/facets', async (c) => {
-  const out = await buildPoFacets(c.get('supabase'), c, readPoListFilters((k) => c.req.query(k)), VALID_STATUSES);
+  const out = await buildPoFacets(c.get('supabase'), c, await withProductionSearch(c.get('supabase'), c, readPoListFilters((k) => c.req.query(k))), VALID_STATUSES);
   if (out.error !== null) return c.json({ error: 'facets_failed', reason: out.error }, 500);
   return c.json(out);
 });
@@ -434,15 +459,68 @@ productionOrders.get('/links', async (c) => {
 });
 
 /* The raw material SKUs a material can be: the catalog's Raw material category. */
-productionOrders.get('/raw-skus', async (c) => {
+const RAW_SKU_DEFAULT_LIMIT = 50;
+const RAW_SKU_MAX_LIMIT = 100;
+const RAW_SKU_MAX_TERM_LENGTH = 100;
+const RAW_SKU_MAX_BINDING_MATCHES = 300;
+
+const clampedInt = (raw: string | undefined, fallback: number, max: number): number => {
+  const parsed = Math.floor(Number(raw));
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, max) : fallback;
+};
+
+/* Item codes whose supplier binding matches the term: the supplier SKU, or a supplier whose code or name matches. */
+async function boundCodesMatching(sb: Variables['supabase'], companyId: number, term: string): Promise<{ codes: string[]; error: string | null }> {
+  const { data: matchedSuppliers, error: supplierError } = await scopeToCompanyId(sb.from('suppliers').select('id').or(`code.ilike.%${term}%,name.ilike.%${term}%`), companyId).limit(RAW_SKU_MAX_BINDING_MATCHES);
+  if (supplierError) return { codes: [], error: supplierError.message };
+  const supplierIds = (matchedSuppliers as Array<{ id: string }>).map((s) => s.id);
+  const bindingTerms = [`supplier_sku.ilike.%${term}%`, ...(supplierIds.length > 0 ? [`supplier_id.in.${pgrestInList(supplierIds)}`] : [])];
+  const { data: matchedBindings, error: bindingError } = await scopeToCompanyId(
+    sb.from('supplier_material_bindings').select('item_code').eq('material_kind', 'mfg_product').or(bindingTerms.join(',')), companyId,
+  ).order('item_code').limit(RAW_SKU_MAX_BINDING_MATCHES);
+  if (bindingError) return { codes: [], error: bindingError.message };
+  return { codes: [...new Set((matchedBindings as Array<{ item_code: string }>).map((b) => b.item_code))], error: null };
+}
+
+export async function rawSkusHandler(c: Context<{ Bindings: Env; Variables: Variables }>): Promise<Response> {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
-  const { data, error } = await paginateAll<{ code: string; name: string | null; uom: string | null }>((from, to) =>
-    scopeToCompanyId(c.get('supabase').from('mfg_products').select('code, name, uom').eq('category', RAW_CATEGORY).eq('status', 'ACTIVE'), co.companyId)
-      .order('code').range(from, to) as never);
+  const sb = c.get('supabase');
+  const term = escapeForOr((c.req.query('q') ?? '').trim().slice(0, RAW_SKU_MAX_TERM_LENGTH));
+  const wantedCodes = (c.req.queries('codes') ?? []).map((code: string) => code.trim()).filter(Boolean).slice(0, RAW_SKU_MAX_LIMIT);
+  const limit = wantedCodes.length > 0 ? wantedCodes.length : clampedInt(c.req.query('limit'), RAW_SKU_DEFAULT_LIMIT, RAW_SKU_MAX_LIMIT);
+
+  let query = scopeToCompanyId(sb.from('mfg_products').select('code, name, uom', { count: 'exact' }).eq('category', RAW_CATEGORY).eq('status', 'ACTIVE'), co.companyId);
+  if (wantedCodes.length > 0) {
+    query = query.filter('code', 'in', pgrestInList(wantedCodes));
+  } else if (term) {
+    const bound = await boundCodesMatching(sb, co.companyId, term);
+    if (bound.error) return c.json({ error: 'load_failed', reason: bound.error }, 500);
+    query = query.or([`code.ilike.%${term}%`, `name.ilike.%${term}%`, ...(bound.codes.length > 0 ? [`code.in.${pgrestInList(bound.codes)}`] : [])].join(','));
+  }
+  const { data, count, error } = await query.order('code').range(0, limit);
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
-  return c.json({ skus: data ?? [] });
-});
+  const rows = data as Array<{ code: string; name: string | null; uom: string | null }>;
+  const skus = rows.slice(0, limit);
+
+  const { data: binds, error: bindErr } = await readMfgProductBindings<{ item_code: string; supplier_id: string; supplier_sku: string | null }>(sb, {
+    codes: skus.map((s) => s.code), companyId: co.companyId, select: 'item_code, supplier_id, supplier_sku',
+  });
+  if (bindErr) return c.json({ error: 'load_failed', reason: bindErr.message }, 500);
+  const { data: sups, error: supErr } = await chunkIn<PickerSupplier>([...new Set(binds.map((b) => b.supplier_id))], (batch, from, to) =>
+    scopeToCompanyId(sb.from('suppliers').select('id, code, name').in('id', batch), co.companyId).order('id').range(from, to));
+  if (supErr) return c.json({ error: 'load_failed', reason: supErr.message }, 500);
+  const supById = new Map(sups.map((s) => [s.id, s]));
+  /* Bindings arrive main supplier first, so each list keeps the main one at the front. */
+  const suppliersOf = new Map<string, Array<{ code: string; name: string | null; sku: string | null }>>();
+  for (const b of binds) {
+    const s = supById.get(b.supplier_id);
+    if (s) suppliersOf.set(b.item_code, [...(suppliersOf.get(b.item_code) ?? []), { code: s.code, name: s.name, sku: b.supplier_sku }]);
+  }
+  return c.json({ skus: skus.map((s) => ({ ...s, suppliers: suppliersOf.get(s.code) ?? [] })), total: count ?? skus.length, more: rows.length > limit });
+}
+productionOrders.get('/raw-skus', rawSkusHandler);
+productionOrders.get('/project-options', listProjectsHandler);
 
 const rawSkuOf = async (sb: any, companyId: number, code: string) => {
   const { data } = await scopeToCompanyId(sb.from('mfg_products').select('code, name, uom, category').eq('code', code), companyId).limit(1);
@@ -531,6 +609,80 @@ productionOrders.delete('/sku-composition/:rowId', async (c) => {
   return c.json({ ok: true });
 });
 
+/* Purchase Orders > Transfer from Production Order (owner, 23 Nov 2026): every raw material of an open order still to be
+   bought. Only orders /material-pos accepts are listed (submitted, not held), so a ticked line can always be ordered. */
+productionOrders.get('/materials-to-order', async (c) => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const sb = c.get('supabase');
+  const { data: orderRows, error: orderErr } = await paginateAll<PickerOrder>((from, to) =>
+    scopeToCompanyId(sb.from('production_orders').select('id, po_number, project_id, purchase_location_id').eq('status', 'SUBMITTED').eq('on_hold', false), co.companyId)
+      .order('id').range(from, to));
+  if (orderErr) return c.json({ error: 'load_failed', reason: orderErr.message }, 500);
+  const orders = new Map((orderRows ?? []).map((o) => [o.id, o]));
+  if (orders.size === 0) return c.json({ rows: [] });
+  const orderIds = [...orders.keys()];
+  const { data: materials, error: matErr } = await chunkIn<PickerMaterial>(orderIds, (batch, from, to) =>
+    scopeToCompanyId(sb.from('production_order_materials')
+      .select('id, production_order_id, item_code, description, uom, qty_needed, processing_date, delivery_date, warehouse_id')
+      .in('production_order_id', batch), co.companyId).order('id').range(from, to));
+  if (matErr) return c.json({ error: 'load_failed', reason: matErr.message }, 500);
+  if (materials.length === 0) return c.json({ rows: [] });
+  const { data: poLines, error: lineErr } = await chunkIn<PickerPoLine>(materials.map((m) => m.id), async (batch, from, to) => {
+    const r = await sb.from('purchase_order_items').select('production_material_id, qty, po:purchase_orders!inner (status)')
+      .in('production_material_id', batch).order('id').range(from, to);
+    /* A to-one embed: PostgREST answers an object, the generated type says an array. */
+    return { data: r.data as unknown as PickerPoLine[] | null, error: r.error };
+  });
+  if (lineErr) return c.json({ error: 'load_failed', reason: lineErr.message }, 500);
+
+  const codes = [...new Set(materials.map((m) => m.item_code))];
+  const { data: binds, error: bindErr } = await readMfgProductBindings<{ item_code: string; supplier_id: string }>(sb, {
+    codes, companyId: co.companyId, select: 'item_code, supplier_id',
+  });
+  if (bindErr) return c.json({ error: 'load_failed', reason: bindErr.message }, 500);
+  /* Bindings arrive main supplier first: the first per code is the one /material-pos orders from. */
+  const supplierIdOf = new Map<string, string>();
+  for (const b of binds) if (!supplierIdOf.has(b.item_code)) supplierIdOf.set(b.item_code, b.supplier_id);
+  const { data: sups, error: supErr } = await chunkIn<PickerSupplier>([...new Set(supplierIdOf.values())], (batch, from, to) =>
+    scopeToCompanyId(sb.from('suppliers').select('id, code, name').in('id', batch), co.companyId).order('id').range(from, to));
+  if (supErr) return c.json({ error: 'load_failed', reason: supErr.message }, 500);
+  const supById = new Map(sups.map((s) => [s.id, s]));
+  const mainSupplierOf = new Map<string, PickerSupplier>();
+  for (const [code, id] of supplierIdOf) { const s = supById.get(id); if (s) mainSupplierOf.set(code, s); }
+
+  const projectIds = [...new Set([...orders.values()].map((o) => o.project_id).filter((p): p is number => p != null))];
+  const projectOf = new Map<number, { code: string | null; name: string | null }>();
+  if (projectIds.length > 0) {
+    const { data: projects } = await chunkIn<{ id: number; code: string | null; name: string | null }, number>(projectIds, (batch, from, to) =>
+      sb.schema('public').from('projects').select('id, code, name').in('id', batch).order('id').range(from, to));
+    for (const p of projects) projectOf.set(Number(p.id), { code: p.code, name: p.name });
+  }
+  const { data: items } = await chunkIn<{ production_order_id: string; so_item_id: string | null }>(orderIds, (batch, from, to) =>
+    sb.from('production_order_items').select('production_order_id, so_item_id').in('production_order_id', batch).not('so_item_id', 'is', null).order('id').range(from, to));
+  const soItemIds = [...new Set(items.map((i) => i.so_item_id).filter((x): x is string => Boolean(x)))];
+  const { data: soLines } = await chunkIn<{ id: string; doc_no: string }>(soItemIds, (batch, from, to) =>
+    scopeToCompanyId(sb.from('mfg_sales_order_items').select('id, doc_no').in('id', batch), co.companyId).order('id').range(from, to));
+  const docOfItem = new Map(soLines.map((l) => [l.id, l.doc_no]));
+  const soDocsOf = new Map<string, string[]>();
+  for (const i of items) {
+    const doc = i.so_item_id ? docOfItem.get(i.so_item_id) : undefined;
+    if (!doc) continue;
+    const list = soDocsOf.get(i.production_order_id) ?? [];
+    if (!list.includes(doc)) list.push(doc);
+    soDocsOf.set(i.production_order_id, list);
+  }
+  /* Where /material-pos would deliver it, so the New PO form opens on that Purchase Location. */
+  const { data: wh } = await scopeToCompanyId(sb.from('warehouses').select('id, code, is_default').eq('is_active', true), co.companyId).order('code');
+  const warehouses = (wh ?? []) as Array<{ id: string; code: string; is_default: boolean | null }>;
+  const codeOfWh = new Map(warehouses.map((w) => [w.id, w.code]));
+  const warehouseOf = (m: PickerMaterial): string | null => {
+    const id = materialPoWarehouse([m.warehouse_id, orders.get(m.production_order_id)?.purchase_location_id], warehouses);
+    return id ? codeOfWh.get(id) ?? null : null;
+  };
+  return c.json({ rows: materialsToOrder({ materials, orders, poLines, mainSupplierOf, projectOf, soDocsOf, warehouseOf }) });
+});
+
 /* ── MRP shortages -> raw-material POs ──
    MRP's Proceed PO sends raw-material picks here; SO picks keep going to /mfg-purchase-orders/from-sos. Each PO goes
    through createMfgPurchaseOrderHandler, the create a PO typed by hand goes through, and lands as MRP's POs do:
@@ -539,7 +691,7 @@ productionOrders.post('/material-pos', async (c) => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
-  const b = (await c.req.json().catch(() => ({}))) as { picks?: Array<{ materialId?: string; qty?: number; supplierId?: string | null }>; expectedAt?: string; mode?: string };
+  const b = (await c.req.json().catch(() => ({}))) as { picks?: Array<{ materialId?: string; qty?: number; supplierId?: string | null }>; expectedAt?: string; mode?: string; asDraft?: boolean };
   const picks = (b.picks ?? []).filter((p) => p.materialId && Number(p.qty) > 0);
   if (picks.length === 0) return c.json({ error: 'validation', message: 'Nothing to order.' }, 422);
   const ids = picks.map((p) => String(p.materialId));
@@ -606,6 +758,7 @@ productionOrders.post('/material-pos', async (c) => {
         materialKind: 'mfg_product', itemCode: g.itemCode, materialName: g.name, description: g.name, qty: g.qty,
         unitPriceSen: g.unitPriceSen, deliveryDate: g.deliveryDate, warehouseId: g.warehouseId,
       })),
+      asDraft: b.asDraft === true,
     };
     const out = await callHandler(c, createMfgPurchaseOrderHandler, body) as unknown as { json: { id?: string; poNumber?: string } & Record<string, unknown>; status: number };
     if (out.status >= 300 || !out.json.id) return c.json({ ...out.json, created }, out.status as 409);
@@ -665,8 +818,10 @@ productionOrders.get('/workers', async (c) => {
 });
 
 productionOrders.get('/:id', async (c) => {
-  const id = c.req.param('id');
   const supabase = c.get('supabase');
+  const resolved = await resolveDocId(PRODUCTION_ORDER_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), supabase);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
   const [headerRes, itemsRes] = await Promise.all([
     scopeToCompany(supabase.from('production_orders')
       .select(`${PO_HEADER_COLS}, ${PRODUCTION_COLS}, actual_start_by_name, completion_grn_id, completion_do_id, completion_step, completion_error, supplier:suppliers(id, code, name, contact_person, phone, email, address)`)
@@ -791,9 +946,14 @@ productionOrders.delete('/:id/materials/:materialId', async (c) => {
   const m = await materialOf(sb, co.companyId, c.req.param('id'), c.req.param('materialId'));
   if (!m) return c.json(NOT_THIS_COMPANY, 404);
   if (m.qty_issued > 0) return c.json({ error: 'validation', message: `${m.item_code} has left stock: use Return stock instead.` }, 409);
-  const { count, error: refErr } = await sb.from('purchase_order_items').select('id', { count: 'exact', head: true }).eq('production_material_id', m.id);
+  const { data: poLines, error: refErr } = await sb.from('purchase_order_items').select('id, po:purchase_orders!inner (status)').eq('production_material_id', m.id);
   if (refErr) return c.json({ error: 'load_failed', reason: refErr.message }, 500);
-  if ((count ?? 0) > 0) return c.json({ error: 'validation', message: `${m.item_code} is on a purchase order, so it stays here.` }, 409);
+  const linkedPoLines = poLines as unknown as Array<{ id: string; po: { status: string } | null }>;
+  if (linkedPoLines.some((line) => line.po?.status !== 'CANCELLED')) return c.json({ error: 'validation', message: `${m.item_code} is on a purchase order, so it stays here.` }, 409);
+  if (linkedPoLines.length > 0) {
+    const { error: unlinkErr } = await sb.from('purchase_order_items').update({ production_material_id: null }).in('id', linkedPoLines.map((line) => line.id));
+    if (unlinkErr) return c.json({ error: 'delete_failed', reason: unlinkErr.message }, 500);
+  }
   const { error } = await sb.from('production_order_materials').delete().eq('id', m.id);
   if (error) return c.json({ error: 'delete_failed', reason: error.message }, 500);
   await recordEntityAudit(sb, {
@@ -867,6 +1027,13 @@ const createProductionOrder = async (c: any) => {
     if (!VALID_KINDS.has(it.materialKind as string)) return refuseWithoutWriting(c, { error: 'invalid_material_kind', reason: `Line ${i + 1}` }, 400);
     if (!it.itemCode || !it.materialName) return refuseWithoutWriting(c, { error: 'item_code_required', reason: `Line ${i + 1}` }, 400);
   }
+  const formProject = await readNamedProject(supabase, activeCompanyId(c), body.projectId);
+  if (!formProject.ok) return refuseWithoutWriting(c, formProject.body, formProject.status);
+  const soItemIds = items.map((orderLine) => orderLine.soItemId).filter((soItemId): soItemId is string => typeof soItemId === 'string' && soItemId !== '');
+  const soProject = await projectOfSoLines(supabase, activeCompanyId(c), soItemIds);
+  if (soProject.error) return refuseWithoutWriting(c, { error: 'load_failed', reason: soProject.error }, 500);
+  const orderProject = soProject.projectId == null ? formProject : await readNamedProject(supabase, activeCompanyId(c), soProject.projectId);
+  if (!orderProject.ok) return refuseWithoutWriting(c, orderProject.body, orderProject.status);
   let subtotal = 0;
   const itemRows = items.map((it) => {
     const qty = Math.max(0, Number(it.qty ?? 0));
@@ -892,8 +1059,8 @@ const createProductionOrder = async (c: any) => {
     company_id: activeCompanyId(c), supplier_id: supplierId, status: asDraft ? 'DRAFT' : 'SUBMITTED', submitted_at: asDraft ? null : new Date().toISOString(),
     currency, expected_at: expectedAt, supplier_delivery_date_2: headerD2, supplier_delivery_date_3: headerD3, supplier_delivery_date_4: headerD4,
     production_time_days: productionTime(body.productionTimeDays), production_time_hours: productionTime(body.productionTimeHours),
-    plan_start: dateOrNull(body.planStart),
-    notes: (body.notes as string | undefined) ?? null, subtotal_sen: subtotal, tax_sen: 0, total_sen: subtotal, created_by: user.id, purchase_location_id: purchaseLocationId,
+    plan_start: dateOrNull(body.planStart), project_id: orderProject.project?.id ?? null,
+    notes: (body.notes as string | undefined) ?? null, subtotal_sen: subtotal, tax_sen: 0, total_sen: subtotal, created_by: await resolveCreatorStaffId(supabase, c.get('houzsUser')?.id, user.id), purchase_location_id: purchaseLocationId,
   };
   /* The column's default is the database's UTC date, a day behind in Malaysia until 8am. */
   headerInsert.po_date = body.poDate || todayMyt();
@@ -918,7 +1085,7 @@ const createProductionOrder = async (c: any) => {
   await recordEntityAudit(supabase, {
     entityType: 'PRODUCTION_ORDER', entityId: header.id, entityDocNo: header.po_number, action: 'CREATE', actor: c.get('houzsUser'), companyId: activeCompanyId(c),
     statusSnapshot: String(headerInsert.status),
-    fieldChanges: compactChanges([fieldChange('status', null, headerInsert.status), fieldChange('supplierId', null, supplierId), fieldChange('totalSen', null, subtotal), fieldChange('lineCount', null, itemRows.length)]),
+    fieldChanges: compactChanges([fieldChange('status', null, headerInsert.status), fieldChange('supplierId', null, supplierId), fieldChange('totalSen', null, subtotal), fieldChange('lineCount', null, itemRows.length), ...await projectChange(supabase, null, orderProject.project)]),
   });
   return c.json({ id: header.id, poNumber: header.po_number }, 201);
 };
@@ -1351,6 +1518,7 @@ const START_CLEARED = { actual_start_at: null, actual_start_by: null, actual_sta
 export async function undoStart(c: any, sb: any, orderId: string): Promise<string | null> {
   const back = await reverseIssues(sb, orderId, c.get('user')?.id ?? null);
   if (!back.ok) return back.reason;
+  deferAllocationRecompute(c, sb, 'production-undo-start');
   /* No longer started: nobody stays on the clock, or the timer would run on hidden and block the next Start's time. */
   await stopRunningTimers(sb, orderId, actorName(c));
   const { error } = await sb.from('production_order_workers').delete().eq('production_order_id', orderId).eq('how', 'STARTED');
@@ -1719,6 +1887,8 @@ productionOrders.post('/:id/start', async (c) => {
   const now = new Date().toISOString();
   const { error: startErr } = await sb.from('production_orders').update({ actual_start_at: now, actual_start_by: staffId, actual_start_by_name: name, start_lock_at: null, updated_at: now }).eq('id', id);
   if (startErr) return c.json({ error: 'update_failed', reason: startErr.message }, 500);
+  /* Start takes stock out like a DO does, so the SO lines that counted on it are walked again (after the answer). */
+  if (issued.issuedLines > 0) deferAllocationRecompute(c, sb, 'production-start');
   const { data: named } = await sb.from('production_order_workers').select('name').eq('production_order_id', id);
   if (!((named ?? []) as Array<{ name: string }>).some((w) => w.name.toLowerCase() === name.toLowerCase())) {
     await sb.from('production_order_workers').insert({ production_order_id: id, company_id: co.companyId, person_key: `user:${String(c.get('houzsUser')?.id ?? name)}`, name, how: 'STARTED', created_by: staffId });
@@ -1758,6 +1928,7 @@ productionOrders.post('/:id/request-more', async (c) => {
     await sb.from('production_order_materials').delete().eq('id', materialId);
     return c.json({ error: 'stock_failed', message: issued.reason }, 409);
   }
+  if (issued.issuedLines > 0) deferAllocationRecompute(c, sb, 'production-request-more');
   await recordEntityAudit(sb, {
     entityType: 'PRODUCTION_ORDER', entityId: order.id, entityDocNo: order.po_number, action: 'UPDATE', actor: c.get('houzsUser'), companyId: co.companyId, statusSnapshot: order.status,
     note: `Requested more: ${wholeNeed(qty)} ${code}`, fieldChanges: [],
@@ -1788,7 +1959,10 @@ productionOrders.post('/:id/return-stock', async (c) => {
   for (const l of lines) {
     const m = byId.get(l.materialId)!;
     const problem = await returnMaterial(sb, { m, qty: l.qty, warehouseId: l.warehouseId, poNumber: order.po_number, companyId: co.companyId, performedBy: c.get('user')?.id ?? null });
-    if (problem) return c.json({ error: 'stock_failed', message: moved > 0 ? `${moved} line(s) went back. ${problem}` : problem, moved }, 409);
+    if (problem) {
+      if (moved > 0) deferAllocationRecompute(c, sb, 'production-return');
+      return c.json({ error: 'stock_failed', message: moved > 0 ? `${moved} line(s) went back. ${problem}` : problem, moved }, 409);
+    }
     m.qty_returned += l.qty;
     moved += 1;
   }
@@ -1796,6 +1970,7 @@ productionOrders.post('/:id/return-stock', async (c) => {
     entityType: 'PRODUCTION_ORDER', entityId: order.id, entityDocNo: order.po_number, action: 'UPDATE', actor: c.get('houzsUser'), companyId: co.companyId, statusSnapshot: order.status,
     note: `Returned stock: ${lines.map((l) => `${l.qty} ${byId.get(l.materialId)!.item_code}`).join(', ')}`, fieldChanges: [],
   });
+  deferAllocationRecompute(c, sb, 'production-return');
   return c.json({ ok: true, moved });
 });
 
@@ -1813,14 +1988,20 @@ productionOrders.put('/:id/workers', async (c) => {
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const known = new Map(((roster ?? []) as Array<{ id: string; name: string; trade: string | null }>).map((w) => [w.id, w]));
   if (ids.some((x) => !known.has(x))) return c.json({ error: 'validation', message: 'Pick people from the list.' }, 422);
-  const { error: delErr } = await sb.from('production_order_workers').delete().eq('production_order_id', order.id).eq('how', 'ASSIGNED');
-  if (delErr) return c.json({ error: 'save_failed', reason: delErr.message }, 500);
-  if (ids.length > 0) {
-    const { error: insErr } = await sb.from('production_order_workers').upsert(ids.map((x) => ({
-      production_order_id: order.id, company_id: co.companyId, person_key: x, name: known.get(x)!.name, trade: known.get(x)!.trade, how: 'ASSIGNED', created_by: c.get('user')?.id ?? null,
-    })), { onConflict: 'production_order_id,person_key', ignoreDuplicates: true });
-    if (insErr) return c.json({ error: 'save_failed', reason: insErr.message }, 500);
-  }
+  /* One transaction (review of #1768): the assigned list is either the new one or still the old one, never empty
+     because the insert after the delete failed. */
+  const saved = await runScmPgCommand(c, async (tx) => {
+    const { error: delErr } = await tx.from('production_order_workers').delete().eq('production_order_id', order.id).eq('how', 'ASSIGNED');
+    if (delErr) return c.json({ error: 'save_failed', reason: delErr.message }, 500);
+    if (ids.length > 0) {
+      const { error: insErr } = await tx.from('production_order_workers').upsert(ids.map((x) => ({
+        production_order_id: order.id, company_id: co.companyId, person_key: x, name: known.get(x)!.name, trade: known.get(x)!.trade, how: 'ASSIGNED', created_by: c.get('user')?.id ?? null,
+      })), { onConflict: 'production_order_id,person_key', ignoreDuplicates: true });
+      if (insErr) return c.json({ error: 'save_failed', reason: insErr.message }, 500);
+    }
+    return c.json({ ok: true });
+  });
+  if (!saved.ok) return saved;
   await recordEntityAudit(sb, {
     entityType: 'PRODUCTION_ORDER', entityId: order.id, entityDocNo: order.po_number, action: 'UPDATE', actor: c.get('houzsUser'), companyId: co.companyId, statusSnapshot: order.status,
     note: `Assigned: ${ids.map((x) => known.get(x)!.name).join(', ') || 'nobody'}`, fieldChanges: [],

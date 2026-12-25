@@ -187,13 +187,14 @@ export const grnItemToEditLine = (it: OutstandingGrnItem, qty: number): EditLine
 });
 
 export const PurchaseInvoiceDetail = () => {
-  const { id } = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   /* "Add line" from the detail page. At the TOP with the other hooks: this
      editor returns early while the document loads, and a hook written below
      that return is the rules-of-hooks violation the linter caught when this
      was first pasted in per-file (docs/bugs/0853). */
   const addLineHandoff = useAddLineHandoff();
-  const detail = usePurchaseInvoiceDetail(id ?? null);
+  const detail = usePurchaseInvoiceDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.purchaseInvoice?.id;
   const updateHeader = useUpdatePurchaseInvoiceHeader();
   const addItem = useAddPurchaseInvoiceItem();
   const updateItem = useUpdatePurchaseInvoiceItem();
@@ -515,7 +516,7 @@ export const PurchaseInvoiceDetail = () => {
         if (!d.itemId) {
           // New line — free-entry (grnItemId undefined) or GRN-transferred
           // (set by addGrnLines above); the server caps/consumes either way.
-          await addItem.mutateAsync({
+          const added = await addItem.mutateAsync({
             id: pi.id,
             grnItemId:      d.grnItemId,
             materialKind:   d.materialKind,
@@ -528,6 +529,10 @@ export const PurchaseInvoiceDetail = () => {
             itemGroup:      d.category,
             variants:       Object.keys(d.variants).length ? d.variants : undefined,
           });
+          /* D20 (#1126): the draft now names the saved line, so a Save pressed again after a later line failed
+             updates it instead of adding it a second time. */
+          const addedId = (added.item as { id?: string } | undefined)?.id;
+          if (addedId) patchLine(d.rid, { itemId: addedId });
           continue;
         }
         const it = byId.get(d.itemId);
@@ -922,7 +927,7 @@ const SupplierCard = ({
                 purchase covers. Dash for stock POs (no so_item linkage). */}
             <InfoCell label="Customer DO" value={customerDos.length ? customerDos.map((d) => d.do_number).join(', ') : null} />
             <div style={{ gridColumn: 'span 2' }}>
-              <InfoCell label="Notes" value={pi.notes || null} />
+              <InfoCell label="Remarks" value={pi.notes || null} />
             </div>
           </div>
         ) : (
@@ -977,7 +982,7 @@ const SupplierCard = ({
             <DateField fullWidth className={styles.fieldInput} value={draft.dueDate} disabled={locked} onChange={(iso) => onField('dueDate', iso)}/>
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
-            <span className={styles.fieldLabel}>Notes</span>
+            <span className={styles.fieldLabel}>Remarks</span>
             <input className={styles.fieldInput} value={draft.notes} disabled={locked}
               onChange={(e) => onField('notes', e.target.value)} />
           </label>
@@ -1111,7 +1116,7 @@ const GrnLinePickerModal = ({
       display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 'var(--space-4)',
     }}>
       <div role="dialog" aria-label="Transfer lines from GRN" style={{
-        background: 'var(--c-paper, #fff)', borderRadius: 'var(--radius-md)',
+        background: 'var(--c-paper, rgb(var(--eng-surface)))', borderRadius: 'var(--radius-md)',
         border: '1px solid var(--line)', width: 'min(720px, 96vw)', maxHeight: '86vh',
         display: 'flex', flexDirection: 'column',
       }}>

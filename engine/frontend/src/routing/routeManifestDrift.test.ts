@@ -98,7 +98,14 @@ describe("executable route contract", () => {
     // 196 since 2026-11-11: +2 /scm/stock-adjustments/:id and /:id/edit (Houzs BUG-66), +2 /beta/defects and /beta/handover-checklists (TODO item 17), +1 AI usage page (TODO item 19).
     // 199 since 2026-11-19 (Conts): +1 /scm/staff-banks (staff bank details, 18 Nov), +1 /beta/site-tasks (the renovation board), +1 /scm/payment-requests/:kind/:id (a request or claim on its own page).
     // 202 since 2026-11-20 (Conts): +3 /scm/renovation/packages, /new and /:id (the Packages module).
-    expect(STAFF_ROUTE_PATTERNS).toHaveLength(202);
+    // 207 since 2026-11-21: +1 /scm/ap-invoices/duplicates, +2 /scm/finance/menu and /scm/finance/rules, +2 /scm/payment-listing and /scm/unmatched-payments (Houzs ports).
+    // 208 since 2026-11-25 (Conts): +1 /scm/commission (sales commission), +1 /scm/purchase-orders/from-production (missed on 24 Nov).
+    // 209 since 2026-11-25 (Conts): +1 /scm/my-commission (each person's own commission).
+    // 212 since 2026-12-11 (Conts): +1 /scm/staff-emails (Staff emails, finance's setup).
+    // 213 since 2026-12-14 (Conts): +1 /ai-actions (approve the AI Connector's high-risk changes).
+    // 215 since 2026-12-18 (Conts): +1 /scm/pnl (Profit and loss by department).
+    // 214 since 2026-12-23 (Conts): /scm/cleaning-pnl opens Profit and loss · Cleaning, so it is a redirect now.
+    expect(STAFF_ROUTE_PATTERNS).toHaveLength(214);
     expect(new Set(STAFF_ROUTE_PATTERNS).size).toBe(STAFF_ROUTE_PATTERNS.length);
     expect([...STAFF_ROUTE_PATTERNS].sort()).toEqual([...appPages].sort());
   });
@@ -152,7 +159,13 @@ describe("executable route contract", () => {
     // 205 since 2026-11-11: +2 stock adjustment document pages, +2 /beta/defects and /beta/handover-checklists, +1 AI usage page.
     // 208 since 2026-11-19: +1 /scm/staff-banks, +1 /beta/site-tasks, +1 /scm/payment-requests/:kind/:id.
     // 211 since 2026-11-20: +3 Packages module pages.
-    expect(ROUTE_CONTRACT).toHaveLength(211);
+    // 216 since 2026-11-21: +1 duplicates, +2 Finance To do, +2 Payment listing and Unmatched payments.
+    // 218 since 2026-11-25: +1 /scm/commission, +1 /scm/purchase-orders/from-production.
+    // 219 since 2026-11-25: +1 /scm/my-commission.
+    // 228 since 2026-12-11: +1 /scm/staff-emails.
+    // 229 since 2026-12-14: +1 /ai-actions.
+    // 231 since 2026-12-18: +1 /scm/pnl.
+    expect(ROUTE_CONTRACT).toHaveLength(231);
   });
 
   it("keeps every desktop nav destination on a live staff route", () => {
@@ -198,10 +211,11 @@ describe("mobile route drift gate", () => {
     // from a Profile row (gated via the Team hub tab).
     // 7 since 2026-09-17: /titles, the phone Titles editor (position_policy),
     // the last desktop-only Roles & Permissions surface to reach the phone.
-    expect(PROFILE_ORG_ITEMS).toHaveLength(7);
-    expect(allMobile).toHaveLength(47);
-    expect(new Set(allMobile.map((item) => item.to)).size).toBe(47);
-    expect(new Set(allMobile.map((item) => item.to.split("?")[0])).size).toBe(46);
+    // 8 since 2026-12-25 (Conts): /ai-actions, where an AI app sends a person to approve a change, opens on a phone too.
+    expect(PROFILE_ORG_ITEMS).toHaveLength(8);
+    expect(allMobile).toHaveLength(48);
+    expect(new Set(allMobile.map((item) => item.to)).size).toBe(48);
+    expect(new Set(allMobile.map((item) => item.to.split("?")[0])).size).toBe(47);
   });
 
   it("maps every declared mobile row to a real screen, never a placeholder stub", () => {

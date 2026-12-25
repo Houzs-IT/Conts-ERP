@@ -1,7 +1,7 @@
 // Vendored SLICE of apps/backend/src/lib/flow-queries.ts — ONLY the Sales-Order
 import { appendSoListFilterParams } from './so-list-filter-state';
 import type { SoListFilter } from '../../shared/so-list-filter-model';
-import { writeFailed } from './mutation-error';
+import { reportInBandFailure, writeFailed, type InBandFailure } from './mutation-error';
 import { resolveCompartmentArtUrl, loadCompartmentArt } from './sofa-compartment-art';
 // read / detail / status / mutation hooks the vendored SO list + detail pages
 // use. The full source module (~2000 lines) carries the entire SO/DO/SI/DR
@@ -40,6 +40,7 @@ import { companyHeader } from '../../../lib/activeCompany';
 import { idempotentInit } from '../../../lib/idempotency';
 import { serviceNotify } from './dialog-service';
 import { askVpBrand, type VpBrandAsk } from './vp-brand-prompt';
+import { contractNotice, refreshAfterContract, type ContractOutcome } from '../../../conts/newContract';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { prepareImageForUpload } from '../../../lib/imagePipeline';
 import { resolveLoadedSoVersion, runSoVersionedMutation } from './so-versioned-mutation';
@@ -392,6 +393,15 @@ export type SoPayment = {
   created_by: string | null;
   version: number;
   updated_at?: string | null;
+  /* The payment's official receipt (GET /:docNo/payments, payment-receipts.ts): its number and DRAFT / FORMAL, the
+     instalment invoice a renovation receipt is for, and whether finance has confirmed the money. Absent when the
+     receipts could not be read. */
+  receipt_id?: number | null;
+  or_number?: string | null;
+  or_status?: string | null;
+  sales_invoice_id?: string | null;
+  invoice_no?: string | null;
+  confirmed?: boolean;
 };
 
 export const useSalesOrderPayments = (docNo: string | null) => useQuery({
@@ -419,6 +429,19 @@ export const invalidateSoLists = (qc: ReturnType<typeof useQueryClient>) => {
   qc.invalidateQueries({ queryKey: ['mfg-sales-orders-paged'] });
 };
 
+/* A payment moved: the lists and the payments ledger above, AND the order's own detail. The detail key
+   ['mfg-sales-order-detail', docNo] is a sibling of ['mfg-sales-orders'], not under it, and it carries the
+   server's paid_sen_total; left alone it kept the old figure, so the SO PDF listed both payments under
+   PAYMENTS RECEIVED but printed "Paid to date RM 500.00" (TC-SO-2611-028, 21 Nov 2026). */
+export const invalidateSoPaymentMoved = (qc: ReturnType<typeof useQueryClient>, docNo: string) => {
+  invalidateSoLists(qc);
+  void qc.invalidateQueries({ queryKey: ['mfg-sales-order-detail', docNo] });
+  // The money panel under the payments table reads its own key; a deposit also moves the order's invoices.
+  void qc.invalidateQueries({ queryKey: ['so-money', docNo] });
+  void qc.invalidateQueries({ queryKey: ['sales-invoices'] });
+  void qc.invalidateQueries({ queryKey: ['sales-invoice-detail'] });
+};
+
 /* `idempotencyKey` is OPTIONAL and must be destructured OUT of the body — the
    rest-spread would otherwise post it as an SO field. Pass one per ORDER intent
    (see lib/idempotency.ts): the middleware then replays the first response —
@@ -433,10 +456,12 @@ export const useCreateMfgSalesOrder = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ idempotencyKey, ...body }: { idempotencyKey?: string } & Record<string, unknown>) =>
-      authedFetch<{ docNo: string; vpBrand?: VpBrandAsk }>(`/mfg-sales-orders`,
+      authedFetch<{ docNo: string; vpBrand?: VpBrandAsk; contract?: ContractOutcome } & InBandFailure>(`/mfg-sales-orders`,
         idempotentInit(idempotencyKey, { method: 'POST', body: JSON.stringify(body) })),
     onSuccess: (res) => {
       invalidateSoLists(qc);
+      reportInBandFailure('Order saved, but a payment was not recorded', res);
+      refreshAfterContract(qc, res.contract);
       /* A live order whose products name no brand: ask which brand it is for,
          for the Venture Portal (owner 2026-09-27). Not awaited -- the save is
          done, and the question is optional. lib/vp-brand-prompt.ts. */
@@ -469,17 +494,21 @@ export const useCreateMfgSalesOrder = () => {
 export const useUpdateMfgSalesOrderStatus = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ docNo, status, expectedStatus }: { docNo: string; status: string; expectedStatus: string | null }) => {
+    mutationFn: async ({ docNo, status, expectedStatus, reason }: { docNo: string; status: string; expectedStatus: string | null; reason?: string }) => {
       const version = await resolveLoadedSoVersion(qc, docNo);
-      return authedFetch<{ salesOrder: unknown; version: number; vpBrand?: VpBrandAsk }>(`/mfg-sales-orders/${docNo}/status`, {
+      return authedFetch<{ salesOrder: unknown; version: number; vpBrand?: VpBrandAsk; contract?: ContractOutcome }>(`/mfg-sales-orders/${docNo}/status`, {
         method: 'PATCH',
-        body: JSON.stringify({ status, version, expectedStatus: expectedStatus ?? undefined }),
+        body: JSON.stringify({ status, version, expectedStatus: expectedStatus ?? undefined, reason }),
       });
     },
     /* A draft just confirmed is asked which brand it is for, as a create is
        (owner 2026-09-27); the server only asks on that transition. */
     onSuccess: (res, vars) => {
       void askVpBrand(vars.docNo, res.vpBrand ?? null);
+      /* Conts: a renovation draft becomes a contract as it is confirmed (owner, 21 Dec 2026). */
+      refreshAfterContract(qc, res.contract);
+      const notice = contractNotice(vars.docNo, res.contract);
+      if (notice) void serviceNotify(notice);
     },
     onMutate: async ({ docNo, status }) => {
       const detailKey = ['mfg-sales-order-detail', docNo];
@@ -763,8 +792,8 @@ export const useAddSalesOrderPayment = () => {
     // The ['mfg-sales-orders'] root prefix-covers this SO's payments ledger and
     // header sub-queries; the paged list carries the paid / outstanding
     // aggregates a payment moves.
-    onSuccess: () => {
-      invalidateSoLists(qc);
+    onSuccess: (_data, vars) => {
+      invalidateSoPaymentMoved(qc, vars.docNo);
     },
   });
 };
@@ -783,8 +812,8 @@ export const useEditSalesOrderPayment = () => {
     // The ['mfg-sales-orders'] root prefix-covers this SO's payments ledger and
     // header sub-queries; the paged list carries the paid / outstanding
     // aggregates a payment moves.
-    onSuccess: () => {
-      invalidateSoLists(qc);
+    onSuccess: (_data, vars) => {
+      invalidateSoPaymentMoved(qc, vars.docNo);
     },
   });
 };
@@ -809,7 +838,7 @@ export const useAttachSalesOrderPaymentSlip = () => {
          this the ledger refetches but the cell keeps showing the old (or no)
          image until that key's staleTime elapses. */
       qc.invalidateQueries({ queryKey: ['payment-slip', vars.id] });
-      invalidateSoLists(qc);
+      invalidateSoPaymentMoved(qc, vars.docNo);
     },
   });
 };
@@ -828,8 +857,8 @@ export const useDeleteSalesOrderPayment = () => {
     // The ['mfg-sales-orders'] root prefix-covers this SO's payments ledger and
     // header sub-queries; the paged list carries the paid / outstanding
     // aggregates a payment moves.
-    onSuccess: () => {
-      invalidateSoLists(qc);
+    onSuccess: (_data, vars) => {
+      invalidateSoPaymentMoved(qc, vars.docNo);
     },
   });
 };
@@ -1035,6 +1064,26 @@ export async function fetchDoItemPhotoBlob(
     `/delivery-orders-mfg/${encodeURIComponent(doId)}/items/${encodeURIComponent(itemId)}`,
     photoKey,
   );
+}
+
+/* Quotation line photos: keys under reno-lines/<company>/ stored on the quotation line itself, read through one proxy
+   route and uploaded before the quotation is saved (the save carries the keys). */
+export const RENO_PHOTO_BASE = '/renovation/quotations';
+
+export async function fetchRenoLinePhotoSignedUrl(): Promise<PhotoUrlPayload> {
+  return { mode: 'proxy', proxyPath: '', thumbProxyPath: '', expiresAt: null, reason: 'quotation_photo' };
+}
+
+export async function fetchRenoLinePhotoBlob(_docId: string, _itemId: string, photoKey: string): Promise<Blob> {
+  return fetchItemPhotoBlobAt(RENO_PHOTO_BASE, photoKey);
+}
+
+export async function uploadRenoLinePhoto(file: File): Promise<{ photoKey: string }> {
+  const prepared = await prepareImageForUpload(file);
+  const fd = new FormData();
+  fd.append('file', prepared.file);
+  if (prepared.thumb) fd.append('thumb', prepared.thumb);
+  return authedFetch<{ photoKey: string }>(`${RENO_PHOTO_BASE}/photos`, { method: 'POST', body: fd });
 }
 
 /* PO WRITE twins (owner 2026-08-28: 如果我要 add on 照片在 PO 而已 — a purchaser

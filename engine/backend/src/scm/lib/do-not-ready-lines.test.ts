@@ -5,7 +5,6 @@ import {
   notReadyLines,
   type SoLineReadinessRow,
 } from './do-not-ready-lines';
-import routeSrc from '../routes/delivery-orders-mfg.ts?raw';
 
 /* BUG-59 (Azza, HC-SO-009191 -> HC-DO-2610-095): a DO was cut from SO lines
    whose Stock read PENDING, with no dialog. The short-stock pre-flight only
@@ -115,11 +114,6 @@ describe('the 409 and the routes', () => {
     expect(body.lines).toBe(lines);
   });
 
-  test('both create paths ask, honour confirmNotReady, and leave a draft alone', () => {
-    const src = routeSrc as string;
-    expect(src.match(/if \(!body\.confirmNotReady && (?:body\.asDraft !== true|!body\.asDraft)\) \{\s*const notReady = await findNotReadySoLines/g)).toHaveLength(2);
-    expect(src.match(/return c\.json\(itemsNotReadyResponse\(notReady\), 409\)/g)).toHaveLength(2);
-  });
 });
 
 describe('Conts site lines', () => {

@@ -13,11 +13,11 @@
 // repointed to the parallel /scm/* routes.
 // ----------------------------------------------------------------------------
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
-import { usePaymentVouchers, useCancelPaymentVoucher, useSubmitPaymentVoucher, useCheckPaymentVoucher, useApprovePaymentVoucher, fetchPvPrintDetail, fetchPvPrintBundle, type PaymentVoucherRow } from '../../vendor/scm/lib/payment-voucher-queries';
+import { usePaymentVouchersPaged, usePaymentVouchersDueOn, fetchPaymentVouchersForExport, useCancelPaymentVoucher, useSubmitPaymentVoucher, useCheckPaymentVoucher, useApprovePaymentVoucher, fetchPvPrintDetail, fetchPvPrintBundle, type PayeeBank, type PaymentVoucherRow } from '../../vendor/scm/lib/payment-voucher-queries';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
 import { deliverPdfBlob, type PdfAction } from '../../vendor/scm/lib/pdf-common';
 import { DataGridCompat, type GridColumn } from '../../components/DataGridCompat';
@@ -31,6 +31,16 @@ import { fmtDateOrDash, fmtMoneySen } from '@2990s/shared';
 import styles from './Suppliers.module.css';
 import { PageHeader } from '../../components/Layout';
 import { FilterPills } from '../../components/FilterPills';
+import { TabStrip } from '../../components/TabStrip';
+import { ListPager } from '../../components/ListPager';
+import { SearchScopeHint } from '../../components/SearchScopeHint';
+import { SearchProgress } from '../../components/SearchProgress';
+import { useLocalStorage } from '../../hooks/useLocalStorage';
+import { useDebouncedSearchTerm, useSearchResultTransition } from '../../hooks/useServerSearch';
+import { useServerColumnFunnels, funnelValues } from '../../hooks/useServerColumnFunnels';
+import { conditionDateRange } from '../../components/dataTableConditionFilters';
+import { monthLabel, shiftMonth, validMonth, withMonth } from './pvMonth';
+import { todayMyt } from '../../vendor/scm/lib/dates';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -46,16 +56,6 @@ const STATUS_CHIPS = ['all', 'DRAFT', 'PREPARED', 'CHECKED', 'POSTED', 'ADVANCE'
 const advanceOpenSen = (r: PaymentVoucherRow): number => Number(r.advance_remaining_sen ?? 0);
 const ADVANCE_BLUE = 'var(--c-blue, #1d4ed8)';
 
-const chipMatches = (chip: string, r: PaymentVoucherRow): boolean => {
-  switch (chip) {
-    case 'DRAFT':    return r.status === 'DRAFT' && r.submitted_at == null;
-    case 'PREPARED': return r.status === 'DRAFT' && r.submitted_at != null && r.checked_at == null;
-    case 'CHECKED':  return r.status === 'DRAFT' && r.checked_at != null;
-    case 'ADVANCE':  return advanceOpenSen(r) > 0;
-    default:         return r.status === chip;
-  }
-};
-
 const CHIP_LABELS: Record<string, string> = {
   all: 'All', DRAFT: 'Draft', PREPARED: 'Prepared', CHECKED: 'Checked',
   POSTED: 'Approved', ADVANCE: 'Advance open', CANCELLED: 'Cancelled',
@@ -65,45 +65,86 @@ const fmtMoney = (centi: number, currency = 'MYR'): string => fmtMoneySen(centi,
 
 const PV_LIST_STORAGE_KEY = 'pv-list.layout.v1';
 
+const payeeBanks = (r: PaymentVoucherRow): PayeeBank[] => (r.payee_bank ? [r.payee_bank, ...(r.payee_bank.others ?? [])] : []);
+
 const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
   {
-    key: 'pv_number', label: 'Voucher No.', width: 150, sortable: true,
+    key: 'pv_number', serverSortable: true, label: 'Voucher No.', width: 150, sortable: true,
     accessor: (r) => <span className={cancelledDocNoClass(r.status)} style={{ fontWeight: 700, color: '#16695f', fontVariantNumeric: 'tabular-nums' }}>{r.pv_number}</span>,
     searchValue: (r) => r.pv_number,
     exportValue: (r) => r.pv_number,
     sortFn: (a, b) => a.pv_number.localeCompare(b.pv_number),
   },
   {
-    key: 'payee_name', label: 'Payee', width: 240, sortable: true, groupable: true,
+    key: 'payee_name', serverSortable: true, label: 'Payee', width: 240, sortable: true, groupable: true,
     accessor: (r) => r.payee_name || r.supplier?.name || '—',
     searchValue: (r) => `${r.payee_name ?? ''} ${r.supplier?.name ?? ''}`.trim(),
     groupValue: (r) => r.payee_name || r.supplier?.name || '(none)',
     sortFn: (a, b) => (a.payee_name ?? '').localeCompare(b.payee_name ?? ''),
   },
   {
-    key: 'payee_bank', label: 'Bank Account', width: 200, sortable: true,
+    /* Who asked for the payment (chew, 7 Dec 2026): the payment request's requester, the claim's submitter, the float's keeper. */
+    key: 'requesters', serverSortable: true, label: 'Requester', width: 150, sortable: true, groupable: true,
+    accessor: (r) => (r.requesters?.length ? r.requesters.join(', ') : <span style={{ color: 'var(--fg-muted)' }}>—</span>),
+    searchValue: (r) => (r.requesters ?? []).join(' '),
+    exportValue: (r) => (r.requesters ?? []).join(', '),
+    groupValue: (r) => (r.requesters?.length ? r.requesters.join(', ') : '(none)'),
+    sortFn: (a, b) => (a.requesters ?? []).join(', ').localeCompare((b.requesters ?? []).join(', ')),
+  },
+  {
+    /* The requester's email (finance, 11 Dec 2026), from Finance > Staff emails, else the one they sign in with. */
+    key: 'requester_emails', label: 'Requester email', width: 220, sortable: false,
+    accessor: (r) => (r.requester_emails?.length
+      ? r.requester_emails.map((e) => <a key={e} href={`mailto:${e}`} onClick={(ev) => ev.stopPropagation()} style={{ display: 'block', textDecoration: 'underline' }}>{e}</a>)
+      : <span style={{ color: 'var(--fg-muted)' }}>—</span>),
+    searchValue: (r) => (r.requester_emails ?? []).join(' '),
+    exportValue: (r) => (r.requester_emails ?? []).join(', '),
+  },
+  {
+    key: 'payee_bank', serverSortable: true, label: 'Bank Account', width: 200, sortable: true,
+    /* One voucher may pay claims to several accounts (chew, 16 Dec 2026): each is listed, so none is taken for the whole. */
     accessor: (r) => (r.payee_bank
-      ? <span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }} title={[r.payee_bank.bankName, r.payee_bank.accountName].filter(Boolean).join(' · ')}>{r.payee_bank.bankName} {r.payee_bank.accountNo}</span>
+      ? <span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{payeeBanks(r).map((b) => (
+        <span key={b.accountNo} style={{ display: 'block' }} title={[b.bankName, b.accountName].filter(Boolean).join(' · ')}>{b.bankName} {b.accountNo}</span>
+      ))}</span>
       : <span style={{ color: 'var(--c-error, #b3261e)', fontSize: 12 }}>No bank details</span>),
-    searchValue: (r) => r.payee_bank?.accountNo ?? '',
-    exportValue: (r) => (r.payee_bank ? `${r.payee_bank.bankName} ${r.payee_bank.accountNo}` : ''),
+    searchValue: (r) => payeeBanks(r).map((b) => b.accountNo).join(' '),
+    exportValue: (r) => payeeBanks(r).map((b) => `${b.bankName} ${b.accountNo}`).join(', '),
     sortFn: (a, b) => (a.payee_bank?.accountNo ?? '').localeCompare(b.payee_bank?.accountNo ?? ''),
   },
   {
-    key: 'credit_account_code', label: 'Paid From', width: 120, sortable: true, groupable: true,
+    /* The unit or project each voucher is for (chew, 4 Dec 2026), as Payment requests shows it. */
+    key: 'targets', serverSortable: true, label: 'Unit / Project', width: 200, sortable: true, groupable: true,
+    accessor: (r) => (r.targets?.length ? r.targets.join(', ') : <span style={{ color: 'var(--fg-muted)' }}>—</span>),
+    searchValue: (r) => (r.targets ?? []).join(' '),
+    exportValue: (r) => (r.targets ?? []).join(', '),
+    groupValue: (r) => (r.targets?.length ? r.targets.join(', ') : '(none)'),
+    sortFn: (a, b) => (a.targets ?? []).join(', ').localeCompare((b.targets ?? []).join(', ')),
+  },
+  {
+    key: 'credit_account_code', serverSortable: true, label: 'Paid From', width: 120, sortable: true, groupable: true,
     accessor: (r) => r.credit_account_code ?? '—',
     searchValue: (r) => r.credit_account_code ?? '',
     groupValue: (r) => r.credit_account_code ?? '(none)',
   },
   {
-    key: 'voucher_date', label: 'Date', width: 120, sortable: true,
+    key: 'voucher_date', serverSortable: true, label: 'Date', width: 120, sortable: true,
     accessor: (r) => fmtDateOrDash(r.voucher_date),
     searchValue: (r) => r.voucher_date ?? '',
     sortFn: (a, b) => String(a.voucher_date ?? '').localeCompare(String(b.voucher_date ?? '')),
     filterType: 'date', dateValue: (r) => r.voucher_date,
   },
   {
-    key: 'total_sen', label: 'Total', width: 130, sortable: true, align: 'right', groupable: false,
+    /* The payment request's Wanted by (chew, 4 Dec 2026): the soonest of the requests the voucher pays. */
+    key: 'wanted_on', serverSortable: true, label: 'Wanted by', width: 120, sortable: true,
+    accessor: (r) => fmtDateOrDash(r.wanted_on ?? null),
+    searchValue: (r) => r.wanted_on ?? '',
+    exportValue: (r) => r.wanted_on ?? '',
+    sortFn: (a, b) => String(a.wanted_on ?? '9999').localeCompare(String(b.wanted_on ?? '9999')),
+    filterType: 'date', dateValue: (r) => r.wanted_on ?? null,
+  },
+  {
+    key: 'total_sen', serverSortable: true, label: 'Total', width: 130, sortable: true, align: 'right', groupable: false,
     accessor: (r) => (
       <span style={{ fontFamily: 'var(--font-mark)', color: '#16695f', fontWeight: 800 }}>
         {fmtMoney(Number(r.total_sen ?? 0), r.currency)}
@@ -115,7 +156,7 @@ const buildPvColumns = (): GridColumn<PaymentVoucherRow>[] => [
     sortFn: (a, b) => Number(a.total_sen ?? 0) - Number(b.total_sen ?? 0),
   },
   {
-    key: 'status', label: 'Status', width: 160, sortable: true, groupable: true,
+    key: 'status', serverSortable: true, label: 'Status', width: 160, sortable: true, groupable: true,
     /* The four layers' marks ride BESIDE the pill, never inside the status
        enum (the 0324 lesson). A checked DRAFT reads differently from a
        prepared one, and the list is where each layer finds what is waiting
@@ -171,6 +212,54 @@ const myrSen = (r: PaymentVoucherRow): number => {
   return Math.round(Number(r.total_sen ?? 0) * rate);
 };
 
+/** The ticked vouchers' count and total, as plain text at the right of the pager row, under the list (finance, 9 Dec
+    2026: no box, the page's own text size, just "1 item ticked   RM 412.85"). */
+export function TickedTotalBar({ rows }: { rows: readonly PaymentVoucherRow[] }) {
+  const totalSen = rows.reduce((s, r) => s + myrSen(r), 0);
+  const foreign = rows.some((r) => (r.currency ?? 'MYR') !== 'MYR');
+  return (
+    <div role="status" aria-label="Ticked vouchers" data-testid="pv-ticked-total"
+      style={{ display: 'flex', alignItems: 'baseline', gap: 40, fontSize: 'var(--fs-13, 13px)', fontVariantNumeric: 'tabular-nums' }}>
+      <span>{rows.length} {rows.length === 1 ? 'item' : 'items'} ticked</span>
+      <strong title={foreign ? 'MYR equivalent' : undefined}>{fmtMoney(totalSen, 'MYR')}{foreign && ' (MYR equiv.)'}</strong>
+    </div>
+  );
+}
+
+/** The count of vouchers still to pay that fall due today, in the space right of the search (finance, 11 Dec 2026).
+    A click lists them; another click (or Show all vouchers) goes back. */
+type DueKind = 'today' | 'overdue' | 'soon';
+/* The card being viewed is filled with its own colour (finance, 14 Dec 2026: "add a background color on the 3 due cards, when
+   viewed so that i am aware"): overdue red, due today amber, due soon the main colour. Its glass finish is dropped while it is
+   viewed, since the glass painted over the old selected fill in the Conts app. */
+const DUE_ON: Record<DueKind, string> = {
+  overdue: 'border-err bg-err-bg',
+  today: 'border-warning-text bg-warning-bg',
+  soon: 'border-primary bg-primary-soft',
+};
+const DUE_CARD: Record<DueKind, { testId: string; hint: string }> = {
+  overdue: { testId: 'pv-overdue', hint: 'List the vouchers still to pay whose Wanted by has passed' },
+  today: { testId: 'pv-due-today', hint: 'List the vouchers still to pay that are due today' },
+  soon: { testId: 'pv-due-soon', hint: 'List the vouchers still to pay that are due in the next few days' },
+};
+
+export function DueTodayCard({ on, count, loading, active, onClick, kind = 'today', soonDays = 3 }: { on: string; count: number | undefined; loading: boolean; active: boolean; onClick: () => void; kind?: DueKind; soonDays?: number }) {
+  const overdue = kind === 'overdue';
+  /* Overdue (finance, 11 Dec 2026): still to pay, Wanted by already past; its number in red when there are any. */
+  const late = overdue && (count ?? 0) > 0;
+  return (
+    <button type="button" onClick={onClick} aria-pressed={active} data-testid={DUE_CARD[kind].testId}
+      title={active ? 'Show every voucher again' : DUE_CARD[kind].hint}
+      className={`min-w-[180px] rounded-lg text-left transition-colors hover:border-primary ${active ? `border-2 px-[19px] py-[15px] ${DUE_ON[kind]}` : 'dc-glass border border-border bg-surface px-5 py-4'}`}>
+      <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">{kind === 'overdue' ? 'Overdue' : kind === 'soon' ? `Due in next ${soonDays} days` : `Due today · ${fmtDateOrDash(on)}`}</div>
+      <div className={`mt-1 text-[28px] font-semibold leading-tight tabular-nums ${late ? 'text-err' : 'text-ink'}`}>{loading ? '…' : count ?? '—'}</div>
+      <div className="text-[12px] text-ink-muted">
+        {active ? 'Showing them: click to show all' : count === 1 ? 'payment still to pay' : 'payments still to pay'}
+      </div>
+    </button>
+  );
+}
+
 export const PaymentVouchers = () => {
   const navigate = useNavigate();
   const askConfirm = useConfirm();
@@ -178,13 +267,91 @@ export const PaymentVouchers = () => {
   const { can } = useHouzsAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const statusChip = searchParams.get('status') ?? 'all';
+  const search = searchParams.get('q') ?? '';
+  const month = validMonth(searchParams.get('month'));
+  /* Payments and Utility bills on tabs of their own, as on Payment requests (finance, 11 Dec 2026). */
+  const group: 'payments' | 'utilities' = searchParams.get('tab') === 'utilities' ? 'utilities' : 'payments';
+  /* "Due today": the vouchers still to pay whose Wanted by is today, payments and utilities alike. */
+  const today = todayMyt();
+  const dueQ = usePaymentVouchersDueOn(today);
+  /* ?due=today or ?due=overdue (still to pay, Wanted by already past). */
+  const dueParam = searchParams.get('due');
+  const dueView: DueKind | null = dueParam === 'today' || dueParam === 'overdue' || dueParam === 'soon' ? dueParam : null;
+  const soonDays = dueQ.data?.soonDays ?? 3;
+
+  const setGroup = (g: 'payments' | 'utilities') => {
+    const next = new URLSearchParams(searchParams);
+    if (g === 'payments') next.delete('tab'); else next.set('tab', g);
+    next.delete('page');
+    setSearchParams(next, { replace: true });
+  };
+  const setDue = (view: DueKind | null) => {
+    const next = new URLSearchParams(searchParams);
+    if (view) next.set('due', view); else next.delete('due');
+    next.delete('page');
+    setSearchParams(next, { replace: true });
+  };
+  const page = Math.max(0, parseInt(searchParams.get('page') ?? '0', 10) || 0);
+  const [pageSize, setPageSize] = useLocalStorage<number>('scm:perpage:payment-vouchers', 50);
+  const [sort, setSort] = useState<string | undefined>(undefined);
+  const setPageParam = (nextPage: number) => {
+    const next = new URLSearchParams(searchParams);
+    if (nextPage <= 0) next.delete('page'); else next.set('page', String(nextPage));
+    setSearchParams(next, { replace: true });
+  };
   const setStatusChip = (s: string) => {
     const next = new URLSearchParams(searchParams);
     if (s === 'all') next.delete('status'); else next.set('status', s);
+    next.delete('page');
     setSearchParams(next, { replace: true });
   };
+  const setMonth = (m: string | null) => {
+    const next = new URLSearchParams(searchParams);
+    if (!m) next.delete('month'); else next.set('month', m);
+    next.delete('page');
+    setSearchParams(next, { replace: true });
+  };
+  const monthInputRef = useRef<HTMLInputElement>(null);
+  /* One click opens the month picker every time. Where the browser has no showPicker, focusing the field and clicking it does. */
+  const openMonthPicker = () => {
+    const el = monthInputRef.current;
+    if (!el) return;
+    try { el.showPicker(); } catch { el.focus(); el.click(); }
+  };
+  const setSearch = (term: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (!term.trim()) next.delete('q'); else next.set('q', term);
+    next.delete('page');
+    setSearchParams(next, { replace: true });
+  };
+  const sortSyncedRef = useRef(false);
+  const handleSortChange = (next: { key: string; dir: 'asc' | 'desc' } | null) => {
+    setSort(next ? `${next.key}:${next.dir}` : undefined);
+    if (!sortSyncedRef.current) {
+      sortSyncedRef.current = true;
+      return;
+    }
+    setPageParam(0);
+  };
+  const { serverFunnels, onColFiltersChange } = useServerColumnFunnels(
+    (columnFilters) => ({ ...conditionDateRange(columnFilters['voucher_date']), paidFrom: funnelValues(columnFilters, 'credit_account_code') }),
+    () => setPageParam(0),
+  );
+  const { requestTerm: debouncedSearch } = useDebouncedSearchTerm(search);
+  const listFilters = dueView
+    ? (dueView === 'today' ? { due: today, sort } : dueView === 'overdue' ? { overdue: today, sort } : { soon: today, sort })
+    : { chip: statusChip, q: debouncedSearch, sort, group, ...serverFunnels, ...withMonth(month, { from: serverFunnels.from, to: serverFunnels.to }) };
 
-  const { data, isLoading, error } = usePaymentVouchers();
+  const { data, isLoading, isFetching, isPlaceholderData, error } = usePaymentVouchersPaged({ ...listFilters, page, pageSize });
+  const searchTransition = useSearchResultTransition({
+    inputTerm: search,
+    requestTerm: debouncedSearch,
+    isFetching,
+    isPlaceholderData,
+    hasData: data !== undefined,
+    hasError: Boolean(error),
+  });
+  const total = data?.total ?? 0;
   const cancelPv = useCancelPaymentVoucher();
   const preparePv = useSubmitPaymentVoucher();
   const checkPv = useCheckPaymentVoucher();
@@ -197,10 +364,7 @@ export const PaymentVouchers = () => {
   const canApprove = can('scm.payment_voucher.approve');
 
   const allRows = useMemo<PaymentVoucherRow[]>(() => (data?.paymentVouchers ?? []) as PaymentVoucherRow[], [data]);
-  const rows = useMemo<PaymentVoucherRow[]>(
-    () => (statusChip === 'all' ? allRows : allRows.filter((r) => chipMatches(statusChip, r))),
-    [allRows, statusChip],
-  );
+  const rows = allRows;
   const columns = useMemo(() => buildPvColumns(), []);
 
   /* ── 批量tick yes (the owner, 2026-09-02) — tick the rows whose yes is
@@ -209,6 +373,9 @@ export const PaymentVouchers = () => {
      the whole post) — a failure names itself and the rest carry on. */
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [batchRunning, setBatchRunning] = useState(false);
+  useEffect(() => {
+    setSelected(new Set());
+  }, [statusChip, page, debouncedSearch, sort, serverFunnels, month, group, dueView]);
   const byId = useMemo(() => new Map(allRows.map((r) => [r.id, r])), [allRows]);
   const tickedRows = useMemo(
     () => [...selected].map((k) => byId.get(k)).filter((r): r is PaymentVoucherRow => Boolean(r)),
@@ -280,7 +447,7 @@ export const PaymentVouchers = () => {
     if (targets.length === 0 || printing) return;
     setPrinting(true);
     try {
-      const [{ jsPDF }, { default: autoTable }, { renderPaymentVoucherInto, pdfBytesToBase64 }, accountsRes] = await Promise.all([
+      const [{ jsPDF }, { default: autoTable }, { renderPaymentVoucherInto, pdfBytesToBase64, withLineTargets }, accountsRes] = await Promise.all([
         import('jspdf'),
         import('jspdf-autotable'),
         import('../../vendor/scm/lib/payment-voucher-pdf'),
@@ -299,7 +466,7 @@ export const PaymentVouchers = () => {
           await renderPaymentVoucherInto(
             doc, autoTable,
             detail.paymentVoucher as unknown as A[2],
-            detail.lines as unknown as A[3],
+            withLineTargets(detail.lines, detail.lineTargets) as unknown as A[3],
             detail.allocations as unknown as A[4],
             nameOf,
           );
@@ -316,7 +483,7 @@ export const PaymentVouchers = () => {
         await renderPaymentVoucherInto(
           doc, autoTable,
           detail.paymentVoucher as unknown as A[2],
-          detail.lines as unknown as A[3],
+          withLineTargets(detail.lines, detail.lineTargets) as unknown as A[3],
           detail.allocations as unknown as A[4],
           nameOf,
         );
@@ -376,8 +543,77 @@ export const PaymentVouchers = () => {
       />
 
       <p className={styles.eyebrow}>
-        {isLoading ? 'Loading vouchers…' : `${rows.length} payment vouchers`}
+        {isLoading ? 'Loading vouchers…' : `${total.toLocaleString()} payment vouchers`}
       </p>
+
+      <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="min-w-0 flex-1 space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search voucher, payee, claim, request, requester, unit…"
+          aria-label="Search payment vouchers"
+          className="h-11 w-full min-w-0 rounded-md border border-border bg-surface px-3.5 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20 sm:h-9 sm:max-w-[320px]"
+        />
+        <SearchProgress active={searchTransition.isSearching} label={searchTransition.statusText} />
+        <SearchScopeHint
+          scope="server"
+          searching={searchTransition.isSearching}
+          countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale}
+          resultCount={total}
+          term={search}
+        />
+      </div>
+
+      {/* One month of voucher dates, empty is every month (owner, 7 Dec 2026). Compact (8 Dec 2026: "make it smaller"), on its own line under the search: ‹ Nov 2026 ›. The label opens the month picker. */}
+      <div className="dc-glass flex h-11 w-fit items-center rounded-md border border-border bg-surface px-0.5 text-[13px] text-ink sm:h-9" role="group" aria-label="Voucher month">
+        <button type="button" aria-label="Previous month" title="Previous month"
+          onClick={() => setMonth(shiftMonth(month ?? todayMyt().slice(0, 7), month ? -1 : 0))}
+          className="grid h-full w-10 place-items-center rounded-md text-ink-muted hover:bg-primary-soft hover:text-ink sm:w-7">
+          <ChevronLeft size={16} />
+        </button>
+        {/* The label is a button that opens the picker; the month input sits hidden under it, only to anchor the picker
+            and take the choice. Clicking the see-through input itself opened the picker only now and then (finance,
+            8 Dec 2026): its own click landed on a part of the field, and the browser's toggle fought showPicker. */}
+        <span className="relative inline-flex h-full">
+          <button type="button" onClick={openMonthPicker} aria-label={month ? `Month: ${monthLabel(month)}. Pick another` : 'Pick a month'}
+            title={month ? `Vouchers dated in ${monthLabel(month)}: click to pick another month` : 'Every month: click to pick one'}
+            className="inline-flex h-full items-center rounded-md px-1.5 font-semibold tabular-nums hover:bg-primary-soft">
+            <span className={month ? '' : 'font-normal text-ink-muted'}>{month ? monthLabel(month) : 'All months'}</span>
+          </button>
+          <input
+            ref={monthInputRef}
+            type="month"
+            value={month ?? ''}
+            onChange={(e) => setMonth(validMonth(e.target.value))}
+            tabIndex={-1}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
+          />
+        </span>
+        <button type="button" aria-label="Next month" title="Next month"
+          onClick={() => setMonth(shiftMonth(month ?? todayMyt().slice(0, 7), month ? 1 : 0))}
+          className="grid h-full w-10 place-items-center rounded-md text-ink-muted hover:bg-primary-soft hover:text-ink sm:w-7">
+          <ChevronRight size={16} />
+        </button>
+        {/* Always there (owner, 8 Dec 2026: "add a X button to clear filter"); it does nothing while every month shows. */}
+        <button type="button" onClick={() => setMonth(null)} disabled={!month} aria-label="Clear the month" title={month ? 'Clear the month: show every month' : 'No month picked'}
+          className="grid h-full w-10 place-items-center rounded-md text-ink-muted hover:bg-primary-soft hover:text-ink sm:w-7 disabled:pointer-events-none disabled:opacity-40">
+          <X size={14} />
+        </button>
+      </div>
+      </div>
+      <div className="flex flex-wrap gap-3">
+        {/* Due soon, Due today, Overdue (finance, 11 Dec 2026). */}
+        {(['soon', 'today', 'overdue'] as const).map((k) => (
+          <DueTodayCard key={k} kind={k} on={today} soonDays={soonDays} loading={dueQ.isLoading} active={dueView === k}
+            count={k === 'today' ? dueQ.data?.count : k === 'overdue' ? dueQ.data?.overdue : dueQ.data?.soon}
+            onClick={() => setDue(dueView === k ? null : k)} />
+        ))}
+      </div>
+      </div>
 
       {error && !isLoading && (
         <div className={styles.bannerWarn}>
@@ -386,12 +622,35 @@ export const PaymentVouchers = () => {
         </div>
       )}
 
-      {/* The SO strip's own FilterPills slab (owner 2026-07-26). */}
-      <FilterPills
-        options={STATUS_CHIPS.map((s) => ({ value: s as string, label: CHIP_LABELS[s] ?? s }))}
-        value={statusChip}
-        onChange={(v) => setStatusChip(v)}
-      />
+      {dueView ? (
+        <div role="status" data-testid="pv-due-banner" className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-surface px-3.5 py-2 text-[13px]">
+          <span>
+            {isLoading ? 'Finding the payments…' : dueView === 'today'
+              ? `${total} ${total === 1 ? 'payment' : 'payments'} still to pay, due today (${fmtDateOrDash(today)}).`
+              : dueView === 'overdue'
+                ? `${total} ${total === 1 ? 'payment' : 'payments'} still to pay, overdue (Wanted by before ${fmtDateOrDash(today)}).`
+                : `${total} ${total === 1 ? 'payment' : 'payments'} still to pay, due in the next ${soonDays} days (after today).`}
+          </span>
+          <Button variant="secondary" size="sm" onClick={() => setDue(null)}>Show all vouchers</Button>
+        </div>
+      ) : (
+        <>
+          <TabStrip<'payments' | 'utilities'>
+            value={group}
+            onChange={setGroup}
+            options={[
+              { value: 'payments', label: 'Payments', count: data?.groupCounts?.payments },
+              { value: 'utilities', label: 'Utility bills', count: data?.groupCounts?.utilities },
+            ]}
+          />
+          {/* The SO strip's own FilterPills slab (owner 2026-07-26). */}
+          <FilterPills
+            options={STATUS_CHIPS.map((s) => ({ value: s as string, label: CHIP_LABELS[s] ?? s }))}
+            value={statusChip}
+            onChange={(v) => setStatusChip(v)}
+          />
+        </>
+      )}
 
       {/* The batch bar — appears once something eligible is ticked. Each
           button says how many of the ticked rows ITS yes applies to. */}
@@ -439,7 +698,7 @@ export const PaymentVouchers = () => {
       )}
 
       <DataGridCompat<PaymentVoucherRow>
-        rows={rows}
+        rows={searchTransition.resultsAreStale ? [] : rows}
         columns={columns}
         storageKey={PV_LIST_STORAGE_KEY}
         exportName="Payment Vouchers"
@@ -462,8 +721,16 @@ export const PaymentVouchers = () => {
              a double-click opens, right-click menus; nothing else ticks. */
           checkboxOnly: true,
         }}
-        searchPlaceholder="Search voucher no, payee…"
-        loadedSearchLimit={500}
+        hideSearch
+        serverSort
+        onSortChange={handleSortChange}
+        onColFiltersChange={onColFiltersChange}
+        exportLines={{
+          fetchRows: () => fetchPaymentVouchersForExport(listFilters),
+          linesOf: () => [],
+          sheetName: 'Payment Vouchers',
+          onError: (e) => void notify({ title: 'Export failed', body: e.message, tone: 'error' }),
+        }}
         groupBanner={false}
         onRowDoubleClick={(r) => navigate(`/scm/payment-vouchers/${r.id}`)}
         getRowClassName={(r) => cancelledRowClass(r.status)}
@@ -476,13 +743,14 @@ export const PaymentVouchers = () => {
           const menu: Array<{ label?: string; onClick?: () => void; danger?: boolean; divider?: true }> = [
             { label: 'View', onClick: () => navigate(`/scm/payment-vouchers/${r.id}`) },
           ];
-          if (r.status === 'DRAFT') {
+          /* A voucher Paid made on the Unit report is cancelled and paid again, never edited or copied. */
+          if (r.status === 'DRAFT' && !r.owner_month) {
             menu.push({ label: 'Edit', onClick: () => navigate(`/scm/payment-vouchers/${r.id}?edit=1`) });
           }
           /* Copy as new (the owner, 2026-09-03: 我 right click 就能直接 copy) —
              any status, cancelled included: the CONTENT is the template, the
              identity is fresh. An AP Payment copies to an AP Payment. */
-          menu.push({
+          if (!r.owner_month) menu.push({
             label: 'Copy as new',
             onClick: () => navigate(`/scm/payment-vouchers/new?copyFrom=${r.id}${(r as Record<string, unknown>).purpose === 'SUPPLIER_PAYMENT' ? '&type=ap' : (r as Record<string, unknown>).purpose === 'CUSTOMER_REFUND' ? '&type=refund' : ''}`),
           });
@@ -497,9 +765,26 @@ export const PaymentVouchers = () => {
           }
           return menu;
         }}
-        isLoading={isLoading}
+        isLoading={isLoading || searchTransition.isSearching}
         emptyMessage="No payment vouchers yet — create one with “New Payment Voucher”."
       />
+      {/* The pager on the left; what is ticked, and its total, on the right of the same row. */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3, 12px)', flexWrap: 'wrap' }}>
+      {!searchTransition.resultsAreStale && (
+        <ListPager
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          onPageChange={setPageParam}
+          onPageSizeChange={(size) => { setPageSize(size); setPageParam(0); }}
+          /* Every voucher on one page (finance, 8 Dec 2026), up to the route's 1000. */
+          allSize={1000}
+        />
+      )}
+      <span style={{ flex: 1 }} />
+      {/* A foreign-currency voucher counts at its MYR equivalent (myrSen). The pager carries a 16px top margin: match it. */}
+      {tickedRows.length > 0 && <div style={{ marginTop: 16 }}><TickedTotalBar rows={tickedRows} /></div>}
+      </div>
     </div>
   );
 };

@@ -258,6 +258,19 @@ export async function loadProjectRows(db: Db, companySql: string, opts: { projec
   return list.map((p) => ({ ...p, id: Number(p.id), company_id: Number(p.company_id), project_type_id: num(p.project_type_id), pic_id: num(p.pic_id) }));
 }
 
+/** Rows by key, each group in the order the rows came; a row without a key is left out. */
+function groupBy<T, K>(xs: readonly T[], keyOf: (x: T) => K | undefined): Map<K, T[]> {
+  const out = new Map<K, T[]>();
+  for (const x of xs) {
+    const key = keyOf(x);
+    if (key === undefined) continue;
+    const group = out.get(key);
+    if (group) group.push(x);
+    else out.set(key, [x]);
+  }
+  return out;
+}
+
 const IN_BIGINTS = "(SELECT (jsonb_array_elements_text(?::text::jsonb))::bigint)";
 const jsonList = (sql: string, order = ""): string => `(SELECT coalesce(json_agg(x${order ? ` ORDER BY ${order}` : ""}), '[]'::json) FROM (${sql}) x)`;
 
@@ -366,15 +379,16 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
   }
   for (const t of tasks) t.assignees = assigneesByTask.get(Number(t.id)) ?? [];
 
-  /* One live renovation SO per project (phase 2's uq_mfg_so_reno_project). An SO
-     without so_kind = RENOVATION is a furniture order and never drives stages. */
-  const soByProject = new Map<number, SoRow>();
-  for (const so of sos) if (so.so_kind === "RENOVATION") soByProject.set(Number(so.project_id), so);
-  const docNos = [...soByProject.values()].map((s) => s.doc_no);
+  /* A project may hold more than one renovation SO (owner, 26 Nov 2026): the earliest is the main contract that
+     drives the instalment prompts, every one adds its lines and its money. An SO without so_kind = RENOVATION is a
+     furniture order and never drives stages. */
+  const sosByProject = groupBy(sos, (so) => (so.so_kind === "RENOVATION" ? Number(so.project_id) : undefined));
+  for (const list of sosByProject.values()) list.sort((a, b) => String(a.so_date ?? "9999").localeCompare(String(b.so_date ?? "9999")) || a.doc_no.localeCompare(b.doc_no));
+  const docNos = [...sosByProject.values()].flat().map((s) => s.doc_no);
 
   /* The renovation contracts' billing is read once and shared with the stage reads (stageLoad.ts reads the same
      contracts' payments), instead of once each. */
-  const renoSos = [...soByProject.values()];
+  const renoSos = [...sosByProject.values()].flat();
   const views: Promise<Map<string, BillingView> | null> = renoSos.length ? billingViewsOrMissing(db, renoSos.map((s) => s.doc_no)) : Promise.resolve(new Map());
   const [lineRes, poLines, doRows, siteRows, billingByDoc, voRows, stageBy] = await Promise.all([
     loadContractLines(db, docNos),
@@ -432,19 +446,29 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
     pods.set(r.so_item_id, p);
   }
 
+  /* Each long list is sorted into projects once. Searching it again for every project grew with projects x tasks x task
+     lines, until the board rows took longer than a request may and the Projects list had no stages (21 Dec 2026). */
   const typeById = new Map(types.map((t) => [Number(t.id), t]));
+  const stagesBy = groupBy(stages, (s) => Number(s.project_id));
+  const checklistBy = groupBy(checklist, (c) => Number(c.project_id));
+  const tasksBy = groupBy(tasks, (t) => Number(t.project_id));
+  const projectOfTask = new Map(tasks.map((t) => [Number(t.id), Number(t.project_id)]));
+  const taskLinesBy = groupBy(taskLines, (tl) => projectOfTask.get(Number(tl.task_id)));
+  const projectOfDoc = new Map([...sosByProject].flatMap(([id, list]) => list.map((s) => [s.doc_no, id] as const)));
+  const linesBy = lineRes.lines ? groupBy(lineRes.lines, (l) => projectOfDoc.get(l.soDocNo)) : null;
   for (const project of projects) {
-    const so = soByProject.get(project.id) ?? null;
+    const projectSos = sosByProject.get(project.id) ?? [];
+    const so: SoRow | null = projectSos.length > 0 ? projectSos[0] : null;
     const signedSo = sos
       .filter((s) => Number(s.project_id) === project.id && String(s.status).toUpperCase() !== "DRAFT")
       .sort((a, b) => String(a.so_date ?? "9999").localeCompare(String(b.so_date ?? "9999")) || a.doc_no.localeCompare(b.doc_no))[0] ?? null;
-    const all = so && lineRes.lines ? lineRes.lines.filter((l) => l.soDocNo === so.doc_no) : null;
+    const all = so && linesBy ? linesBy.get(project.id) ?? [] : null;
     const soItemIds = new Set(all?.map((l) => l.soItemId) ?? []);
     out.set(project.id, {
       project,
       type: project.project_type_id != null ? (typeById.get(Number(project.project_type_id)) ?? null) : null,
-      stored: stages.filter((s) => Number(s.project_id) === project.id),
-      checklist: checklist.filter((c) => Number(c.project_id) === project.id),
+      stored: stagesBy.get(project.id) ?? [],
+      checklist: checklistBy.get(project.id) ?? [],
       so,
       signedSo,
       allLines: all,
@@ -453,10 +477,10 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
       poLines: poLines.filter((pl) => soItemIds.has(pl.so_item_id)),
       supply,
       pods,
-      billing: so ? (billingByDoc.get(so.doc_no) ?? { available: false, unavailableReason: "table_missing", contractSen: null, instalments: [] })
+      billing: so ? combinedBilling(projectSos.map((s) => billingByDoc.get(s.doc_no) ?? { available: false, unavailableReason: "table_missing", contractSen: null, instalments: [] }))
         : { available: false, unavailableReason: "no_so", contractSen: null, instalments: [] },
-      tasks: tasks.filter((t) => Number(t.project_id) === project.id),
-      taskLines: taskLines.filter((tl) => tasks.some((t) => Number(t.id) === Number(tl.task_id) && Number(t.project_id) === project.id)),
+      tasks: tasksBy.get(project.id) ?? [],
+      taskLines: taskLinesBy.get(project.id) ?? [],
       handover: handovers.find((h) => Number(h.project_id) === project.id) ?? null,
       defects: defects.filter((d) => Number(d.project_id) === project.id),
       flowSteps: flowSteps.filter((s) => Number(s.company_id) === Number(project.company_id))
@@ -466,11 +490,20 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
         const k = keyHolders.find((r) => Number(r.project_id) === project.id);
         return k ? { personId: k.person_id == null ? null : Number(k.person_id), name: k.name, movedOn: k.moved_on } : null;
       })(),
-      vo: so && voRows ? (voRows.get(so.doc_no) ?? { count: 0, approved: 0 }) : null,
+      vo: so && voRows ? projectSos.reduce((t, s) => { const v = voRows.get(s.doc_no); return v ? { count: t.count + v.count, approved: t.approved + v.approved } : t; }, { count: 0, approved: 0 }) : null,
       stage: stageBy.get(project.id) ?? null,
     });
   }
   return out;
+}
+
+/** A project's billing over all its contracts: the main (first) contract's instalments, with the contract sum,
+    money received and VO total of every contract added up. */
+function combinedBilling(list: BillingFacts[]): BillingFacts {
+  const [main, ...rest] = list;
+  if (rest.length === 0 || !main.available) return main;
+  const add = (pick: (b: BillingFacts) => number | null | undefined) => list.reduce((t, b) => t + (b.available ? Number(pick(b) ?? 0) : 0), 0);
+  return { ...main, contractSen: add((b) => b.contractSen), receivedTotalSen: add((b) => b.receivedTotalSen), voTotalSen: add((b) => b.voTotalSen) };
 }
 
 /** Variation orders per contract (phase 2's scm.reno_variation_orders), not counting cancelled ones. Null when the table is missing. */
@@ -492,13 +525,17 @@ export async function loadVoCounts(db: Db, docNos: readonly string[]): Promise<M
 export { BOARD_CHECKLIST_KEYS };
 
 interface LineDbRow {
-  j: Record<string, unknown>;
+  stage_code: string | null;
+  supply_by_owner: boolean;
+  supplier_id: string | null;
+  unit_cost_sen: number;
+  room: string;
+  omitted_by_vo_id: string | null;
   so_item_id: string;
   doc_no: string;
   qty: number;
   item_code: string | null;
   description: string | null;
-  location: string | null;
   category: string | null;
   category_group: string | null;
   sub_category: string | null;
@@ -516,12 +553,13 @@ export async function loadContractLines(db: Db, docNos: readonly string[]): Prom
            FROM scm.reno_doc_sections s
           WHERE s.so_doc_no IN (SELECT jsonb_array_elements_text(?::text::jsonb))
        )
-       SELECT to_jsonb(l) AS j, i.id::text AS so_item_id, secs.doc_no, i.qty, i.item_code, i.description, i.location,
-              p.category::text AS category, to_jsonb(p)->>'category_group' AS category_group, to_jsonb(p)->>'sub_category' AS sub_category
+       SELECT l.stage_code, l.supply_by_owner, l.supplier_id::text AS supplier_id, l.unit_cost_sen, l.room, l.omitted_by_vo_id::text AS omitted_by_vo_id,
+              i.id::text AS so_item_id, secs.doc_no, i.qty, i.item_code, i.description, p.category, p.category_group, p.sub_category
          FROM scm.reno_doc_lines l
          JOIN secs ON secs.sid = l.section_id
          JOIN scm.mfg_sales_order_items i ON i.id = l.so_item_id AND i.cancelled = false
-         LEFT JOIN LATERAL (SELECT * FROM scm.mfg_products mp WHERE mp.code = i.item_code ORDER BY mp.company_id = i.company_id DESC LIMIT 1) p ON true
+         LEFT JOIN LATERAL (SELECT mp.category::text AS category, mp.category_group, mp.sub_category FROM scm.mfg_products mp
+                             WHERE mp.code = i.item_code ORDER BY mp.company_id = i.company_id DESC LIMIT 1) p ON true
         WHERE upper(coalesce(l.kind, '')) IN ('ITEM', 'CHILD')`, ids(docNos));
   } catch (e) {
     if (isMissingRelation(e)) return { lines: null };
@@ -529,28 +567,26 @@ export async function loadContractLines(db: Db, docNos: readonly string[]): Prom
   }
   return {
     lines: res.map((r) => {
-      const j = r.j ?? {};
       const groupRaw = r.category_group ? String(r.category_group).toUpperCase() : null;
       const group: CatalogGroup | null = isCatalogGroup(groupRaw) ? groupRaw : categoryGroupOf(r.category);
-      const s = (k: string) => (j[k] == null ? null : String(j[k]));
       return {
         soItemId: r.so_item_id,
         soDocNo: r.doc_no,
         category: r.category,
         group,
         subCategory: r.sub_category ? String(r.sub_category).toUpperCase() : null,
-        stageOverride: s("stage_code"),
-        supplyByOwner: j.supply_by_owner === true || j.supply_by_owner === "true",
+        stageOverride: r.stage_code,
+        supplyByOwner: r.supply_by_owner,
         needsPod: needsPurchaseOrder({
-          itemCode: r.item_code, supplyByOwner: j.supply_by_owner === true || j.supply_by_owner === "true",
-          category: r.category, subCategory: r.sub_category, supplierId: s("supplier_id"), unitCostSen: Number(j.unit_cost_sen ?? 0),
+          itemCode: r.item_code, supplyByOwner: r.supply_by_owner,
+          category: r.category, subCategory: r.sub_category, supplierId: r.supplier_id, unitCostSen: Number(r.unit_cost_sen),
         }),
         qty: Number(r.qty ?? 0),
-        room: s("room") ?? r.location,
+        room: r.room,
         description: r.description,
         itemCode: r.item_code,
-        omitted: s("omitted_by_vo_id") != null,
-        supplierId: s("supplier_id"),
+        omitted: r.omitted_by_vo_id != null,
+        supplierId: r.supplier_id,
       };
     }),
   };
@@ -591,6 +627,7 @@ export function billingFactsOf(v: BillingView): BillingFacts {
     available: true,
     contractSen: v.revisedContractSen,
     receivedTotalSen: v.receivedSen,
+    waitingTotalSen: v.waitingSen,
     voTotalSen: v.voTotalSen,
     instalments: v.instalments.map((i): InstalmentFact => ({
       id: i.id,
@@ -600,10 +637,12 @@ export function billingFactsOf(v: BillingView): BillingFacts {
       description: i.description || null,
       stageCode: i.stageCode,
       trigger: normTrigger(i.trigger),
-      billedSen: i.bill ? i.bill.amountSen : 0,
-      receivedSen: i.bill && i.bill.kind === "INVOICE" ? i.bill.paidSen : 0,
-      dueSen: i.bill ? i.bill.amountSen : i.amountSen,
-      billed: i.bill !== null,
+      /* An instalment AutoCount invoiced before go-live is billed (there), its share of that invoicing due, and what was
+         paid on it there received (renovation-billing paidBeforeGoLiveSen, chew 23 Nov 2026): never prompted to bill. */
+      billedSen: i.bill ? i.bill.amountSen : i.billedBeforeGoLive ? Number(i.beforeGoLiveSen) || 0 : 0,
+      receivedSen: i.bill ? (i.bill.kind === "INVOICE" ? i.bill.paidSen : 0) : i.billedBeforeGoLive ? Number(i.paidBeforeGoLiveSen) || 0 : 0,
+      dueSen: i.bill ? i.bill.amountSen : i.billedBeforeGoLive ? Number(i.beforeGoLiveSen) || 0 : i.amountSen,
+      billed: i.bill !== null || i.billedBeforeGoLive === true,
     })),
   };
 }

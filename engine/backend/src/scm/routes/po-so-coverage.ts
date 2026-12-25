@@ -77,8 +77,9 @@ import { parseProvenanceNote } from './document-flow';
 import { computeMrp, mrpReverseCoverage } from './mrp';
 import { loadLeadBuffers } from '../../services/agents/procurement-learning';
 import { tracePoDeliveredLedger } from '../lib/source-po-trace';
-import { chunkIn, UUID_CHUNK } from '../lib/paginate-all';
+import { chunkIn, paginateAll, UUID_CHUNK } from '../lib/paginate-all';
 import { eager } from '../lib/concurrency';
+import { createStepTimer, measureStep, serverTimingHeader, type StepTimer } from '../lib/step-timer';
 import type { Env, Variables } from '../env';
 
 export const poSoCoverage = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -472,8 +473,11 @@ poSoCoverage.get('/:type/:id', async (c) => {
   if (!TYPES.has(type)) return c.json({ error: 'bad_type' }, 400);
 
   const sb = c.get('supabase');
+  const routeTimer = createStepTimer('route');
+  const mrpTimer = createStepTimer('mrp');
   try {
     const po = await resolvePo(sb, c, type, id);
+    routeTimer.lap('resolve-po');
     // No PO behind this doc (manual PI, unresolved id, foreign company): honest
     // empty — every line renders a dash in the Assigned SO / delivery columns.
     if (!po) {
@@ -494,8 +498,10 @@ poSoCoverage.get('/:type/:id', async (c) => {
        is still a separate question from "did the stored-origin layer win": a
        delivered SKU outranks it, and an MRP-only SKU can show an SO with no
        stored link at all. */
+    routeTimer.lap('po-lines');
     const allocationsByItem = await loadAllocationLinksForItems(sb, lineRows.map((l) => l.id));
     const { soItemIds, linkedSkus } = effectiveStoredLinks(lineRows, allocationsByItem);
+    routeTimer.lap('allocations');
 
     // ── (b) STORED ORIGIN candidates (linkage B) ─────────────────────────────
     // (b1) exact raise-link SO doc_nos (2026-07-09+ MRP-linked flow).
@@ -521,7 +527,9 @@ poSoCoverage.get('/:type/:id', async (c) => {
     // Both computed here; the merge applies the precedence a > b > c. computeMrp
     // is the SAME single engine the SO detail reads via mrpLineCoverage — inverted
     // by mrpReverseCoverage — so SO->PO and PO->SO can never disagree.
+    routeTimer.lap('stored-candidates');
     const doLockRes = await resolveDeliveredSoLock(sb, c, po.poNumber);
+    routeTimer.lap('delivered-lock');
 
     let floating = new Map<string, OriginAssignment[]>();
     try {
@@ -531,6 +539,7 @@ poSoCoverage.get('/:type/:id', async (c) => {
         includeUndated: true,
         companyId: activeCompanyId(c),
         leadBuffers: await loadLeadBuffers(c.env.DB),
+        stepTimer: mrpTimer,
       });
       const forPo = mrpReverseCoverage(mrpResult).get(po.poNumber) ?? [];
       const byCode = new Map<string, Map<string, string | null>>();
@@ -556,6 +565,8 @@ poSoCoverage.get('/:type/:id', async (c) => {
       floating = new Map();
     }
 
+    routeTimer.lap('mrp');
+
     // ── (b) STORED ORIGIN resolution — validate candidates, build by SKU ─────
     let storedOrigin = new Map<string, OriginAssignment[]>();
     if (candidateDocs.length > 0) {
@@ -568,8 +579,9 @@ poSoCoverage.get('/:type/:id', async (c) => {
           .map((h) => h.doc_no).filter((x): x is string => !!x)),
       ];
       if (validDocs.length > 0) {
-        const { data: soLines } = await sb.from('mfg_sales_order_items')
-          .select('doc_no, item_code').in('doc_no', validDocs);
+        /* Paged: a bulk PO naming a few dozen orders already reaches 1,000 order lines, and one read stops there. */
+        const { data: soLines } = await chunkIn<SoLineRow>(validDocs, (batch, from, to) => sb.from('mfg_sales_order_items')
+          .select('id, doc_no, item_code').in('doc_no', batch).order('id').range(from, to));
         storedOrigin = buildStoredOrigins(
           poSkus,
           (soHeaders ?? []) as SoHeaderRow[],
@@ -582,10 +594,13 @@ poSoCoverage.get('/:type/:id', async (c) => {
     /* "Delivered" per SKU — the DO(s) that shipped this PO's goods + qty (owner
        2026-07-31). The forward companion of the delivered-lock above; the drill-
        down matches it into each line by item_code. */
+    routeTimer.lap('stored-origin');
     const deliveredBySku = await resolveDeliveredBySkuForPo(sb, c, po.poNumber);
+    routeTimer.lap('delivered');
     const delivered: Array<{ itemCode: string; dos: DeliveredDo[] }> = [...deliveredBySku.entries()]
       .map(([itemCode, dos]) => ({ itemCode, dos }))
       .sort((a, b) => a.itemCode.localeCompare(b.itemCode));
+    c.header('Server-Timing', serverTimingHeader(routeTimer, mrpTimer));
     return c.json({ poNumber: po.poNumber, poId: po.poId, origins, delivered });
   } catch (e) {
     return c.json({ error: 'load_failed', reason: e instanceof Error ? e.message : String(e) }, 500);
@@ -654,8 +669,9 @@ export async function resolvePoSoCoverageForPos(
   sb: any,
   c: Context<any>,
   poIds: Array<string | null | undefined>,
+  stepTimer?: StepTimer,
 ): Promise<Map<string, PoAssignedSummary>> {
-  const perSku = await resolvePoSoCoveragePerSkuForPos(sb, c, poIds);
+  const perSku = await resolvePoSoCoveragePerSkuForPos(sb, c, poIds, stepTimer);
   const out = new Map<string, PoAssignedSummary>();
   for (const [id, origins] of perSku.entries()) out.set(id, summarizeOrigins(origins));
   return out;
@@ -668,6 +684,7 @@ export async function resolvePoSoCoveragePerSkuForPos(
   sb: any,
   c: Context<any>,
   poIds: Array<string | null | undefined>,
+  stepTimer?: StepTimer,
 ): Promise<Map<string, SkuOrigin[]>> {
   const out = new Map<string, SkuOrigin[]>();
   const ids = [...new Set(poIds.filter((x): x is string => !!x))];
@@ -715,13 +732,14 @@ export async function resolvePoSoCoveragePerSkuForPos(
      caught it before and still degrades to the same empty map. The set of
      requests that run either read is unchanged too — both sit after the same
      two early returns they always sat after. */
-  const mrpProm = eager((async () => computeMrp(sb, {
+  const mrpProm = eager(measureStep(stepTimer, 'run', (async () => computeMrp(sb, {
     catFilter: null,
     whFilter: null,
     includeUndated: true,
     companyId: activeCompanyId(c),
     leadBuffers: await loadLeadBuffers(c.env.DB),
-  }))());
+    stepTimer,
+  }))()));
   const ledgerProm = eager(tracePoDeliveredLedger(sb, poNumbers));
 
   type PoLineLinkRow = { id: string; purchase_order_id: string; item_code: string | null; so_item_id: string | null };
@@ -813,8 +831,10 @@ export async function resolvePoSoCoveragePerSkuForPos(
   for (let k = 0; k < validDocArr.length; k += UUID_CHUNK) {
     const chunk = validDocArr.slice(k, k + UUID_CHUNK);
     if (chunk.length === 0) continue;
-    const { data: soLines } = await sb.from('mfg_sales_order_items')
-      .select('doc_no, item_code').in('doc_no', chunk);
+    /* Paged: ~76 orders per batch carry ~3,000 lines on average, and one read stops at 1,000, so orders late in a
+       batch read as having no lines and their PO lost its "from SO" link on the list. */
+    const { data: soLines } = await paginateAll<SoLineRow>((from, to) => sb.from('mfg_sales_order_items')
+      .select('id, doc_no, item_code').in('doc_no', chunk).order('id').range(from, to));
     for (const l of (soLines ?? []) as SoLineRow[]) {
       if (!l.doc_no) continue;
       const arr = soLinesByDoc.get(l.doc_no) ?? [];

@@ -219,12 +219,13 @@ const BLANK_ADD: AddDraft = {
 };
 
 export const GoodsReceivedDetail = () => {
-  const { id } = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   /* "Add line" from the detail page — at the TOP with the other hooks; this
      editor returns early while the GRN loads (docs/bugs/0853). */
   const addLineHandoff = useAddLineHandoff();
   const navigate = useNavigate();
-  const detail = useGrnDetail(id ?? null);
+  const detail = useGrnDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.grn?.id;
   const updateHeader = useUpdateGrnHeader();
   const updateItem = useUpdateGrnItem();
   const deleteItem = useDeleteGrnItem();
@@ -793,7 +794,7 @@ export const GoodsReceivedDetail = () => {
                             background: 'transparent',
                             border: 'none',
                             cursor: 'pointer',
-                            color: 'var(--c-festive-b, #B8331F)',
+                            color: 'var(--c-festive-b, var(--c-festive-b))',
                             padding: 4,
                             display: 'inline-flex',
                           }}
@@ -1198,7 +1199,7 @@ export const GoodsReceivedDetail = () => {
                 </div>
 
                 {addError && (
-                  <div style={{ fontSize: 'var(--fs-12)', color: 'var(--c-festive-b, #B8331F)' }}>{addError}</div>
+                  <div style={{ fontSize: 'var(--fs-12)', color: 'var(--c-festive-b, var(--c-festive-b))' }}>{addError}</div>
                 )}
 
                 <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'flex-end' }}>
@@ -1337,7 +1338,7 @@ const SupplierCard = ({
                 return wh ? wh.code : null;
               })()} />
             <div style={{ gridColumn: 'span 2' }}>
-              <InfoCell label="Notes" value={grn.notes || null} />
+              <InfoCell label="Remarks" value={grn.notes || null} />
             </div>
           </div>
         ) : (
@@ -1407,7 +1408,7 @@ const SupplierCard = ({
             </span>
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
-            <span className={styles.fieldLabel}>Notes</span>
+            <span className={styles.fieldLabel}>Remarks</span>
             <input className={styles.fieldInput} value={draft.notes} disabled={locked}
               onChange={(e) => onField('notes', e.target.value)} />
           </label>

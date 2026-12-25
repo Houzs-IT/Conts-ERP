@@ -1,6 +1,7 @@
 // /mfg-sales-orders — B2B sales orders (HOUZS pattern).
 // Separate from retail `orders` (POS) — different lifecycle, different ID format.
 
+import { measuresForLines, measuredLineFields, measuredSen, NO_MEASURE, type LineMeasure } from '../lib/so-line-measure';
 import { activeSoEditLease, soCallerUserId, soHeaderLeaseIntent, soLineWriteLeaseMatches, soEditLeaseExpiryIso, soEditLeaseRefusal, soEditLeaseTakeoverAllowed, type SoEditLeaseRow } from '../lib/so-edit-lease';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
@@ -37,7 +38,7 @@ import { dateOrNull, effectiveDateAfterPatch, isDateColumn } from '../lib/date-c
 import { zodValidationFailedBody } from '../lib/form-problems';
 import { soStatusAfterProcessingDateChange } from '../lib/so-proceed-status-change';
 import { soIsMigrated, withSoMigratedReadonly } from '../lib/migrated-so-readonly';
-import { readSoLineFreeze, soLineWriteRefusal, soBuildLineIds, soLineFrozen, SO_FULLY_FROZEN_REFUSAL, SO_LINE_FROZEN_REFUSAL } from '../lib/downstream-lock'; // own line: autocountWritebackWiring asserts the import above verbatim
+import { readSoLineFreeze, soLineWriteRefusal, soBuildLineIds, soLineFrozen, SO_FULLY_FROZEN_REFUSAL, SO_LINE_FROZEN_REFUSAL } from '../lib/downstream-lock';
 import { isSoLineOverDelivered } from '../lib/so-remaining-by-item';
 /* Status-transition table + the discard guards — lifted out of this file, which
    may only shrink. See lib/so-lifecycle-guards.ts. */
@@ -111,6 +112,7 @@ import { splitSofaBuildIntoModuleLines, distributeBuildDiscount } from '../share
 import { orderSofaModuleRowsWithinBuilds, sortSoLinesByGroupRank } from '../shared/so-line-display';
 import { PAYMENT_METHOD_CODES } from '../shared/payment-methods';
 import { soPaidSen, soBalanceSen, soPaidInputsOf } from '../shared/so-outstanding';
+import { readSoInvoiceReceipts } from '../lib/so-invoice-receipts';
 /* Task 5 — mint one-shot SKUs at SO create when a line carries an extra add-on
    charge (gated by so_settings.pos_remark_extra_auto_sku). Pure code-resolution
    + row-build lives in the lib; this route batches the DB collision check. */
@@ -267,9 +269,9 @@ import {
   findFreeTextSoLines, freeTextSoLineResponse,
 } from '../lib/validate-item-codes';
 import { collectSoConfirmProblems, soConfirmProblemsForDoc } from '../lib/so-confirm-gate';
-import { applyRenovationSoInfo, projectOrderTaken, readRenovationBlock, renovationSoAvailable, renovationSoProblems, stampCreatedProcessingDates, stampCreatedRooms } from './renovation-so-info';
+import { readRenovationBlock } from './renovation-so-info';
 import type { Db as RenoInfoDb } from '../../services/renovation/load';
-import { companyRequiresStockLocation, soLocationProblem, soLocationProblemForDoc, fillSoLocationFromState } from '../lib/so-location-gate';
+import { companyRequiresStockLocation, soLocationProblem, soLocationProblemForDoc, soLocationProblemBeforeConfirm, fillSoLocationFromState } from '../lib/so-location-gate';
 import { collectSoSubmitProblems, soPaymentSubFieldGap } from '../shared/so-submit-problems';
 import { soAgentToStamp, readStaffForStamp, followSalespersonToAgent } from '../lib/so-agent';
 import {
@@ -298,6 +300,7 @@ import { poEtasByNumber, soLineBoundPoNumbers } from '../lib/so-converted-po';
    (the mobile Orders-list card's status) from the SAME helper the Delivery
    Planning board uses, so the two can never drift. */
 import { computeMrp, mrpLineCoverage, type MrpResult } from './mrp';
+import { createStepTimer, measureStep, serverTimingHeader, type StepTimer } from '../lib/step-timer';
 import type { Env, Variables } from '../env';
 /* scan-bg-job — the headless createDraftSalesOrder below runs the create core
    without a request-scoped client; it uses the scm-scoped service client. */
@@ -306,7 +309,7 @@ import { deferScmAfterCommit, runScmPgCommand } from '../lib/pg-supabase-transac
 import {
   applySoCancelVouchers, planSoCancelVouchers, soCancelVoucherAuditChanges,
 } from '../lib/so-cancel-vouchers';
-import { deferAllocationRecompute, scheduleStockAllocationAfterCommand } from '../lib/stock-allocation-job';
+import { deferAllocationRecompute, queueAllocationRecompute, scheduleStockAllocationAfterCommand } from '../lib/stock-allocation-job';
 import { pgrestIn } from '../lib/pgrest-in-list';
 import { skuCategoryResolver } from '../lib/sku-category';
 import { fmtSen } from '../shared/format';
@@ -420,14 +423,14 @@ async function queueAcSoEdit(
 }
 
 /* -- SO line coverage (the Stock column) ------------------------------------
-   The MRP allocation is GLOBAL by design: a line's coverage depends on what
-   every higher-priority line already claimed, so asking it for ONE order would
-   answer a different question, not the same one faster. It therefore cannot be
-   narrowed — but it also does not DEPEND on the per-line reads that follow it in
-   both handlers below, so it is returned as a promise and awaited ALONGSIDE
-   them instead of in front of them. Same reads, same result, one wait instead
-   of two. `mrp` is handed on to soLineReadySourcePos, which genuinely needs it
-   and so genuinely stays behind it.
+   A line's coverage depends on what every higher-priority line already claimed,
+   but only lines of the same item code share a bucket. So `scope` plans the
+   order's own codes in full (every line of each code, from every order) and
+   gives the same figures as the whole-company run for those lines; null plans
+   every code. It does not DEPEND on the per-line reads that follow it in both
+   handlers below, so it is awaited ALONGSIDE them instead of in front of them.
+   `mrp` is handed on to soLineReadySourcePos, which reads only the buckets
+   holding the order's lines.
 
    `sb` is `unknown` rather than the file's usual `any`: nothing here does more
    than hand it straight to computeMrp, so there is no reason to turn the
@@ -436,11 +439,12 @@ type SoCoverage = { coverage: Map<string, { source: string; po: string | null; e
 /* Exported for the deferred `GET /:docNo/coverage` handler, which lives in
    mfg-sales-orders-list-enrichment.ts (this file is at its size ceiling). Same
    engine, same call — it must not re-implement the MRP logic. */
-export async function soCoverage(c: any, sb: unknown): Promise<SoCoverage> {
+export async function soCoverage(c: Context<{ Bindings: Env; Variables: Variables }>, sb: unknown, scope: ReadonlyArray<{ id: string; item_code?: string | null }> | null, stepTimer?: StepTimer): Promise<SoCoverage> {
   /* Best-effort, exactly as before: a failed allocation drops every line to
      Pending and the page still loads. */
   try {
-    const mrp = await computeMrp(sb, { catFilter: null, whFilter: null, includeUndated: true, companyId: activeCompanyId(c), leadBuffers: await loadLeadBuffers(c.env.DB) });
+    const itemCodes = scope?.flatMap((line) => (line.item_code ? [line.item_code] : [])) ?? null;
+    const mrp = await computeMrp(sb, { catFilter: null, whFilter: null, includeUndated: true, companyId: activeCompanyId(c), leadBuffers: await loadLeadBuffers(c.env.DB), itemCodes, focusLineIds: scope?.map((line) => line.id) ?? null, stepTimer });
     return { coverage: mrpLineCoverage(mrp), mrp };
   } catch {
     return { coverage: new Map(), mrp: null };
@@ -796,10 +800,13 @@ export function venueIdUuidOrNull(value: unknown): string | null {
    endpoint that writes client variants must call this before persisting so
    a crafted request cannot inject an unvalidated marker that the grandfather
    guard (isFreeItemLine) would later honour to force a line to RM 0. */
-function stripFreeItem(v: unknown): unknown {
-  if (v && typeof v === 'object' && !Array.isArray(v) && 'freeItem' in v) {
+export function stripFreeItem(v: unknown): unknown {
+  if (v && typeof v === 'object' && !Array.isArray(v) && ('freeItem' in v || 'freeGift' in v)) {
+    /* variants.freeGift too (review of #1768): it is stamped ONLY by the free-gift reconciler, and the reconciler
+       deletes a gift line the campaign no longer grants, so a client-sent freeGift on an ordinary line would get that
+       line deleted. The edit paths re-graft the line's stored marker (see the PATCH below). */
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { freeItem: _fi, ..._rest } = v as Record<string, unknown>;
+    const { freeItem: _fi, freeGift: _fg, ..._rest } = v as Record<string, unknown>;
     return _rest;
   }
   return v;
@@ -963,6 +970,8 @@ const ITEM =
      Read so a READY sofa line can name the PO its goods sit in (owner
      2026-08-01: READY must always trace to a PO). Non-sofa lines are NULL. */
   'allocated_batch_no, ' +
+  /* Mig 0419 — a measured line's size, unit and rate per unit (lib/so-line-measure.ts). */
+  'measure, measure_uom, measure_rate_sen, ' +
   'created_at';
 
 /* ─────────────────────────── Country auto-derive (Task #121) ──────────
@@ -1135,7 +1144,8 @@ export async function soListMoneyKpis(
   let revenueSen = 0, outstandingSen = 0, paidSen = 0;
   for (const m of fb.data ?? []) {
     revenueSen += m.local_total_sen ?? 0;
-    outstandingSen += m.balance_sen_live ?? m.balance_sen ?? 0;
+    /* Never the stored balance_sen (the gross total, docs/SAVE-BUG-CLASSES.md class 4). */
+    outstandingSen += m.balance_sen_live ?? (m.local_total_sen ?? 0) - (m.paid_total_sen ?? 0);
     paidSen += m.paid_total_sen ?? 0;
   }
   return { data: { revenueSen, outstandingSen, paidSen }, error: null };
@@ -1143,6 +1153,7 @@ export async function soListMoneyKpis(
 
 mfgSalesOrders.get('/', async (c) => {
   const sb = c.get('supabase');
+  const routeTimer = createStepTimer('route');
 
   /* Row-level visibility scope — list of allowed salesperson_ids (scm.staff
      uuids), or null = unrestricted. Single source of truth in
@@ -1154,6 +1165,7 @@ mfgSalesOrders.get('/', async (c) => {
      bridge's pinned system staff uuid and feeding it to the scope lookup
      was the non-admin 500 (uuid bound to an integer column). */
   const scopeIds = await resolveSalesScopeIds(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c));
+  routeTimer.lap('sales-scope');
 
   /* Dashboard summary mode (`?summary=1`): the landing page only needs to bucket
      SOs by status and count "new today" — it does NOT need the payment-totals
@@ -1252,6 +1264,7 @@ mfgSalesOrders.get('/', async (c) => {
        (lib/so-list-read.ts). The status counts take its `scoped` half. */
     const read = await prepareSoListRead(sb, c, readSoListParams((k) => c.req.query(k), (k) => c.req.queries(k)), scopeIds, c.get('houzsUser')?.id ?? null, new Date());
     if (!read.ok) return c.json(read.body, read.status);
+    routeTimer.lap('prepare-read');
     let q = read.header(orderSoList(fromSoList(sb, LIST_COLS, { count: 'exact' }), c.req.query('sort') ?? null));
     q = q.range(page * pageSize, page * pageSize + pageSize - 1);
 
@@ -1326,7 +1339,11 @@ mfgSalesOrders.get('/', async (c) => {
        the same filter params, none reads the page result — yet they were paying
        three sequential DB round-trips. Fire them together; only the per-doc
        enrichment below actually needs the page rows, so it still follows. */
-    const [res, counted, moneyRes, heldCount] = await Promise.all([q, countsProm, moneyProm, heldProm]);
+    const [res, counted, moneyRes, heldCount] = await Promise.all([
+      routeTimer.measure<Awaited<typeof q>>('page', q), routeTimer.measure('counts', countsProm),
+      routeTimer.measure('money', moneyProm), routeTimer.measure('held', heldProm),
+    ]);
+    routeTimer.lap('wave');
     data = res.data;
     error = res.error;
     total = res.count ?? (res.data?.length ?? 0);
@@ -1335,12 +1352,19 @@ mfgSalesOrders.get('/', async (c) => {
        satisfiable" instead of an empty 200, and this handler turned that into a
        500 — which the grid masked as "No sales orders yet" (the 2026-08-18
        incident: `?status=all` matched zero rows, so page 1 exceeded the count).
-       Empty status tab, no-match search, last page + 1 all land here; `res.count`
-       still carries the true total via PostgREST's `Content-Range` header. */
+       Empty status tab, no-match search, last page + 1 all land here.
+       postgrest-js parses `Content-Range` only on a 2xx, so `res.count` is null
+       on the 416 and the true total needs its own head-only count; without it
+       the pager reads "0 of 0" and cannot step back to the last real page. */
     if (error && isRangeNotSatisfiable(error)) {
       data = [];
-      total = res.count ?? 0;
       error = null;
+      if (res.count != null) total = res.count;
+      else {
+        const headCount = await read.header(fromSoList(sb, 'doc_no', { count: 'exact', head: true }));
+        error = headCount.error;
+        total = headCount.count ?? 0;
+      }
     }
     /* Every status in the vocabulary gets a bucket (lowercase keys, the wire
        shape the tabs read), plus `other` for anything OUTSIDE it (legacy
@@ -1389,15 +1413,22 @@ mfgSalesOrders.get('/', async (c) => {
   /* Every per-row field the list shows — ONE builder the list and the line
      export share (lib/so-list-rows.ts), so a screen cell and a file cell come
      from the same reads. The finance gate runs inside it. */
-  const deliverable = await buildSoListRows(sb, c, rows);
-  if (paginate) {
+  const rowsTimer = createStepTimer('rows');
+  const deliverableRead = buildSoListRows(sb, c, rows, rowsTimer);
+  const linesRead = paginate ? measureStep(rowsTimer, 'lines', attachSoLines(sb, c, rows, deliverableRead)) : null;
+  await Promise.allSettled([deliverableRead, linesRead]);
+  await deliverableRead;
+  routeTimer.lap('row-fields');
+  if (linesRead) {
     /* The page's lines and AutoCount header spellings, for the grid's line
        columns — the same read the export uses (lib/so-list-lines.ts), so the
        screen and the file agree cell for cell. The legacy unpaged path does not
        carry them: its callers never render a line column. */
-    const withLines = await attachSoLines(sb, c, rows, deliverable);
+    const withLines = await linesRead;
     if (withLines.error) return c.json({ error: 'lines_read_failed', reason: withLines.error }, 500);
+    routeTimer.lap('lines');
   }
+  c.header('Server-Timing', serverTimingHeader(routeTimer, rowsTimer));
 
   if (paginate) return c.json({ salesOrders: rows, total, page, pageSize, statusCounts, statusMoneySen, aggregates });
   return c.json({ salesOrders: rows });
@@ -1561,6 +1592,16 @@ const guarded = (h: (c: any) => Promise<Response>) => async (c: any) => ((await 
 mfgSalesOrders.get('/:docNo/money', guarded(soMoneyHandler));
 mfgSalesOrders.post('/:docNo/money/refund', guarded(soMoneyRefundHandler));
 mfgSalesOrders.get('/:docNo/convert-sources', guarded(soConvertSourcesHandler));
+mfgSalesOrders.get('/:docNo/confirm-problems', async (c) => {
+  const docNo = c.req.param('docNo');
+  const co = requireActiveCompanyId(c); if (!co.ok) return c.json(co.refusal, 409);
+  if (await selfScopedSalesBlocked(c, docNo)) return c.json({ error: 'not_found' }, 404);
+  const sb = c.get('supabase');
+  const { confirmProblems } = await import('./renovation-new-order');
+  const problems = await confirmProblems(c, docNo, await soConfirmProblemsForDoc(sb, docNo));
+  const locationProblem = await soLocationProblemBeforeConfirm(c, docNo);
+  return c.json({ problems: locationProblem ? [...problems, locationProblem] : problems });
+});
 mfgSalesOrders.get('/customer-search', async (c) => {
   const sb = c.get('supabase');
   const q = (c.req.query('name') ?? '').trim();
@@ -1658,6 +1699,7 @@ mfgSalesOrders.get('/customer-search', async (c) => {
 
 mfgSalesOrders.get('/:docNo', async (c) => {
   const sb = c.get('supabase'); const docNo = c.req.param('docNo');
+  const detailTimer = createStepTimer('detail');
   const [h, i] = await Promise.all([
     /* amend_date_from_customer / amended_delivery_date / amend_reason (mig 0053)
        are appended here rather than in the shared HEADER: the payment-totals
@@ -1691,6 +1733,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   }
   /* has_children = any live DO / SI (cancel + the header identity lock). The per-line verdict
      (shared/so-line-freeze.ts) decides which LINES are frozen and whether anything is left to convert. */
+  detailTimer.lap('header-lines');
   const [{ count: doCount }, { count: siCount }, freezeRes] = await Promise.all([
     sb.from('delivery_orders')
       .select('id', { head: true, count: 'exact' })
@@ -1730,8 +1773,21 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   }
   /* ONE rule, shared with the AutoCount write-back's BALANCE UDF so the account
      book and this page cannot disagree. Why not `balance_sen`: so-outstanding.ts. */
-  const paidInputs = soPaidInputsOf(h.data as Record<string, unknown>, paidLedgerSen, depositInLedger);
+  /* Money taken on this order's invoices is paid on the order too (click sweep F31). An unreadable read counts
+     nothing and is logged: the balance then over-states, the direction that sends someone to check. */
+  const invRec = await readSoInvoiceReceipts(sb, [docNo], activeCompanyId(c) ?? null);
+  if (!invRec.ok) console.error('[so-detail] invoice receipts read failed:', docNo, invRec.reason);
+  const paidOnInvoicesSen = invRec.ok ? invRec.sen.get(docNo) ?? 0 : 0;
+  const paidInputs = soPaidInputsOf(h.data as Record<string, unknown>, paidLedgerSen, depositInLedger, paidOnInvoicesSen);
   const paidSenTotal = soPaidSen(paidInputs);
+  /* Conts: what AutoCount collected on an order with no renovation contract (0403; chew, 30 Nov 2026). The page shows it
+     as paid before go-live beside the payments; a contract's comes with its billing view instead. */
+  let autocountReceivedSen: number | null = null;
+  {
+    const { data: ar, error: arErr } = await sb.from('so_autocount_received').select('received_sen').eq('so_doc_no', docNo).maybeSingle();
+    if (arErr) console.error('[so-detail] AutoCount collection read failed:', docNo, arErr.message);
+    else if (ar) autocountReceivedSen = Number((ar as { received_sen: number }).received_sen);
+  }
   /* SO amendment gate (port of 2990 110a472 — flags only, no 409 change).
      `amendment_eligible` tells the frontend that direct edits here must instead
      go through the amendment request flow: the SO IS processing-locked (already
@@ -1753,6 +1809,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
      before. Skipped entirely when the date lock already answered true: the
      result is identical and this is a per-request round trip on the hottest SO
      read in the app. */
+  detailTimer.lap('counts-payments');
   const amendPoLocked = amendDateLocked ? false : await soPoLocked(sb, docNo);
   const amendVoLocked = soVoLocked(h.data as { status?: string | null });
   const amendProcessingLocked = amendDateLocked || amendPoLocked || amendVoLocked;
@@ -1814,6 +1871,12 @@ mfgSalesOrders.get('/:docNo', async (c) => {
     // Authoritative received-to-date + remaining balance for the detail page
     // and the customer-facing print (so-doc.ts reads paid_sen_total).
     paid_sen_total: paidSenTotal,
+    /* The part of paid_sen_total that is NOT in the payments ledger (a legacy header deposit). A print that lists
+       the ledger rows adds this to their sum, so its "Paid to date" always agrees with the rows it shows. */
+    paid_outside_ledger_sen: paidSenTotal - paidLedgerSen - paidOnInvoicesSen,
+    /* Receipts taken on this order's live invoices, inside paid_sen_total; the print lists them as their own rows. */
+    paid_on_invoices_sen: paidOnInvoicesSen,
+    autocount_received_sen: autocountReceivedSen,
     /* SIGNED (owner 2026-08-16) — negative = over-collected, painted red by the
        detail page, the mobile detail and the SO print. The write-back keeps the
        CLAMPED `soOutstandingSen`: a screen can say "you hold RM 250 of his
@@ -1863,6 +1926,19 @@ mfgSalesOrders.get('/:docNo', async (c) => {
       (r) => r.item_group as string | null | undefined,
     ),
   );
+  /* Each line's SKU unit, so Edit SO lets a measured SKU (FT, SQFT, M ...) take a size like 20.5 even on a line saved
+     with the old default 'UNIT' (owner, 2 Dec 2026). One read; a failure only leaves the field off. */
+  {
+    const codes = [...new Set(itemRows.map((r) => String(r.item_code).trim()).filter(Boolean))];
+    if (codes.length > 0) {
+      let uq = sb.from('mfg_products').select('code, uom').in('code', codes);
+      const cid = activeCompanyId(c);
+      if (cid != null) uq = uq.eq('company_id', cid);
+      const { data: uomRows } = await uq;
+      const uomOf = new Map(((uomRows ?? []) as Array<{ code: string; uom: string | null }>).map((p) => [p.code, p.uom]));
+      for (const r of itemRows) (r as Record<string, unknown>).sku_uom = uomOf.get(String(r.item_code).trim()) ?? null;
+    }
+  }
   /* Display branding for the detail view — derive the SAME `first_item_branding`
      the SO LIST shows (single source of truth: deriveDisplayBrandingByDoc, the
      helper the Fair/Sales Report detail already uses). The header `branding`
@@ -1930,6 +2006,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
      stands as the verdict, and the client fetches the live coverage from
      `GET /:docNo/coverage` after the doc renders. The computation is UNCHANGED,
      just moved off the critical path — see that endpoint below. */
+  detailTimer.lap('amendments-branding');
   const [remainingMap, deliveriesMap, shippedTraceMap, nonSellingWh, boundPoMap, receivedMap] = await Promise.all([
     soDeliverableRemaining(sb, [docNo]),
     soLineDeliveries(sb, itemRows.map((it) => it.id)),
@@ -1950,6 +2027,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
     /* Goods received on the line: the editor shows its spec locked before the save would be refused. */
     soLineReceivedQty(sb, itemRows.map((it) => it.id)),
   ]);
+  detailTimer.lap('line-reads');
   const detailEtas = await poEtasByNumber(sb, [...boundPoMap.values()].flat(), activeCompanyId(c) ?? null);
   const orderProcessed = !!(h.data as { processing_date?: string | null }).processing_date;
   const items = itemRows.map((it) => {
@@ -2008,6 +2086,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   (salesOrder as Record<string, unknown>).shipped_qty = totalDelivered;       // §0.4b
   (salesOrder as Record<string, unknown>).deliverable_qty = totalDelivered + totalRemaining;
   /* Status badge driver — same "latest event wins" engine as the list. */
+  detailTimer.lap('po-etas');
   const [lifecycleByDoc, currentByDoc] = await Promise.all([
     computeSoLifecycle(sb, [docNo]),
     soCurrentDocNo(sb, [docNo]),
@@ -2044,7 +2123,10 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   }
   // Stamp each line's supplier fabric code so the on-screen line reads
   // "BF-01 (PC151-01)" (owner 2026-07-24). ONE batched query; fail-soft.
+  detailTimer.lap('lifecycle-plans');
   await enrichLinesWithFabricSupplierCode(sb, c, items);
+  detailTimer.lap('fabric-codes');
+  c.header('Server-Timing', serverTimingHeader(detailTimer));
   return c.json({ salesOrder: await withSoMigratedReadonly(c, salesOrder as Record<string, unknown>, (h.data as { linked_ac_docno?: string | null }).linked_ac_docno ?? null), items, pwpCodes });
 });
 
@@ -2101,7 +2183,7 @@ mfgSalesOrders.get('/:docNo/items', async (c) => {
     soDeliverableRemaining(sb, [docNo]),
     soLineDeliveries(sb, itemRows.map((it) => it.id)),
     soLineShippedSources(sb, itemRows.map((it) => it.id)),
-    soCoverage(c, sb),
+    soCoverage(c, sb, itemRows),
     // Where the live-'stock' promotion fires, so it must know which
     // warehouses may not promise (owner ruling 2026-09-08).
     loadNonSellingWarehouses(sb),
@@ -2369,9 +2451,11 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      tampered or direct API caller can't bypass. Normalise ONCE here and reuse
      for both the SO snapshot (phone column) and the customer identity key. A
      non-MY / unparseable number keeps its raw form (normalizePhone → null)
-     rather than being rejected — only an empty phone is blocked. */
+     rather than being rejected — only an empty phone is blocked. A project order's draft may wait for it:
+     confirming asks (lib/renovation-new-order.ts, draftContractProblems). */
   const rawPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
-  if (!rawPhone) {
+  const canPhoneWait = body.asDraft === true && !!body.renovation && typeof body.renovation === 'object';
+  if (!rawPhone && !canPhoneWait) {
     return c.json({ error: 'phone_required', reason: 'A phone number is required on every sales order.' }, 400);
   }
   const normPhone = normalizePhone(rawPhone) ?? rawPhone;
@@ -2411,6 +2495,10 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
     const badExtra = unexplainedExtraAddonResponse(items[i]?.variants, items[i]?.itemCode, i);
     if (badExtra) return c.json(badExtra, 422);
   }
+  /* A line sized by length or area (20.5 FT) is one piece priced measure x rate (lib/so-line-measure.ts). */
+  const measuresAsked = await measuresForLines(sb, companyId, items as Array<{ itemCode?: unknown; measure?: unknown }>);
+  if (!measuresAsked.ok) return c.json({ error: 'invalid_measure', reason: measuresAsked.reason, lineIdx: measuresAsked.lineIdx, itemCode: measuresAsked.itemCode }, 422);
+  const measureByIdx = measuresAsked.byIdx;
 
   /* PR — Commander 2026-05-28 — SO composition rules, enforced on the CREATE
      path so the API matches what the SO Detail edit page already blocks.
@@ -2768,8 +2856,8 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      change. NOTE: applied on the create path; backend per-line PATCH/override
      re-prices at full sell price (no order context) — re-create to re-apply. */
   /* Owner 2026-06-03 (migration 0144) — resolve the REAL customer identity
-     (find-or-create by name + phone) and stamp it on the SO. Phone is validated
-     above so the key is always complete. Best-effort: an unexpected RPC error
+     (find-or-create by name + phone) and stamp it on the SO. A draft saved
+     without a phone has no key, so it gets no customer yet. Best-effort: an unexpected RPC error
      must not block a paying customer at the counter, so we log it and fall back
      to null (a Phase 2 backfill can repair it). The resolved id flows into the
      SO header (customer_id), the cross-category "same customer" match, and the
@@ -2784,7 +2872,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      placeholders would spawn a phantom customer (and collide every blank shell
      onto one bogus record), so shells skip the upsert; customer_id stays null
      until the rep fills the real name/phone and re-saves. */
-  if (body._scanShell !== true) {
+  if (body._scanShell !== true && normPhone) {
     const { data: resolvedCustomerId, error: customerErr } = await sb.rpc('upsert_customer_by_name_phone', {
       p_name:  customerName,
       p_phone: normPhone,
@@ -2802,7 +2890,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      no debtor). Best-effort like the customer above: a sale is never refused for it, but an order with no customer
      account posts nothing until finance sets one (chew, 29 Oct 2026). */
   let orderDebtorCode: string | null = String(body.debtorCode ?? body.customerCode ?? '').trim() || null;
-  if (!orderDebtorCode && body._scanShell !== true && customerName) {
+  if (!orderDebtorCode && body._scanShell !== true && customerName && normPhone) {
     const d = await ensureDebtor(sb, casCo.companyId, {
       name: customerName, phone: normPhone, email: typeof body.email === 'string' && body.email.trim() ? body.email.trim() : null,
       customerId: orderCustomerId, orderKind: 'STANDARD',
@@ -3298,7 +3386,9 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
     const qtyI = Number(it.qty ?? 1);
     const unitI = freeItemByIdx.has(i) ? 0 : (r ? r.unit_price_sen : Number(it.unitPriceSen ?? 0));
     const discI = Number(it.discountSen ?? 0);
-    if (!Number.isFinite(discI) || discI < 0 || discI > qtyI * unitI) {
+    const measureI = measureByIdx.get(i);
+    const grossI = measureI ? measuredSen(measureI.milli, unitI) : qtyI * unitI;
+    if (!Number.isFinite(discI) || discI < 0 || discI > grossI) {
       await rollbackPwpClaims();  // don't burn a voucher on a rejected order
       return c.json({
         error:    'invalid_discount',
@@ -3306,7 +3396,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
         lineIdx:  i,
         itemCode: String(it.itemCode ?? ''),
         discount: discI,
-        max:      qtyI * unitI,
+        max:      grossI,
       }, 422);
     }
   }
@@ -3359,7 +3449,8 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      Build itemRows sequentially with Promise.all so the cost lookup runs
      in parallel across lines but each row still has its own awaited cost. */
   const itemRows = await Promise.all(items.map(async (it, idx) => {
-    const qty = Number(it.qty ?? 1);
+    const measure = measureByIdx.get(idx);
+    const qty = measure ? 1 : Number(it.qty ?? 1);
     const recomputed = recomputes[idx] ?? null;
     /* The server-computed selling price (the bound price-list figure) is always
        persisted — the Backend is costing-only and sends no real selling price,
@@ -3368,9 +3459,11 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
     // Free Item Campaign (mig 0176): a validated free-item line is forced to 0
     // (server-validated above), which zeroes the non-sofa row AND, via
     // buildUnitPriceSen below, every sofa module row of the build.
-    const unit = freeItemByIdx.has(idx)
+    const rate = freeItemByIdx.has(idx)
       ? 0
       : (recomputed ? recomputed.unit_price_sen : Number(it.unitPriceSen ?? 0));
+    /* A measured line's unit price is the whole piece's, so every later qty x price sum stays right. */
+    const unit = measure ? measuredSen(measure.milli, rate) : rate;
     const discount = Number(it.discountSen ?? 0);
     /* senOrZero at the DEFINITION, not just at the accumulator: lineTotal also
        lands on the persisted row (total_sen / total_inc_sen / balance_sen)
@@ -3387,7 +3480,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
         ? recomputed.unit_cost_sen
         : await snapshotUnitCostSen(sb, itemCode, Number(it.unitCostSen ?? 0), c),
     );
-    const lineCost = senOrZero(unitCost * qty);
+    const lineCost = senOrZero(measure ? measuredSen(measure.milli, unitCost) : unitCost * qty);
     const group = String(it.itemGroup ?? '').toLowerCase();
     /* lineTotal / lineCost are senOrZero'd above. recomputeTotals (the
        re-derive path) has always folded with `it.total_sen || 0` /
@@ -3438,13 +3531,14 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
       /* Spec 2026-06-06 — per-line operator remark from the POS product page.
          Same column SoLineCard edits (mfg_sales_order_items.remark). */
       remark: soLineRemarkOf(it),
-      uom: (it.uom as string) ?? 'UNIT',
+      uom: measure ? measure.uom : ((it.uom as string) ?? 'UNIT'),
       qty,
       unit_price_sen: unit,
       discount_sen: discount,
       total_sen: lineTotal,
       total_inc_sen: lineTotal,
       balance_sen: lineTotal,
+      ...(measure ? { ...measuredLineFields(measure, rate, unitCost), unit_price_sen: unit } : {}),
       /* Variants-vocabulary unification (port of 2990 73aeeb1e) — canonicalize
          at the LAST step before the DB write. Every depth-keyed read
          (recompute, split, fabricCode/fabricId loads) above ran on the raw
@@ -3452,7 +3546,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
          canonical Backend keys (seatHeight/legHeight/fabricCode) and the read
          seams in DO/SI/PO/GRN/PI/PR editors never render blank dropdowns. */
       variants: canonicalizeVariants(String(it.itemGroup ?? ''), (it.variants as Record<string, unknown> | null) ?? null),
-      unit_cost_sen: unitCost,
+      unit_cost_sen: measure ? lineCost : unitCost,
       line_cost_sen: lineCost,
       line_margin_sen: lineTotal - lineCost,
       // MFG-PRICING-ENGINE — Persist the line-level breakdown columns from
@@ -4199,7 +4293,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
        raw "+60 12 345 6789" — normalize once on the server so the DB never
        holds a half-typed format. Falls back to the raw value if normalize
        returns null (e.g. non-MY international numbers we don't recognise). */
-    phone: normPhone,
+    phone: normPhone || null,
     mattress_sofa_sen: mattressSofa,
     bedframe_sen: bedframe,
     accessories_sen: accessories,
@@ -4358,167 +4452,6 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
       .eq('upload_session_id', uploadSessionId);
   }
 
-  /* ── SO-SKU spec P2 (D5, migration 0155) — the POS deposit becomes a real
-     payments-ledger row at create, so Paid / Last Payment / Account Sheet /
-     Collected By / Balance derive live instead of sitting dead in the
-     deposit_sen header. is_deposit=true marks it so the list paid-rollup
-     doesn't ALSO add the header column (double count) and Finance can tell
-     deposits from balance payments. Method-scoped fields mirror the manual
-     POST /:docNo/payments route. Best-effort: a ledger failure must never
-     block the order (the header column still carries the deposit). */
-  if (posPayments) {
-    /* Split payment — every validated row, best-effort (the header carries Σ; a ledger hiccup never blocks the order). */
-    const paidAt = dateOrNull(body.paymentDate) ?? todayMyt(); // header coerces the same key; uncoerced here the swallowed insert lost the deposit row
-    for (let i = 0; i < posPayments.length; i++) {
-      const p = posPayments[i]!;
-      const merchantLike = p.method === 'merchant' || p.method === 'installment';
-      const merchantProvider = merchantLike ? (p.merchantProvider ?? null) : null;
-      const installmentMonths = merchantLike
-        && typeof p.installmentMonths === 'number' && p.installmentMonths > 0
-        ? p.installmentMonths : null;
-      const plan = convertPlans.get(i) ?? null;
-      const { data: depRow, error: depErr } = await sb.from('mfg_sales_order_payments').insert({
-        company_id:         companyId, // multi-company: match the SO's company
-        so_doc_no:          docNo,
-        paid_at:            plan ? plan.paidAt : paidAt,
-        method:             p.method,
-        ...(plan ? { converted_from_so_doc_no: plan.fromDocNo } : {}),
-        merchant_provider:  merchantProvider,
-        installment_months: installmentMonths,
-        approval_code:      p.approvalCode ?? null,
-        /* A split row's OWN slip when it sent one, else null — the slip is
-           optional (Owner 2026-08-13). Deliberately NOT falling back to
-           `receiptImageKey`: that key is the single-deposit scan path's proof
-           (below) and stamping it on several split rows would put one photo on
-           payments it does not evidence. */
-        slip_key:           posPaymentSlipKeys![i] ?? (plan ? plan.slipKey : null),
-        /* Account Sheet auto-fill (Loo 2026-06-07) — split rows carry no
-           onlineType, so transfer falls back to 'Bank transfer'. */
-        account_sheet:      plan ? `Converted from ${plan.fromDocNo}` : deriveAccountSheet(p.method, merchantProvider, null),
-        amount_sen:       p.amountSen,
-        /* Who took the money. The fallback was the bridge's pinned system uuid,
-           so an unnamed collector recorded as "System" on the money ledger; the
-           column is a NULLABLE FK to staff (the /payments writer stamps null
-           freely), so the real caller — or an honest blank — is always better.
-           Precedence is unchanged: an explicit salespersonId still wins. */
-        collected_by:       plan ? plan.collectedBy : ((body.salespersonId as string) ?? callerStaffId),
-        created_by:         user.id,
-        is_deposit:         true,
-        note:               plan ? `Converted from ${plan.fromDocNo} at SO create` : 'POS split payment (auto-recorded at SO create)',
-      }).select('id, so_doc_no, paid_at, method, merchant_provider, amount_sen, company_id, converted_from_so_doc_no, created_at, created_by').single();
-      if (depErr) {
-        // eslint-disable-next-line no-console
-        console.error('[so-create] split-payment ledger insert failed:', depErr.message);
-        continue;
-      }
-      await bookSoPaymentBestEffort(sb, depRow, 'split payment at SO create'); // docs/bugs/0652: this row used to skip the gate
-      /* Promote — 'promoted' rows are excluded from the slip reaper (same dance
-         as the SO-create order slip). The UPDATE runs under the caller's RLS
-         (pending_slip_uploads allows the UPLOADER to promote); in this flow the
-         uploader IS the order creator, so it matches. If it ever doesn't (or
-         errors), the row stays 'uploaded' → the reaper would delete the R2
-         object after TTL and the same session would be replayable — so a no-op
-         promote is logged LOUDLY instead of swallowed. Best-effort: the payment
-         row stands either way (slip_key already persisted on it).
-
-         Guarded on the session because the slip is OPTIONAL now (Owner
-         2026-08-13): with no id there is nothing to promote, and an unguarded
-         `.eq('upload_session_id', null)` is a filter nobody wrote on purpose.
-         The AUDIT below still runs — a slip-less payment is just as much a
-         payment. */
-      if (p.uploadSessionId) {
-        const { data: promoted, error: promoteErr } = await sb
-          .from('pending_slip_uploads')
-          .update({ status: 'promoted', promoted_at: new Date().toISOString() })
-          .eq('upload_session_id', p.uploadSessionId)
-          .select('upload_session_id');
-        if (promoteErr || !promoted || promoted.length === 0) {
-          // eslint-disable-next-line no-console
-          console.error(
-            `[so-create] slip promote FAILED for session ${p.uploadSessionId} on ${docNo}: `
-            + (promoteErr?.message ?? 'no row matched (RLS uploader mismatch?)')
-            + ' — slip will be reaped after TTL; replay window open until then.',
-          );
-        }
-      }
-      await recordSoAudit(sb, {
-        docNo,
-        action: 'ADD_PAYMENT',
-        actorId: user.id,
-        actorName: (user.user_metadata as { name?: string } | undefined)?.name ?? null,
-        source: 'automation',
-        note: 'Auto: POS split payment recorded at SO create',
-        paymentId: String((depRow as { id?: unknown } | null)?.id ?? '') || null,
-        fieldChanges: [
-          { field: 'paidAt',      from: null, to: paidAt },
-          { field: 'method',      from: null, to: p.method },
-          { field: 'amountSen', from: null, to: p.amountSen },
-          ...(merchantProvider ? [{ field: 'merchantProvider', from: null, to: merchantProvider } satisfies FieldChange] : []),
-          ...(installmentMonths ? [{ field: 'installmentMonths', from: null, to: installmentMonths } satisfies FieldChange] : []),
-          ...(p.approvalCode ? [{ field: 'approvalCode', from: null, to: p.approvalCode } satisfies FieldChange] : []),
-        ],
-      });
-    }
-  } else {
-    const depositSen = typeof body.depositSen === 'number' ? body.depositSen : 0;
-    /* Whitelist — the ledger's method vocabulary is closed; an arbitrary
-       string must not reach Finance reports. Unknown method → header-only
-       (the deposit still shows via the legacy fallback), no ledger row. */
-    const VALID_METHODS = new Set(['cash', 'merchant', 'transfer', 'installment']);
-    const rawMethod = typeof body.paymentMethod === 'string' ? body.paymentMethod.trim() : '';
-    const depositMethod = VALID_METHODS.has(rawMethod) ? rawMethod : null;
-    if (depositSen > 0 && depositMethod) {
-      /* 'installment' is a merchant transaction with a term — both keep the
-         provider/months fields (prod uses both method values). */
-      const merchantLike = depositMethod === 'merchant' || depositMethod === 'installment';
-      const merchantProvider = merchantLike ? ((body.merchantProvider as string) ?? null) : null;
-      const installmentMonths = merchantLike
-        && typeof body.installmentMonths === 'number' && body.installmentMonths > 0
-        ? body.installmentMonths : null;
-      const paidAt = dateOrNull(body.paymentDate) ?? todayMyt(); // same as the split-payment row above
-      const { data: depRow, error: depErr } = await sb.from('mfg_sales_order_payments').insert({
-        company_id:         companyId, // multi-company: match the SO's company
-        so_doc_no:          docNo,
-        paid_at:            paidAt,
-        method:             depositMethod,
-        merchant_provider:  merchantProvider,
-        installment_months: installmentMonths,
-        approval_code:      (body.approvalCode as string) ?? null,
-        slip_key:           slipKey ?? receiptImageKey,        // handover slip, else the scanned receipt = the deposit's proof
-        /* Account Sheet auto-fill (Loo 2026-06-07). */
-        account_sheet:      deriveAccountSheet(depositMethod, merchantProvider, null),
-        amount_sen:       depositSen,
-        // Same as the split-payment row above: never the pin on the money ledger.
-        collected_by:       (body.salespersonId as string) ?? callerStaffId,
-        created_by:         user.id,
-        is_deposit:         true,
-        note:               'POS deposit (auto-recorded at SO create)',
-      }).select('id, so_doc_no, paid_at, method, merchant_provider, amount_sen, company_id').single();
-      if (depErr) {
-        // eslint-disable-next-line no-console
-        console.error('[so-create] deposit ledger insert failed:', depErr.message);
-      } else {
-        await bookSoPaymentBestEffort(sb, depRow, 'deposit at SO create'); // docs/bugs/0652: this row used to skip the gate
-        await recordSoAudit(sb, {
-          docNo,
-          action: 'ADD_PAYMENT',
-          actorId: user.id,
-          actorName: (user.user_metadata as { name?: string } | undefined)?.name ?? null,
-          source: 'automation',
-          note: 'Auto: POS deposit recorded at SO create',
-          paymentId: String((depRow as { id?: unknown } | null)?.id ?? '') || null,
-          fieldChanges: [
-            { field: 'paidAt',      from: null, to: paidAt },
-            { field: 'method',      from: null, to: depositMethod },
-            { field: 'amountSen', from: null, to: depositSen },
-            ...(merchantProvider ? [{ field: 'merchantProvider', from: null, to: merchantProvider } satisfies FieldChange] : []),
-            ...(body.approvalCode ? [{ field: 'approvalCode', from: null, to: body.approvalCode as string } satisfies FieldChange] : []),
-          ],
-        });
-      }
-    }
-  }
-
   /* Task 5 — mint the one-shot SKUs (gated + collision-safe). Runs BEFORE the
      item insert: buildOneShotMints mutates each accumulated row's item_code to
      the minted code, and the insert below spreads those rows. Uses a service-
@@ -4639,6 +4572,174 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
        The inline rollup above set per-module costs; this corrects them + the
        header totals to the combo. No-op for non-sofa / non-matching SOs. */
     await recomputeTotals(sb, docNo, c);
+  }
+
+  /* D5 (#1126): the deposit rows are written only once the order and its lines are in. They used to be written (and
+     booked to the ledger) before the lines, so a create whose line insert failed deleted the order but left the
+     deposit's journal standing; and a deposit row that failed was only logged while the order read as saved. A miss
+     is now returned as paymentErrors for the screen to say. */
+  const paymentErrors: string[] = [];
+  /* ── SO-SKU spec P2 (D5, migration 0155) — the POS deposit becomes a real
+     payments-ledger row at create, so Paid / Last Payment / Account Sheet /
+     Collected By / Balance derive live instead of sitting dead in the
+     deposit_sen header. is_deposit=true marks it so the list paid-rollup
+     doesn't ALSO add the header column (double count) and Finance can tell
+     deposits from balance payments. Method-scoped fields mirror the manual
+     POST /:docNo/payments route. Best-effort: a ledger failure must never
+     block the order (the header column still carries the deposit). */
+  if (posPayments) {
+    /* Split payment — every validated row, best-effort (the header carries Σ; a ledger hiccup never blocks the order). */
+    const paidAt = dateOrNull(body.paymentDate) ?? todayMyt(); // header coerces the same key; uncoerced here the swallowed insert lost the deposit row
+    for (let i = 0; i < posPayments.length; i++) {
+      const p = posPayments[i]!;
+      const merchantLike = p.method === 'merchant' || p.method === 'installment';
+      const merchantProvider = merchantLike ? (p.merchantProvider ?? null) : null;
+      const installmentMonths = merchantLike
+        && typeof p.installmentMonths === 'number' && p.installmentMonths > 0
+        ? p.installmentMonths : null;
+      const plan = convertPlans.get(i) ?? null;
+      const { data: depRow, error: depErr } = await sb.from('mfg_sales_order_payments').insert({
+        company_id:         companyId, // multi-company: match the SO's company
+        so_doc_no:          docNo,
+        paid_at:            plan ? plan.paidAt : paidAt,
+        method:             p.method,
+        ...(plan ? { converted_from_so_doc_no: plan.fromDocNo } : {}),
+        merchant_provider:  merchantProvider,
+        installment_months: installmentMonths,
+        approval_code:      p.approvalCode ?? null,
+        /* A split row's OWN slip when it sent one, else null — the slip is
+           optional (Owner 2026-08-13). Deliberately NOT falling back to
+           `receiptImageKey`: that key is the single-deposit scan path's proof
+           (below) and stamping it on several split rows would put one photo on
+           payments it does not evidence. */
+        slip_key:           posPaymentSlipKeys![i] ?? (plan ? plan.slipKey : null),
+        /* Account Sheet auto-fill (Loo 2026-06-07) — split rows carry no
+           onlineType, so transfer falls back to 'Bank transfer'. */
+        account_sheet:      plan ? `Converted from ${plan.fromDocNo}` : deriveAccountSheet(p.method, merchantProvider, null),
+        amount_sen:       p.amountSen,
+        /* Who took the money. The fallback was the bridge's pinned system uuid,
+           so an unnamed collector recorded as "System" on the money ledger; the
+           column is a NULLABLE FK to staff (the /payments writer stamps null
+           freely), so the real caller — or an honest blank — is always better.
+           Precedence is unchanged: an explicit salespersonId still wins. */
+        collected_by:       plan ? plan.collectedBy : ((body.salespersonId as string) ?? callerStaffId),
+        created_by:         user.id,
+        is_deposit:         true,
+        note:               plan ? `Converted from ${plan.fromDocNo} at SO create` : 'POS split payment (auto-recorded at SO create)',
+      }).select('id, so_doc_no, paid_at, method, merchant_provider, amount_sen, company_id, converted_from_so_doc_no, created_at, created_by').single();
+      if (depErr) {
+        // eslint-disable-next-line no-console
+        console.error('[so-create] split-payment ledger insert failed:', depErr.message);
+        paymentErrors.push(`A payment of ${fmtSen(p.amountSen)} (${p.method}) was NOT recorded: ${depErr.message}. Add it on the order's Payments tab.`);
+        continue;
+      }
+      await bookSoPaymentBestEffort(sb, depRow, 'split payment at SO create'); // docs/bugs/0652: this row used to skip the gate
+      /* Promote — 'promoted' rows are excluded from the slip reaper (same dance
+         as the SO-create order slip). The UPDATE runs under the caller's RLS
+         (pending_slip_uploads allows the UPLOADER to promote); in this flow the
+         uploader IS the order creator, so it matches. If it ever doesn't (or
+         errors), the row stays 'uploaded' → the reaper would delete the R2
+         object after TTL and the same session would be replayable — so a no-op
+         promote is logged LOUDLY instead of swallowed. Best-effort: the payment
+         row stands either way (slip_key already persisted on it).
+
+         Guarded on the session because the slip is OPTIONAL now (Owner
+         2026-08-13): with no id there is nothing to promote, and an unguarded
+         `.eq('upload_session_id', null)` is a filter nobody wrote on purpose.
+         The AUDIT below still runs — a slip-less payment is just as much a
+         payment. */
+      if (p.uploadSessionId) {
+        const { data: promoted, error: promoteErr } = await sb
+          .from('pending_slip_uploads')
+          .update({ status: 'promoted', promoted_at: new Date().toISOString() })
+          .eq('upload_session_id', p.uploadSessionId)
+          .select('upload_session_id');
+        if (promoteErr || !promoted || promoted.length === 0) {
+          // eslint-disable-next-line no-console
+          console.error(
+            `[so-create] slip promote FAILED for session ${p.uploadSessionId} on ${docNo}: `
+            + (promoteErr?.message ?? 'no row matched (RLS uploader mismatch?)')
+            + ' — slip will be reaped after TTL; replay window open until then.',
+          );
+        }
+      }
+      await recordSoAudit(sb, {
+        docNo,
+        action: 'ADD_PAYMENT',
+        actorId: user.id,
+        actorName: (user.user_metadata as { name?: string } | undefined)?.name ?? null,
+        source: 'automation',
+        note: 'Auto: POS split payment recorded at SO create',
+        paymentId: String((depRow as { id?: unknown } | null)?.id ?? '') || null,
+        fieldChanges: [
+          { field: 'paidAt',      from: null, to: paidAt },
+          { field: 'method',      from: null, to: p.method },
+          { field: 'amountSen', from: null, to: p.amountSen },
+          ...(merchantProvider ? [{ field: 'merchantProvider', from: null, to: merchantProvider } satisfies FieldChange] : []),
+          ...(installmentMonths ? [{ field: 'installmentMonths', from: null, to: installmentMonths } satisfies FieldChange] : []),
+          ...(p.approvalCode ? [{ field: 'approvalCode', from: null, to: p.approvalCode } satisfies FieldChange] : []),
+        ],
+      });
+    }
+  } else {
+    const depositSen = typeof body.depositSen === 'number' ? body.depositSen : 0;
+    /* Whitelist — the ledger's method vocabulary is closed; an arbitrary
+       string must not reach Finance reports. Unknown method → header-only
+       (the deposit still shows via the legacy fallback), no ledger row. */
+    const VALID_METHODS = new Set(['cash', 'merchant', 'transfer', 'installment']);
+    const rawMethod = typeof body.paymentMethod === 'string' ? body.paymentMethod.trim() : '';
+    const depositMethod = VALID_METHODS.has(rawMethod) ? rawMethod : null;
+    if (depositSen > 0 && depositMethod) {
+      /* 'installment' is a merchant transaction with a term — both keep the
+         provider/months fields (prod uses both method values). */
+      const merchantLike = depositMethod === 'merchant' || depositMethod === 'installment';
+      const merchantProvider = merchantLike ? ((body.merchantProvider as string) ?? null) : null;
+      const installmentMonths = merchantLike
+        && typeof body.installmentMonths === 'number' && body.installmentMonths > 0
+        ? body.installmentMonths : null;
+      const paidAt = dateOrNull(body.paymentDate) ?? todayMyt(); // same as the split-payment row above
+      const { data: depRow, error: depErr } = await sb.from('mfg_sales_order_payments').insert({
+        company_id:         companyId, // multi-company: match the SO's company
+        so_doc_no:          docNo,
+        paid_at:            paidAt,
+        method:             depositMethod,
+        merchant_provider:  merchantProvider,
+        installment_months: installmentMonths,
+        approval_code:      (body.approvalCode as string) ?? null,
+        slip_key:           slipKey ?? receiptImageKey,        // handover slip, else the scanned receipt = the deposit's proof
+        /* Account Sheet auto-fill (Loo 2026-06-07). */
+        account_sheet:      deriveAccountSheet(depositMethod, merchantProvider, null),
+        amount_sen:       depositSen,
+        // Same as the split-payment row above: never the pin on the money ledger.
+        collected_by:       (body.salespersonId as string) ?? callerStaffId,
+        created_by:         user.id,
+        is_deposit:         true,
+        note:               'POS deposit (auto-recorded at SO create)',
+      }).select('id, so_doc_no, paid_at, method, merchant_provider, amount_sen, company_id').single();
+      if (depErr) {
+        // eslint-disable-next-line no-console
+        console.error('[so-create] deposit ledger insert failed:', depErr.message);
+        paymentErrors.push(`The deposit of ${fmtSen(depositSen)} (${depositMethod}) was NOT recorded: ${depErr.message}. Add it on the order's Payments tab.`);
+      } else {
+        await bookSoPaymentBestEffort(sb, depRow, 'deposit at SO create'); // docs/bugs/0652: this row used to skip the gate
+        await recordSoAudit(sb, {
+          docNo,
+          action: 'ADD_PAYMENT',
+          actorId: user.id,
+          actorName: (user.user_metadata as { name?: string } | undefined)?.name ?? null,
+          source: 'automation',
+          note: 'Auto: POS deposit recorded at SO create',
+          paymentId: String((depRow as { id?: unknown } | null)?.id ?? '') || null,
+          fieldChanges: [
+            { field: 'paidAt',      from: null, to: paidAt },
+            { field: 'method',      from: null, to: depositMethod },
+            { field: 'amountSen', from: null, to: depositSen },
+            ...(merchantProvider ? [{ field: 'merchantProvider', from: null, to: merchantProvider } satisfies FieldChange] : []),
+            ...(body.approvalCode ? [{ field: 'approvalCode', from: null, to: body.approvalCode as string } satisfies FieldChange] : []),
+          ],
+        });
+      }
+    }
   }
 
   /* ── FAIR LINK (owner 2026-09-13) ─────────────────────────────────────────
@@ -4809,7 +4910,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      re-walk (not scoped to this doc) so that if this higher-priority order steals
      stock from a lower-priority one, the loser regresses from READY in the SAME
      pass instead of lagging. Best-effort: a failure never sinks the SO create. */
-  try { await recomputeSoStockAllocation(sb); }
+  try { await queueAllocationRecompute(sb, 'post-create'); }
   catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-create failed:', e); }
 
   /* ERP -> AutoCount write-back. Queued, never pushed inline: the AutoCount
@@ -4824,7 +4925,8 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
   const acNotSent = (body as { asDraft?: unknown }).asDraft === true ? []
     : (await enqueueSoCreate(sb, { companyId, docNo, createdBy: c.get('houzsUser')?.id ?? null })).problems;
 
-  return c.json({ docNo, ...(acNotSent.length ? { acNotSent } : {}) }, 201);
+  const created = { docNo, ...(acNotSent.length ? { acNotSent } : {}) };
+  return c.json({ ...created, ...(paymentErrors.length ? { paymentErrors } : {}) }, 201);
 }
 
 /* HTTP route — auth (router-level supabaseAuth) + the real Hono context wired
@@ -4833,28 +4935,14 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
    contentful JSON status the old inline c.json calls already used. */
 mfgSalesOrders.post('/', async (c) => {
   /* Renovation mode (Conts, 14 Oct 2026; mig 0112): the New SO form sends a
-     `renovation` block (project, building, property type, layout, sq ft) in place
-     of Houzs's Order Info. Checked BEFORE the core so a refusal writes nothing;
-     stamped AFTER it (the core's fair link writes project_id last) and written back
-     to the project. routes/renovation-so-info.ts holds the rule. */
-  const peek = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
-  const renoBlock = peek && peek.renovation && typeof peek.renovation === 'object' ? readRenovationBlock(peek.renovation) : null;
-  if (renoBlock) {
-    /* These refusals run before anything is written: release the idempotency claim so the corrected Save goes through. */
-    const avail = await renovationSoAvailable(c.env.DB as unknown as RenoInfoDb);
-    if (!avail.ok) { markIdempotencyNoWrite(c); return c.json(avail.body, avail.status); }
-    const taken = await projectOrderTaken(c.env.DB as unknown as RenoInfoDb, renoBlock.projectId);
-    if (taken) markIdempotencyNoWrite(c);
-    if (taken) return c.json({ error: 'project_taken', message: `This project already has sales order ${taken}.`, problems: [{ code: 'project_taken', message: `This project already has sales order ${taken}.`, field: 'Project' }] }, 409);
-    if (peek!.asDraft !== true) {
-      const problems = renovationSoProblems(renoBlock, {
-        customerName: String(peek!.debtorName ?? peek!.customerName ?? ''),
-        phone: String(peek!.phone ?? ''),
-        address1: String(peek!.address1 ?? ''),
-      });
-      if (problems.length) { markIdempotencyNoWrite(c); return c.json({ error: 'validation_failed', problems }, 422); }
-    }
-  }
+     `renovation` block (project, building, property type, layout, sq ft, payment
+     terms) in place of Houzs's Order Info. Checked BEFORE the core so a refusal
+     writes nothing; saved AFTER it (the core's fair link writes project_id last),
+     and a live order is then signed as a contract (owner, 21 Dec 2026).
+     routes/renovation-new-order.ts holds all of it. */
+  const { startNewOrder } = await import('./renovation-new-order');
+  const reno = await startNewOrder(c, (await c.req.json().catch(() => null)) as Record<string, unknown> | null);
+  if (reno.refusal) return reno.refusal;
   const out = await createSalesOrderCore({
     req: { json: () => c.req.json() },
     /* Forwards every key verbatim — including `sessionOrigin`, which the
@@ -4863,35 +4951,20 @@ mfgSalesOrders.post('/', async (c) => {
     env: c.env,
     json: (b, status) => ({ status: status ?? 200, body: b as Record<string, unknown> }),
   });
-  /* WHICH BRAND IS THIS BILL FOR (owner 2026-09-27) -- asked by the form when
-     nothing on the bill names a brand (a bed frame or accessory bill written at
-     a brand's fair), for the Venture Portal only; branding is untouched. Added
-     here, after the core has answered, so the create itself is exactly as it
-     was. A draft is never asked (the loader says so): that is asked when it is
-     confirmed. lib/vp-brand-ask.ts. */
-  if (renoBlock && out.status === 201 && typeof out.body.docNo === 'string') {
-    const createdDocNo = out.body.docNo;
-    const applied = await applyRenovationSoInfo(c.env.DB as unknown as RenoInfoDb, createdDocNo, { ...renoBlock, roomSections: null }, {
-      companyId: activeCompanyId(c) ?? 1, companySql: activeCompanySql(c, 'p.company_id'),
-      actorId: Number(c.get('houzsUser')?.id ?? 0),
-    }).then(async (r) => {
-      /* Rooms: the room list and each line's room (body.items[i].room), matched to the inserted lines. */
-      if (r.ok) await stampCreatedRooms(c.env.DB as unknown as RenoInfoDb, createdDocNo, renoBlock.roomSections, peek!.items);
-      if (r.ok) await stampCreatedProcessingDates(c.env.DB as unknown as RenoInfoDb, createdDocNo, activeCompanyId(c) ?? 1, peek!.items);
-      return r;
-    }).catch((e: unknown) => {
-      /* The order is committed; a failed stamp must not read as a failed save. */
-      console.error('[renovation-so-info] stamp after create failed', e);
-      return { ok: false as const, status: 422 as const, body: { error: 'stamp_failed' } };
-    });
-    if (!applied.ok) return c.json({ ...out.body, renovationInfoSaved: false, renovationInfoError: applied.body }, 201);
-  }
   if (out.status === 201 && typeof out.body.docNo === 'string') {
-    const vpBrand = await loadVpBrandAsk({
+    const saved = await reno.finish(out.body.docNo);
+    /* WHICH BRAND IS THIS BILL FOR (owner 2026-09-27) -- asked by the form when
+       nothing on the bill names a brand (a bed frame or accessory bill written at
+       a brand's fair), for the Venture Portal only; branding is untouched. Added
+       here, after the core has answered, so the create itself is exactly as it
+       was. A draft is never asked (the loader says so): that is asked when it is
+       confirmed. Nor is a renovation order: its project names the brand.
+       lib/vp-brand-ask.ts. */
+    const vpBrand = saved.contract || saved.renovationInfoSaved === false ? null : await loadVpBrandAsk({
       sb: c.get('supabase'), db: c.env.DB as unknown as VpBrandDb, companyId: activeCompanyId(c) ?? null,
       companySql: activeCompanySql(c), docNo: out.body.docNo,
     });
-    if (vpBrand) return c.json({ ...out.body, vpBrand }, 201);
+    return c.json({ ...out.body, ...saved, ...(vpBrand ? { vpBrand } : {}) }, 201);
   }
   if (out.noWrite) markIdempotencyNoWrite(c);
   return c.json(out.body, out.status as 201);
@@ -4950,10 +5023,9 @@ mfgSalesOrders.post('/validate', async (c) => {
   /* Renovation mode (mig 0112): the form's renovation block brings its own
      required fields; the customer name and phone are already asked for above. */
   const renoBlock = body.renovation && typeof body.renovation === 'object' ? readRenovationBlock(body.renovation) : null;
-  const renoExtra = renoBlock && !asDraft
-    ? renovationSoProblems(renoBlock, {
-      customerName: str(body.debtorName) || str(body.customerName), phone: str(body.phone), address1: str(body.address1),
-    }).filter((p) => p.field !== 'Customer name' && p.field !== 'Phone number')
+  const renoExtra = renoBlock
+    ? (await import('./renovation-new-order')).renovationFormProblems(body, renoBlock, { live: !asDraft, isNew: !isEdit })
+      .filter((p) => p.field !== 'Customer name' && p.field !== 'Phone number')
     : [];
   /* An edit sends the stored phone as origPhone. The PATCH only refuses blanking a stored phone, so an order
      saved without one (the imported renovation SOs have none) is not blocked here for a value it never had. */
@@ -5214,9 +5286,11 @@ export const patchMfgSalesOrderStatusHandler = async (c: any) => {
      of silently passing through. DRAFT→CONFIRMED only — a resume from
      ON_HOLD or a reopen re-enters CONFIRMED on an order that already passed
      (or predates) the gate, and re-gating those would strand legacy orders. */
-  if (fromNorm === 'DRAFT' && toStatus === 'CONFIRMED') {
-    const confirmProblems = await soConfirmProblemsForDoc(sb, docNo);
-    if (confirmProblems.length > 0) return c.json(validationFailedBody(confirmProblems), 422);
+  const confirming = fromNorm === 'DRAFT' && toStatus === 'CONFIRMED';
+  if (confirming) {
+    /* On a renovation install the order becomes a contract here, so it also needs what a contract needs. */
+    const problems = await (await import('./renovation-new-order')).confirmProblems(c, docNo, await soConfirmProblemsForDoc(sb, docNo));
+    if (problems.length > 0) return c.json(validationFailedBody(problems), 422);
   }
   /* ── Stock-location gate on the DRAFT -> live transition (owner 2026-08-13,
      company 1 only) — the SAME invariant the create path enforces. This is the
@@ -5419,7 +5493,7 @@ export const patchMfgSalesOrderStatusHandler = async (c: any) => {
      one row per scan — see scan-sample-review on the missing so_doc_no index),
      and for a draft the operator edited (same header).
      Best-effort — never costs the operator their confirm. */
-  if (fromNorm === 'DRAFT' && toStatus === 'CONFIRMED') {
+  if (confirming) {
     const acceptNote = noteScanDraftAccepted(getSupabaseService(c.env), docNo);
     try { c.executionCtx.waitUntil(acceptNote); }
     catch { /* non-Workers runtime (tests) — let the floating promise run */ }
@@ -5428,7 +5502,7 @@ export const patchMfgSalesOrderStatusHandler = async (c: any) => {
   /* SO status changed → recompute allocation. CANCELLED removes the SO from
      the queue (its claim releases); terminal statuses (SHIPPED/DELIVERED/…)
      also drop it out. Other PENDING SOs may move into READY. Best-effort. */
-  try { await recomputeSoStockAllocation(sb); }
+  try { await queueAllocationRecompute(sb, 'post-status'); }
   catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-status failed:', e); }
 
   /* ERP -> AutoCount cancel. Reached only for an SO the downstream lock let
@@ -5493,6 +5567,10 @@ export const patchMfgSalesOrderStatusHandler = async (c: any) => {
       }
     } catch (e) { /* eslint-disable-next-line no-console */ console.error('[customer-credit] so-reopen contra failed:', e); }
   }
+
+  /* Renovation mode: the confirmed order is signed as a contract (owner, 21 Dec 2026), and the answer says what came
+     of it. */
+  if (confirming) return (await import('./renovation-new-order')).signConfirmed(c, docNo, statusResponse);
 
   // The committed response (incl. any pwpVouchers summary) was built inside the
   // command; the effects above are best-effort and never change it.
@@ -6136,8 +6214,13 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
   /* A picked EVENT is recorded exactly (owner 2026-09-24). Resolved BEFORE the
      unchanged fields drop out: another event at the same venue changes no mapped
      column, and the save would otherwise answer "nothing to do". */
+  /* Conts: project_id on an order linked to a renovation project is that project, not a fair. A fair pick or a venue
+     change must never unlink it (owner, 24 Nov 2026: TC-SO-2604-001 would have lost RN-2604-002). */
+  const renoProjectLinked = beforeRecord.project_id != null && Boolean(await (c.env?.DB as unknown as RenoInfoDb | undefined)
+    ?.prepare("SELECT 1 AS one FROM projects WHERE id = ? AND project_kind = 'renovation'").bind(Number(beforeRecord.project_id)).first<{ one: number }>()
+    .catch(() => null));
   const fairLink = await fairLinkForEdit({ db: c.env?.DB as unknown as FairDb, companySql: activeCompanySql(c, 'p.company_id'), body, stored: beforeRecord });
-  if (fairLink && (fairLink.project_id !== (beforeRecord.project_id == null ? null : Number(beforeRecord.project_id)) || fairLink.fair_match !== beforeRecord.fair_match)) {
+  if (fairLink && !renoProjectLinked && (fairLink.project_id !== (beforeRecord.project_id == null ? null : Number(beforeRecord.project_id)) || fairLink.fair_match !== beforeRecord.fair_match)) {
     updates['project_id'] = fairLink.project_id;
     updates['fair_match'] = fairLink.fair_match;
   }
@@ -6245,7 +6328,7 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
        order was linked to is now a claim about a place it was not written at.
        A picked EVENT was linked above; a place alone (Others) drops the link to
        PENDING for the nightly reconcile and, failing that, the pending screen. */
-    if (!fairLink) {
+    if (!fairLink && !renoProjectLinked) {
       updates['project_id'] = null;
       updates['fair_match'] = 'PENDING';
       updates['fair_date'] = null;
@@ -6292,7 +6375,7 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
        transaction as the CAS, so a losing stale editor half-moves nothing. */
     const reboundWh = await deriveWarehouseIdFromState(sb, body['customerState'] as string | null, c);
     if (reboundWh) {
-      const plan = await planStateRebindForDoc(sb, docNo, reboundWh);
+      const plan = await planStateRebindForDoc(sb, docNo, reboundWh, activeCompanyId(c));
       if (plan.offenders.length > 0) {
         return c.json(stateChangeConflictBody(reboundWh, plan.offenders), 409);
       }
@@ -6758,6 +6841,7 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
      Object.keys(updates) is exactly the set it wrote — the loop above only adds
      a key when the request body carried it. */
   await queueAcSoEdit(c, docNo, [], [], Object.keys(updates));
+  await shareHeaderWithProject(c, docNo, Object.keys(updates));
 
   return c.json({
     ok: true,
@@ -6773,6 +6857,31 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
     } : {}),
   });
 };
+
+/* The customer, phone, address and salesperson an order shares with its renovation project (scm/shared/renovation-property
+   SHARED_FIELDS) go to the project when they change here, whatever kind the order is (owner, 24 Nov 2026: "双向sync").
+   Before this only a save of the Order information block wrote them back, so a phone or address changed alone stayed on
+   the order. The order is already saved: a failed copy is logged and never undoes it. */
+const PROJECT_SHARED_SO_COLUMNS = new Set(['debtor_name', 'phone', 'email', 'salesperson_id', 'address1', 'address2', 'customer_state', 'city', 'postcode', 'customer_country', 'sales_location']);
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the router's own Context, as queueAcSoEdit takes it
+async function shareHeaderWithProject(c: any, docNo: string, written: string[]): Promise<void> {
+  if (!written.some((k) => PROJECT_SHARED_SO_COLUMNS.has(k))) return;
+  try {
+    const db = c.env.DB as unknown as RenoInfoDb;
+    /* Only a renovation project shares these fields; a fair link (Houzs's project_id use) is left alone. */
+    const now = await db.prepare(
+      `SELECT o.project_id::int AS project_id, o.company_id::int AS company_id FROM scm.mfg_sales_orders o
+         JOIN projects p ON p.id = o.project_id AND p.project_kind = 'renovation' WHERE o.doc_no = ?`,
+    ).bind(docNo).first<{ project_id: number; company_id: number | null }>();
+    if (!now) return;
+    const projectId = Number(now.project_id);
+    const { copySoIntoProject } = await import('../../services/renovation/customerProperty');
+    await copySoIntoProject(db, docNo, projectId, Number(c.get('houzsUser')?.id ?? 0), activeCompanyId(c) ?? Number(now.company_id ?? 0));
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error('[mfg-so] header saved; copying it to the project failed:', docNo, e);
+  }
+}
 
 mfgSalesOrders.patch('/:docNo', patchMfgSalesOrderHeaderHandler);
 
@@ -7162,7 +7271,11 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
      "add line", which is exactly how the qty gate above was found short. */
   const badExtra = unexplainedExtraAddonResponse(it.variants, it.itemCode);
   if (badExtra) return refuseWithoutWriting(c, badExtra, 422);
-  const qty = Number(it.qty ?? 1);
+  /* A line sized by length or area (lib/so-line-measure.ts). */
+  const addMeasureAsked = await measuresForLines(sb, activeCompanyId(c), [it as { itemCode?: unknown; measure?: unknown }]);
+  if (!addMeasureAsked.ok) return refuseWithoutWriting(c, { error: 'invalid_measure', reason: addMeasureAsked.reason, itemCode: addMeasureAsked.itemCode }, 422);
+  const addMeasure = addMeasureAsked.byIdx.get(0);
+  const qty = addMeasure ? 1 : Number(it.qty ?? 1);
   const discount = Number(it.discountSen ?? 0);
   // MFG-PRICING-ENGINE — Recompute unit price server-side. Same path as
   // POST /. Drift > 0.5% returns HTTP 400 with the breakdown so the UI can
@@ -7400,7 +7513,8 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
   /* Carry the bound price-list figure out (costing-only Backend sends no real
      selling price). POS drift rejects above; Backend drift saves silently.
      Free Item Campaign (Task 4) — forced to 0 when validated above. */
-  const unit = addLineFreeItem ? 0 : recomputed.unit_price_sen;
+  const addRate = addLineFreeItem ? 0 : recomputed.unit_price_sen;
+  const unit = addMeasure ? measuredSen(addMeasure.milli, addRate) : addRate;
   /* Audit 2026-06-11 C-2 — same discount gate as POST /: client-authored
      discount must sit in [0, qty × unit] (422, reject-don't-normalize). */
   if (!Number.isFinite(discount) || discount < 0 || discount > qty * unit) {
@@ -7421,7 +7535,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
   const unitCost = recomputed.unit_cost_sen > 0
     ? recomputed.unit_cost_sen
     : await snapshotUnitCostSen(sb, itemCodeStr, Number(it.unitCostSen ?? 0), c);
-  const lineCost = unitCost * qty;
+  const lineCost = addMeasure ? measuredSen(addMeasure.milli, unitCost) : unitCost * qty;
   /* Same size-variant description guard the create path runs — an added line
      must not be able to smuggle in another size's SKU name either. */
   const sizeSkuMap = await loadSizeSkuMap(sb, [itemCodeStr], c);
@@ -7468,13 +7582,14 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
     item_code: it.itemCode,
     description: correctedSizeDescription(itemCodeStr, it.description as string | null, sizeSkuMap)
       ?? ((it.description as string) ?? null),
-    uom: (it.uom as string) ?? 'UNIT',
+    uom: addMeasure ? addMeasure.uom : ((it.uom as string) ?? 'UNIT'),
     qty,
     unit_price_sen: unit,
     discount_sen: discount,
     total_sen: lineTotal,
     total_inc_sen: lineTotal,
     balance_sen: lineTotal,
+    ...(addMeasure ? { measure: measuredLineFields(addMeasure, addRate, unitCost).measure, measure_uom: addMeasure.uom, measure_rate_sen: addRate } : {}),
     venue: header.venue,
     branding: header.branding,
     /* Anti-tamper (Task 6) — strip any client-supplied freeItem marker from a
@@ -7494,7 +7609,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
         ? { ...(stripFreeItem(it.variants) as Record<string, unknown> | null ?? {}), freeItem: addLineFreeItem }
         : ((stripFreeItem(it.variants) as Record<string, unknown> | null) ?? null),
     ),
-    unit_cost_sen: unitCost,
+    unit_cost_sen: addMeasure ? lineCost : unitCost,
     line_cost_sen: lineCost,
     line_margin_sen: lineTotal - lineCost,
     // MFG-PRICING-ENGINE — Persist breakdown columns (same as POST /).
@@ -7753,7 +7868,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
   // human-facing columns (item_code, description, uom) for the audit diff.
   const { data: prev } = await scopeSoItemToDocument(
     sb.from('mfg_sales_order_items')
-      .select('qty, unit_price_sen, discount_sen, unit_cost_sen, item_code, item_group, description, description2, uom, variants, remark, cancelled'),
+      .select('qty, unit_price_sen, discount_sen, unit_cost_sen, item_code, item_group, description, description2, uom, variants, remark, cancelled, measure'),
     docNo,
     itemId,
   ).maybeSingle();
@@ -7774,7 +7889,18 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
      clearing a note while keeping the amount has to be refused too. */
   const badExtra = unexplainedExtraAddonResponse(it.variants, prev.item_code);
   if (badExtra) return c.json(badExtra, 422);
-  const qty = it.qty !== undefined ? Number(it.qty) : prev.qty;
+  /* A size (20.5 FT) sets the line as one measured piece; a request that names no size but changes qty, price or SKU
+     of a measured line turns it back into a count, which is what the caller saw and sent (lib/so-line-measure.ts). */
+  const sentMeasure = Object.prototype.hasOwnProperty.call(it, 'measure');
+  const patchMeasureAsked = sentMeasure
+    ? await measuresForLines(sb, activeCompanyId(c), [{ itemCode: it.itemCode ?? prev.item_code, measure: it.measure }])
+    : null;
+  if (patchMeasureAsked && !patchMeasureAsked.ok) return c.json({ error: 'invalid_measure', reason: patchMeasureAsked.reason, itemCode: patchMeasureAsked.itemCode }, 422);
+  const patchMeasure: LineMeasure | undefined = patchMeasureAsked?.ok ? patchMeasureAsked.byIdx.get(0) : undefined;
+  const prevMeasured = (prev as { measure?: string | number | null }).measure != null;
+  const clearMeasure = prevMeasured && !patchMeasure
+    && (sentMeasure || it.qty !== undefined || it.unitPriceSen !== undefined || (it.itemCode !== undefined && it.itemCode !== prev.item_code));
+  const qty = patchMeasure ? 1 : it.qty !== undefined ? Number(it.qty) : prev.qty;
   /* One code = one redemption = ONE unit (Loo 2026-06-12) — mirror of the
      create-path claim-loop gate. A qty-only PATCH skips the recompute, so a
      reward line bumped to qty N would book N units at the stored PWP grant
@@ -7960,7 +8086,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
      Backend sends no real selling price). POS drift rejects above; Backend
      drift saves silently. Task 6 — a persisted free-item line is grandfathered
      at RM 0 regardless of what the current recompute produced. */
-  const unit = isFreeItemLine(prev.variants)
+  const unitRate = isFreeItemLine(prev.variants)
     ? 0
     /* PWP reward — keep the grant price locked at claim time. Recompute (no
        pwpBaseSen on the edit path) would reset it to full retail and the
@@ -7969,6 +8095,8 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
     : prevIsReward
     ? prev.unit_price_sen
     : unitAfterLineEdit(recomputedPatch ? recomputedPatch.unit_price_sen : clientUnit, prev.unit_price_sen, patchTrust);
+  const patchRate = unitRate;
+  const unit = patchMeasure ? measuredSen(patchMeasure.milli, patchRate) : patchRate;
   /* Audit 2026-06-11 C-2 — same discount gate as POST /: the effective
      (patch-else-stored) discount must sit in [0, qty × unit] against the
      effective unit price (422, reject-don't-normalize). */
@@ -8008,12 +8136,19 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
        header roll-up. Unknown prior cost = 0. */
     unitCost = senOrZero(prev.unit_cost_sen);
   }
+  /* A measured line keeps cost per measured unit; the stored unit cost of a measured row is the whole piece's, so a
+     re-measured row with no fresh cost re-reads the SKU's per-unit cost instead of multiplying the piece again. */
+  if (patchMeasure && prevMeasured && !(explicitCost > 0) && !(recomputedPatch && recomputedPatch.unit_cost_sen > 0)) {
+    unitCost = await snapshotUnitCostSen(sb, String(it.itemCode ?? prev.item_code ?? ''), 0, c);
+  }
   const lineTotal = senOrZero((qty * unit) - discount);
-  const lineCost = senOrZero(unitCost * qty);
+  const lineCost = senOrZero(patchMeasure ? measuredSen(patchMeasure.milli, unitCost) : unitCost * qty);
 
   const updates: Record<string, unknown> = {
-    qty, unit_price_sen: unit, discount_sen: discount, unit_cost_sen: unitCost,
+    qty, unit_price_sen: unit, discount_sen: discount, unit_cost_sen: patchMeasure ? lineCost : unitCost,
     total_sen: lineTotal, total_inc_sen: lineTotal, balance_sen: lineTotal,
+    ...(patchMeasure ? { measure: measuredLineFields(patchMeasure, patchRate, unitCost).measure, measure_uom: patchMeasure.uom, measure_rate_sen: patchRate, uom: patchMeasure.uom }
+      : clearMeasure ? NO_MEASURE : {}),
     line_cost_sen: lineCost, line_margin_sen: lineTotal - lineCost,
   };
   // MFG-PRICING-ENGINE — Refresh the persisted breakdown columns when we
@@ -8042,8 +8177,13 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
   if (it.variants !== undefined) {
     const clientVariants = stripFreeItem(updates['variants']);
     const prevFreeItem = (prev.variants as Record<string, unknown> | null | undefined)?.freeItem;
-    updates['variants'] = prevFreeItem !== undefined
-      ? { ...(clientVariants as Record<string, unknown> ?? {}), freeItem: prevFreeItem }
+    const prevFreeGift = (prev.variants as Record<string, unknown> | null | undefined)?.freeGift;
+    updates['variants'] = prevFreeItem !== undefined || prevFreeGift !== undefined
+      ? {
+          ...(clientVariants as Record<string, unknown> ?? {}),
+          ...(prevFreeItem !== undefined ? { freeItem: prevFreeItem } : {}),
+          ...(prevFreeGift !== undefined ? { freeGift: prevFreeGift } : {}),
+        }
       : clientVariants ?? null;
     /* Variants-vocabulary unification (port of 2990 73aeeb1e) — canonicalize
        the FINAL persisted variants. The recompute + sofa depth loads above
@@ -10166,8 +10306,11 @@ mfgSalesOrders.delete('/:docNo/items/:itemId/photos/:photoKey', async (c) => {
   // R2 delete best-effort — if it fails we've already removed the key
   // from the array, so the orphan is invisible to the UI. A future
   // reaper job could sweep for dangling objects.
-  await c.env.SO_ITEM_PHOTOS.delete(photoKey).catch(() => {});
-  await deleteThumbFor(c.env.SO_ITEM_PHOTOS, photoKey);
+  const isSoOwnedPhoto = photoKey.startsWith('so-items/');
+  if (isSoOwnedPhoto) {
+    await c.env.SO_ITEM_PHOTOS.delete(photoKey).catch(() => {});
+    await deleteThumbFor(c.env.SO_ITEM_PHOTOS, photoKey);
+  }
 
   await recordSoAudit(sb, {
     docNo,
@@ -10184,7 +10327,7 @@ mfgSalesOrders.delete('/:docNo/items/:itemId/photos/:photoKey', async (c) => {
 });
 
 /* GET /:docNo/payments — mfg-sales-orders/payments-list.ts */
-registerPaymentsListRoutes(mfgSalesOrders);
+registerPaymentsListRoutes(mfgSalesOrders, selfScopedSalesBlocked);
 
 /* Task #122 (cascade) — Method is a 3-step pick now. merchantProvider was
    a fixed 4-bank enum and installmentMonths was 6|12 only; both widened.
@@ -11091,11 +11234,29 @@ mfgSalesOrders.post('/:docNo/amendments', async (c) => {
       newItemCode?: string | null;
       newVariants?: unknown;
       newQty?: number | null;
+      newMeasure?: number | string | null;
       newUnitPriceSen?: number | null;
       oldSnapshot?: unknown;
     }>;
   };
   try { body = (await c.req.json()) as typeof body; } catch { return c.json({ error: 'invalid_json' }, 400); }
+
+  /* A size (20.5 FT) is only for an item measured by length or area (lib/so-line-measure.ts): refused here, before
+     anything is written, rather than dropped at apply. */
+  {
+    const sized = (body.lines ?? []).filter((l) => l.newMeasure != null && l.newMeasure !== '');
+    if (sized.length > 0) {
+      const ids = sized.filter((l) => !l.newItemCode && l.salesOrderItemId).map((l) => String(l.salesOrderItemId));
+      const { data: codeRows } = ids.length > 0
+        ? await sb.from('mfg_sales_order_items').select('id, item_code').in('id', ids).eq('doc_no', docNo)
+        : { data: [] };
+      const codeOf = new Map(((codeRows ?? []) as Array<{ id: string; item_code: string | null }>).map((r) => [r.id, r.item_code ?? '']));
+      const asked = await measuresForLines(sb, activeCompanyId(c), sized.map((l) => ({
+        itemCode: l.newItemCode ?? codeOf.get(String(l.salesOrderItemId ?? '')) ?? '', measure: l.newMeasure,
+      })));
+      if (!asked.ok) return c.json({ error: 'invalid_measure', reason: asked.reason, itemCode: asked.itemCode }, 422);
+    }
+  }
 
   /* Guard 0 (owner 2026-09-15, 「SO amendment reason 换成一定 fill in」) — the
      reason is REQUIRED. The approver reads it before the lines, and the notice

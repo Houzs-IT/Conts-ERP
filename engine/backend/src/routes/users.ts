@@ -23,12 +23,8 @@ import {
 } from "../services/email";
 import { syncSalesRepFromUser } from "../services/salesTeam";
 import { isPosPin, isPosPinPosition, setPosPinForUser } from "../services/posPin";
-import { audit } from "../services/audit";
-import {
-  getBranding,
-  getBrandingForCompany,
-  resolveCompanyCode,
-} from "../services/branding";
+import { audit, auditRowForReader } from "../services/audit";
+import { getBrandingForCompany, resolveCompanyCode } from "../services/branding";
 
 // Invite/reset emails carry the ACTIVE company's identity (the admin's top-bar
 // pick): product name in the copy, From display name, and link hostname.
@@ -42,8 +38,8 @@ async function activeCompanyEmailIdentity(
   return { companyCode, productName: erpProductName(branding) };
 }
 import { getDb } from "../db/client";
-import { resolveDatabaseUrl } from "../db/pg";
 import { allowedCompanyIds } from "../scm/lib/companyScope";  import { targetWithinActorCompanies } from "./lib/actor-company-gate";
+import { mayReadSignInLinks } from "./lib/sign-in-links";
 import {
   departments,
   invitations,
@@ -56,325 +52,23 @@ import {
   user_departments,
   users,
 } from "../db/schema";
+import { revokeUserTokens } from "../conts/mcp/store";
+import { clearLoginLock } from "../services/login-lock";
+import { storedTokenKey } from "../services/token-hash";
+import { SIGN_IN_THROUGH_PROPERTY_OS, isContsSsoAccount, statusReasonPatch } from "../conts/sso-account";
 import { alias } from "drizzle-orm/pg-core";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-
-// Auto-provision a member's PERSONAL Mail Center mailbox when their email_alias
-// is set/changed to a company-domain address (owner: "成员设 alias 就自动建箱").
-// Idempotent: ensures one email_addresses row (assigned to the user, active) +
-// one email_address_access grant. Fires ONLY for an alias on the company's own
-// verified domain — a personal gmail/etc. can't send/receive through our IMAP +
-// Resend, so we never mint a dead mailbox. Raw SQL: the mail tables live outside
-// the Drizzle schema (managed the same way in routes/mail-center.ts).
-interface PersonalMailboxAliasChange {
-  old_alias: string;
-  old_mailbox_id: string | null;
-  new_alias: string;
-  // The canonical id resolved inside the same commit as users.email_alias.
-  mailbox_id: string | null;
-}
-
-export class AliasMailboxCollisionError extends Error {
-  constructor(readonly address: string) {
-    super(`Mail alias ${address} is already assigned to another user`);
-    this.name = "AliasMailboxCollisionError";
-  }
-}
-
-async function companyMailboxDomain(env: Env): Promise<string> {
-  const fallback = "houzscentury.com";
-  try {
-    const branding = await getBranding(env);
-    return (branding.email.split("@")[1] || fallback).trim().toLowerCase();
-  } catch {
-    // Branding is optional during bootstrap. Provisioning writes below remain
-    // fail-closed; this is only the established default-domain fallback.
-    return fallback;
-  }
-}
-
-// Change the canonical alias and all DERIVED personal-mailbox ownership as one
-// commit. A company-domain alias is guaranteed to resolve to one active mailbox
-// owned by the user plus one self-grant before users.email_alias can change.
-// An inbound-created, unowned mailbox may be claimed; a mailbox owned by another
-// user is a hard collision and is never reassigned. The previous mailbox stays
-// active and other users' grants survive when this user's ownership moves away.
-export async function changePersonalMailboxAliasAtomically(
-  env: Env,
-  userId: number,
-  previousAlias: string | null,
-  nextAlias: string | null,
-  displayName?: string | null,
-): Promise<PersonalMailboxAliasChange | null> {
-  const oldAddr = (previousAlias ?? "").trim().toLowerCase();
-  const newAddr = (nextAlias ?? "").trim().toLowerCase();
-  if (oldAddr === newAddr) return null;
-
-  const domain = await companyMailboxDomain(env);
-  const shouldProvision = !!newAddr && newAddr.endsWith(`@${domain}`);
-  const now = new Date().toISOString();
-  const candidateMailboxId = crypto.randomUUID();
-  const grantId = crypto.randomUUID();
-  let label = displayName?.trim() || null;
-  if (displayName === undefined) {
-    const user = await env.DB.prepare(`SELECT name FROM users WHERE id = ? LIMIT 1`)
-      .bind(userId)
-      .first<{ name: string | null }>();
-    label = user?.name?.trim() || null;
-  }
-
-  const oldMailbox = await env.DB.prepare(
-    `SELECT id FROM email_addresses
-       WHERE lower(address) = ? AND assigned_user_id = ? LIMIT 1`,
-  )
-    .bind(oldAddr, userId)
-    .first<{ id: string }>();
-
-  if (resolveDatabaseUrl(env)) {
-    // PostgreSQL path: one statement is one real transaction. Every mutating
-    // CTE is gated by ready_user, so collision or concurrent alias drift writes
-    // nothing. d1Compat.batch is intentionally not used on the PG path.
-    const result = await env.DB.prepare(
-      `WITH target_user AS (
-         SELECT id, email_alias
-           FROM users
-          WHERE id = ? AND lower(COALESCE(email_alias, '')) = ?
-          FOR UPDATE
-       ), existing_new AS (
-         SELECT ea.id, ea.assigned_user_id
-           FROM email_addresses ea
-          WHERE ? = 1 AND lower(ea.address) = ?
-          FOR UPDATE
-       ), can_commit AS (
-         SELECT cu.id
-           FROM target_user cu
-          WHERE ? = 0
-             OR NOT EXISTS (
-               SELECT 1 FROM existing_new en
-                WHERE en.assigned_user_id IS NOT NULL
-                  AND en.assigned_user_id <> cu.id
-             )
-       ), inserted_new AS (
-         INSERT INTO email_addresses
-           (id, address, label, assigned_user_id, assigned_user_name,
-            assigned_dept, assigned_position, active, created_at, created_by)
-         SELECT ?, ?, ?, cc.id, ?, NULL, NULL, 1, ?, cc.id
-           FROM can_commit cc
-          WHERE ? = 1 AND NOT EXISTS (SELECT 1 FROM existing_new)
-         ON CONFLICT DO NOTHING
-         RETURNING id
-       ), claimed_new AS (
-         UPDATE email_addresses ea
-            SET assigned_user_id = cc.id,
-                assigned_user_name = ?,
-                active = 1
-           FROM can_commit cc
-          WHERE ? = 1 AND lower(ea.address) = ?
-            AND (ea.assigned_user_id IS NULL OR ea.assigned_user_id = cc.id)
-         RETURNING ea.id
-       ), final_new AS (
-         SELECT id FROM inserted_new
-         UNION
-         SELECT id FROM claimed_new
-       ), ready_user AS (
-         SELECT cc.id
-           FROM can_commit cc
-          WHERE ? = 0 OR EXISTS (SELECT 1 FROM final_new)
-       ), old_mailbox AS (
-         SELECT ea.id
-           FROM email_addresses ea
-           JOIN ready_user ru ON ea.assigned_user_id = ru.id
-          WHERE lower(ea.address) = ? AND ? <> ''
-          FOR UPDATE
-       ), inserted_grant AS (
-         INSERT INTO email_address_access
-           (id, address_id, user_id, created_at, created_by)
-         SELECT ?, fn.id, ru.id, ?, ru.id
-           FROM final_new fn CROSS JOIN ready_user ru
-         ON CONFLICT (address_id, user_id) DO NOTHING
-         RETURNING address_id
-       ), deleted_grant AS (
-         DELETE FROM email_address_access a
-          USING old_mailbox om, ready_user ru
-          WHERE a.address_id = om.id AND a.user_id = ru.id
-          RETURNING a.address_id
-       ), cleared_owner AS (
-         UPDATE email_addresses ea
-            SET assigned_user_id = NULL, assigned_user_name = NULL
-           FROM old_mailbox om, ready_user ru
-          WHERE ea.id = om.id AND ea.assigned_user_id = ru.id
-          RETURNING ea.id
-       ), updated_user AS (
-         UPDATE users u
-            SET email_alias = ?
-           FROM ready_user ru
-          WHERE u.id = ru.id
-          RETURNING u.id
-       )
-       SELECT (SELECT id FROM target_user LIMIT 1) AS current_user_id,
-              (SELECT id FROM can_commit LIMIT 1) AS eligible_user_id,
-              (SELECT id FROM updated_user LIMIT 1) AS user_id,
-              (SELECT id FROM old_mailbox LIMIT 1) AS old_mailbox_id,
-              (SELECT id FROM final_new LIMIT 1) AS mailbox_id,
-              (SELECT COUNT(*) FROM deleted_grant) AS grants_removed,
-              (SELECT COUNT(*) FROM cleared_owner) AS owners_cleared,
-              (SELECT COUNT(*) FROM inserted_grant) AS grants_inserted`
-    )
-      .bind(
-        userId,
-        oldAddr,
-        shouldProvision ? 1 : 0,
-        newAddr,
-        shouldProvision ? 1 : 0,
-        candidateMailboxId,
-        newAddr,
-        label,
-        label,
-        now,
-        shouldProvision ? 1 : 0,
-        label,
-        shouldProvision ? 1 : 0,
-        newAddr,
-        shouldProvision ? 1 : 0,
-        oldAddr,
-        oldAddr,
-        grantId,
-        now,
-        nextAlias,
-      )
-      .first<{
-        current_user_id: number | null;
-        eligible_user_id: number | null;
-        user_id: number | null;
-        old_mailbox_id: string | null;
-        mailbox_id: string | null;
-      }>();
-    if (result?.current_user_id == null) {
-      throw new Error("email alias changed concurrently; reload and try again");
-    }
-    if (result.eligible_user_id == null) {
-      throw new AliasMailboxCollisionError(newAddr);
-    }
-    if (result.user_id == null || (shouldProvision && result.mailbox_id == null)) {
-      throw new Error("mail alias provisioning could not be committed; reload and try again");
-    }
-    return {
-      old_alias: oldAddr,
-      old_mailbox_id: result.old_mailbox_id,
-      new_alias: newAddr,
-      mailbox_id: result.mailbox_id,
-    };
-  } else {
-    // Native D1 path. Cloudflare D1 batch is transaction-bound: any statement
-    // failure rolls the whole batch back. This branch is selected only when no
-    // PG/HYPERDRIVE URL exists, so d1Compat.batch is never trusted here.
-    const expectedUser = `EXISTS (
-      SELECT 1 FROM users
-       WHERE id = ? AND lower(COALESCE(email_alias, '')) = ?
-    )`;
-    const statements: D1PreparedStatement[] = [];
-    if (shouldProvision) {
-      // Existing unowned (inbound-created) mailboxes may be claimed. The guard
-      // grant intentionally violates address_id NOT NULL for another owner's
-      // mailbox, making D1 roll the entire batch back instead of taking it over.
-      statements.push(
-        env.DB.prepare(
-          `INSERT INTO email_addresses
-             (id, address, label, assigned_user_id, assigned_user_name,
-              assigned_dept, assigned_position, active, created_at, created_by)
-           SELECT ?, ?, ?, ?, ?, NULL, NULL, 1, ?, ?
-            WHERE ${expectedUser}
-           ON CONFLICT DO NOTHING`,
-        ).bind(candidateMailboxId, newAddr, label, userId, label, now, userId, userId, oldAddr),
-        env.DB.prepare(
-          `INSERT INTO email_address_access
-             (id, address_id, user_id, created_at, created_by)
-           SELECT ?,
-                  CASE
-                    WHEN (ea.assigned_user_id IS NULL OR ea.assigned_user_id = ?)
-                     AND ${expectedUser}
-                    THEN ea.id
-                    ELSE NULL
-                  END,
-                  ?, ?, ?
-             FROM email_addresses ea
-            WHERE lower(ea.address) = ?
-           ON CONFLICT DO NOTHING`,
-        ).bind(grantId, userId, userId, oldAddr, userId, now, userId, newAddr),
-        env.DB.prepare(
-          `UPDATE email_addresses
-              SET assigned_user_id = ?, assigned_user_name = ?, active = 1
-            WHERE lower(address) = ?
-              AND (assigned_user_id IS NULL OR assigned_user_id = ?)
-              AND ${expectedUser}`,
-        ).bind(userId, label, newAddr, userId, userId, oldAddr),
-      );
-    }
-
-    const revokeOffset = statements.length;
-    statements.push(
-      env.DB.prepare(
-        `DELETE FROM email_address_access
-          WHERE user_id = ?
-            AND ? <> ''
-            AND address_id IN (
-              SELECT id FROM email_addresses
-               WHERE lower(address) = ? AND assigned_user_id = ?
-            )
-            AND ${expectedUser}`,
-      ).bind(userId, oldAddr, oldAddr, userId, userId, oldAddr),
-      env.DB.prepare(
-        `UPDATE email_addresses
-            SET assigned_user_id = NULL, assigned_user_name = NULL
-          WHERE ? <> '' AND lower(address) = ? AND assigned_user_id = ?
-            AND ${expectedUser}`,
-      ).bind(oldAddr, oldAddr, userId, userId, oldAddr),
-      env.DB.prepare(
-        `UPDATE users SET email_alias = ?
-          WHERE id = ? AND lower(COALESCE(email_alias, '')) = ?`,
-      ).bind(nextAlias, userId, oldAddr),
-      env.DB.prepare(
-        `SELECT id FROM email_addresses
-          WHERE ? = 1 AND lower(address) = ? AND assigned_user_id = ?
-          LIMIT 1`,
-      ).bind(shouldProvision ? 1 : 0, newAddr, userId),
-    );
-
-    let results: D1Result[];
-    try {
-      results = await env.DB.batch(statements);
-    } catch (error) {
-      if (shouldProvision) {
-        const collision = await env.DB.prepare(
-          `SELECT assigned_user_id FROM email_addresses WHERE lower(address) = ? LIMIT 1`,
-        )
-          .bind(newAddr)
-          .first<{ assigned_user_id: number | null }>();
-        if (collision?.assigned_user_id != null && collision.assigned_user_id !== userId) {
-          throw new AliasMailboxCollisionError(newAddr);
-        }
-      }
-      throw error;
-    }
-    const updateResult = results[revokeOffset + 2];
-    if (Number(updateResult?.meta?.changes ?? 0) !== 1) {
-      throw new Error("email alias changed concurrently; reload and try again");
-    }
-    const mailboxResult = results[revokeOffset + 3];
-    const finalMailboxId = shouldProvision
-      ? ((mailboxResult?.results?.[0] as { id?: string } | undefined)?.id ?? null)
-      : null;
-    if (shouldProvision && !finalMailboxId) {
-      throw new Error("mail alias provisioning committed without an owned mailbox");
-    }
-    return {
-      old_alias: oldAddr,
-      old_mailbox_id: oldMailbox?.id ?? null,
-      new_alias: newAddr,
-      mailbox_id: finalMailboxId,
-    };
-  }
-}
+import {
+  AliasMailboxCollisionError,
+  changePersonalMailboxAliasAtomically,
+  closePersonalMailOnDisable,
+  companyMailboxDomain,
+  isPersonalAddressTaken,
+  markMailHostPending,
+  provisionPersonalMailbox,
+  reopenPersonalMailbox,
+  type PersonalMailboxAliasChange,
+} from "../lib/mail-provision";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -535,6 +229,10 @@ app.get("/", requirePermissionOrSalesDirector("users.read"), async (c) => {
       last_login_at: users.last_login_at,
       created_at: users.created_at,
       profile_pic_r2_key: users.profile_pic_r2_key,
+      // 1 when two-step sign-in is on, so an admin is offered "Reset two-step sign-in".
+      totp_enabled: sql<number | null>`(SELECT t.totp_enabled FROM users t WHERE t.id = ${users.id})`,
+      // "conts" when Property OS owns the account: its password is reset there, so no reset link is offered here.
+      sso_source: users.sso_source,
       phone: users.phone,
       email_alias: users.email_alias,
       // GROUP_CONCAT joins the user's brand allow-list in one round-trip.
@@ -832,7 +530,7 @@ app.get("/:id/activity", requirePermission("users.read"), async (c) => {
     )
       .bind(id, String(id), limit)
       .all();
-    return c.json({ activity: rows.results });
+    return c.json({ activity: rows.results.map(auditRowForReader) });
   } catch {
     // Ledger absent or unreadable — degrade to empty rather than 500.
     return c.json({ activity: [] });
@@ -985,6 +683,8 @@ app.post("/invite", requirePermissionOrSalesDirector("users.manage"), async (c) 
     // this a new salesperson was created with no way to sign into the tablet
     // until an admin went back and used Members → Set PIN.
     pos_pin?: string;
+    // Company mail address (DEV-03): blank = first.last@ the company domain.
+    email_alias?: string | null;
   }>();
 
   const db = getDb(c.env);
@@ -1095,13 +795,32 @@ app.post("/invite", requirePermissionOrSalesDirector("users.manage"), async (c) 
   }
 
   const existing = await db
-    .select({ id: users.id, status: users.status })
+    .select({ id: users.id, status: users.status, sso_source: users.sso_source })
     .from(users)
     .where(eq(users.email, email))
     .limit(1);
 
   if (existing.length > 0 && existing[0].status === "active") {
     return c.json({ error: "A user with that email already exists" }, 409);
+  }
+  // Property OS owns this account: it is switched on and given its role there, never by an invitation here.
+  if (existing.length > 0 && isContsSsoAccount(existing[0])) {
+    return c.json({ error: SIGN_IN_THROUGH_PROPERTY_OS }, 409);
+  }
+  if (existing.length > 0) {
+    const gate = await targetWithinActorCompanies(c, existing[0].id);
+    if (!gate.ok) return c.json(gate.body, 403);
+  }
+
+  const requestedAlias = body.email_alias?.trim().toLowerCase() || undefined;
+  if (requestedAlias) {
+    const domain = await companyMailboxDomain(c.env);
+    if (!/^[a-z0-9._-]+@/.test(requestedAlias) || !requestedAlias.endsWith(`@${domain}`)) {
+      return c.json({ error: `The company email must be an address on @${domain}.` }, 400);
+    }
+    if (await isPersonalAddressTaken(c.env.DB, requestedAlias, existing[0]?.id ?? null)) {
+      return c.json({ error: `${requestedAlias} is already used by someone else.` }, 409);
+    }
   }
 
   // Create or refresh the placeholder user. Name is preset here ("the
@@ -1178,6 +897,17 @@ app.post("/invite", requirePermissionOrSalesDirector("users.manage"), async (c) 
       ? body.company_ids
       : [1];
   if (userId) await setUserCompanies(c, userId, inviteCompanyIds);
+  if (userId && activate) await clearLoginLock(c.env, userId);
+
+  // The account is already committed; a mailbox failure is reported, not fatal.
+  let emailAlias: string | null = null;
+  if (userId) {
+    try {
+      emailAlias = await provisionPersonalMailbox(c.env, userId, requestedAlias);
+    } catch (e) {
+      console.error("[users] invite mailbox provisioning failed:", e);
+    }
+  }
 
   // Keep the Sales Team roster in lockstep at CREATE time too — not just on the
   // later department-change PATCH. A member invited straight into a Sales
@@ -1219,6 +949,7 @@ app.post("/invite", requirePermissionOrSalesDirector("users.manage"), async (c) 
     return c.json({
       active: true,
       email,
+      email_alias: emailAlias,
       ...(posPin ? { pos_pin_set: posPinSet } : {}),
     });
   }
@@ -1287,6 +1018,7 @@ app.post("/invite", requirePermissionOrSalesDirector("users.manage"), async (c) 
     invite_url,
     email_sent: sendResult.status === "sent",
     email_status: sendResult.status,
+    email_alias: emailAlias,
     ...(posPin ? { pos_pin_set: posPinSet } : {}),
   });
 });
@@ -1321,6 +1053,11 @@ app.post(
       .limit(1);
     if (rows.length === 0) return c.json({ error: "Invitation not found" }, 404);
     const inv = rows[0];
+    const invited = await db.select({ id: users.id }).from(users).where(eq(users.email, inv.email)).limit(1);
+    if (invited.length > 0) {
+      const gate = await targetWithinActorCompanies(c, invited[0].id);
+      if (!gate.ok) return c.json(gate.body, 403);
+    }
     if (inv.accepted_at) {
       return c.json({ error: "Invitation was already accepted" }, 409);
     }
@@ -1378,6 +1115,8 @@ app.post("/:id/resend-invite", requirePermission("users.manage"), async (c) => {
     .where(eq(users.id, id))
     .limit(1);
   if (urows.length === 0) return c.json({ error: "Member not found" }, 404);
+  const gate = await targetWithinActorCompanies(c, id);
+  if (!gate.ok) return c.json(gate.body, 403);
   const member = urows[0];
   if (member.status === "active") {
     return c.json({ error: "This member has already joined" }, 409);
@@ -1482,6 +1221,7 @@ app.patch("/:id", requirePermissionOrSalesDirector("users.manage"), async (c) =>
       email_alias: users.email_alias,
       name: users.name,
       department_id: users.department_id,
+      status: users.status,
     })
     .from(users)
     .where(eq(users.id, id))
@@ -1556,13 +1296,9 @@ app.patch("/:id", requirePermissionOrSalesDirector("users.manage"), async (c) =>
     set.status = body.status;
   }
 
-  // Reason note tracks WHY an account was disabled. Re-enabling clears it;
-  // otherwise an explicit reason is stored when provided.
-  if (body.status === "active") {
-    set.status_reason = null;
-  } else if (body.status_reason !== undefined) {
-    set.status_reason = body.status_reason?.trim() || null;
-  }
+  // Reason note tracks WHY an account was disabled (statusReasonPatch).
+  const reason = statusReasonPatch(body.status, body.status_reason);
+  if (reason !== undefined) set.status_reason = reason;
 
   // Org-chart division — free-text sub-grouping within a department (mig 0021).
   if (body.division !== undefined) {
@@ -1574,6 +1310,8 @@ app.patch("/:id", requirePermissionOrSalesDirector("users.manage"), async (c) =>
   if (body.password) {
     const strength = validatePasswordStrength(body.password, current[0].email);
     if (!strength.ok) return c.json({ error: strength.error }, 400);
+    const gate = await targetWithinActorCompanies(c, id);
+    if (!gate.ok) return c.json(gate.body, 403);
     set.password_hash = await hashPassword(body.password);
   }
 
@@ -1670,6 +1408,10 @@ app.patch("/:id", requirePermissionOrSalesDirector("users.manage"), async (c) =>
     if (clash.length && clash[0].id !== id) {
       return c.json({ error: "A user with that email already exists" }, 409);
     }
+    if (em !== current[0].email) {
+      const gate = await targetWithinActorCompanies(c, id);
+      if (!gate.ok) return c.json(gate.body, 403);
+    }
     set.email = em;
   }
 
@@ -1738,6 +1480,7 @@ app.patch("/:id", requirePermissionOrSalesDirector("users.manage"), async (c) =>
       }
       throw error;
     }
+    if (personalMailboxAliasChange?.mailbox_id) await markMailHostPending(c.env.DB, personalMailboxAliasChange.mailbox_id);
   }
   // The atomic helper already wrote users.email_alias together with the mail
   // entitlement rows. Keep the remaining Drizzle update from writing it again.
@@ -1789,11 +1532,28 @@ app.patch("/:id", requirePermissionOrSalesDirector("users.manage"), async (c) =>
   if (body.status === "disabled") {
     await bustUserSessions(c.env, id);
     await db.delete(sessions).where(eq(sessions.user_id, id));
+    await closePersonalMailOnDisable(c.env.DB, id);
+  } else if (set.password_hash) {
+    // A new password ends whoever was signed in with the old one, as a reset link does (auth.ts), AI apps included.
+    await bustUserSessions(c.env, id);
+    await db.delete(sessions).where(eq(sessions.user_id, id));
+    await revokeUserTokens(c.env.DB, id);
   } else if (set.role_id != null) {
     // Role change keeps the sessions alive but leaves the cached AuthUser's
     // permissions stale for up to 60s. Bust the caches so the next request
     // re-hydrates the new role/permissions.
     await bustUserSessions(c.env, id);
+  }
+  if (set.password_hash) await clearLoginLock(c.env, id);
+  // A link sent before a new password or a new sign-in email does not open the account afterwards.
+  if (set.password_hash || (set.email && set.email !== current[0].email)) {
+    await db
+      .update(password_resets)
+      .set({ consumed_at: sql`to_char(timezone('UTC', now()), 'YYYY-MM-DD HH24:MI:SS')` as unknown as string })
+      .where(and(eq(password_resets.user_id, id), isNull(password_resets.consumed_at)));
+  }
+  if (body.status === "active" && current[0].status === "disabled") {
+    await reopenPersonalMailbox(c.env.DB, id);
   }
 
   // Keep the Sales Team roster in lockstep with the user's PRIMARY department.
@@ -1903,6 +1663,7 @@ app.delete("/:id", requirePermission("users.manage"), async (c) => {
   // (both scopes) so nothing rides the 300s TTL after they are gone.
   await bustBannerForUser(c.env, id);
   await db.delete(sessions).where(eq(sessions.user_id, id));
+  await closePersonalMailOnDisable(c.env.DB, id);
 
   // Hard-delete path — either explicit ?hard=1 or never-joined user.
   if (hard || target.status === "invited") {
@@ -1964,8 +1725,13 @@ app.delete("/:id", requirePermission("users.manage"), async (c) => {
     return c.json({ ok: true, action: "deleted" });
   }
 
-  // Soft-delete (default for joined users).
-  await db.update(users).set({ status: "disabled" }).where(eq(users.id, id));
+  // Soft-delete (default for joined users). The reason is overwritten like any
+  // switch-off (statusReasonPatch): an old "access ended in Property OS" reason
+  // left behind would let the next Property OS sign-on switch it back on.
+  await db
+    .update(users)
+    .set({ status: "disabled", status_reason: statusReasonPatch("disabled", undefined) })
+    .where(eq(users.id, id));
 
   // The lorries default-driver clear that used to sit here is gone for the same
   // reason as in the hard-delete block above: the column does not exist in
@@ -2032,11 +1798,12 @@ app.get("/invitations", requirePermissionOrSalesDirector("users.read"), async (c
     .leftJoin(inviter, eq(inviter.id, invitations.invited_by))
     .where(and(...inviteConds))
     .orderBy(desc(invitations.created_at));
+  // The live link goes only to someone who may manage the account it opens; the rest see that the invitation exists.
+  const canReadLinks = mayReadSignInLinks(c.get("user"));
   return c.json({
-    invitations: rows.map((r) => ({
-      ...r,
-      invite_url: publicUrl(c.env, `/invite/${r.token}`),
-    })),
+    invitations: rows.map(({ token, ...r }) =>
+      canReadLinks ? { ...r, token, invite_url: publicUrl(c.env, `/invite/${token}`) } : r,
+    ),
   });
 });
 
@@ -2101,7 +1868,7 @@ app.post("/:id/impersonate", requirePermission("users.manage"), async (c) => {
   await c.env.DB.prepare(
     `INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)`
   )
-    .bind(token, id, expires)
+    .bind(await storedTokenKey(token), id, expires)
     .run();
 
   await audit(c, {
@@ -2124,7 +1891,7 @@ app.post("/:id/impersonate", requirePermission("users.manage"), async (c) => {
 /**
  * POST /api/users/:id/reset-password
  * Admin-triggered "send reset link". THE ACCOUNT IS NOT TOUCHED — no hash, no
- * status, no session change; only redeeming the link changes anything. It must
+ * status, no session change (a sign-in lock from wrong passwords is cleared); only redeeming the link changes anything. It must
  * NOT return the token either: the link is a credential and goes to the
  * mailbox, never to the admin who pressed the button. Both of those are
  * deliberate removals, not omissions — the full reasoning, the owner's wording
@@ -2151,12 +1918,15 @@ app.post("/:id/reset-password", requirePermission("users.manage"), async (c) => 
       email: users.email,
       name: users.name,
       status: users.status,
+      sso_source: users.sso_source,
     })
     .from(users)
     .where(eq(users.id, id))
     .limit(1);
   if (targetRow.length === 0) return c.json({ error: "User not found" }, 404);
   const target = targetRow[0];
+  // An account Property OS owns has no password here; its password is reset in Property OS (DC-02).
+  if (isContsSsoAccount(target)) return c.json({ error: SIGN_IN_THROUGH_PROPERTY_OS }, 409);
 
   if (target.status === "invited") {
     // Invited users haven't set a password yet — the existing invitation
@@ -2175,11 +1945,12 @@ app.post("/:id/reset-password", requirePermission("users.manage"), async (c) => 
       and(eq(password_resets.user_id, id), isNull(password_resets.consumed_at))
     );
 
+  await clearLoginLock(c.env, id);
   const token = generateToken();
   const expiresAt = isoIn(RESET_TTL_SECONDS);
   await db.insert(password_resets).values({
     user_id: id,
-    token,
+    token: await storedTokenKey(token),
     requested_by: me?.id || null,
     expires_at: expiresAt,
   });

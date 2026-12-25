@@ -1,14 +1,20 @@
-import { type Env, fail, json, poolFull, transientDb, withRequestDb, runDemo, afterResponse } from '../_lib/db';
+import { type Env, fail, json, poolFull, transientDb, withRequestDb, runDemo, afterResponse, runAsActor, requestReads } from '../_lib/db';
 import { readSession, readCookie, signSession, cookie, clearCookie, sessionLimits, sessionState, isFieldRole } from '../_lib/auth';
 import { doorFor, doorRefusal } from '../_lib/door';
 import { accessFor, refusalFor } from '../_lib/access';
 import { flushWhenQuiet, FLUSH_DELAY_MS, FLUSH_BUDGET_MS } from '../_lib/channexQueue';
 import { closePastStaysSometimes } from '../_lib/autoCheckout';
+import { mayChangeOwnerBills, recordBillsWhenQuiet } from '../_lib/ownerLedger';
 import { twoStepSetupDue } from '../_lib/signIn';
 import { overLimit } from '../_lib/textLimits';
 import { once } from '../_lib/idempotency';
 import { demoAsked, demoAllowed } from '../_lib/demo';
 import { isPolled, withPollEtag } from '../_lib/pollEtag';
+import { MCP_ACTION_HEADER, MCP_INNER_HEADER, isMcpInner, recallVerified, takeActionPermit } from '../_lib/mcpInner';
+import { UNREADABLE_BODY, connectorDecision } from '../_lib/mcpActions';
+import { APPROVALS_PATH, SWITCHES_PATH } from '../_lib/aiConnector';
+import { connectorLandingOk } from '../_lib/mcpCatalog';
+import { MCP_TOKEN_PREFIX, resolveAccessToken, type McpIdentity } from '../_lib/mcpStore';
 
 /**
  * Runs before every /api endpoint. Most endpoints only check that someone is signed
@@ -48,10 +54,10 @@ const OWNER_ALLOWED: [string, RegExp][] = [
  *                system.
  *  DEMO_REFUSED  real-only actions, refused while Demo mode is on and read live: finalising and sending owner
  *                statements, payouts, accounting and the supply chain (the engine), channel and HostPlatform
- *                connections and imports, receipts and claims (the engine), IT support (the IT Hub), system health,
+ *                connections and imports, receipts and claims (the engine), IT support and meeting rooms (the IT Hub), system health,
  *                and user accounts and permissions. */
-const DEMO_LIVE = /^\/api\/(auth|account|owner|table-layouts)(\/|$)|^\/api\/demo$|^\/api\/(reservations|units|payouts|operations\/service-prices)\/export$/;
-const DEMO_REFUSED = /^\/api\/(statements\/(finalise|send|unlock-final)|payouts|integrations|import|claims|supply-chain|it-support|system|users|accounting|units\/[^/]+\/channex-setup)(\/|$)/;
+const DEMO_LIVE = /^\/api\/(auth|account|owner|table-layouts|ai-connector)(\/|$)|^\/api\/demo$|^\/api\/(reservations|units|payouts|operations\/service-prices)\/export$/;
+const DEMO_REFUSED = /^\/api\/(statements\/(finalise|send|unlock-final|owner-ledger)|payouts|integrations|import|claims|supply-chain|it-support|meetings|public\/meetings|system|users|accounting|units\/[^/]+\/channex-setup)(\/|$)/;
 
 /** Renovation staff (migration 0316): their own sign-in, account and notices, and their own clock, leave, pay and receipts. */
 const RENOVATION_ALLOWED: [string, RegExp][] = [
@@ -80,7 +86,7 @@ const RENOVATION_ALLOWED: [string, RegExp][] = [
 
 const FIELD_ALLOWED: [string, RegExp][] = [
   ...RENOVATION_ALLOWED,
-  ['GET', /^\/api\/field\/(tasks|repairs|units)$/],
+  ['GET', /^\/api\/field\/(tasks|repairs|units|repair-options)$/],
   // Repair jobs on the phone: the technician's own and the unassigned ones they may pick up (the handlers check which).
   ['GET', /^\/api\/field\/repairs\/[^/]+$/],
   ['POST', /^\/api\/field\/repairs\/[^/]+\/(pick|drop|note)$/],
@@ -93,7 +99,7 @@ const FIELD_ALLOWED: [string, RegExp][] = [
   ['POST', /^\/api\/tasks\/[^/]+\/(complete|photos)$/],
   ['DELETE', /^\/api\/tasks\/[^/]+\/photos\/[^/]+$/],
   ['POST', /^\/api\/maintenance\/issues$/],
-  ['POST', /^\/api\/maintenance\/issues\/[^/]+\/(photos|documents|start|end|support|pass-key-done)$/],
+  ['POST', /^\/api\/maintenance\/issues\/[^/]+\/(photos|documents|start|end|support|pass-key-done|need-outsource)$/],
   // Taking back a photo or file they added on a repair (the handler checks it is theirs and the job is open).
   ['DELETE', /^\/api\/maintenance\/issues\/[^/]+\/(photos|documents)\/[^/]+$/],
   ['GET', /^\/api\/documents\/[^/]+\/download$/],
@@ -103,15 +109,20 @@ const FIELD_ALLOWED: [string, RegExp][] = [
 
 /** Supply chain endpoints only check for a signed-in user, and carry prices and costs;
  *  field accounts have no supply chain screens, so they are refused here in one place. */
-const SUPPLY_CHAIN = /^\/api\/(consignment-notes|customers|delivery-orders|delivery-schedule|delivery-zones|driver-leave|drivers|fabrics|fleet-health|coverage-fleet|goods-receipts|loading-list|mrp|payment-vouchers|product-models|products|purchase-consignment|purchase-invoices|purchase-orders|purchase-returns|racks|rate-cards|sales-invoices|sales-orders|sales-returns|so-amendments|stock|stock-takes|stock-transfers|suppliers|threepl-companies|unbilled-deliveries|vehicles|warehouses|credit-notes|accounting)(\/|$)/;
+const SUPPLY_CHAIN = /^\/api\/(customers|delivery-zones|driver-leave|drivers|fabrics|fleet-health|coverage-fleet|payment-vouchers|product-models|purchase-invoices|purchase-orders|rate-cards|sales-invoices|sales-orders|suppliers|threepl-companies|unbilled-deliveries|vehicles|accounting)(\/|$)/;
 /** Invoices and payments: what is owed and paid. Finance roles only, like Accounting. */
 const MONEY_ONLY = /^\/api\/(payment-vouchers|purchase-invoices|sales-invoices|unbilled-deliveries|credit-notes|accounting)(\/|$)/;
 
 const PUBLIC = new Set([
-  'POST /api/auth/login', 'POST /api/auth/login-pin', 'POST /api/auth/login-2fa', 'POST /api/auth/forgot-password',
+  'POST /api/auth/login', 'POST /api/auth/login-pin', 'POST /api/auth/login-2fa', 'POST /api/auth/forgot-password', 'POST /api/auth/forgot-pin',
   'GET /api/auth/reset-password', 'POST /api/auth/reset-password', 'GET /api/settings/public',
   // Houzs Connect checking a Conts account; the handler checks Connect's key itself.
-  'POST /api/connect/verify-login',
+  'POST /api/connect/verify-login', 'GET /api/connect/users',
+  // The AI Connector (MCP) and its OAuth steps, called by Claude / ChatGPT with no cookie: each handler checks the
+  // connector token or the OAuth client itself (functions/api/mcp). Its admin page is /api/ai-connector, signed in as usual.
+  'GET /api/mcp', 'POST /api/mcp', 'POST /api/mcp/oauth/register', 'GET /api/mcp/oauth/authorize', 'POST /api/mcp/oauth/token',
+  // AI Connector round 4d: the cron worker's 15-minute tick (Conts's IT Hub key is the credential, checked by the handler).
+  'POST /api/mcp/proactive/tick',
 ]);
 
 /** What someone still on a temporary password (an invite, or management's Reset password) can reach: replacing it,
@@ -121,9 +132,78 @@ const TEMP_PASSWORD_ALLOWED = /^(GET \/api\/auth\/session|POST \/api\/auth\/(log
 /** What someone who must still set up two-step sign-in can reach. */
 const SETUP_ALLOWED = /^(GET \/api\/auth\/session|POST \/api\/auth\/(logout|change-password)|GET \/api\/account|POST \/api\/account\/.+)$/;
 
-const handle: PagesFunction<Env> = async ({ request, env, next, waitUntil }) => {
-  const route = `${request.method} ${new URL(request.url).pathname.replace(/\/+$/, '')}`;
-  if (request.method === 'OPTIONS' || PUBLIC.has(route)) return next();
+/**
+ * AI Connector (owner, 25 Nov 2026): a connector read arrives here as a GET carrying the person's `ctmcp_` token and
+ * this isolate's secret header (functions/_lib/mcpInner.ts), dispatched in-process by functions/_lib/mcpDispatch.ts.
+ * It is turned into a short-lived session cookie for that person, so everything below and every handler's own checks
+ * run exactly as for their browser. A token without the secret (copied out of an AI app and sent here directly) is
+ * refused, and so is any write, with ONE exception (owner, 26 Nov 2026, "confirm first, then do"; 13 Dec 2026, every
+ * write in the catalog): the write confirm_action is performing right now, for an action the person confirmed in the
+ * chat, with the single-use permit confirm_action granted in this same request for ONE write catalog entry, its exact
+ * address and its body keys (functions/_lib/mcpActions.ts connectorDecision, mcpCatalog.ts, mcpInner.ts). Its handler
+ * then checks the person's own permission and company as for their browser, and its audit rows say it came through
+ * the AI Connector (runAsActor's via). Null: not a connector request.
+ */
+async function connectorRequest(request: Request, env: Env): Promise<Request | Response | null> {
+  const token = /^Bearer\s+(\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1] ?? '';
+  if (!token.startsWith(MCP_TOKEN_PREFIX)) return null;
+  const path = new URL(request.url).pathname;
+  if (path === '/api/mcp' || path.startsWith('/api/mcp/')) return null;
+  // The approval page is the person's own browser only: a connector token never reaches it (independent review).
+  if (APPROVALS_PATH.test(path)) return fail('FORBIDDEN', 'AI actions are approved only by the person, signed in to the ERP in their own browser.', 403);
+  // The AI action switches and their history: management on the AI Connector page only, never an AI app (owner, 14 Dec 2026).
+  if (SWITCHES_PATH.test(path)) return fail('FORBIDDEN', 'AI action switches can only be changed on the AI Connector page, never through the AI.', 403);
+  // Security review (14 Dec 2026): the connector's path gate again, on the pathname this request is routed by (no "%",
+  // no dot segments; a read never a blocked prefix or /reveal, a write only a catalog address), however it was dispatched.
+  if (!connectorLandingOk(request.method, path)) return fail('FORBIDDEN', 'That part of the ERP is not available through the AI Connector.', 403);
+  const refused = () => fail('FORBIDDEN', 'An AI Connector token works only through the AI Connector, and only to read (or to do an action the person confirmed).', 403);
+  const innerOk = isMcpInner(request.headers.get(MCP_INNER_HEADER));
+  const actionId = request.headers.get(MCP_ACTION_HEADER) ?? '';
+  const write = request.method !== 'GET' && request.method !== 'HEAD';
+  // Before any database read: no secret, or a write without an action id, is refused outright.
+  if (!innerOk || (write && !actionId)) return refused();
+  // Checked at the door of this same AI request moments ago (functions/api/mcp/index.ts rememberVerified); else check now.
+  const who = recallVerified<McpIdentity>(token) ?? await resolveAccessToken(env, token);
+  if (!who) return fail('UNAUTHENTICATED', 'This AI Connector sign-in has ended or was switched off. Connect the AI app again.', 401);
+  // A write: the permit is taken (single use) whatever the outcome, then must match this person, method and path.
+  const permit = write ? takeActionPermit(actionId) : null;
+  // The write's body may carry only the keys of the catalog entry the permit names (a named action's narrower fence).
+  const body = permit ? await bodyOf(request) : undefined;
+  const url = new URL(request.url);
+  if (connectorDecision({ method: request.method, path: path + url.search, innerOk, actionId, permit, userId: who.user.id, now: Date.now(), body }) === 'refuse') return refused();
+  // Five minutes is plenty for one read; the cookie never leaves this isolate.
+  const cookieValue = await signSession(env.SESSION_SECRET, { userId: who.user.id, email: who.user.email, role: who.user.role, fullName: who.user.fullName }, 5 / 60, 1);
+  const headers = new Headers(request.headers);
+  headers.delete('authorization');
+  headers.delete(MCP_INNER_HEADER);
+  headers.delete(MCP_ACTION_HEADER);
+  headers.set('cookie', `tc_session=${cookieValue}`);
+  return new Request(request, { headers });
+}
+
+/** A write's JSON body for the fence: undefined when none was sent, UNREADABLE_BODY when it is not JSON. */
+async function bodyOf(request: Request): Promise<unknown> {
+  const raw = await request.clone().text().catch(() => '');
+  if (!raw.trim()) return undefined;
+  try { return JSON.parse(raw); } catch { return UNREADABLE_BODY; }
+}
+
+/** The person really at the keyboard when it is not the account signed in: the staging account switcher keeps who
+ *  really signed in in its own signed cookie (functions/api/auth/view-as.ts). "Name (user id)", or null. */
+async function realPerson(env: Env, request: Request, userId: string): Promise<string | null> {
+  const raw = (request.headers.get('cookie') ?? '').match(/tc_origin=([^;]+)/)?.[1];
+  if (!raw) return null;
+  const origin = await readSession(env.SESSION_SECRET, raw);
+  return origin && origin.userId !== userId ? `${origin.fullName || origin.email} (${origin.userId})` : null;
+}
+
+const handle: PagesFunction<Env> = async ({ request: asked, env, next, waitUntil }) => {
+  const route = `${asked.method} ${new URL(asked.url).pathname.replace(/\/+$/, '')}`;
+  if (asked.method === 'OPTIONS' || PUBLIC.has(route)) return next();
+
+  const viaConnector = await connectorRequest(asked, env);
+  if (viaConnector instanceof Response) return viaConnector;
+  const request = viaConnector ?? asked;
 
   const signed = await readSession(env.SESSION_SECRET, readCookie(request));
   if (!signed) return next(); // the endpoint answers 401 itself
@@ -140,10 +220,10 @@ const handle: PagesFunction<Env> = async ({ request, env, next, waitUntil }) => 
   }
   // The side (migration 0143) and the department, position and kind (migration 0145) are read the same way, so moving
   // someone to another department applies at once.
-  const { role, side, departmentId, positionId, kind, fullName } = live.user;
-  const same = role === signed.role && fullName === signed.fullName && side === signed.side && departmentId === (signed.departmentId ?? null)
+  const { role, side, departmentId, positionId, kind, fullName, email } = live.user;
+  const same = role === signed.role && email === signed.email && fullName === signed.fullName && side === signed.side && departmentId === (signed.departmentId ?? null)
     && positionId === (signed.positionId ?? null) && kind === (signed.kind ?? null);
-  const session = same ? signed : { ...signed, role, side, departmentId, positionId, kind, fullName };
+  const session = same ? signed : { ...signed, role, side, departmentId, positionId, kind, fullName, email };
   const limits = sessionLimits(live.settings, session.role);
   // Endpoints read the session from the cookie themselves (requireSession), so they are handed a cookie
   // carrying the current role rather than the one signed at sign-in.
@@ -206,9 +286,13 @@ const handle: PagesFunction<Env> = async ({ request, env, next, waitUntil }) => 
   }
 
   // A money or document write sent again with the same Idempotency-Key gets the first answer back (functions/_lib/idempotency.ts).
-  const answered = demoRun
-    ? await runDemo(() => once(env, forward, session.userId, () => next(forward)))
-    : await once(env, forward, session.userId, () => next(forward));
+  // Every write the handler makes is stamped with this person for the audit trail (db.ts runAsActor, migration 0473).
+  // A confirmed AI Connector write (the only connector request that can write) is marked via 'ai_connector' on every
+  // audit row it leaves, its handler's own and the row triggers' (migration 0475 reads app.via).
+  const actor = { id: session.userId, label: session.fullName || session.email, onBehalfOf: await realPerson(env, request, session.userId), ...(viaConnector ? { via: 'ai_connector' as const } : {}) };
+  const answered = await runAsActor(actor, () => (demoRun
+    ? runDemo(() => once(env, forward, session.userId, () => next(forward)))
+    : once(env, forward, session.userId, () => next(forward))));
   // A screen's timed re-read of an unchanged list gets 304 and no body (functions/_lib/pollEtag.ts).
   const response = isPolled(request.method, path)
     ? await withPollEtag(request, answered, `${session.userId}|${session.role}|${demoRun ? 'demo' : ''}`)
@@ -222,6 +306,8 @@ const handle: PagesFunction<Env> = async ({ request, env, next, waitUntil }) => 
     // once this request's has closed.
     waitUntil(new Promise(r => setTimeout(r, FLUSH_DELAY_MS))
       .then(() => afterResponse(waitUntil, () => flushWhenQuiet(env, Date.now() + FLUSH_BUDGET_MS))));
+    // A bill an owner paid for us is owed from the day it is entered, and may have come, changed or gone with this write.
+    if (!demoRun && mayChangeOwnerBills(path)) void afterResponse(waitUntil, () => recordBillsWhenQuiet(env, session));
   }
   // Slide the idle deadline forward on every authenticated call, capped at the
   // absolute limit from first login (see signSession). Skipped when the endpoint
@@ -232,8 +318,15 @@ const handle: PagesFunction<Env> = async ({ request, env, next, waitUntil }) => 
   const refreshed = await signSession(env.SESSION_SECRET, session, ttlHours, absoluteDays, session.iat);
   const headers = new Headers(response.headers);
   headers.append('set-cookie', cookie(request, refreshed, ttlHours * 3600));
+  const reads = requestReads();
+  if (reads && session.role !== 'owner') headers.set('x-db-read', `${reads.bytes};q=${reads.statements}`);
+  if (reads && reads.bytes >= 1024 * 1024) console.log('[db-read]', request.method, path, `${reads.bytes} bytes, ${reads.statements} statements,`, reads.largest(3).map(([t, n]) => `${t}=${n}`).join(' '));
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 };
+
+/** The middleware without its outer error handling and per-request database client, for the AI Connector's in-process
+ *  reads (functions/_lib/mcpDispatch.ts): they run inside the connector request's own client and catch errors themselves. */
+export const handleApiRequest = handle;
 
 /** An endpoint that throws (a database error, a bug) would otherwise reach the browser as the platform's own error
  *  page or a raw message. It is logged here and answered in the standard envelope with a plain sentence instead. */

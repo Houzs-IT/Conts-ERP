@@ -19,7 +19,7 @@
 //         of the import still lands. See NON_FABRIC_HEAD below for why.
 //   DELETE /fabric-tracking/:id           — delete one (PR #43)
 //   PATCH /fabric-tracking/:id/tier
-//         body: { field: 'sofaPriceTier' | 'bedframePriceTier', tier: 'PRICE_1'|'PRICE_2'|'PRICE_3' }
+//         body: { field: 'sofaPriceTier' | 'bedframePriceTier' | 'curtainPriceTier', tier: 'PRICE_1'|'PRICE_2'|'PRICE_3' }
 //   PATCH /fabric-tracking/:id/supplier-code
 //   PATCH /fabric-tracking/:id/description
 // ----------------------------------------------------------------------------
@@ -30,6 +30,7 @@ import { escapeForOr } from '../lib/postgrest-search';
 import { activeCompanyId, scopeToCompany,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
 import { readStatusCounts } from '../lib/status-counts';
+import { paginateAll } from '../lib/paginate-all';
 import type { Env, Variables } from '../env';
 
 export const fabricTracking = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -37,7 +38,7 @@ export const fabricTracking = new Hono<{ Bindings: Env; Variables: Variables }>(
 fabricTracking.use('*', supabaseAuth);
 
 const VALID_CATEGORIES = new Set(['B.M-FABR', 'S-FABR', 'S.M-FABR', 'LINING', 'WEBBING']);
-const VALID_TIER_FIELDS = new Set(['sofaPriceTier', 'bedframePriceTier']);
+const VALID_TIER_FIELDS = new Set(['sofaPriceTier', 'bedframePriceTier', 'curtainPriceTier']);
 const VALID_TIERS = new Set(['PRICE_1', 'PRICE_2', 'PRICE_3']);
 
 /* WHY A FABRIC WRITE PATH REFUSES A CODE AT ALL.
@@ -72,6 +73,18 @@ const VALID_TIERS = new Set(['PRICE_1', 'PRICE_2', 'PRICE_3']);
    scripts/lib/non-fabric-code.mjs, held identical to NON_FABRIC_HEAD by
    backend/tests/nonFabricCodeParity.test.ts) and refuses any row a live
    document still names. It deactivates and stamps; it never deletes. */
+const FABRIC_USE_FIELD_TO_COL = [
+  ['isForSofa', 'is_for_sofa'],
+  ['isForBedframe', 'is_for_bedframe'],
+  ['isForCurtain', 'is_for_curtain'],
+] as const;
+
+const fabricUseColumns = (body: Record<string, unknown>): Record<string, boolean> =>
+  Object.fromEntries(FABRIC_USE_FIELD_TO_COL.flatMap(([field, col]) => {
+    const isForUse = body[field];
+    return typeof isForUse === 'boolean' ? [[col, isForUse]] : [];
+  }));
+
 const NON_FABRIC_HEAD =
   /^(SOFA|SQUARE\s*PILLOW|LONG\s*PILLOW|BOLSTER|STOOL|CONSOLE|MATTRESS|BEDFRAME|DIVAN|DELIVERY|TRANSPORT|SERVICE|SVC)\b/i;
 
@@ -86,6 +99,7 @@ export function nonFabricCodeWord(code: string): string | null {
 const TIER_FIELD_TO_COL: Record<string, string> = {
   sofaPriceTier: 'sofa_price_tier',
   bedframePriceTier: 'bedframe_price_tier',
+  curtainPriceTier: 'curtain_price_tier',
 };
 
 /* Chairman 2026-06-01 — the POS SELLING fabric library (fabric_library +
@@ -203,12 +217,14 @@ fabricTracking.post('/', async (c) => {
     fabric_category: cat ?? null,
     sofa_price_tier: (body.sofaPriceTier as string) ?? null,
     bedframe_price_tier: (body.bedframePriceTier as string) ?? null,
+    curtain_price_tier: typeof body.curtainPriceTier === 'string' ? body.curtainPriceTier : 'PRICE_2',
     supplier_code: (body.supplierCode as string) ?? null,
     /* Migration 0063 — collection name. */
     series: (body.series as string) ?? null,
     price_sen: typeof body.priceSen === 'number' ? body.priceSen : 0,
     /* Migration 0167 — ACTIVE toggle; new fabrics default true. */
     is_active: typeof body.isActive === 'boolean' ? body.isActive : true,
+    ...fabricUseColumns(body),
   };
 
   const sb = c.get('supabase');
@@ -259,6 +275,7 @@ fabricTracking.post('/bulk-upsert', async (c) => {
     ['supplier',            'supplier'],
     ['sofaPriceTier',       'sofa_price_tier'],
     ['bedframePriceTier',   'bedframe_price_tier'],
+    ['curtainPriceTier',    'curtain_price_tier'],
     ['series',              'series'],
   ];
   const INT_COLS: Array<[string, string]> = [
@@ -288,7 +305,7 @@ fabricTracking.post('/bulk-upsert', async (c) => {
     if (nonFabricCodeWord(code)) { errors.push({ index: i, reason: 'non_fabric_code' }); return; }
     const id = typeof r.id === 'string' && r.id.trim() ? r.id.trim() : code.toUpperCase().replace(/\s+/g, '_');
 
-    const row: Record<string, unknown> = { id, fabric_code: code };
+    const row: Record<string, unknown> = { id, fabric_code: code, ...fabricUseColumns(r) };
 
     for (const [k, col] of STRING_COLS) {
       if (k in r) {
@@ -376,34 +393,47 @@ fabricTracking.delete('/:id', async (c) => {
   return c.body(null, 204);
 });
 
+/* The fabric register, paged. One read stops at 1,000 rows and the register held 938 on 21 Nov 2026, so the next
+   few dozen fabrics would have vanished from the end of the list and from every fabric dropdown. fabric_code is not
+   unique (a retired row can sit beside its live twin), so id breaks ties and keeps pages from overlapping. */
+export function readFabricTrackings(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  c: Parameters<typeof scopeToCompany>[1],
+  cols: string,
+  category: string | undefined,
+  search: string | undefined,
+) {
+  return paginateAll((from, to) => {
+    let q = scopeToCompany(supabase.from('fabric_trackings').select(cols), c)
+      .order('fabric_code', { ascending: true })
+      .order('id', { ascending: true });
+    if (category && VALID_CATEGORIES.has(category)) q = q.eq('fabric_category', category);
+    if (search) {
+      const s = escapeForOr(search);
+      if (s) q = q.or(`fabric_code.ilike.%${s}%,fabric_description.ilike.%${s}%`);
+    }
+    return q.range(from, to);
+  });
+}
+
 fabricTracking.get('/', async (c) => {
   const category = c.req.query('category');
   const search = c.req.query('search');
   const supabase = c.get('supabase');
 
-  let q = scopeToCompany(
-    supabase
-      .from('fabric_trackings')
-      .select(
-        'id, fabric_code, fabric_description, fabric_category, price_tier, ' +
-          'sofa_price_tier, bedframe_price_tier, price_sen, soh_sen, ' +
-          'po_outstanding_sen, last_month_usage_sen, one_week_usage_sen, ' +
-          'two_weeks_usage_sen, one_month_usage_sen, shortage_sen, ' +
-          'reorder_point_sen, supplier, supplier_code, lead_time_days, series, is_active',
-      ),
+  const { data, error } = await readFabricTrackings(
+    supabase,
     c,
-  )
-    .order('fabric_code', { ascending: true });
-
-  if (category && VALID_CATEGORIES.has(category)) {
-    q = q.eq('fabric_category', category);
-  }
-  if (search) {
-    const s = escapeForOr(search);
-    if (s) q = q.or(`fabric_code.ilike.%${s}%,fabric_description.ilike.%${s}%`);
-  }
-
-  const { data, error } = await q;
+    'id, fabric_code, fabric_description, fabric_category, price_tier, ' +
+      'sofa_price_tier, bedframe_price_tier, curtain_price_tier, price_sen, soh_sen, ' +
+      'po_outstanding_sen, last_month_usage_sen, one_week_usage_sen, ' +
+      'two_weeks_usage_sen, one_month_usage_sen, shortage_sen, ' +
+      'reorder_point_sen, supplier, supplier_code, lead_time_days, series, is_active, ' +
+      'is_for_sofa, is_for_bedframe, is_for_curtain',
+    category,
+    search,
+  );
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   return c.json({ fabrics: data ?? [] });
 });
@@ -429,26 +459,15 @@ fabricTracking.get('/lite', async (c) => {
   const search = c.req.query('search');
   const supabase = c.get('supabase');
 
-  let q = scopeToCompany(
-    supabase
-      .from('fabric_trackings')
-      .select(
-        'id, fabric_code, fabric_description, supplier_code, fabric_category, ' +
-          'price_tier, sofa_price_tier, bedframe_price_tier, series, is_active',
-      ),
+  const { data, error } = await readFabricTrackings(
+    supabase,
     c,
-  )
-    .order('fabric_code', { ascending: true });
-
-  if (category && VALID_CATEGORIES.has(category)) {
-    q = q.eq('fabric_category', category);
-  }
-  if (search) {
-    const s = escapeForOr(search);
-    if (s) q = q.or(`fabric_code.ilike.%${s}%,fabric_description.ilike.%${s}%`);
-  }
-
-  const { data, error } = await q;
+    'id, fabric_code, fabric_description, supplier_code, fabric_category, ' +
+      'price_tier, sofa_price_tier, bedframe_price_tier, curtain_price_tier, series, is_active, ' +
+      'is_for_sofa, is_for_bedframe, is_for_curtain',
+    category,
+    search,
+  );
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   return c.json({ fabrics: data ?? [] });
 });
@@ -689,7 +708,9 @@ export const patchFabricTierHandler = async (c: Context<{ Bindings: Env; Variabl
   if (fabricCode) {
     const targetCategories = body.field === 'bedframePriceTier'
       ? ['BEDFRAME']
-      : ['SOFA', 'ACCESSORY'];
+      : body.field === 'curtainPriceTier'
+        ? ['SOFT']
+        : ['SOFA', 'ACCESSORY'];
     const counted = readStatusCounts({
       affectedProducts: await scopeToCompany(
         supabase

@@ -1,3 +1,4 @@
+import { noteRenderedFrom } from '../../../lib/printedPdfArchive';
 import { formatPhone } from '@2990s/shared/phone';
 import { buildVariantSummary } from '@2990s/shared';
 import type { RowInput, Styles } from 'jspdf-autotable';
@@ -24,7 +25,7 @@ import {
 } from './pdf-common';
 import { billToBlock } from './pdf-party-blocks';
 import { mfgCategoryLabel } from '../../shared/product-categories';
-import { loadFabricDescriptionMap, loadFabricSupplierMap } from './supplier-doc-data';
+import { extraFabricCodesForPrint, fabricCodesOfVariants, loadFabricDescriptionMap, loadFabricSupplierMap } from './supplier-doc-data';
 import { composeSoLineDescription } from './so-line-description';
 import { stripBookText } from './book-text';
 import {
@@ -39,7 +40,7 @@ import {
   type PdfPhotoImage,
 } from './pdf-item-photos';
 import { isAttachmentKey, loadDocPdfPhotos } from './pdf-doc-photos';
-import { fetchSoItemPhotoBlob } from './sales-order-queries';
+import { fetchRenoLinePhotoBlob, fetchSoItemPhotoBlob } from './sales-order-queries';
 import {
   ensureBrandingLogoLoaded,
   ensureBrandLogoLoaded,
@@ -49,7 +50,9 @@ import {
    what this document prints and what the screen shows must be the same word.
    docs/modules/document-status-vocabulary.md §1. */
 import { statusLabel } from './status-pill';
-import { CONTS_LINES_BY_NAME } from '../../../conts/flowRules';
+import { COMPUTER_GENERATED_NOTE, CONTS_LINES_BY_NAME, CONTS_NO_SIGNATURE_BOXES } from '../../../conts/flowRules';
+import { UOMS, uomPrintLabel, type UomDef } from '../../shared/renovation-catalog';
+import { authedFetch } from './authed-fetch';
 
 /* Conts prints a line by its description, no Item Code column (owner, 16 Nov 2026: one PDF for the whole system,
    the SO's, without the code). */
@@ -142,6 +145,10 @@ type SoHeader = {
   /* Authoritative received-to-date rollup stamped by GET /:docNo (ledger +
      legacy header deposit). Falls back to summing `payments` when absent. */
   paid_sen_total?: number | null;
+  /* The part of paid_sen_total outside the payments ledger (a legacy header deposit), stamped by GET /:docNo. */
+  paid_outside_ledger_sen?: number | null;
+  /* Receipts taken on this order's live invoices, inside paid_sen_total (GET /:docNo). Printed as one row. */
+  paid_on_invoices_sen?: number | null;
   /* POS handover customer signature (data-URL or bare base64 PNG). */
   signature_b64?: string | null;
   /* Owner 2026-07 — brand letterhead. Stamped by GET /:docNo (SOFA→ZANOTTI,
@@ -237,10 +244,7 @@ const collectFabricCodes = (items: SoItem[]): string[] => {
   for (const it of items) {
     const v = it.variants;
     if (!v || typeof v !== 'object') continue;
-    for (const key of FABRIC_VARIANT_KEYS) {
-      const raw = v[key];
-      if (typeof raw === 'string' && raw.trim()) codes.add(raw.trim());
-    }
+    for (const code of fabricCodesOfVariants(v)) codes.add(code);
   }
   return [...codes];
 };
@@ -285,6 +289,8 @@ const variantLine = (
       }
     }
   }
+  const printedExtraFabrics = extraFabricCodesForPrint(v, fabricExtMap, fabricDescMap);
+  if (printedExtraFabrics.length > 0) mapped = { ...mapped, extraFabricCodes: printedExtraFabrics };
   return buildVariantSummary(it.item_group ?? null, mapped);
 };
 
@@ -334,6 +340,8 @@ export type { SoPrintRooms };
 type JsPdf = import('jspdf').jsPDF;
 type AutoTableFn = (typeof import('jspdf-autotable'))['default'];
 
+export interface SoPdfPromoLine { text: string; color?: string | null }
+
 export interface SoPdfOptions {
   docTitle?: string;
   docNoLabel?: string;
@@ -348,7 +356,54 @@ export interface SoPdfOptions {
   quotation?: boolean;
   /* The timetable (owner, 17 Nov 2026): each line's processing and delivery dates in place of its unit price and discount; no payments. */
   timetable?: Record<string, { orderOn: string | null; deliverOn: string | null }>;
-  isUnitPriceHidden?: boolean;
+  /* Which line columns print (owner, 24 Nov 2026: Qty / Unit / Price / Discount / Amount ticks; 2 Dec 2026: Subtotal). Every one by default. */
+  columns?: SoPdfColumns;
+  /* Line ids whose Unit Price still prints when the Price tick is off (owner, 21 Dec 2026: CONTS-0130 "show certain item price only"). */
+  pricedLineIds?: string[];
+  promoLines?: readonly SoPdfPromoLine[];
+  propertyRows?: ReadonlyArray<[string, string]>;
+}
+
+/* subtotal: the per-room / per-category "Subtotal - X" rows. With Amount also off, the blank Subtotal (RM) column goes too.
+   original: an "Original total" row above the Subtotal, the sum before the RENO-DISCOUNT row (CONTS-0129). Off by default. */
+export interface SoPdfColumns { qty: boolean; unit: boolean; price: boolean; discount: boolean; amount: boolean; subtotal: boolean; original: boolean }
+
+export const ALL_SO_PDF_COLUMNS: SoPdfColumns = { qty: true, unit: true, price: true, discount: true, amount: true, subtotal: true, original: false };
+
+/* The header discount row (renovation-so.ts:206, item_code 'RENO-DISCOUNT', total negative). */
+const DOC_DISCOUNT_CODE = 'RENO-DISCOUNT';
+const DISCOUNT_TEXT_COLOR: [number, number, number] = [180, 30, 30];
+
+const CLOSING_BOTTOM_MM = 282;
+const SIGNATURE_BLOCK_MM = 34;
+const LAST_SIGNATURE_START_MM = 220;
+const PROMO_HEADING_MM = 6;
+const PROMO_TEXT_LINE_MM = 4.4;
+const PROMO_GAP_MM = 1.8;
+const TERM_TEXT_LINE_MM = 3.2;
+const TERM_GAP_MM = 0.8;
+
+function drawPromoLines(doc: JsPdf, promoLines: readonly SoPdfPromoLine[], box: { left: number; width: number; top: number; termTexts: readonly string[]; pageTop: number }): number {
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5);
+  const termsMm = box.termTexts.reduce((sumMm, term) => sumMm + (doc.splitTextToSize(term, box.width) as string[]).length * TERM_TEXT_LINE_MM + TERM_GAP_MM, 4);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
+  const promos = promoLines.map((promo) => ({ color: promo.color, wrapped: doc.splitTextToSize(promo.text.trim(), box.width - 4) as string[] }));
+  const promosMm = promos.reduce((sumMm, promo) => sumMm + promo.wrapped.length * PROMO_TEXT_LINE_MM + PROMO_GAP_MM, PROMO_HEADING_MM + 4);
+  let top = box.top;
+  const lastPromoBottomMm = Math.min(LAST_SIGNATURE_START_MM, CLOSING_BOTTOM_MM - SIGNATURE_BLOCK_MM - termsMm);
+  if (top + promosMm > lastPromoBottomMm) { doc.addPage(); top = box.pageTop; }
+  doc.setFontSize(10);
+  doc.text('PROMOTIONS', box.left, top);
+  top += PROMO_HEADING_MM;
+  doc.setFontSize(9);
+  for (const promo of promos) {
+    const heightMm = promo.wrapped.length * PROMO_TEXT_LINE_MM;
+    if (top + heightMm > lastPromoBottomMm) { doc.addPage(); top = box.pageTop; }
+    if (/^#[0-9a-f]{6}$/i.test(promo.color ?? '')) { doc.setFillColor(promo.color ?? ''); doc.rect(box.left, top - 3.6, box.width, heightMm + 0.8, 'F'); }
+    doc.text(promo.wrapped, box.left + 2, top, { lineHeightFactor: PROMO_TEXT_LINE_MM / (9 * 0.352778) });
+    top += heightMm + PROMO_GAP_MM;
+  }
+  return top + 4;
 }
 
 interface PrintedLine { item: SoItem; rowNumber: number; description: string }
@@ -359,31 +414,56 @@ const NUMBER_CELL = { halign: 'right', fontSize: 7.5 } as const;
 function dateColumns(timetable: NonNullable<SoPdfOptions['timetable']>): LineColumn[] {
   const printDate = (date: string | null | undefined): string => (date ? fmtDocDate(date) : '—');
   return [
-    { label: 'Processing', style: { cellWidth: 28, ...NUMBER_CELL }, cell: (line) => printDate(timetable[line.item.id]?.orderOn) },
-    { label: 'Delivery', style: { cellWidth: 28, ...NUMBER_CELL }, cell: (line) => printDate(timetable[line.item.id]?.deliverOn) },
+    { label: 'Starting', style: { cellWidth: 28, ...NUMBER_CELL }, cell: (line) => printDate(timetable[line.item.id]?.orderOn) },
+    { label: 'Ending', style: { cellWidth: 28, ...NUMBER_CELL }, cell: (line) => printDate(timetable[line.item.id]?.deliverOn) },
   ];
 }
 
-function moneyColumns(currency: string, isUnitPriceHidden: boolean): LineColumn[] {
+function moneyColumns(currency: string, columns: SoPdfColumns, pricedLineIds: readonly string[]): LineColumn[] {
   const moneyWidth = SHOW_CODE ? 24 : 26;
-  const unitPrice: LineColumn = { label: 'Unit Price', style: { cellWidth: moneyWidth, ...NUMBER_CELL }, cell: (line) => fmtRm(line.item.unit_price_sen, currency) };
-  return [
-    ...(isUnitPriceHidden ? [] : [unitPrice]),
-    { label: 'Discount', style: { cellWidth: SHOW_CODE ? 16 : 20, ...NUMBER_CELL }, cell: (line) => (line.item.discount_sen > 0 ? fmtRm(line.item.discount_sen, currency) : '—') },
-    { label: 'Amount (RM)', style: { cellWidth: moneyWidth, ...NUMBER_CELL }, cell: (line) => fmtRm(line.item.total_sen, currency) },
-  ];
+  /* Price off keeps the column for the picked lines only; the rest print blank. */
+  const priceColumn: LineColumn = {
+    label: 'Unit Price', style: { cellWidth: moneyWidth, ...NUMBER_CELL },
+    cell: (line) => (columns.price || pricedLineIds.includes(line.item.id) ? fmtRm(line.item.unit_price_sen, currency) : ''),
+  };
+  const discountColumn: LineColumn = { label: 'Discount', style: { cellWidth: SHOW_CODE ? 16 : 20, ...NUMBER_CELL }, cell: (line) => (line.item.discount_sen > 0 ? fmtRm(line.item.discount_sen, currency) : '—') };
+  /* Amount unticked keeps the column, blank on each line: money shows on the group subtotal rows and the totals. */
+  const amountColumn: LineColumn = columns.amount
+    ? { label: 'Amount (RM)', style: { cellWidth: moneyWidth, ...NUMBER_CELL }, cell: (line) => fmtRm(line.item.total_sen, currency) }
+    : { label: 'Subtotal (RM)', style: { cellWidth: moneyWidth, ...NUMBER_CELL }, cell: () => '' };
+  /* Amount and Subtotal both off (owner, 2 Dec 2026): no column left to fill, only the Total at the foot prints money. */
+  const lastColumn = columns.amount || columns.subtotal ? [amountColumn] : [];
+  const showPrice = columns.price || pricedLineIds.length > 0;
+  return [...(showPrice ? [priceColumn] : []), ...(columns.discount ? [discountColumn] : []), ...lastColumn];
+}
+
+/* The unit prints as its print label, set under Products > Units (owner, 24 Dec 2026: LOT prints as LS, the wording is
+   edited there, not on each order). Read once per print; a catalog that does not answer prints the built-in labels. */
+let printUoms: readonly UomDef[] = UOMS;
+async function loadPrintUoms(): Promise<void> {
+  try {
+    const r = await authedFetch<{ uoms?: UomDef[] }>('/renovation-catalog');
+    if (Array.isArray(r.uoms) && r.uoms.length > 0) printUoms = r.uoms;
+  } catch { /* keep the labels last read */ }
+}
+
+function qtyColumn(columns: SoPdfColumns, width: number): LineColumn[] {
+  if (!columns.qty && !columns.unit) return [];
+  const cell = (line: PrintedLine): string => [columns.qty ? String(line.item.qty) : '', columns.unit ? uomPrintLabel(line.item.uom, printUoms) : ''].filter(Boolean).join(' ');
+  return [{ label: columns.qty ? 'Qty' : 'UOM', style: { cellWidth: width, ...NUMBER_CELL }, cell }];
 }
 
 /* Money cells must stay on ONE line ("MYR 2,990.00", never wrapped): numeric columns are 7.5 pt, right-aligned, at a
    fixed width. Description ('auto') is the only column allowed to wrap and takes whatever width the others leave. */
 function lineColumns(currency: string, opts: SoPdfOptions): LineColumn[] {
+  const columns = opts.columns ?? ALL_SO_PDF_COLUMNS;
   const leading: LineColumn[] = [
     { label: '#', style: { cellWidth: 8, ...NUMBER_CELL }, cell: (line) => String(line.rowNumber) },
     ...(SHOW_CODE ? [{ label: 'Item Code', style: { cellWidth: 28 }, cell: (line: PrintedLine) => line.item.item_code }] : []),
     { label: 'Description', style: { cellWidth: 'auto' }, cell: (line) => line.description },
-    { label: 'Qty', style: { cellWidth: SHOW_CODE ? 14 : opts.timetable ? 20 : 16, ...NUMBER_CELL }, cell: (line) => `${line.item.qty} ${line.item.uom}` },
+    ...qtyColumn(columns, SHOW_CODE ? 14 : opts.timetable ? 20 : 16),
   ];
-  return [...leading, ...(opts.timetable ? dateColumns(opts.timetable) : moneyColumns(currency, !!opts.isUnitPriceHidden))];
+  return [...leading, ...(opts.timetable ? dateColumns(opts.timetable) : moneyColumns(currency, columns, opts.pricedLineIds ?? []))];
 }
 
 /* Draw ONE sales order's content into `doc` (letterhead → meta → items →
@@ -443,10 +523,22 @@ export async function renderSalesOrderInto(
      permute fixes SOs booked before it without moving any other row.) */
   /* Renovation mode (mig 0112): an order with rooms prints room by room, in the order's room order. */
   const rooms = opts?.rooms && opts.rooms.order.length > 0 ? opts.rooms : null;
+  /* The timetable lists only the lines that have their dates; an undated line is not on the schedule (owner, 2 Dec 2026). */
+  const timetable = opts?.timetable;
+  const listed = timetable ? items.filter((it) => {
+    if (!Object.prototype.hasOwnProperty.call(timetable, it.id)) return false;
+    const day = timetable[it.id];
+    return !!(day.orderOn || day.deliverOn);
+  }) : items;
+  /* The total discount prints with the totals, under Subtotal, not as an item row (owner, 24 Dec 2026, Dream Crafter's
+     ask: the owner should see what was taken off the whole). */
+  const docDiscountLines = timetable ? [] : listed.filter((it) => it.item_code === DOC_DISCOUNT_CODE);
+  const itemRows = listed.filter((it) => it.item_code !== DOC_DISCOUNT_CODE);
+  const docDiscountSen = -docDiscountLines.reduce((sum, it) => sum + Number(it.total_sen), 0);
   const orderedItems = rooms
-    ? roomOrdered(items, rooms)
+    ? roomOrdered(itemRows, rooms)
     : orderSofaModuleRowsWithinBuilds(
-      [...items].sort((a, b) => groupRank(a.item_group) - groupRank(b.item_group)),
+      [...itemRows].sort((a, b) => groupRank(a.item_group) - groupRank(b.item_group)),
     );
 
   /* Owner spec 2026-08 — photos follow the line onto the printed document.
@@ -473,10 +565,10 @@ export async function renderSalesOrderInto(
     ? await collectPhotoImages(
         photoGroups,
         (key) => {
-          if (isAttachmentKey(key)) return attached.fetch(key);
+          if (isAttachmentKey(key)) return attached.readBlob(key);
           const ownerId = photoOwners.get(key);
           if (!ownerId) return Promise.reject(new Error('photo_owner_missing'));
-          return fetchLinePhotoForPdf((k) => fetchSoItemPhotoBlob(header.doc_no, ownerId, k), key);
+          return fetchLinePhotoForPdf((photoKey) => (opts?.quotation ? fetchRenoLinePhotoBlob(header.doc_no, ownerId, photoKey) : fetchSoItemPhotoBlob(header.doc_no, ownerId, photoKey)), key);
         },
         blobToSquarePdfImage,
       )
@@ -489,7 +581,7 @@ export async function renderSalesOrderInto(
      rule (pdf-item-photos.ts header) — a CJK char there re-fonts every
      photo-carrying document, which the owner refused on his first print. */
   await ensurePdfCjkFont(doc, [
-    header, items, payments, fabricDescMap, fabricExtMap,
+    header, items, payments, fabricDescMap, fabricExtMap, opts?.promoLines ?? [],
   ]);
 
   const pageW = doc.internal.pageSize.getWidth();
@@ -607,7 +699,7 @@ export async function renderSalesOrderInto(
       /* Family / second contact is SO-only (POS handover's Emergency phase);
          slots into the party block via extras so the shared helper stays
          narrow to the canonical bill-to shape. */
-      extras: [['Family', familyContact]],
+      extras: [...(opts?.propertyRows ?? []), ['Family', familyContact]],
       note: header.note,
     }),
     {
@@ -657,6 +749,7 @@ export async function renderSalesOrderInto(
     orderedItems.map((it) => [it.item_code]),
     pwpCodes,
   );
+  await loadPrintUoms();
   const columns = lineColumns(header.currency, opts ?? {});
   const tableRows = orderedItems.map((it, itIdx) => {
     const notes = [
@@ -684,7 +777,10 @@ export async function renderSalesOrderInto(
       ? appendPhotoMarker(composed)
       : composed;
     const printedLine: PrintedLine = { item: it, rowNumber: itIdx + 1, description: lines.join('\n') };
-    return columns.map((column) => column.cell(printedLine));
+    const cells = columns.map((column) => column.cell(printedLine));
+    return it.item_code === DOC_DISCOUNT_CODE
+      ? cells.map((content) => ({ content, styles: { textColor: DISCOUNT_TEXT_COLOR, fontStyle: 'bold' as const } }))
+      : cells;
   });
 
   /* Interleave category section header rows (SOFA / BEDFRAME / …) above each
@@ -701,17 +797,19 @@ export async function renderSalesOrderInto(
   /* Renovation mode: each room closes with its subtotal (owner, 24 Oct 2026, "By area"). */
   let roomSubtotal = 0;
   const pushRoomSubtotal = () => {
-    if (!rooms || lastGroup == null || opts?.timetable) return;
+    if (!rooms || lastGroup == null || opts?.timetable || opts?.columns?.subtotal === false) return;
     bodyRows.push([
       { content: `Subtotal - ${lastGroup}`, colSpan: cols - 1, styles: { fontStyle: 'bold', halign: 'right', textColor: 60 } },
       { content: fmtRm(roomSubtotal, header.currency), styles: { fontStyle: 'bold', halign: 'right', fontSize: 7.5 } },
     ]);
   };
+  const pageStarts: number[] = [];
   orderedItems.forEach((it, itIdx) => {
     if (rooms) {
       const room = roomLabel(rooms, it.id);
       if (room !== lastGroup) {
         pushRoomSubtotal();
+        if (bodyRows.length > 0 && rooms.breakBefore?.some((x) => x.toLowerCase() === room.toLowerCase())) pageStarts.push(bodyRows.length);
         bodyRows.push([{ content: room.toUpperCase(), colSpan: cols, styles: sectionRowStyles }]);
         lastGroup = room;
         roomSubtotal = 0;
@@ -735,17 +833,21 @@ export async function renderSalesOrderInto(
   });
   pushRoomSubtotal();
 
-  autoTable(doc, {
-    startY: y,
-    head: [columns.map((column) => column.label)],
-    body: bodyRows,
-    theme: 'plain',
-    rowPageBreak: 'avoid',
-    styles: { ...DOC_TABLE_STYLES, fontSize: 8 },
-    headStyles: DOC_TABLE_HEAD_STYLES,
-    columnStyles: Object.fromEntries(columns.map((column, index) => [index, column.style])),
-    margin: { left: margin, right: margin },
-  });
+  const cuts = [0, ...pageStarts, bodyRows.length];
+  for (let i = 0; i < cuts.length - 1; i += 1) {
+    if (i > 0) doc.addPage();
+    autoTable(doc, {
+      startY: i > 0 ? margin : y,
+      head: [columns.map((column) => column.label)],
+      body: bodyRows.slice(cuts[i], cuts[i + 1]),
+      theme: 'plain',
+      rowPageBreak: 'avoid',
+      styles: { ...DOC_TABLE_STYLES, fontSize: 8 },
+      headStyles: DOC_TABLE_HEAD_STYLES,
+      columnStyles: Object.fromEntries(columns.map((column, index) => [index, column.style])),
+      margin: { left: margin, right: margin },
+    });
+  }
   // jspdf-autotable mutates doc by assigning the finished Table to
   // `doc.lastAutoTable`, whose `finalY` is the y the table ended on. jsPDF's
   // own types do not declare it, so read it off the shim. Verified against
@@ -784,7 +886,8 @@ export async function renderSalesOrderInto(
   doc.text('PAYMENTS RECEIVED', margin, ty);
   ty += 4;
 
-  if (payments.length === 0) {
+  const onInvoicesSen = Math.max(0, header.paid_on_invoices_sen ?? 0);
+  if (payments.length === 0 && onInvoicesSen === 0) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
     doc.setTextColor(110);
@@ -799,6 +902,8 @@ export async function renderSalesOrderInto(
       p.collected_by_name ?? '—',
       fmtRm(p.amount_sen, header.currency),
     ]);
+    /* Money taken on the order's sales invoices is paid on the order too (click sweep F31). */
+    if (onInvoicesSen > 0) payRows.push(['', 'Paid on sales invoices', '—', '—', fmtRm(onInvoicesSen, header.currency)]);
     autoTable(doc, {
       startY: ty,
       head: [['Date', 'Method', 'Approval Code', 'Collected By', 'Amount']],
@@ -823,13 +928,11 @@ export async function renderSalesOrderInto(
   if (!opts?.timetable) {
   // ── Totals: SUBTOTAL / PAID TO DATE / TOTAL / BALANCE DUE ─────────
   /* POS-printout parity: the SO model has no separate subtotal — the grand
-     total stands in (add-ons ride inside the line totals). Paid-to-date
-     prefers the authoritative paid_sen_total stamped by GET /:docNo
-     (ledger + legacy header deposit), falling back to summing the rows. */
+     total stands in (add-ons ride inside the line totals). Paid-to-date is
+     the payment rows printed plus any legacy deposit outside the ledger
+     (soPdfPaidSen). */
   const subtotalSen = header.local_total_sen;
-  const paidSen = typeof header.paid_sen_total === 'number'
-    ? header.paid_sen_total
-    : payments.reduce((sum, p) => sum + (p.amount_sen || 0), 0);
+  const paidSen = soPdfPaidSen(header, payments);
   /* SIGNED (owner 2026-08-16) — over-collection is allowed, so the print must
      not floor the excess away and quietly tell the customer he is square when
      the business is holding RM 250 of his money. Negative flips the LABEL
@@ -846,7 +949,21 @@ export async function renderSalesOrderInto(
     doc.text(label, totalsX, ry);
     doc.text(val, pageW - margin, ry, { align: 'right' });
   };
-  drawRow('Subtotal',     fmtRm(subtotalSen, header.currency), ty);     ty += 4;
+  /* CONTS-0129: the sum before the header discount row. Each line's amount is total + its own line discount. */
+  const originalSen = orderedItems
+    .filter((it) => it.item_code !== DOC_DISCOUNT_CODE)
+    .reduce((sum, it) => sum + it.total_sen + it.discount_sen, 0);
+  if ((opts?.columns ?? ALL_SO_PDF_COLUMNS).original && originalSen !== subtotalSen + docDiscountSen) {
+    drawRow('Original total', fmtRm(originalSen, header.currency), ty); ty += 4;
+  }
+  drawRow('Subtotal',     fmtRm(subtotalSen + docDiscountSen, header.currency), ty);     ty += 4;
+  if (docDiscountSen !== 0) {
+    const label = (docDiscountLines[0]?.description ?? '').trim();
+    doc.setTextColor(...DISCOUNT_TEXT_COLOR);
+    drawRow(!label || label.toLowerCase() === 'discount' ? 'Total discount' : label.slice(0, 26), `- ${fmtRm(docDiscountSen, header.currency)}`, ty, true);
+    doc.setTextColor(0);
+    ty += 4;
+  }
   /* Standard-checklist tax line — the SO model carries no header tax (prices
      are tax-inclusive / exempt), so this prints as a dash, not a number. */
   drawRow('Tax',          '—',                                   ty);     ty += 4;
@@ -895,9 +1012,28 @@ export async function renderSalesOrderInto(
   doc.setTextColor(0);
   }
 
+  /* A contract printed from the list or the phone has no brand terms to hand: the furniture receipt terms are not its terms. */
+  const noTerms = !!opts?.timetable || (!opts?.contract && (header as { so_kind?: string | null }).so_kind === 'RENOVATION');
+  const contract = opts?.contract;
+  const termTexts = noTerms ? []
+    : contract ? [...contract.instalments.map((i) => `${i.label} - ${i.percent} - ${i.description}`), contract.bankLine, ...contract.termsLines].filter(Boolean)
+      : receiptTerms(opts?.docNoun ?? 'sales order').map((term, i) => `${i + 1}. ${term}`);
+
+  const promoLines = (opts?.promoLines ?? []).filter((promo) => promo.text.trim());
+  if (promoLines.length > 0 && !opts?.timetable) {
+    ty = drawPromoLines(doc, promoLines, { left: margin, width: pageW - margin * 2, top: ty, termTexts, pageTop: margin });
+  }
+
   // ── Signature boxes — customer (with stored POS signature) + company ──
   /* The timetable is a schedule, not a document anyone signs (owner, 18 Nov 2026). */
-  if (!opts?.timetable) {
+  if (!opts?.timetable && CONTS_NO_SIGNATURE_BOXES) {
+    if (ty > 270) { doc.addPage(); ty = margin; }
+    doc.setFont('helvetica', 'italic'); doc.setFontSize(8); doc.setTextColor(90);
+    doc.text(COMPUTER_GENERATED_NOTE, margin, ty);
+    doc.setTextColor(0);
+    ty += 6;
+  }
+  if (!opts?.timetable && !CONTS_NO_SIGNATURE_BOXES) {
   if (ty > 225) { doc.addPage(); ty = margin; }
   doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
   doc.text('Customer Signature', margin, ty);
@@ -931,24 +1067,18 @@ export async function renderSalesOrderInto(
   }
 
   // ── Numbered terms (POS RECEIPT_TERMS wording) ────────────────────
-  /* A contract printed from the list or the phone has no brand terms to hand: the furniture receipt terms are not its terms. */
-  const noTerms = !!opts?.timetable || (!opts?.contract && (header as { so_kind?: string | null }).so_kind === 'RENOVATION');
   if (!noTerms) {
   if (ty > 255) { doc.addPage(); ty = margin; }
   doc.setFont('helvetica', 'bold'); doc.setFontSize(8);
-  doc.text(opts?.contract ? 'Payment Terms' : 'Terms & Conditions', margin, ty);
+  doc.text(contract ? 'Payment Schedule' : 'Terms & Conditions', margin, ty);
   ty += 4;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.setTextColor(110);
-  const contract = opts?.contract;
-  const printed = contract
-    ? [...contract.instalments.map((i) => `${i.label} - ${i.percent} - ${i.description}`), contract.bankLine, ...contract.termsLines].filter(Boolean)
-    : receiptTerms(opts?.docNoun ?? 'sales order');
-  printed.forEach((t, i) => {
-    const wrapped = doc.splitTextToSize(contract ? t : `${i + 1}. ${t}`, pageW - margin * 2) as string[];
+  termTexts.forEach((term) => {
+    const wrapped = doc.splitTextToSize(term, pageW - margin * 2) as string[];
     doc.text(wrapped, margin, ty);
-    ty += wrapped.length * 3.2 + 0.8;
+    ty += wrapped.length * TERM_TEXT_LINE_MM + TERM_GAP_MM;
   });
   doc.setTextColor(0);
   }
@@ -972,6 +1102,20 @@ export async function renderSalesOrderInto(
 /* Single SO → its own file (or print / preview). EXACT same signature and
    behaviour as before the renderSalesOrderInto extraction — single-doc output
    is byte-identical to the pre-refactor generator. */
+/** "Paid to date" on the SO print. The rows the print lists under PAYMENTS RECEIVED plus the part of the paid total
+    that is not in the ledger (a legacy header deposit), so the figure always agrees with the rows printed beside it.
+    Taking the header's paid_sen_total whole let a cached header disagree with fresh rows: TC-SO-2611-028 (21 Nov 2026)
+    listed RM 500 and RM 7,757 but printed "Paid to date RM 500.00". Without the split (an older server, a consignment
+    order) it falls back to the header total, then to the rows. */
+export function soPdfPaidSen(
+  header: Pick<SoHeader, 'paid_sen_total' | 'paid_outside_ledger_sen' | 'paid_on_invoices_sen'>,
+  payments: ReadonlyArray<Pick<SoPayment, 'amount_sen'>>,
+): number {
+  const rows = payments.reduce((sum, p) => sum + (p.amount_sen || 0), 0) + Math.max(0, header.paid_on_invoices_sen ?? 0);
+  if (typeof header.paid_outside_ledger_sen === 'number') return header.paid_outside_ledger_sen + rows;
+  return typeof header.paid_sen_total === 'number' ? header.paid_sen_total : rows;
+}
+
 export async function generateSalesOrderPdf(
   header: SoHeader,
   items: SoItem[],
@@ -990,6 +1134,8 @@ export async function generateSalesOrderPdf(
 
   // Filename: SO-009001-DebtorName.pdf
   const filename = `${header.doc_no}-${safeName(header.debtor_name || 'customer')}.pdf`;
+  // Conts: the kept copy records the version this PDF was drawn from (lib/printedPdfArchive.ts).
+  noteRenderedFrom(header);
   deliverPdf(doc, filename, action);
 }
 
@@ -997,7 +1143,7 @@ export async function generateSalesOrderPdf(
    batch "Export PDF" action on the SO list (one combined attachment). Each SO's
    footer numbers its own pages; the whole file saves once. */
 export async function generateCombinedSalesOrderPdf(
-  docs: Array<{ header: SoHeader; items: SoItem[]; payments?: SoPayment[]; pwpCodes?: SoPwpCodeRow[] }>,
+  docs: Array<{ header: SoHeader; items: SoItem[]; payments?: SoPayment[]; pwpCodes?: SoPwpCodeRow[]; promoLines?: readonly SoPdfPromoLine[] }>,
   opts?: { fileName?: string; docTitle?: string; docNoLabel?: string; docNoun?: string; action?: PdfAction },
 ): Promise<void> {
   const { jsPDF } = await import('jspdf');
@@ -1009,7 +1155,7 @@ export async function generateCombinedSalesOrderPdf(
       doc, autoTable,
       docs[i]!.header, docs[i]!.items,
       docs[i]!.payments ?? [], docs[i]!.pwpCodes ?? [],
-      opts,
+      { ...opts, promoLines: docs[i]?.promoLines },
     );
   }
   deliverPdf(doc, opts?.fileName ?? 'sales-orders.pdf', opts?.action);

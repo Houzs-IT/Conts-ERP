@@ -14,7 +14,7 @@
 //   MATTRESS / ACCESSORY / OTHERS → no variants section
 //
 // Wired to:
-//   - useMfgProducts (SKU picker, search-as-you-type)
+//   - useMfgProductSearch (SKU picker, search-as-you-type on the server)
 //   - useMaintenanceConfig (variant option lists + per-option surcharges)
 //   - useFabricTrackings (fabric dropdown)
 //   - useUploadSoItemPhoto / useDeleteSoItemPhoto (per-line photos, PR-F)
@@ -39,22 +39,27 @@ import { restrictPricedToPool, restrictStringsToPool } from '../../shared/mainte
 import { fabricAllowedByPool } from '../../shared/fabric-pool';
 import { activeOptions, isColourKiv, isDeliveryFeeServiceCode, lineIdentity, maintPickerValues, fmtMoneySen } from '@2990s/shared';
 import {
-  useMfgProducts,
-  matchesProductQuery,
+  useMfgProductSearch,
   useMaintenanceConfig,
   useSpecialAddons,
   useModelAllowedOptionsByCode,
   useSkuCategoryByCode,
+  useSkuPhotoThumbByCode,
+  useSkuUomByCode,
   type MfgProductRow,
   type SpecialAddonRow,
 } from '../lib/mfg-products-queries';
+import { isMeasuredUom } from '../lib/so-line-measure';
+import { pickerDetails } from '../lib/sku-picker-details';
+import { cleanPastedSearchText, exactProductMatch } from '../lib/product-search-text';
 import { useFabricTrackingsLite, useFabricColoursSearch, type FabricLite, type FabricColourRow } from '../lib/fabric-queries';
 import { useFabricLibrary } from '../lib/queries';
 import {
   useUploadSoItemPhoto,
   useDeleteSoItemPhoto,
+  uploadRenoLinePhoto,
 } from '../lib/sales-order-queries';
-import { cacheSoLinePhotoSignedUrl, useSoLinePhoto } from '../lib/so-line-photo';
+import { cacheSoLinePhotoSignedUrl, RENO_PHOTO_SCOPE, useScmLinePhoto, type LinePhotoSource } from '../lib/so-line-photo';
 import { feeAmountSen, feeDiscountForAmount, lockedFeeSemantics } from '../lib/delivery-fee-amount';
 import { useDebouncedValue } from '../lib/hooks';
 import { specialOrderSurface } from '../lib/special-order-surface';
@@ -64,6 +69,7 @@ import { sortByNumeric } from '../lib/sort-options';
 import { posRemarkSpecialOf } from '../lib/pos-remark-special';
 import { seedFollowerVariants } from '../lib/so-variant-cascade';
 import { useAnchoredPanel, anchoredPanelStyle } from '../../../lib/anchoredPanel';
+import { resolveApiAssetUrl } from '../../../components/scm-v2/PhotoGallery';
 import { useNotify } from './NotifyDialog';
 import { SpecialOrders } from './SpecialOrders';
 import styles from './SoLineCard.module.css';
@@ -71,11 +77,16 @@ import { DateField } from "./DateField";
 import { DiscountInput } from './DiscountInput';
 import { NumberInput, cleanNumericText } from './NumberInput';
 import { variantCategoryOf } from '../lib/renovationVariantCategory';
-import { RenovationPhotoButton, renovationLineStyles as compactStyles } from './renovationSoLineCompact';
+import { extraFabricCodesOf } from '../lib/variant-editor-groups';
+import { CurtainExtraFabrics } from './CurtainExtraFabrics';
+import { RenovationPhotoButton, qtyForAmount, renovationLineStyles as compactStyles } from './renovationSoLineCompact';
+
+const SYSTEM_WRITTEN_ITEM_CODES: ReadonlySet<string> = new Set(['RENO-ADJUST', 'RENO-PROGRESS', 'RENO-CREDIT']);
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
 
 const fmtRm = (centi: number, currency = 'MYR'): string => fmtMoneySen(centi, currency);
+
 
 /* The tallest either portalled picker on this card wants to be. Matches
    `.suggestList { max-height: 460px }` in SoLineCard.module.css, which is now
@@ -198,12 +209,15 @@ const SoLineCardInner = ({
   isEditing = true,
   remarkOpen = false,
   specLockedNote,
+  editNote,
   variantsRequired,
   seedSofaLegDefault,
   searchHint,
   compact = false,
   actions,
   decimalQty = false,
+  followSkuUnit = false,
+  quotationPhotos = false,
 }: {
   index:     number;
   draft:     SoLineDraft;
@@ -223,6 +237,7 @@ const SoLineCardInner = ({
   /** Set when goods are received on this line: its SKU, options and price read only, with this as the reason. Qty, remark
       and dates stay open, as the server has it (renovation-spec-lock.ts). */
   specLockedNote?: string;
+  editNote?: string;
   /** The remark stays editable on a line otherwise read only: every SO line takes a remark (owner, 4 Nov 2026). */
   remarkOpen?: boolean;
   /* Whether the category-mandatory variants (fabric / seat / divan / leg / gap)
@@ -288,6 +303,10 @@ const SoLineCardInner = ({
   actions?: ReactNode;
   /** Quotation only: Qty takes up to 3 decimals (5.5 FT), saved as the line's measure. SO lines stay whole numbers. */
   decimalQty?: boolean;
+  /** A line picked while its SKU sold per UNIT keeps that unit; once the SKU sells by length or area, its qty takes a
+      decimal and the line moves to the SKU's unit (staff, 24 Dec 2026: changed to FT in Products, still "whole numbers"). */
+  followSkuUnit?: boolean;
+  quotationPhotos?: boolean;
 }) => {
   const notify = useNotify();
   const maintQ   = useMaintenanceConfig('master');
@@ -359,6 +378,7 @@ const SoLineCardInner = ({
   const [search, setSearch] = useState(draft.description || draft.itemCode || '');
   const [picked, setPicked]         = useState<MfgProductRow | null>(null);
   const [showPicker, setShowPicker]   = useState(false);
+  const shouldPickPastedMatchRef = useRef(false);
   // The SKU dropdown is rendered in a portal (document.body) and positioned with
   // position:fixed from the input's live rect. Without this it lived inside the
   // section `.card`, whose `overflow:hidden` (rounded corners) clipped it off —
@@ -382,21 +402,16 @@ const SoLineCardInner = ({
      product pick resets it to 0. */
   const [priceText, setPriceText] = useState((amountCellSen / 100).toFixed(2));
   const [priceTyping, setPriceTyping] = useState(false);
-  /* Load the full catalog ONCE (cached 5 min) and filter it LOCALLY — the picker
-     no longer fires a `/mfg-products?search=` request per keystroke, so typing
-     stays instant even while the Worker is slow or dropping connections (owner
-     2026-09-23: "product code search slow"). The catalog is small (~2.7k rows)
-     and the single list load is retried on a transient 504 by authedFetch. The
-     >=2-char gate keeps the dropdown quiet until the query is real; enabled only
-     while the picker is open so a saved line's render never fetches. */
+  /* The server searches (audit 20 Nov 2026): the dropdown asks for the first 50 active SKUs matching the typed text,
+     after a short pause, instead of loading the whole catalogue (2,291 SKUs) into every line card. The >=2-char gate
+     keeps it quiet until the query is real; enabled only while the picker is open. */
   const trimmedSearch = search.trim();
-  const productsQuery = useMfgProducts({ enabled: showPicker });
-  const allProducts = productsQuery.data ?? [];
+  const debouncedSearch = useDebouncedValue(trimmedSearch, 250);
+  const productsQuery = useMfgProductSearch({ search: debouncedSearch, enabled: showPicker && trimmedSearch.length >= 2 });
+  const settled = debouncedSearch === trimmedSearch && !productsQuery.isPlaceholderData;
   const candidates = useMemo(
-    () => (trimmedSearch.length >= 2
-      ? allProducts.filter((p) => matchesProductQuery(p, trimmedSearch))
-      : []),
-    [allProducts, trimmedSearch],
+    () => (trimmedSearch.length >= 2 && settled ? (productsQuery.data?.products ?? []).filter((product) => !SYSTEM_WRITTEN_ITEM_CODES.has(product.code)) : []),
+    [productsQuery.data, trimmedSearch, settled],
   );
   /* Owner 2026-08-08 ("square pillow", HC-SO-2607-013) — typed text the
      catalog does not match must read as an ERROR, not sit quietly in the box:
@@ -405,7 +420,7 @@ const SoLineCardInner = ({
      loaded catalog produced zero matches. */
   const unmatchedFreeText =
     !draft.itemCode && trimmedSearch.length >= 2 &&
-    productsQuery.isSuccess && !productsQuery.isFetching && candidates.length === 0;
+    productsQuery.isSuccess && !productsQuery.isFetching && settled && candidates.length === 0;
 
   /* Effective category (owner 2026-07-13) — draft/backdoor lines (scan-OCR,
      hatch) can persist a sofa/bedframe SKU under a GENERIC itemGroup ('others'),
@@ -416,6 +431,10 @@ const SoLineCardInner = ({
      the persisted itemGroup. This makes an already-malformed draft show the
      right configurator the moment it's opened — not only future lines. */
   const skuCategoryQ = useSkuCategoryByCode(draft.itemCode || undefined);
+  const skuPhotoThumbUrl = useSkuPhotoThumbByCode(draft.itemCode || undefined).data ?? null;
+  const skuUomNow = useSkuUomByCode(followSkuUnit ? draft.itemCode || undefined : undefined).data ?? null;
+  const skuNowMeasured = followSkuUnit && !isMeasuredUom(draft.uom) && isMeasuredUom(skuUomNow);
+  const qtyTakesDecimal = decimalQty || skuNowMeasured;
   const resolvedCategory = String((picked ? variantCategoryOf(picked.category, picked.sub_category) : '') || (skuCategoryQ.data ?? '')).toLowerCase();
   const category = resolvedCategory || draft.itemGroup.toLowerCase();
 
@@ -460,7 +479,22 @@ const SoLineCardInner = ({
   const isSaved = Boolean(docNo) && Boolean(itemId);
   const canShowPhotos = Boolean(draft.itemCode);
   const canMutatePhotos = canShowPhotos && isSaved && isEditing;
-  const canStagePhotos = canShowPhotos && !isSaved && isEditing;
+  const canStagePhotos = canShowPhotos && !isSaved && isEditing && !quotationPhotos;
+  const canKeepPhotoKeys = canShowPhotos && isEditing && quotationPhotos;
+  const [isUploadingPhotoKeys, setIsUploadingPhotoKeys] = useState(false);
+  const uploadPhotoKeys = async (files: File[]) => {
+    setIsUploadingPhotoKeys(true);
+    const uploadedKeys: string[] = [];
+    for (const file of files) {
+      try {
+        uploadedKeys.push((await uploadRenoLinePhoto(file)).photoKey);
+      } catch (err) {
+        void notify({ title: `Photo upload failed for ${file.name}`, body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      }
+    }
+    setIsUploadingPhotoKeys(false);
+    if (uploadedKeys.length > 0) onChange({ photoUrls: [...photoUrls, ...uploadedKeys] });
+  };
 
   /* Object URL lifecycle: mint a URL per pending File and revoke when
      the file changes or the component unmounts. Keyed by index because
@@ -500,7 +534,7 @@ const SoLineCardInner = ({
     const seedVariants = seedFollowerVariants(inheritVariantsByCategory?.[category]);
     onChange({
       itemCode:       p.code,
-      itemGroup:      category,
+      itemGroup:      category === 'curtain' ? p.category.toLowerCase() : category,
       description:    p.name,
       /* The line sells in the SKU's own unit (RN-PLASTER_CEILING by the SQFT); a SKU with no unit keeps the line's. */
       ...(p.uom ? { uom: p.uom } : {}),
@@ -510,14 +544,29 @@ const SoLineCardInner = ({
          predates the cost/sell split; base_price_sen remains COST and still
          never auto-populates). The server recompute stays authoritative at
          save; sofa module / seat-height pools land their exact figure there. */
-      unitPriceSen: p.sell_price_sen ?? 0,
-      // A seeded price is not a typed one: its 0 must not be claimed as free (BUG-63).
-      priceAuthored:  false,
+      // Swapping the SKU on a line keeps the line's price (and its remark and discount, which this patch never touches).
+      ...(draft.itemCode ? {} : {
+        unitPriceSen: p.sell_price_sen ?? 0,
+        // A seeded price is not a typed one: its 0 must not be claimed as free (BUG-63).
+        priceAuthored:  false,
+      }),
       variants:       seedVariants,
       overriddenKeys: [],
     });
     setSearch(p.name);
   };
+
+  const isSearchSettled = settled && productsQuery.isSuccess && !productsQuery.isFetching;
+  useEffect(() => {
+    if (!shouldPickPastedMatchRef.current || !isSearchSettled) return;
+    shouldPickPastedMatchRef.current = false;
+    const pastedMatch = exactProductMatch(candidates, trimmedSearch);
+    if (pastedMatch) {
+      pickProduct(pastedMatch);
+      setShowPicker(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per pasted search, when its results land
+  }, [isSearchSettled, candidates]);
 
   /* Multi-add helpers (only meaningful when onAddProducts is wired). */
   const toggleMultiPick = (p: MfgProductRow) =>
@@ -762,6 +811,27 @@ const SoLineCardInner = ({
     [draft.qty, draft.unitPriceSen, draft.discountSen],
   );
 
+  /* Renovation row: typing the Amount works the qty out from the unit price. The note names the
+     line it was written for, so any later change to qty, price or discount drops it. */
+  const canTypeAmount = compact && isEditing && !isFeeLine && draft.unitPriceSen > 0;
+  const [amountText, setAmountText] = useState<string | null>(null);
+  const [amountNote, setAmountNote] = useState<{ lineKey: string; text: string } | null>(null);
+  const amountLineKey = `${draft.qty}|${draft.unitPriceSen}|${draft.discountSen}`;
+  const commitTypedAmount = (): void => {
+    const typedText = amountText;
+    setAmountText(null);
+    if (typedText == null || typedText.trim() === '') return;
+    const typedSen = Math.round(Number(typedText) * 100);
+    if (!Number.isFinite(typedSen) || typedSen <= 0 || typedSen === lineTotal) return;
+    const qty = qtyForAmount(typedSen, draft.unitPriceSen, draft.discountSen, decimalQty);
+    const realSen = Math.max(0, Math.round(qty * draft.unitPriceSen) - draft.discountSen);
+    setAmountNote(realSen === typedSen ? null : {
+      lineKey: `${qty}|${draft.unitPriceSen}|${draft.discountSen}`,
+      text: `${fmtRm(typedSen)} is not a whole qty at ${fmtRm(draft.unitPriceSen)} each. Qty set to ${qty}, so the amount is ${fmtRm(realSen)}.`,
+    });
+    onChange({ qty });
+  };
+
   /* Colour KIV (owner 2026-07-24, SO-2607-016) — the line committed to a
      fabric SERIES but the colour is still open. The Fabrics box already shows
      the required-red border; this names WHY it is red and what blocks next:
@@ -776,7 +846,7 @@ const SoLineCardInner = ({
   /* fabric_accessory = "Sofa Accessory" (owner 2026-09-14): colour ONLY, from the same
      fabric master and the same picker as a sofa. tasks/PLAN-sofa-accessories-category.md */
   const hasVariants = Boolean(draft.itemCode) && Boolean(maint)
-    && (category === 'bedframe' || category === 'sofa' || category === 'fabric_accessory');
+    && (category === 'bedframe' || category === 'sofa' || category === 'fabric_accessory' || category === 'curtain');
   const specials = specialsList(draft.variants.specials ?? draft.variants.special);
   /* SO-parity (Loo 2026-06-06) — mattress lines can carry Special Add-ons too
      (POS prices MATTRESS specials since PR #456). Render JUST the accordion for
@@ -821,10 +891,12 @@ const SoLineCardInner = ({
             <PhotoThumb
               key={key}
               photoKey={key}
-              docNo={docNo}
-              itemId={itemId}
-              canDelete={canMutatePhotos && !deletePhoto.isPending}
+              docNo={canKeepPhotoKeys ? RENO_PHOTO_SCOPE : docNo}
+              itemId={canKeepPhotoKeys ? RENO_PHOTO_SCOPE : itemId}
+              source={canKeepPhotoKeys ? 'reno' : 'so'}
+              canDelete={canKeepPhotoKeys || (canMutatePhotos && !deletePhoto.isPending)}
               onDelete={() => {
+                if (canKeepPhotoKeys) { onChange({ photoUrls: photoUrls.filter((k) => k !== key) }); return; }
                 if (!docNo || !itemId) return;
                 deletePhoto.mutate({ docNo, itemId, photoKey: key }, {
                   onSuccess: () => {
@@ -861,7 +933,7 @@ const SoLineCardInner = ({
           {/* Hidden file input + Add button. The same input is used
               for both saved (immediate upload) and draft (stage in
               component-state) modes. */}
-          {(canMutatePhotos || canStagePhotos) && (
+          {(canMutatePhotos || canStagePhotos || canKeepPhotoKeys) && (
             <>
               <input
                 ref={fileInputRef}
@@ -872,6 +944,12 @@ const SoLineCardInner = ({
                 onChange={async (e) => {
                   const files = Array.from(e.target.files ?? []);
                   if (files.length === 0) return;
+
+                  if (canKeepPhotoKeys) {
+                    await uploadPhotoKeys(files);
+                    if (fileInputRef.current) fileInputRef.current.value = '';
+                    return;
+                  }
 
                   if (canStagePhotos) {
                     // DRAFT mode — stage Files on the draft. Parent
@@ -921,9 +999,9 @@ const SoLineCardInner = ({
                 type="button"
                 className={styles.photoAddBtn}
                 onClick={() => fileInputRef.current?.click()}
-                disabled={uploadPhoto.isPending}
+                disabled={uploadPhoto.isPending || isUploadingPhotoKeys}
                 title={
-                  uploadPhoto.isPending
+                  uploadPhoto.isPending || isUploadingPhotoKeys
                     ? 'Uploading…'
                     : canStagePhotos
                       ? 'Stage photo (uploads on save)'
@@ -935,7 +1013,7 @@ const SoLineCardInner = ({
             </>
           )}
 
-          {!canMutatePhotos && !canStagePhotos
+          {!canMutatePhotos && !canStagePhotos && !canKeepPhotoKeys
             && photoUrls.length === 0 && pendingFiles.length === 0 && (
             <span className={styles.photoHint}>
               Read-only — photos can be edited in edit mode.
@@ -967,7 +1045,7 @@ const SoLineCardInner = ({
             <button
               type="button"
               className={styles.input}
-              style={{ textAlign: 'left', cursor: specOpen ? 'pointer' : 'not-allowed', padding: '2px 8px', height: 'auto', minHeight: 28 }}
+              style={{ textAlign: 'left', cursor: specOpen ? 'pointer' : 'not-allowed', padding: '2px 8px', height: 'auto', minHeight: compact ? undefined : 28 }}
               disabled={!specOpen}
               /* Owner 2026-08-09 — opening the picker must NOT lose the
                  current SKU: keep the description visible (select-all so
@@ -984,11 +1062,23 @@ const SoLineCardInner = ({
                   list it was chosen from. The code still BINDS — draft.itemCode
                   is untouched and still travels to the payload; the button's own
                   gate compares `search` against `description`, not the code. */}
-              <div className={styles.pickerInputCol}>
-                <span className={styles.pickerCode}>
-                  {lineIdentity({ code: draft.itemCode, description: draft.description }).primary}
-                </span>
-              </div>
+              <span className={styles.pickedRow}>
+                {skuPhotoThumbUrl && (
+                  <img
+                    className={styles.skuThumb}
+                    src={resolveApiAssetUrl(skuPhotoThumbUrl)}
+                    alt=""
+                    width={32}
+                    height={32}
+                    loading="lazy"
+                  />
+                )}
+                <div className={styles.pickerInputCol}>
+                  <span className={styles.pickerCode}>
+                    {lineIdentity({ code: draft.itemCode, description: draft.description }).primary}
+                  </span>
+                </div>
+              </span>
             </button>
           ) : (
             <>
@@ -1010,11 +1100,19 @@ const SoLineCardInner = ({
                 onFocus={(e) => { setShowPicker(true); e.currentTarget.select(); }}
                 onBlur={() => setTimeout(() => {
                   setShowPicker(false);
+                  const typedMatch = draft.itemCode ? null : exactProductMatch(candidates, trimmedSearch);
+                  if (typedMatch) { pickProduct(typedMatch); return; }
                   /* No new pick — bring the picked SKU back (owner 2026-08-09:
                      "点了也不会不见,可以继续 search 别的,再换"). */
                   if (draft.itemCode && draft.description) setSearch(draft.description);
                 }, 150)}
-                onChange={(e) => { setSearch(e.target.value); setShowPicker(true); }}
+                onPaste={(pasteEvent) => {
+                  pasteEvent.preventDefault();
+                  shouldPickPastedMatchRef.current = true;
+                  setSearch(cleanPastedSearchText(pasteEvent.clipboardData.getData('text')));
+                  setShowPicker(true);
+                }}
+                onChange={(changeEvent) => { shouldPickPastedMatchRef.current = false; setSearch(changeEvent.target.value); setShowPicker(true); }}
               />
               {unmatchedFreeText && !showPicker && (
                 <div style={{ fontSize: 10.5, lineHeight: 1.35, color: 'var(--c-festive-b, #B8331F)', marginTop: 2 }}>
@@ -1065,8 +1163,17 @@ const SoLineCardInner = ({
                       {multiMode && (
                         <input type="checkbox" readOnly checked={ticked} style={{ pointerEvents: 'none' }} />
                       )}
-                      <div className={styles.suggestItemMeta}>
-                        {p.name}
+                      <div className={styles.suggestItemMeta} style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
+                        <span style={{ flex: 1, minWidth: 0 }}>{p.name}</span>
+                        {/* The selling price and main supplier beside the name, the rest behind the "!" (staff, 24 Dec 2026). */}
+                        {typeof p.sell_price_sen === 'number' && p.sell_price_sen > 0 && (
+                          <span style={{ color: 'var(--fg-muted)', fontSize: 11, whiteSpace: 'nowrap' }}>{fmtRm(p.sell_price_sen)}</span>
+                        )}
+                        <span
+                          aria-label={`Details of ${p.name}`}
+                          title={pickerDetails(p)}
+                          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 16, height: 16, borderRadius: 8, border: '1px solid var(--fg-muted)', color: 'var(--fg-muted)', fontSize: 10, fontWeight: 700, cursor: 'help', flexShrink: 0 }}
+                        >!</span>
                       </div>
                     </li>
                   );
@@ -1077,7 +1184,7 @@ const SoLineCardInner = ({
                       from "no matches" (server returned []). */}
                   {trimmedSearch.length < 2
                     ? 'Type at least 2 characters to search…'
-                    : productsQuery.isFetching
+                    : productsQuery.isFetching || !settled
                       ? 'Searching…'
                       : `No products match "${trimmedSearch}".`}
                 </li>
@@ -1097,8 +1204,9 @@ const SoLineCardInner = ({
         </div>
 
         {/* 3. Remarks */}
-        <input
-          className={styles.input}
+        <textarea
+          rows={1}
+          className={styles.remarkInput}
           placeholder="Type remarks…"
           value={draft.remark}
           disabled={!isEditing && !remarkOpen}
@@ -1107,17 +1215,29 @@ const SoLineCardInner = ({
 
         {/* 4. Qty: a small count, so it gets up/down arrows; the Unit Price
              beside it is typed (Houzs DEV-62). */}
+        {/* The unit sits beside the qty so "2.5" reads as 2.5 FT, not 2.5 pieces (staff list, 24 Dec 2026). */}
+        <span style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
         <NumberInput
           sign="unsigned"
-          decimal={decimalQty}
+          decimal={qtyTakesDecimal}
           step={1}
           min={1}
           className={styles.numericInput}
           value={draft.qty === 0 ? null : draft.qty}
           disabled={!isEditing}
-          onValueChange={(n) => onChange({ qty: n == null ? 0 : Math.round(n * 1000) / 1000 })}
+          onValueChange={(n) => {
+            const qty = n == null ? 0 : Math.round(n * 1000) / 1000;
+            onChange({ qty, ...(skuNowMeasured && skuUomNow && !Number.isInteger(qty) ? { uom: skuUomNow } : {}) });
+          }}
           onBlur={() => { if (draft.qty <= 0) onChange({ qty: 1 }); }}
+          onDecimalRefused={() => void notify({
+            title: 'Whole numbers only',
+            body: `${draft.description || draft.itemCode || 'This item'} is sold per ${skuUomNow || draft.uom || 'UNIT'}, so its qty is a whole number. Only an item sold by length or area (FT, M, SQFT...) takes a qty like 2.5; to sell this one by the foot, change its UOM to FT in Procurement > Products (open the item, UOM).`,
+            tone: 'info',
+          })}
         />
+        <span title="UOM" style={{ flex: 'none', fontSize: 11, fontWeight: 600, color: 'var(--c-ink)', opacity: 0.6 }}>{(draft.uom || skuUomNow || '').toUpperCase()}</span>
+        </span>
 
         {/* 5. Unit Price — D4: locked to the SKU Master sell price below admin.
              Uses a distinctive brass-tinted `.priceInput` (2026-07-09) so the
@@ -1217,7 +1337,22 @@ const SoLineCardInner = ({
         />
 
         {/* 8. Amount */}
-        <span className={styles.amount}>{fmtRm(lineTotal)}</span>
+        {canTypeAmount ? (
+          <input
+            type="text"
+            inputMode="decimal"
+            aria-label="Amount"
+            title="Type the amount to work out the qty"
+            className={styles.priceInput}
+            value={amountText ?? (lineTotal / 100).toFixed(2)}
+            onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => setAmountText(cleanNumericText(e.target.value, 'unsigned', true))}
+            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+            onBlur={commitTypedAmount}
+          />
+        ) : (
+          <span className={styles.amount}>{fmtRm(lineTotal)}</span>
+        )}
 
         {/* 9. Group badge (compact: the photo button in its place) */}
         {compact ? (
@@ -1261,12 +1396,20 @@ const SoLineCardInner = ({
         <span className={compact ? compactStyles.label : styles.cellLabel}>Qty</span>
         <span className={compact ? compactStyles.label : styles.cellLabel}>Unit price</span>
         <span className={compact ? compactStyles.label : styles.cellLabel}>Discount</span>
-        {compact && <span className={compactStyles.label}>Processing</span>}
-        <span className={compact ? compactStyles.label : styles.cellLabel}>{compact ? 'Delivery' : 'Delivery date'}</span>
+        {compact && <span className={compactStyles.label}>Processing date</span>}
+        <span className={compact ? compactStyles.label : styles.cellLabel}>Delivery date</span>
+        {compact && <span className={compactStyles.label}>Line total</span>}
       </div>
+
+      {amountNote?.lineKey === amountLineKey && (
+        <div role="status" style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)', padding: '2px 8px 4px', textAlign: 'right' }}>{amountNote.text}</div>
+      )}
 
       {isEditing && specLockedNote && (
         <div style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)', padding: '2px 8px 4px' }}>{specLockedNote}</div>
+      )}
+      {isEditing && !specLockedNote && editNote && (
+        <div style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)', padding: '2px 8px 4px' }}>{editNote}</div>
       )}
 
       {/* ── Two-column body (Commander 2026-05-27 redesign) ──────────
@@ -1367,6 +1510,38 @@ const SoLineCardInner = ({
               inactiveCodes={inactiveFabricCodes}
               itemCode={draft.itemCode || null}
               onSelect={pickFabricColour}
+            />
+          </div>
+        </div>
+      )}
+      {hasVariants && category === 'curtain' && (
+        <div className={styles.variants}>
+          <div className={styles.variantsHead}>CURTAIN FABRIC</div>
+          <div className={styles.variantsGrid}>
+            <FabricColourCombobox
+              label="Fabric 1" required={variantsRequired}
+              value={String(draft.variants.fabricCode ?? '')}
+              disabled={!specOpen}
+              pool={allowOpts?.fabrics ?? null}
+              inactiveCodes={inactiveFabricCodes}
+              itemCode={draft.itemCode || null}
+              onSelect={pickFabricColour}
+            />
+            <CurtainExtraFabrics
+              codes={extraFabricCodesOf(draft.variants)}
+              isDisabled={!specOpen}
+              onChangeCodes={(codes) => setVariant('extraFabricCodes', codes)}
+              renderPicker={(code, onPick, label) => (
+                <FabricColourCombobox
+                  label={label}
+                  value={code}
+                  disabled={!specOpen}
+                  pool={allowOpts?.fabrics ?? null}
+                  inactiveCodes={inactiveFabricCodes}
+                  itemCode={draft.itemCode || null}
+                  onSelect={(colour) => onPick(colour.colourId)}
+                />
+              )}
             />
           </div>
         </div>
@@ -1726,15 +1901,16 @@ export function missingRequiredVariants(
    machine through this tile, which is the mount configuration production uses.
    ────────────────────────────────────────────────────────────────────── */
 export const PhotoThumb = ({
-  photoKey, docNo, itemId, canDelete, onDelete,
+  photoKey, docNo, itemId, canDelete, onDelete, source = 'so',
 }: {
   photoKey:  string;
   docNo?:    string;
   itemId?:   string;
   canDelete: boolean;
   onDelete:  () => void;
+  source?:   LinePhotoSource;
 }) => {
-  const { src, error, onImgError } = useSoLinePhoto(photoKey, docNo, itemId);
+  const { src, error, onImgError } = useScmLinePhoto(source, photoKey, docNo, itemId);
 
   return (
     <div className={styles.photoTile}>

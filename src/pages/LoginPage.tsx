@@ -4,6 +4,7 @@ import { useSession, type TwoStep } from '../lib/session';
 import { ApiFailure, api } from '../lib/api';
 import Icon from '../components/Icon';
 import { Logo } from '../components/Logo';
+import { isDreamCrafterHost } from '../lib/navigation';
 import { Button } from '../components/Button';
 import { Field, PasswordField } from '../components/Field';
 import { CodeInput } from '../components/inputs/CodeInput';
@@ -19,13 +20,28 @@ type Screen = 'signin' | 'pin' | 'forgot' | 'change' | 'reset' | 'code';
 
 const COPY: Record<Screen, { eyebrow: string; heading: string; sub: string; submit: string }> = {
   signin: { eyebrow: 'CONTS ERP', heading: 'Sign in', sub: 'Use the work email your administrator invited.', submit: 'Sign in' },
-  pin: { eyebrow: 'FIELD APP', heading: 'Sign in', sub: 'Cleaners and technicians: your employee ID and 6-digit PIN.', submit: 'Sign in' },
+  pin: { eyebrow: 'FIELD APP', heading: 'Sign in', sub: 'Your employee ID and 6-digit PIN.', submit: 'Sign in' },
   forgot: { eyebrow: 'ACCOUNT RECOVERY', heading: 'Reset password', sub: 'We will email you a reset link.', submit: 'Send reset link' },
   change: { eyebrow: 'NEW PASSWORD', heading: 'Set a new password', sub: 'You signed in with a temporary password. Choose your own to continue.', submit: 'Save and continue' },
   reset: { eyebrow: 'ACCOUNT RECOVERY', heading: 'Set a new password', sub: 'Choose a new password for your account.', submit: 'Save and sign in' },
   code: { eyebrow: 'TWO-STEP SIGN-IN', heading: 'Enter your code', sub: 'Open your authenticator app and enter the 6-digit code for Conts ERP.', submit: 'Verify and sign in' },
 };
 
+const NEW_PIN_COPY = { eyebrow: 'NEW PIN', heading: 'Choose your PIN', sub: 'You signed in with a PIN from the office. Choose your own 6 digits.', submit: 'Save and sign in' };
+
+type ResetLink =
+  | { status: 'checking' }
+  | { status: 'password' }
+  | { status: 'pin'; employeeId: string }
+  | { status: 'pinExpired' }
+  | { status: 'invalid' };
+
+function resetCopy(link: ResetLink): (typeof COPY)[Screen] {
+  if (link.status === 'checking') return { ...COPY.reset, heading: 'Checking your link', sub: '' };
+  if (link.status === 'pin') return { ...NEW_PIN_COPY, sub: `Choose 6 digits for ${link.employeeId}.` };
+  if (link.status === 'pinExpired') return { ...NEW_PIN_COPY, heading: 'This link has expired', sub: 'Links work once, for 60 minutes. Ask for a new one and use the newest email.' };
+  return COPY.reset;
+}
 
 const SUPPORT_PHONE = '+60 11-6133 3289';
 
@@ -41,7 +57,7 @@ function rememberSignIn(way: 'pin' | 'signin') {
 }
 
 export default function LoginPage({ forceChangePassword = false, resetToken = null }: { forceChangePassword?: boolean; resetToken?: string | null }) {
-  const { user, login, loginPin, verifyCode, requestReset, changePassword, resetPassword, checkResetToken } = useSession();
+  const { user, logout, login, loginPin, verifyCode, requestReset, changePassword, resetPassword, checkResetToken } = useSession();
   const [screen, setScreen] = useState<Screen>(forceChangePassword ? 'change' : resetToken ? 'reset' : startsOnPin() ? 'pin' : 'signin');
   const [email, setEmail] = useState('');
   // The number after EMP-, which the box always shows.
@@ -60,7 +76,7 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
   // Checked the moment the link opens, before anyone types a password — an
   // already-used or expired link otherwise renders an identical form and only
   // reveals the problem after a submit.
-  const [tokenState, setTokenState] = useState<'checking' | 'valid' | 'invalid'>(resetToken ? 'checking' : 'valid');
+  const [link, setLink] = useState<ResetLink>({ status: 'checking' });
 
   useEffect(() => {
     let live = true;
@@ -77,20 +93,24 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
     // second link opened in the same tab session would keep showing whichever
     // stale result (form or error) the previous token left behind until the
     // new check resolves.
-    setTokenState('checking');
+    setLink({ status: 'checking' });
     setError('');
+    setPassword('');
     checkResetToken(resetToken)
-      .then(() => { if (live) setTokenState('valid'); })
-      .catch((err: any) => {
+      .then(({ employeeId }) => { if (live) setLink(employeeId ? { status: 'pin', employeeId } : { status: 'password' }); })
+      .catch((err: unknown) => {
         if (!live) return;
-        setTokenState('invalid');
-        setError(err?.message ?? 'This reset link is invalid or has expired. Request a new one.');
+        if (err instanceof ApiFailure && err.code === 'PIN_LINK_EXPIRED') { setLink({ status: 'pinExpired' }); return; }
+        setLink({ status: 'invalid' });
+        setError(err instanceof Error ? err.message : 'This reset link is invalid or has expired. Request a new one.');
       });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- resetToken alone identifies this link
   }, [resetToken]);
   // owner.theconts.com is the owners' door; the server refuses staff there too.
   const ownerDoor = window.location.hostname.split('.')[0] === 'owner';
+  // Dream Crafter's address (CONTS-0082) shows Dream Crafter's logo.
+  const brand = isDreamCrafterHost(window.location.hostname) ? 'dreamCrafter' : 'theConts';
   // Office or Worker tab. The address follows it (/portal is the workers' door), so a refresh or a bookmark opens
   // the same tab, and the choice is remembered for the next sign-in on this device.
   const navigate = useNavigate();
@@ -101,16 +121,22 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
   };
   // A cleaner or technician on the first PIN from the office picks their own PIN, not a password.
   const newPin = screen === 'change' && !!user?.employeeId;
-  const pinEntry = screen === 'pin' || newPin;
+  const isPinReset = screen === 'reset' && link.status === 'pin';
+  const isPinLink = isPinReset || (screen === 'reset' && link.status === 'pinExpired');
+  const isChoosingPin = newPin || isPinReset;
+  const isLinkOpen = screen !== 'reset' || link.status === 'password' || link.status === 'pin';
+  const pinEntry = screen === 'pin' || isChoosingPin;
   const c = ownerDoor && screen === 'signin'
     ? { ...COPY.signin, eyebrow: 'OWNER PORTAL', sub: 'Use the email The Conts registered for your unit.' }
     : newPin
-      ? { eyebrow: 'NEW PIN', heading: 'Choose your PIN', sub: 'You signed in with a PIN from the office. Choose your own 6 digits to continue.', submit: 'Save and continue' }
+      ? NEW_PIN_COPY
+    : screen === 'reset'
+      ? resetCopy(link)
     : screen === 'code' && useBackup
       ? { ...COPY.code, heading: 'Enter a backup code', sub: 'Use one of the ten backup codes you saved when you set up two-step sign-in. Each works once.' }
       : COPY[screen];
 
-  const policy = newPin ? pinPolicy(password) : [
+  const policy = isChoosingPin ? pinPolicy(password) : [
     { label: 'At least 8 characters', ok: password.length >= 8 },
     { label: 'At least 1 uppercase letter', ok: /[A-Z]/.test(password) },
     { label: 'At least 1 digit', ok: /[0-9]/.test(password) },
@@ -123,13 +149,14 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
     try {
       if (screen === 'forgot') { await requestReset(email); setSent(true); }
       else if (screen === 'change') { await changePassword(password); }
-      else if (screen === 'code') { await verifyCode(twoStep!.challenge, code); }
+      else if (screen === 'code') { await verifyCode(twoStep!.challenge, code, remember); }
       else {
         const res = screen === 'reset' ? await resetPassword(resetToken!, password)
           : screen === 'pin' ? await loginPin(`EMP-${empNo}`, password) : await login(email, password, remember);
         if (screen === 'pin' || screen === 'signin') rememberSignIn(screen);
+        if (isPinReset) rememberSignIn('pin');
         if (res.twoStep) {
-          setTwoStep(res.twoStep); setUseBackup(res.twoStep.backupOnly); setCode(''); setScreen('code');
+          setTwoStep(res.twoStep); setUseBackup(res.twoStep.backupOnly); setCode(''); setPassword(''); setScreen('code');
         }
       }
     } catch (err: any) {
@@ -139,6 +166,12 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
       if (screen === 'pin') setPassword('');
       setError(err?.message ?? 'Could not reach the server. Check your connection and try again.');
     } finally { setBusy(false); }
+  }
+
+  function backToSignIn(): void {
+    const way = isPinLink ? 'pin' : 'signin';
+    if (resetToken) go(isPinLink ? '/portal' : '/');
+    setScreen(way); setError(''); setSent(false); setTwoStep(null); setPassword('');
   }
 
   const labelCaps = 'text-caption font-semibold uppercase tracking-[0.06em]';
@@ -158,7 +191,7 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
   return (
     <div
       data-hidden={pageHidden ? 'true' : 'false'}
-      className="conts-login flex-1 min-h-[100dvh] lg:h-[100dvh] grid grid-cols-1 lg:grid-cols-[minmax(0,1.55fr)_minmax(420px,0.62fr)]"
+      className="conts-login flex-1 min-h-[100dvh] lg:h-[100dvh] grid grid-cols-1 max-lg:grid-rows-[auto_1fr] lg:grid-cols-[minmax(0,1.55fr)_minmax(420px,0.62fr)]"
     >
       {/* Hero. Photograph and light are decorative and clipped to this panel only.
           Drop a photograph at public/brand/login-hero.webp; without one the blueprint
@@ -171,7 +204,7 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
 
         {/* Desktop composition */}
         <div className="relative hidden lg:flex h-full box-border py-[52px] px-[64px] flex-col justify-between gap-9">
-          <div className="login-in login-in-1"><Logo variant="full" size="lg" onDark /></div>
+          <div className="login-in login-in-1"><Logo variant="full" size="lg" onDark brand={brand} /></div>
 
           <div className="login-in login-in-2 flex flex-col gap-[26px] max-w-[620px]">
             <div className="login-rule h-px w-[72px] bg-gold" />
@@ -189,7 +222,7 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
 
         {/* Phone and tablet: compact image header, same wording */}
         <div className="relative lg:hidden h-full box-border px-5 pt-6 pb-11 sm:px-10 flex flex-col justify-between">
-          <div className="login-in login-in-1"><Logo variant="full" size="sm" onDark /></div>
+          <div className="login-in login-in-1"><Logo variant="full" size="sm" onDark brand={brand} /></div>
           <div className="login-in login-in-2 flex flex-col gap-3">
             <div className="login-rule h-px w-12 bg-gold" />
             <h2 className="login-display m-0 text-[30px] sm:text-[38px] leading-[1.06] text-white text-pretty">{headline}</h2>
@@ -217,13 +250,13 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
           <div className="flex flex-col gap-2.5">
             <span className={`${labelCaps} text-gold-ink`}>{c.eyebrow}</span>
             <h1 className="login-display m-0 text-headline leading-[1.15]">{c.heading}</h1>
-            <div className="text-copy text-muted-ink text-pretty">{c.sub}</div>
+            {c.sub && <div className="text-copy text-muted-ink text-pretty">{c.sub}</div>}
           </div>
 
           {error && <div role="alert" className="[border-left:2px_solid_var(--color-critical-line)] bg-critical-bg py-3 px-3.5 text-meta text-danger">{error}</div>}
           {sent && <div className="[border-left:2px_solid_var(--color-success-line)] bg-success-bg py-3 px-3.5 text-meta text-success">Reset link sent. It expires in 60 minutes.</div>}
 
-          <div className="flex flex-col gap-5">
+          <div className="flex flex-col gap-5 empty:hidden">
             {screen === 'code' && (
               <>
                 {useBackup
@@ -249,26 +282,26 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
                 onChange={e => setEmail(e.target.value)} placeholder="you@theconts.com" />
             )}
 
-            {screen === 'reset' && tokenState === 'checking' && (
+            {screen === 'reset' && link.status === 'checking' && (
               <div className="text-meta text-muted-ink">Checking your link…</div>
             )}
 
             {pinEntry ? (
               // The sixth digit signs in when the employee ID is there, so a phone held in one hand needs no extra tap.
-              <PinInput label={newPin ? 'New PIN' : 'PIN'} required autoComplete={newPin ? 'new-password' : 'current-password'}
+              <PinInput label={isChoosingPin ? 'New PIN' : 'PIN'} required autoComplete={isChoosingPin ? 'new-password' : 'current-password'}
                 value={password}
                 onChange={pin => {
                   setPassword(pin);
                   if (screen === 'pin' && pin.length === 6 && empNo && !busy) requestAnimationFrame(() => form.current?.requestSubmit());
                 }} />
-            ) : screen !== 'forgot' && screen !== 'code' && (screen !== 'reset' || tokenState === 'valid') && (
+            ) : screen !== 'forgot' && screen !== 'code' && isLinkOpen && (
               <PasswordField label={newPassword ? 'New password' : 'Password'} required
                 autoComplete={newPassword ? 'new-password' : 'current-password'}
                 value={password} onChange={e => setPassword(e.target.value)}
                 placeholder={newPassword ? 'New password' : 'Enter password'} />
             )}
 
-            {(screen === 'change' || (screen === 'reset' && tokenState === 'valid')) && (
+            {newPassword && isLinkOpen && (
               <div className="flex flex-col gap-2 p-4 border border-solid border-line rounded-control bg-page">
                 {policy.map(p => (
                   <div key={p.label} className="flex items-center gap-2 text-meta">
@@ -286,20 +319,25 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
                   Keep me signed in
                 </label>
                 <Button type="button" variant="tertiary" size="md" style={{ paddingInline: 8, marginRight: -8 }}
-                  onClick={() => { setScreen('forgot'); setError(''); }}>
+                  onClick={() => { setScreen('forgot'); setError(''); setPassword(''); }}>
                   Forgot password?
                 </Button>
               </div>
             )}
           </div>
 
-          {screen === 'reset' && tokenState === 'invalid' ? (
-            <Button type="button" variant="primary" size="touch" className="login-submit" style={{ width: '100%' }}
-              onClick={() => { go('/'); setScreen('forgot'); setError(''); }}>
+          {screen === 'reset' && link.status === 'invalid' ? (
+            <Button key="password-link" type="button" variant="primary" size="touch" className="login-submit" style={{ width: '100%' }}
+              onClick={() => { go('/'); setScreen('forgot'); setError(''); setPassword(''); }}>
               Request a new link
             </Button>
-          ) : screen !== 'reset' || tokenState === 'valid' ? (
-            <Button type="submit" variant="primary" size="touch" loading={busy} className="login-submit" style={{ width: '100%' }}>
+          ) : screen === 'reset' && link.status === 'pinExpired' ? (
+            <Button key="pin-link" type="button" variant="primary" size="touch" className="login-submit" style={{ width: '100%' }}
+              onClick={() => { backToSignIn(); setPinHelp(true); }}>
+              Get a new link
+            </Button>
+          ) : isLinkOpen ? (
+            <Button key="submit" type="submit" variant="primary" size="touch" loading={busy} className="login-submit" style={{ width: '100%' }}>
               {c.submit}
             </Button>
           ) : null}
@@ -311,9 +349,14 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
             </Button>
           )}
 
+          {forceChangePassword && (
+            <Button type="button" variant="tertiary" size="touch" className="self-center" onClick={() => { void logout(); }}>
+              Log out
+            </Button>
+          )}
+
           {screen !== 'signin' && screen !== 'pin' && !forceChangePassword && (
-            <Button type="button" variant="tertiary" size="md" className="self-center"
-              onClick={() => { if (resetToken) go('/'); setScreen('signin'); setError(''); setSent(false); setTwoStep(null); setPassword(''); }}>
+            <Button type="button" variant="tertiary" size={isPinLink ? 'touch' : 'md'} className="self-center" onClick={backToSignIn}>
               Back to sign in
             </Button>
           )}

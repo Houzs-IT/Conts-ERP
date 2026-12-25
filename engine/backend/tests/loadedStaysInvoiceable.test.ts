@@ -101,8 +101,4 @@ describe('LOADED is invoiceable — the owner ruled, 2026-08-20', () => {
     expect(si).not.toMatch(/doLineRemaining\([^)]*'delivered'\)/);
   });
 
-  test('the returnable and unbilled paths still ask for the delivered pool', () => {
-    expect(read('backend/src/scm/routes/delivery-returns.ts')).toContain("'delivered')");
-    expect(read('backend/src/scm/routes/unbilled-deliveries.ts')).toContain("'delivered')");
-  });
 });

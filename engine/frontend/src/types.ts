@@ -582,6 +582,10 @@ export interface TeamMember {
   status: "invited" | "active" | "disabled";
   /** Why the account was disabled (cleared on re-enable). */
   status_reason?: string | null;
+  /** 1 when two-step sign-in is on. */
+  totp_enabled?: number | boolean | null;
+  /** "conts" when the account signs in through Property OS and has no password here. */
+  sso_source?: string | null;
   role_id: number;
   role_name: string;
   /** Who this user reports to in the org chart. null = root. */
@@ -674,7 +678,8 @@ export interface Invitation {
   email: string;
   role_id: number;
   role_name: string;
-  token: string;
+  /** Only for someone who manages accounts, as is invite_url. */
+  token?: string;
   expires_at: string;
   created_at: string;
   accepted_at: string | null;

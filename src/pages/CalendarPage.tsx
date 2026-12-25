@@ -27,7 +27,7 @@ import { BlockWizard, RateUpdate, SetPriceModal, type BlockKind } from '../compo
 import { SelectionPopover, type NightSelection } from '../components/calendar/SelectionPopover';
 import { BarContent, BarHoverCard, barStyle, displayName, holdName, phaseOf, PHASE_LABEL, type StayPhase } from '../components/calendar/ReservationBar';
 import { CalendarRangeControl, addDaysIso, daysBetween, isDay, LEAD_DAYS, MAX_WINDOW } from '../components/calendar/DatePicker';
-import { type CalendarBlock as Block, type CalendarUnit as Unit } from '../components/calendar/types';
+import { movedLine, type CalendarBlock as Block, type CalendarUnit as Unit } from '../components/calendar/types';
 import UnitMonthCalendar from '../components/calendar/UnitMonthCalendar';
 import { useFillHeight } from '../lib/useFillHeight';
 import { go } from '../lib/go';
@@ -67,7 +67,7 @@ interface Payload {
   rates?: Record<string, number>;
   /** Each booking site's uplift on a weekday night, and on a weekend night (a default uplift is a share of the night's web price). */
   uplifts?: Record<string, number>; weekendUplifts?: Record<string, number>;
-  savedUplifts?: Record<string, number>; upliftShares?: Record<string, number>;
+  savedUplifts?: Record<string, number>; upliftShares?: Record<string, number>; commission?: Record<string, number>;
   /** Each channel's price per level, keyed "unitId:channel" (functions/_lib/channelPrice.ts), and each unit's holiday
    *  nights in the window. Missing (an older backend): the weekend and uplift fields above are used. */
   levelPrices?: Record<string, LevelPrices>; holidayNights?: Record<string, string[]>;
@@ -425,9 +425,11 @@ function CalendarBoard() {
         setBusy(true);
         setDateEdits(e => ({ ...e, [b.id]: { checkIn: newCheckIn, checkOut: newCheckOut } }));
         try {
-          const res = await api.patch<{ effects?: { channel: ChannelSync }; notice?: string | null }>(`/reservations/${b.id}/dates`, { checkIn: newCheckIn, checkOut: newCheckOut, confirm: true });
+          const res = await api.patch<{ effects?: { channel: ChannelSync; invoice?: string | null }; notice?: string | null }>(`/reservations/${b.id}/dates`, { checkIn: newCheckIn, checkOut: newCheckOut, confirm: true });
           toast({ tone: 'success', title: 'Reservation moved.', body: `${b.guestName || 'The reservation'} is now ${dateRange(newCheckIn, newCheckOut)}. ${channelNote(res?.effects?.channel, 'moved')}`.trim() });
           if (res?.notice) toast(incomeLockedToast(res.notice));
+          // An issued invoice was for the old dates: it was voided and a new one issued (owner, 24 Nov 2026).
+          if (res?.effects?.invoice) toast({ tone: 'info', title: 'Invoice replaced.', body: res.effects.invoice });
           reload();
         } catch (e) {
           // Put the bar back where it was: the server kept the old dates.
@@ -752,7 +754,8 @@ function CalendarBoard() {
                             const phase = phaseOf(b, todayIso);
                             const inquiry = phase === 'inquiry';
                             const ota = OTA_CHANNELS.includes(b.channel);
-                            const movable = !inquiry && !ota;
+                            // A guest who moved unit part-way is split over two rows: its dates change only as one reservation.
+                            const movable = !inquiry && !ota && !b.moved;
                             const clipL = ci < 0, clipR = co > span;
                             const inset = 2;
                             const left = s * COL + (clipL ? 0 : inset), width = (e - s) * COL - (clipL ? 0 : inset) - (clipR ? 0 : inset);
@@ -763,7 +766,7 @@ function CalendarBoard() {
                                 onPointerEnter={e => { if (e.pointerType === 'mouse') setHover({ b, phase, unit: `${buildingName(u.propertyName)} ${u.unitNumber}`, x: e.clientX, y: e.clientY }); }}
                                 onPointerMove={e => { e.stopPropagation(); if (e.pointerType === 'mouse') setHover(h => (h && h.b.id === b.id ? { ...h, x: e.clientX, y: e.clientY } : h)); }}
                                 onPointerLeave={() => setHover(null)}
-                                aria-label={`${name} · ${phase === 'hold' ? holdName(b) : ch.label} · ${PHASE_LABEL[phase]} · ${dateRange(b.checkIn, b.checkOut)}`}
+                                aria-label={`${name} · ${phase === 'hold' ? holdName(b) : ch.label} · ${PHASE_LABEL[phase]} · ${dateRange(b.checkIn, b.checkOut)}${b.moved ? ` · ${movedLine(b.moved, `${buildingName(b.moved.building)} ${b.moved.unit}`, dateShort)}` : ''}`}
                                 onDragStart={ev => {
                                   setHover(null);
                                   // Dates are not moved from a saved snapshot: the booking may have changed since.
@@ -773,7 +776,8 @@ function CalendarBoard() {
                                     ev.preventDefault();
                                     refusedDrag.current = true;
                                     window.setTimeout(() => { refusedDrag.current = false; }, 400);
-                                    if (ota) toast({ tone: 'info', title: `Change dates on ${ch.label}.`, body: `This reservation came from ${ch.label}. Change its dates there; the new dates then show here.` });
+                                    if (b.moved) toast({ tone: 'info', title: 'Guest moved unit.', body: `These nights are split between two units from ${dateShort(b.moved.on)}. To change the dates, undo the move on the Unit report first.` });
+                                    else if (ota) toast({ tone: 'info', title: `Change dates on ${ch.label}.`, body: `This reservation came from ${ch.label}. Change its dates there; the new dates then show here.` });
                                     return;
                                   }
                                   ev.dataTransfer.effectAllowed = 'move';
@@ -870,11 +874,18 @@ function CalendarBoard() {
       {addingSample && <DemoReservationModal onClose={() => setAddingSample(false)} onSaved={() => { setAddingSample(false); reload(); }} />}
       {/* One booking drawer for reservations and blocks, the same one the Bookings list uses. */}
       <BookingDrawer id={openBlock?.id ?? null} onClose={() => setOpenBlock(null)} onChanged={() => reload()}
-        summary={openBlock ? (() => { const u = allUnits.find(x => x.id === openBlock.unitId); return {
-          id: openBlock.id, externalRef: openBlock.ref, guestName: openBlock.guestName, guestsCount: 0, unitNumber: u?.unitNumber ?? '',
-          propertyName: u?.propertyName ?? '', channel: openBlock.channel, state: openBlock.state, checkIn: openBlock.checkIn, checkOut: openBlock.checkOut,
-          grossBookingValue: openBlock.grossBookingValue,
-        }; })() : null} />
+        summary={openBlock ? (() => {
+          // A moved guest's bar is one unit's part: the drawer is the whole reservation, on the unit it was made for.
+          const whole = openBlock.moved?.stay;
+          const u = openBlock.moved?.side === 'to' ? undefined : allUnits.find(x => x.id === openBlock.unitId);
+          return {
+            id: openBlock.id, externalRef: openBlock.ref, guestName: openBlock.guestName, guestsCount: 0,
+            unitNumber: u?.unitNumber ?? (openBlock.moved?.side === 'to' ? openBlock.moved.unit : ''),
+            propertyName: u?.propertyName ?? (openBlock.moved?.side === 'to' ? openBlock.moved.building : ''), channel: openBlock.channel, state: openBlock.state,
+            checkIn: whole?.checkIn ?? openBlock.checkIn, checkOut: whole?.checkOut ?? openBlock.checkOut,
+            grossBookingValue: whole?.grossBookingValue ?? openBlock.grossBookingValue,
+          };
+        })() : null} />
 
       {hover && !phone && <BarHoverCard {...hover} />}
       <ConfirmDialog spec={dialog} busy={busy} onClose={() => { if (!busy) setDialog(null); }} />
@@ -928,7 +939,7 @@ function CalendarBoard() {
       {rateUpdate && <RateUpdate units={rateSource?.units ?? allUnits} initial={rateUpdate} onClose={() => setRateUpdate(false)}
         loadingAll={property !== 'all' && !everyUnit.data} building={property !== 'all' ? property : undefined}
         preselect={!rateUpdate.unitIds && property !== 'all' && units.length <= 12 ? units.map(u => u.id) : undefined}
-        pricing={{ baseRate: { ...(rateSource?.baseRate ?? {}), ...(data?.baseRate ?? {}) }, weekendRate: { ...(rateSource?.weekendRate ?? {}), ...(data?.weekendRate ?? {}) }, savedUplifts: { ...(rateSource?.savedUplifts ?? {}), ...(data?.savedUplifts ?? {}) }, upliftShares: data?.upliftShares ?? rateSource?.upliftShares, channelRules: { ...(rateSource?.channelRules ?? {}), ...(data?.channelRules ?? {}) } }}
+        pricing={{ baseRate: { ...(rateSource?.baseRate ?? {}), ...(data?.baseRate ?? {}) }, weekendRate: { ...(rateSource?.weekendRate ?? {}), ...(data?.weekendRate ?? {}) }, savedUplifts: { ...(rateSource?.savedUplifts ?? {}), ...(data?.savedUplifts ?? {}) }, upliftShares: data?.upliftShares ?? rateSource?.upliftShares, commission: data?.commission ?? rateSource?.commission, channelRules: { ...(rateSource?.channelRules ?? {}), ...(data?.channelRules ?? {}) } }}
         onDone={(v, res) => {
           setRateUpdate(false);
           const ranges = v.lines.length === 1 ? dateRange(v.lines[0].from, v.lines[0].to) : plural(v.lines.length, 'date range');

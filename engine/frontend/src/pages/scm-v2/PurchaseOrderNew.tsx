@@ -17,21 +17,30 @@
 
 import { pickableBindings } from '../../vendor/scm/lib/pickable-bindings';
 import { todayMyt } from '../../vendor/scm/lib/dates';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 // HOUZS VENDOR — Link lives on 'react-router-dom' in react-router v6 (the
 // version Houzs ships). Only the import specifier changed.
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Save, Trash2, X, ArrowRightLeft } from 'lucide-react';
+import { Save, X, ArrowRightLeft, Plus, ChevronsDownUp, ChevronsUpDown, Package } from 'lucide-react';
+import { PackagePickerDialog } from '../renovation/renovationPackagePick';
+import { expandPackage, type ExpandedPackage, type PackageHit } from '../../lib/renovation/renovationPackagesApi';
+import { describePackageItems, groupPackageLinesByMainSupplier, packageLinesForSupplier, type PackageSupplierGroup } from './poPackageLines';
+import { PoPackageSupplierDialog } from './PoPackageSupplierDialog';
 import { AddLineButton } from '../../vendor/scm/components/AddLineButton';
+import { ItemPickerDialog, type ItemPickerRow } from '../../vendor/scm/components/ItemPickerDialog';
 import { Button } from '@2990s/design-system';
-import { formatPhone } from '@2990s/shared/phone';
 import {
+  useCreateBinding,
   useCreatePurchaseOrder,
+  useCreateSupplier,
   usePurchaseOrderDetail,
   useSuppliers,
   useSupplierDetail,
   useSuppliersForMaterial,
+  useSupplierIdsForMaterials,
+  useFetchSupplierDetail,
   type BindingRow,
+  type SupplierDetail,
   type NewPoItem,
   type MaterialKind,
   type OutstandingSoItem,
@@ -39,13 +48,20 @@ import {
 import { outcomeOfError, useContentBoundIdempotencyKey } from '../../lib/idempotency';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { readScmHandoff, removeScmHandoff, writeScmHandoff } from '../../lib/scmHandoffStorage';
+import { matchBinding, matchProduct, matchSupplier, rememberLocation, rememberedLocation } from './receiptPoAutofill';
+import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
+import { bindMaterialsTo, formPickOfProduction, mainSupplierHolding, type ProductionPick } from './renovation-po-from-production';
+import { rematchLinesToCreditor } from './po-creditor-rematch';
+import { CreditorRematchSummary } from './CreditorRematchSummary';
+import { creditorIdsForLines } from './po-creditor-options';
 import { useMfgProducts, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabel } from '../../vendor/scm/lib/mfg-products-queries';
 import { activeOptions, maintPickerValues, fmtMoneySen } from '@2990s/shared';
-import { useFabricTrackings, fabricOptionLabel } from '../../vendor/scm/lib/fabric-queries';
+import { useFabricTrackings, fabricOptionLabel, type FabricTrackingRow } from '../../vendor/scm/lib/fabric-queries';
 import { poMissingOptionLabels } from '../../conts/flowRules';
+import { lineProjectOf, projectFromLines, projectsOfReceipt, type LineProject } from '../../conts/poProject';
+import { PoLineProjectField } from '../../conts/PoLineProjectField';
 import { useWarehouses } from '../../vendor/scm/lib/inventory-queries';
 import { sortByText, sortByNumeric, byText } from '../../vendor/scm/lib/sort-options';
-import { SearchableSelect } from '../../vendor/scm/components/SearchableSelect';
 import {
   computeMfgPoUnitCost,
   type MfgFabricTier,
@@ -55,6 +71,9 @@ import { MoneyInput } from '../../vendor/scm/components/MoneyInput';
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { DiscountInput } from '../../vendor/scm/components/DiscountInput';
 import { SpecialOrders } from '../../vendor/scm/components/SpecialOrders';
+import { PO_LINE_CONTROL, PO_LINE_IDENTITY_GRID, PO_LINE_PRICING_GRID, PoLineCardBody, PoLineCardFrame, PoLineCategoryBadge, PoLineField, PoLineFieldLabel, PoLineHeader, PoLineRemoveButton } from '../../vendor/scm/components/PoLineCardShell';
+import { PoLineTotalField } from '../../conts/PoLineTotalField';
+import { withTotal } from '../../conts/poLineTotal';
 import { specialOrderSurface } from '../../vendor/scm/lib/special-order-surface';
 import { ActionResultDialog } from '../../vendor/scm/components/ActionResultDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
@@ -63,7 +82,11 @@ import styles from './SalesOrderDetail.module.css';
 import { PageHeader } from '../../components/Layout';
 import { computeTotalHeight, isTotalHeightCategory, isTotalHeightPart } from '../../vendor/shared/total-height';
 import { DateField } from "../../vendor/scm/components/DateField";
-import { showsVariantEditor } from '../../vendor/scm/lib/variant-editor-groups';
+import { PurchaseOrderHeaderCard, type PoHeaderDateKey } from './PurchaseOrderHeaderCard';
+import { PurchaseOrderReceiptPanel } from './PurchaseOrderReceiptPanel';
+import layout from './PurchaseOrderLayout.module.css';
+import { extraFabricCodesOf, purchaseLineVariantCategory, showsVariantEditor } from '../../vendor/scm/lib/variant-editor-groups';
+import { CurtainExtraFabrics } from '../../vendor/scm/components/CurtainExtraFabrics';
 
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -95,6 +118,10 @@ type DraftLine = {
   qty: number;
   unitPriceSen: number;
   discountSen?: number;
+  /** Conts — the total typed in the line's Total box, which a new qty keeps, and the sen of the discount that even it
+      out (conts/poLineTotal.ts). Not saved: the PO keeps qty, price and discount. */
+  totalSen?: number | null;
+  roundingSen?: number;
   deliveryDate?: string;
   /* Mig 0026 — supplier-revised per-line delivery dates (optional). The
      supplier pushes the date back; effective = MAX over non-null of
@@ -122,6 +149,23 @@ type DraftLine = {
   soItemId?: string | null;
   /** Conts — the options the source SO line carried, so the confirm gate asks for no more (conts/flowRules.ts). */
   soVariants?: Record<string, unknown>;
+  soSourceLabel?: string;
+  /** Conts — the project of the sales order or production order this line was picked from (conts/poProject.ts). */
+  project?: LineProject | null;
+  /** Conts — the project chosen on the line; null follows the PO's. A line whose order brings one keeps that. */
+  projectId?: number | null;
+  /** Conts — the production order raw material this line buys (Transfer from Production Order). Saved on the PO line. */
+  productionMaterialId?: string | null;
+  /** Conts — the material's main supplier code when it came from Transfer from Production Order; such a line follows it. */
+  mainSupplierCode?: string | null;
+};
+
+/* One picked line handed over by a From-SO or From-Production picker (renovation-po-from-production.ts). */
+type FormPick = Pick<OutstandingSoItem, 'itemCode' | 'description' | 'remainingQty' | 'qty' | 'variants' | 'lineDeliveryDate' | 'deliveryDate' | 'salesLocation' | 'mainSupplierCode' | 'remark'> & Partial<Pick<OutstandingSoItem, 'soDocNo' | 'projectId' | 'projectName' | 'projectCode'>> & {
+  itemGroup: string | null;
+  soItemId: string | null;
+  _pickQty?: number;
+  productionMaterialId?: string;
 };
 
 const newLine = (): DraftLine => ({
@@ -135,6 +179,18 @@ const newLine = (): DraftLine => ({
   variants: {},
 });
 
+const NO_FABRICS: FabricTrackingRow[] = [];
+
+/* One line card, drawn again only when a value in `deps` changes (typing in one line of a long PO drew every line).
+   `deps` must name everything the card reads from the form besides its setters; a value left out shows stale there. */
+const PoLineMemo = memo(
+  ({ render }: { deps: readonly unknown[]; render: () => ReactNode }) => render(),
+  (before, after) => before.deps.length === after.deps.length && before.deps.every((dep, i) => Object.is(dep, after.deps[i])),
+);
+
+type ItemPickerTarget = { mode: 'add' } | { mode: 'replace'; rid: string };
+type PackageLineOf = ExpandedPackage['sections'][number]['lines'][number];
+
 export const PurchaseOrderNew = () => {
   const navigate = useNavigate();
   const create   = useCreatePurchaseOrder();
@@ -147,12 +203,16 @@ export const PurchaseOrderNew = () => {
      a form corrected after a refusal is a new request (owner, 19 Nov 2026: a refused save followed by an edit answered
      "an earlier submission with different details already finished"). */
   const poKeys   = useContentBoundIdempotencyKey();
+  const bindSupplier = useCreateBinding();
+  const fetchSupplierDetail = useFetchSupplierDetail();
   const notify   = useNotify();
 
   // ── Header state ────────────────────────────────────────────────────
   const [supplierId, setSupplierId]   = useState<string>('');
   const [poDate, setPoDate]           = useState<string>(() => todayMyt());
   const [expectedAt, setExpectedAt]   = useState<string>('');
+  // CONTS-0138: the delivery date is not known yet. Saved as ASAP, with no date.
+  const [expectedAsap, setExpectedAsap] = useState(false);
   /* Mig 0026 — supplier-revised header delivery dates. Fan down to lines that
      don't carry their own revised date. */
   const [supplierDeliveryDate2, setSupplierDeliveryDate2] = useState<string>('');
@@ -160,9 +220,14 @@ export const PurchaseOrderNew = () => {
   const [supplierDeliveryDate4, setSupplierDeliveryDate4] = useState<string>('');
   const [purchaseLocationId, setPurchaseLocationId] = useState<string>('');
   const [notes, setNotes]             = useState<string>('');
+  /* Conts — the project this PO is for, unless its lines bring one (chew, 16 Dec 2026: a manual PO can be linked to a
+     project; before, only one issued from a petty cash receipt could). */
+  const [projectId, setProjectId]     = useState<number | null>(null);
 
   // ── Items state ─────────────────────────────────────────────────────
-  const [lines, setLines] = useState<DraftLine[]>([newLine()]);
+  const [lines, setLines] = useState<DraftLine[]>([]);
+  const linesProject = projectFromLines(lines);
+  const [collapsedRids, setCollapsedRids] = useState<ReadonlySet<string>>(() => new Set());
 
   /* Commander 2026-05-29 (BUG 2) — in-app result dialog. Used to surface the
      "一张 PO 只能一个 supplier" guard when From-SO picks belong to a different
@@ -177,6 +242,32 @@ export const PurchaseOrderNew = () => {
   const supplier        = supplierDetail.data?.supplier ?? null;
   const bindings        = useMemo(() => supplierDetail.data?.bindings ?? [], [supplierDetail.data?.bindings]);
   const currency        = supplier?.currency ?? 'MYR';
+  const transferredItemCodes = useMemo(
+    () => [...new Set(lines.filter((line) => line.soItemId && line.itemCode).map((line) => line.itemCode))].sort(),
+    [lines],
+  );
+  const supplierIdsPerTransferredItem = useSupplierIdsForMaterials('mfg_product', transferredItemCodes);
+  const allowedCreditorIds = useMemo(
+    () => creditorIdsForLines(supplierIdsPerTransferredItem, supplierId),
+    [supplierIdsPerTransferredItem, supplierId],
+  );
+  const creditorOptions = useMemo(
+    () => sortByText(suppliers.data ?? [])
+      .filter((s) => !allowedCreditorIds || allowedCreditorIds.has(s.id))
+      .map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` })),
+    [suppliers.data, allowedCreditorIds],
+  );
+  const warehouseOptions = useMemo(
+    () => sortByText(warehouses.data ?? []).map((w) => ({ value: w.id, label: w.code })),
+    [warehouses.data],
+  );
+  const headerDateSetters: Record<PoHeaderDateKey, (iso: string) => void> = {
+    poDate: setPoDate,
+    expectedAt: setExpectedAt,
+    supplierDate2: setSupplierDeliveryDate2,
+    supplierDate3: setSupplierDeliveryDate3,
+    supplierDate4: setSupplierDeliveryDate4,
+  };
 
   // PR #114 — Commander 2026-05-26: "逻辑上应该可以让我选 Item，选好之后
   // Supplier 的范围再缩小到目前供货这个 Item 的几个供应商". Item-first
@@ -189,6 +280,12 @@ export const PurchaseOrderNew = () => {
   //   0 bindings  → one-off purchase, commander enters everything manually
   const allSkus = useMfgProducts();
   const pickable = useMemo(() => pickableBindings(bindings, allSkus.data ?? []), [bindings, allSkus.data]);
+  // One list for every line's Supplier SKU box: a copy sorted and drawn per line made each keystroke cost lines x SKUs.
+  const supplierSkuOptions = useMemo(() => sortByText(pickable).map((b) => (
+    <option key={b.id} value={b.supplier_sku || ''}>
+      {b.item_code} · {b.material_name} · {fmtRm(b.unit_price_sen, b.currency)}
+    </option>
+  )), [pickable]);
   /* PR #126 — Pull maintenance config + fabrics list so per-category variant
      editors can render the same dropdowns SO uses (single source of truth).
      PR #208 — when a supplier is picked, surcharges resolve from the supplier
@@ -204,7 +301,10 @@ export const PurchaseOrderNew = () => {
   });
   const maint =
     supplierMaintQ.data?.data ?? masterMaintQ.data?.data ?? null;
-  const fabrics = useFabricTrackings().data ?? [];
+  const fabrics = useFabricTrackings().data ?? NO_FABRICS;
+  const curtainFabricOptions = (selectedCode: string): FabricTrackingRow[] =>
+    fabrics.filter((fabric) => fabric.is_active !== false || fabric.fabric_code === selectedCode)
+      .sort((a, b) => byText(fabricOptionLabel(a), fabricOptionLabel(b)));
 
   // Special Orders pool from special_addons (Backend↔POS parity, Loo
   // 2026-06-08), filtered by category. The FULL rows feed the shared
@@ -313,7 +413,7 @@ export const PurchaseOrderNew = () => {
      resolve the form's current supplier, and only append picks that match it.
      If the form has no supplier yet, adopt the picks' supplier (old behaviour).
      Mismatched picks are dropped and surfaced via the result dialog. */
-  const applyFromSo = (picks: Array<OutstandingSoItem & { _pickQty?: number }>) => {
+  const applyFromSo = (picks: FormPick[]) => {
     if (picks.length === 0) return;
 
     // The supplier CODE the form is already bound to (if any): explicit creditor
@@ -405,10 +505,16 @@ export const PurchaseOrderNew = () => {
          was the only one that guessed. */
       category: p.itemGroup || categoryForCode(p.itemCode),
       deliveryDate: p.lineDeliveryDate ?? p.deliveryDate ?? undefined,
+      // The SO line remark rides onto the PO line, which the PO PDF prints as "Remark:".
+      notes: p.remark ?? '',
       // Commander 2026-05-29 (BUG 1) — remember the source SO line so the
       // create call can increment its po_qty_picked (drops it from the picker).
       soItemId: p.soItemId,
       soVariants: p.soItemId ? ((p.variants ?? {}) as Record<string, unknown>) : undefined,
+      soSourceLabel: p.soItemId ? [p.soDocNo, p.projectName?.trim() || p.projectCode?.trim()].filter(Boolean).join(' · ') : undefined,
+      project: lineProjectOf(p),
+      productionMaterialId: p.productionMaterialId ?? null,
+      mainSupplierCode: p.productionMaterialId ? p.mainSupplierCode ?? null : null,
     }));
     // Replace the initial blank line if the form is still empty; else append.
     setLines((prev) => (prev.some((l) => l.itemCode.trim()) ? [...prev, ...mapped] : mapped));
@@ -461,8 +567,8 @@ export const PurchaseOrderNew = () => {
        the draft on Cancel was the original complaint. The draft is cleared
        once it's been read so a fresh /new visit (no draft) starts blank. */
     const draft = readScmHandoff<{
-      supplierId?: string; poDate?: string; expectedAt?: string;
-      purchaseLocationId?: string; notes?: string; lines?: DraftLine[];
+      supplierId?: string; poDate?: string; expectedAt?: string; expectedAsap?: boolean;
+      purchaseLocationId?: string; projectId?: number | null; notes?: string; lines?: DraftLine[];
     }>('poNewDraft');
     removeScmHandoff('poNewDraft');
 
@@ -473,13 +579,20 @@ export const PurchaseOrderNew = () => {
         if (draft.supplierId)         setSupplierId(draft.supplierId);
         if (draft.poDate)             setPoDate(draft.poDate);
         if (draft.expectedAt)         setExpectedAt(draft.expectedAt);
+        if (draft.expectedAsap)       setExpectedAsap(true);
         if (draft.purchaseLocationId) setPurchaseLocationId(draft.purchaseLocationId);
+        if (draft.projectId != null)  setProjectId(draft.projectId);
         if (draft.notes)              setNotes(draft.notes);
         if (Array.isArray(draft.lines) && draft.lines.length) setLines(draft.lines);
       }
       if (pickedRows) {
         removeScmHandoff('poFromSoPicks');
         if (Array.isArray(pickedRows) && pickedRows.length) applyFromSo(pickedRows);
+      }
+      const productionRows = readScmHandoff<ProductionPick[]>('poFromProductionPicks');
+      if (productionRows) {
+        removeScmHandoff('poFromProductionPicks');
+        if (Array.isArray(productionRows) && productionRows.length) applyFromSo(productionRows.map(formPickOfProduction));
       }
     } catch { /* malformed — ignore */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -492,6 +605,80 @@ export const PurchaseOrderNew = () => {
      rule the SO copy applies, so auto-pricing does not silently re-cost it. */
   const [searchParams] = useSearchParams();
   const copyFrom = searchParams.get('copyFrom');
+  /* Issue PO from a petty cash receipt (finance, 11 Dec 2026): the float page hands the receipt over; its supplier (when
+     it named one), a note, and a line per receipt line with its description and amount. Finance picks each line's
+     product. Once saved, the receipt names the PO. */
+  const fromReceipt = searchParams.get('fromReceipt');
+  const receiptApplied = useRef(false);
+  /* Auto-fill (finance, 11 Dec 2026): the PO date and delivery date are the receipt's date (the goods are already
+     bought), the purchase location is the one last used for this float, the creditor is matched by the shop's name,
+     and each line's product by its description (receiptPoAutofill: only a clear match, else left blank). */
+  const receiptFloatId = useRef<string | null>(null);
+  const [receiptVendor, setReceiptVendor] = useState<string | null>(null);
+  const [creditorChecked, setCreditorChecked] = useState(false);
+  /* A shop not yet in the creditor list (finance, 11 Dec 2026: "if the supplier is not added in supplier list, can
+     help add automatically?"): one click adds it under its own name, coded and filed like any new creditor (the next
+     code, trade creditors control), and picks it. Not on arrival, so a PO opened and then cancelled leaves no
+     creditor behind. */
+  const [newShop, setNewShop] = useState<{ name: string; receiptNo: string } | null>(null);
+  /* The receipt's project (finance, 14 Dec 2026: "the purchase order is not linked to projects"): the PO's when every line
+     names the same one, else each line has its own (chew, 16 Dec 2026). */
+  const [receiptProjects, setReceiptProjects] = useState<ReturnType<typeof projectsOfReceipt> | null>(null);
+  const receiptNoRef = useRef('');
+  const createSupplier = useCreateSupplier();
+  const addShopAsCreditor = () => {
+    if (!newShop) return;
+    createSupplier.mutate({ name: newShop.name, notes: `Added from petty cash receipt ${newShop.receiptNo}.` }, {
+      onSuccess: (res) => { setSupplierId(res.supplier.id); setNewShop(null); },
+    });
+  };
+  useEffect(() => {
+    if (!fromReceipt || receiptApplied.current) return;
+    receiptApplied.current = true;
+    const r = readScmHandoff<{ receiptId: string; receiptNo: string; keeperName: string; vendorName: string | null; supplierId: string | null; floatId?: string | null; spendDate?: string; lines: Array<{ description: string; amountSen: number; projectId?: number | null }> }>('poFromReceipt');
+    if (!r || r.receiptId !== fromReceipt) return;
+    const named = projectsOfReceipt(r.lines);
+    setReceiptProjects(named);
+    if (named.po != null) setProjectId(named.po);
+    receiptFloatId.current = r.floatId ?? null;
+    receiptNoRef.current = r.receiptNo;
+    if (r.supplierId) setSupplierId(r.supplierId);
+    if (!r.supplierId && r.vendorName) setReceiptVendor(r.vendorName); else setCreditorChecked(true);
+    if (r.spendDate) { setPoDate(r.spendDate); setExpectedAt(r.spendDate); }
+    const loc = rememberedLocation(r.floatId);
+    if (loc) setPurchaseLocationId(loc);
+    setNotes(`Paid by petty cash: ${r.receiptNo}${r.keeperName ? ` (${r.keeperName})` : ''}${r.vendorName ? `, ${r.vendorName}` : ''}. Not to be paid again.`);
+    if (r.lines.length > 0) {
+      setLines(r.lines.map((l) => ({ ...newLine(), materialName: l.description, notes: l.description, qty: 1, unitPriceSen: l.amountSen, priceTouched: true, projectId: named.perLine ? l.projectId ?? null : null })));
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival from the float page
+  }, [fromReceipt]);
+  useEffect(() => {
+    if (!receiptVendor || !suppliers.data) return;
+    const s = matchSupplier(receiptVendor, suppliers.data);
+    if (s) setSupplierId((cur) => cur || s.id);
+    else setNewShop({ name: receiptVendor.trim().toUpperCase(), receiptNo: receiptNoRef.current });
+    setReceiptVendor(null);
+    setCreditorChecked(true);
+  }, [receiptVendor, suppliers.data]);
+  /* Two ways (finance, 11 Dec 2026: "can also search for the item codes like 2 way? cause i doubt the creditors from
+     the petty cash are existing creditors"): first the creditor's own products (with its price link), then the whole
+     SKU Master, since item codes are company-wide and a petty cash shop often has no products linked. Waits until the
+     creditor is settled, so a creditor's own product is preferred over a look-alike in the master. */
+  const creditorSettled = creditorChecked && (!supplierId || !supplierDetail.isLoading);
+  useEffect(() => {
+    if (!fromReceipt || !creditorSettled || !allSkus.data) return;
+    const skus = allSkus.data;
+    setLines((prev) => prev.map((l) => {
+      if (l.itemCode || !l.notes) return l;
+      const b = matchBinding(l.notes, pickable);
+      if (b) return { ...l, bindingId: b.id, materialKind: b.material_kind, itemCode: b.item_code, materialName: b.material_name, supplierSku: b.supplier_sku, category: categoryForCode(b.item_code) ?? l.category };
+      const p = matchProduct(l.notes, skus);
+      if (p) return { ...l, materialKind: 'mfg_product', itemCode: p.code, materialName: p.name, category: p.category.toLowerCase() };
+      return l;
+    }));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- categoryForCode is a stable code→category lookup, not a reactive trigger
+  }, [fromReceipt, creditorSettled, pickable, allSkus.data]);
   const copySource = usePurchaseOrderDetail(copyFrom);
   const copyApplied = useRef(false);
   useEffect(() => {
@@ -528,7 +715,7 @@ export const PurchaseOrderNew = () => {
      what's already here instead of resetting the form. */
   const goToFromSo = () => {
     if (!writeScmHandoff('poNewDraft', {
-      supplierId, poDate, expectedAt, purchaseLocationId, notes, lines,
+      supplierId, poDate, expectedAt, expectedAsap, purchaseLocationId, projectId, notes, lines,
     })) {
       notify({ title: 'Unable to continue', body: 'This browser could not safely store the current Purchase Order draft. Nothing was discarded; free some browser storage and try again.', tone: 'error' });
       return;
@@ -598,10 +785,204 @@ export const PurchaseOrderNew = () => {
   // ── Helpers ─────────────────────────────────────────────────────────
   const setLine  = (rid: string, patch: Partial<DraftLine>) =>
     setLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...patch } : l)));
+  /* Conts — the qty, price, discount and Total boxes: a typed total works the price out (conts/poLineTotal.ts). */
+  const priceLine = (rid: string, patch: Partial<DraftLine>) =>
+    setLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...withTotal(l, patch) } : l)));
   const addLine  = () => setLines((prev) => [...prev, { ...newLine(), warehouseId: purchaseLocationId || undefined, deliveryDate: expectedAt || undefined }]);
   const dropLine = (rid: string) => setLines((prev) =>
-    prev.length === 1 ? [newLine()] : prev.filter((l) => l.rid !== rid),
+    prev.filter((l) => l.rid !== rid),
   );
+
+  // Lines carry the old creditor's supplier SKU and price: a different creditor keeps only the SKUs it also sells.
+  const changeCreditor = async (nextSupplierId: string) => {
+    if (nextSupplierId === supplierId) return;
+    /* Lines from Transfer from Production Order stay: they are raw materials still to buy, so moving them to another
+       creditor binds each one to it (as MRP's supplier pick does) and starts their price over. */
+    const filled = lines.filter((l) => l.itemCode.trim());
+    if (nextSupplierId && filled.length > 0 && filled.every((l) => l.productionMaterialId)) {
+      const nextCode = (suppliers.data ?? []).find((s) => s.id === nextSupplierId)?.code ?? null;
+      const followed = mainSupplierHolding(filled, nextCode);
+      if (followed) {
+        setDialog({
+          title: 'Main supplier stays',
+          body: 'These raw materials follow their main supplier ' + followed + '. Only materials with no main supplier can be bought from another supplier; change the main supplier on the item first.',
+        });
+        return;
+      }
+      const name = (suppliers.data ?? []).find((s) => s.id === nextSupplierId)?.name ?? 'this supplier';
+      const proceed = await serviceConfirm({
+        title: 'Change supplier?',
+        body: `The ${filled.length} raw material line${filled.length === 1 ? '' : 's'} move to ${name}. Each material is bound to ${name} and its price starts over from that supplier.`,
+        confirmLabel: 'Change supplier',
+      });
+      if (!proceed) return;
+      try {
+        await bindMaterialsTo(nextSupplierId, filled, (b) => bindSupplier.mutateAsync(b));
+      } catch (e) {
+        void notify({ title: 'Could not bind the materials', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+        return;
+      }
+      setLines((prev) => prev.map((l) => (l.productionMaterialId ? { ...l, bindingId: undefined, supplierSku: undefined, unitPriceSen: 0, priceTouched: false } : l)));
+      setPendingItemPick(null);
+      setSupplierId(nextSupplierId);
+      return;
+    }
+    if (nextSupplierId && filled.length > 0) {
+      let next: SupplierDetail;
+      try {
+        next = await fetchSupplierDetail(nextSupplierId);
+      } catch (e) {
+        void notify({ title: 'Could not load the supplier’s items', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+        return;
+      }
+      const { supplier: nextSupplier, bindings: nextBindings } = next;
+      const { kept, removed } = rematchLinesToCreditor(
+        lines, nextBindings, pickableBindings(nextBindings, allSkus.data ?? []), nextSupplier.code,
+      );
+      const proceed = await serviceConfirm({
+        title: 'Change supplier?',
+        body: <CreditorRematchSummary creditorName={nextSupplier.name} kept={kept} removed={removed} />,
+        confirmLabel: removed.length > 0 ? `Change and remove ${removed.length}` : 'Change supplier',
+        danger: removed.length > 0,
+      });
+      if (!proceed) return;
+      setLines(kept);
+      setPendingItemPick(null);
+      setSupplierId(nextSupplierId);
+      return;
+    }
+    if (lines.length > 0) {
+      const proceed = await serviceConfirm({
+        title: nextSupplierId ? 'Change supplier?' : 'Remove supplier?',
+        body: `The ${lines.length} item line${lines.length === 1 ? '' : 's'} below will be removed, because their supplier SKU and price belong to the current supplier.`,
+        confirmLabel: 'Remove lines',
+        danger: true,
+      });
+      if (!proceed) return;
+      setLines([]);
+      setPendingItemPick(null);
+    }
+    setSupplierId(nextSupplierId);
+  };
+
+  const [itemPicker, setItemPicker] = useState<ItemPickerTarget | null>(null);
+  const isItemPickerOpen = itemPicker !== null;
+  const isSupplierScoped = Boolean(supplierId) && pickable.length > 0;
+  const skusWithMainCost = useMfgProducts({ withMain: true, enabled: isItemPickerOpen && !isSupplierScoped });
+  const itemPickerRows = useMemo<ItemPickerRow[]>(() => {
+    const skus = allSkus.data ?? [];
+    if (isSupplierScoped) {
+      const skuByCode = new Map(skus.map((p) => [p.code, p]));
+      return sortByText(pickable).map((b) => {
+        const sku = skuByCode.get(b.item_code);
+        return {
+          key: b.id, code: b.item_code, name: b.material_name, supplierSku: b.supplier_sku,
+          categoryLabel: sku ? mfgCategoryLabel(sku.category) : 'Other',
+          priceLabel: fmtRm(b.unit_price_sen, b.currency), uom: sku?.uom ?? undefined,
+        };
+      });
+    }
+    const withMainByCode = new Map((skusWithMainCost.data ?? []).map((p) => [p.code, p]));
+    return sortByText(skus).map((p) => {
+      const withMain = withMainByCode.get(p.code);
+      const mainCostSen = withMain?.mainCostSen;
+      return {
+        // No supplier chosen yet: every supplier's SKU is shown and searched.
+        key: p.id, code: p.code, name: p.name, supplierSku: withMain?.supplierSkus?.join(' · ') || undefined,
+        categoryLabel: mfgCategoryLabel(p.category), uom: p.uom ?? undefined,
+        priceLabel: mainCostSen == null ? undefined : fmtRm(mainCostSen, 'MYR'),
+      };
+    });
+  }, [isSupplierScoped, pickable, allSkus.data, skusWithMainCost.data]);
+
+  const pickedItemFields = ({ key, code }: ItemPickerRow): Partial<DraftLine> => {
+    const binding = isSupplierScoped ? pickable.find((b) => b.id === key) : undefined;
+    const sku = (allSkus.data ?? []).find((p) => p.code === code);
+    return {
+      itemCode: code,
+      materialName: binding?.material_name ?? sku?.name ?? '',
+      category: sku?.category.toLowerCase(),
+      bindingId: binding?.id,
+      materialKind: binding?.material_kind ?? 'mfg_product',
+      supplierSku: binding?.supplier_sku,
+      unitPriceSen: binding?.unit_price_sen ?? 0,
+      priceTouched: false,
+    };
+  };
+
+  const addPickedItem = (row: ItemPickerRow) => {
+    const line: DraftLine = {
+      ...newLine(),
+      warehouseId: purchaseLocationId || undefined,
+      deliveryDate: expectedAt || undefined,
+      ...pickedItemFields(row),
+    };
+    setLines((prev) => (prev.length === 1 && !prev[0].itemCode && !prev[0].materialName ? [line] : [...prev, line]));
+    // No supplier yet: the reverse lookup adopts the item's supplier, then the backfill effect fills the other lines.
+    if (!supplierId) setPendingItemPick({ rid: line.rid, code: row.code });
+  };
+
+  // Qty, discount, delivery date and remarks stay; the old item's options belong to the old item.
+  const replacePickedItem = (rid: string, row: ItemPickerRow) => {
+    setLine(rid, { ...pickedItemFields(row), variants: {} });
+    if (!supplierId) setPendingItemPick({ rid, code: row.code });
+  };
+  const [isPackagePickerOpen, setIsPackagePickerOpen] = useState(false);
+  const [packageAwaitingSupplier, setPackageAwaitingSupplier] = useState<{ code: string; lines: PackageLineOf[]; groups: PackageSupplierGroup[] } | null>(null);
+  const hasItemLines = lines.some((l) => l.itemCode.trim());
+  const canAddPackage = isSupplierScoped || (!supplierId && !hasItemLines);
+  const addPackageLinesFrom = (packageCode: string, packageLines: PackageLineOf[], supplierBindings: BindingRow[], expectedItemCodes?: ReadonlySet<string>) => {
+    const { picks, skipped } = packageLinesForSupplier(packageLines, supplierBindings);
+    const unexpectedSkips = expectedItemCodes ? skipped.filter((packageItem) => expectedItemCodes.has(packageItem.itemCode)) : skipped;
+    const skuByCode = new Map((allSkus.data ?? []).map((sku) => [sku.code, sku]));
+    const packageDraftLines: DraftLine[] = picks.map(({ binding, qty }) => ({
+      ...newLine(),
+      warehouseId: purchaseLocationId || undefined,
+      deliveryDate: expectedAt || undefined,
+      itemCode: binding.item_code,
+      materialName: binding.material_name,
+      category: skuByCode.get(binding.item_code)?.category.toLowerCase(),
+      bindingId: binding.id,
+      materialKind: binding.material_kind,
+      supplierSku: binding.supplier_sku,
+      unitPriceSen: binding.unit_price_sen,
+      qty,
+    }));
+    if (packageDraftLines.length) setLines((prev) => [...prev.filter((l) => l.itemCode || l.materialName), ...packageDraftLines]);
+    if (unexpectedSkips.length) {
+      void notify({
+        title: packageDraftLines.length ? `${packageCode}: ${unexpectedSkips.length} product(s) left out` : `${packageCode}: nothing from this supplier`,
+        body: `This supplier has no price for ${describePackageItems(unexpectedSkips)}. Put those on a PO to their own supplier.`,
+        tone: packageDraftLines.length ? 'info' : 'error',
+      });
+    }
+  };
+  const addPackageLines = async (hit: PackageHit) => {
+    setIsPackagePickerOpen(false);
+    try {
+      const expanded = await expandPackage(hit.id);
+      const packageLines = expanded.sections.flatMap((section) => section.lines);
+      if (supplierId) addPackageLinesFrom(hit.code, packageLines, pickable);
+      else setPackageAwaitingSupplier({ code: hit.code, lines: packageLines, groups: groupPackageLinesByMainSupplier(packageLines) });
+    } catch (e) {
+      void notify({ title: `Could not add ${hit.code}`, body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+    }
+  };
+  const addPackageForSupplier = async (chosenSupplierId: string) => {
+    if (!packageAwaitingSupplier) return;
+    const { code, lines: packageLines, groups } = packageAwaitingSupplier;
+    const chosenItemCodes = new Set(groups.find((group) => group.supplierId === chosenSupplierId)?.items.map((packageItem) => packageItem.itemCode) ?? []);
+    setPackageAwaitingSupplier(null);
+    try {
+      const chosen = await fetchSupplierDetail(chosenSupplierId);
+      setPendingItemPick(null);
+      setSupplierId(chosenSupplierId);
+      addPackageLinesFrom(code, packageLines, pickableBindings(chosen.bindings, allSkus.data ?? []), chosenItemCodes);
+    } catch (e) {
+      void notify({ title: `Could not add ${code}`, body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+    }
+  };
+  const replacingLineIndex = itemPicker?.mode === 'replace' ? lines.findIndex((l) => l.rid === itemPicker.rid) : -1;
 
   const pickBinding = (rid: string, b: BindingRow) => {
     setLine(rid, {
@@ -667,13 +1048,31 @@ export const PurchaseOrderNew = () => {
     ),
     [lines],
   );
+  const receiptTotals = useMemo(() => {
+    const grossSen = lines.reduce((sum, line) => sum + line.qty * line.unitPriceSen, 0);
+    return {
+      totalUnits: lines.reduce((sum, line) => sum + line.qty, 0),
+      grossSen,
+      discountSen: grossSen - subtotalSen,
+      netSen: subtotalSen,
+    };
+  }, [lines, subtotalSen]);
+  const areAllLinesCollapsed = lines.length > 0 && lines.every((line) => collapsedRids.has(line.rid));
+  const toggleLineCollapsed = (rid: string): void =>
+    setCollapsedRids((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(rid)) next.add(rid);
+      return next;
+    });
+  const toggleAllLinesCollapsed = (): void =>
+    setCollapsedRids(areAllLinesCollapsed ? new Set() : new Set(lines.map((line) => line.rid)));
 
   // Draft/Confirmed — asDraft saves the PO as DRAFT (review queue; no MRP
   // supply, no SO-quota lock) instead of a live SUBMITTED PO. Omitted/false
   // keeps the original "Create Purchase Order" -> SUBMITTED behaviour.
   const onSave = (asDraft = false) => {
     if (!supplierId) {
-      notify({ title: 'Pick a Creditor (supplier) first.', tone: 'error' });
+      notify({ title: 'Pick a supplier first.', tone: 'error' });
       return;
     }
     // Owner 2026-08-20 ("越松越好"): Expected Delivery must NOT block opening a PO.
@@ -730,6 +1129,8 @@ export const PurchaseOrderNew = () => {
       // line came from "From SO") so the API rolls po_qty_picked forward and
       // the line disappears from the From-SO picker.
       soItemId:       l.soItemId ?? null,
+      productionMaterialId: l.productionMaterialId ?? null,
+      projectId:      l.project ? undefined : l.projectId ?? undefined,
     }));
 
     const basePayload = {
@@ -737,6 +1138,7 @@ export const PurchaseOrderNew = () => {
       currency,
       poDate,
       expectedAt,
+      expectedAsap,
       /* Mig 0026 — supplier-revised header delivery dates. */
       supplierDeliveryDate2: supplierDeliveryDate2 || undefined,
       supplierDeliveryDate3: supplierDeliveryDate3 || undefined,
@@ -745,6 +1147,8 @@ export const PurchaseOrderNew = () => {
       purchaseLocationId,
       items,
       asDraft,
+      /* Lines from a sales order or a production order bring their own; the server saves the PO with it. */
+      projectId: linesProject ? undefined : projectId ?? undefined,
     };
 
     /* Over-convert soft-warn -> confirm -> replay (mirror of the confirmShortStock
@@ -766,6 +1170,15 @@ export const PurchaseOrderNew = () => {
                (a creditor code, a duplicate item to retire) is master data this
                buyer does not own. */
             await notifyAcNotSent(notify, res, 'Purchase order');
+            if (fromReceipt) {
+              try {
+                await authedFetch(`/accounting/petty-cash/receipts/${fromReceipt}/purchase-order`, { method: 'PUT', body: JSON.stringify({ purchaseOrderId: res.id }) });
+                removeScmHandoff('poFromReceipt');
+                rememberLocation(receiptFloatId.current, purchaseLocationId);
+              } catch (e) {
+                void notify({ title: 'The receipt does not name this PO yet', body: `The purchase order is saved. ${e instanceof Error ? e.message : ''}`.trim(), tone: 'error' });
+              }
+            }
             navigate(`/scm/purchase-orders/${res.id}`);
           },
           onError: async (err) => {
@@ -814,8 +1227,13 @@ export const PurchaseOrderNew = () => {
     })();
   };
 
+  const projectHint = linesProject ? `From the ${linesProject.from}.`
+    : !fromReceipt ? 'Default for every line. Each line can change it.'
+    : receiptProjects?.perLine ? 'Each line has its own, from the receipt.'
+    : receiptProjects?.po != null ? 'From the receipt.' : 'The receipt names no project.';
+
   return (
-    <div className="space-y-4">
+    <div className={`${layout.page} mx-auto w-full max-w-7xl space-y-4`}>
       <PageHeader back
         eyebrow="Procurement"
         title="New purchase order"
@@ -851,140 +1269,38 @@ export const PurchaseOrderNew = () => {
         }
       />
 
-      {/* Header card — 2-column grid */}
-      <section className={styles.card}>
-        <div className={styles.cardHeader}>
-          <h2 className={styles.cardTitle}>Header</h2>
+      <div className={layout.columns}>
+      <div className="min-w-0 space-y-4">
+      <PurchaseOrderHeaderCard
+        supplierId={supplierId}
+        creditorOptions={creditorOptions}
+        onCreditorChange={changeCreditor}
+        supplier={supplier}
+        currency={currency}
+        dates={{ poDate, expectedAt, supplierDate2: supplierDeliveryDate2, supplierDate3: supplierDeliveryDate3, supplierDate4: supplierDeliveryDate4 }}
+        onDateChange={(key, iso) => headerDateSetters[key](iso)}
+        expectedAsap={expectedAsap}
+        onExpectedAsapChange={(asap) => {
+          setExpectedAsap(asap);
+          // ASAP has no date, so the header date and every line's date go blank.
+          if (asap) { setExpectedAt(''); setLines((prev) => prev.map((l) => ({ ...l, deliveryDate: undefined }))); }
+        }}
+        purchaseLocationId={purchaseLocationId}
+        warehouseOptions={warehouseOptions}
+        onPurchaseLocationChange={setPurchaseLocationId}
+        project={{ value: projectId, onChange: setProjectId, fromLines: linesProject?.project.label ?? null, hint: projectHint }}
+        notes={notes}
+        onNotesChange={setNotes}
+      />
+
+      {newShop && !supplierId && (
+        <div style={{ padding: 'var(--space-3) var(--space-4)', background: 'var(--c-cream)', border: '1px solid var(--line)', borderRadius: 'var(--radius-md)', fontSize: 'var(--fs-13)', color: 'var(--fg)', display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+          <span style={{ flex: 1, minWidth: 240 }}>The receipt's shop <strong>{newShop.name}</strong> is not in the supplier list. Pick it above if it is there under another name, or add it.</span>
+          <Button variant="secondary" disabled={createSupplier.isPending} onClick={addShopAsCreditor}>
+            {createSupplier.isPending ? 'Adding…' : `Add ${newShop.name} as a new supplier`}
+          </Button>
         </div>
-        <div className={styles.cardBody}>
-          <div className={styles.formGrid2}>
-            {/* LEFT column */}
-            <label className={styles.field}>
-              <span className={`${styles.fieldLabel} ${styles.fieldLabelReq}`}>Creditor <span className={styles.req}>*</span></span>
-              {/* Type-to-search: a plain select over every supplier was a long scroll (Hookka #HK supplier picker, owner 8 Nov). */}
-              <SearchableSelect
-                value={supplierId}
-                onChange={setSupplierId}
-                options={sortByText(suppliers.data ?? []).map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` }))}
-                placeholder="Type a supplier code or name"
-                ariaLabel="Creditor"
-                className={styles.fieldInput}
-              />
-            </label>
-
-            {/* RIGHT column */}
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>P/O No</span>
-              <input
-                type="text"
-                readOnly
-                value="(assigned on Save)"
-                className={styles.fieldInput}
-                style={{ background: 'var(--c-cream)', color: 'var(--fg-muted)' }}
-              />
-            </label>
-
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>Name</span>
-              <input
-                type="text"
-                readOnly
-                value={supplier?.name ?? ''}
-                placeholder="(auto-filled when supplier selected)"
-                className={styles.fieldInput}
-                style={{ background: 'var(--c-cream)', color: 'var(--fg-muted)' }}
-              />
-            </label>
-            <label className={styles.field}>
-              <span className={`${styles.fieldLabel} ${styles.fieldLabelReq}`}>Date <span className={styles.req}>*</span></span>
-              <DateField fullWidth value={poDate} onChange={(iso) => setPoDate(iso)} className={styles.fieldInput}/>
-            </label>
-
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>Address</span>
-              <textarea
-                readOnly
-                value={[supplier?.address, supplier?.area, supplier?.postcode, supplier?.state, supplier?.country]
-                  .filter(Boolean).join(', ')}
-                placeholder="(auto-filled when supplier selected)"
-                className={styles.fieldInput}
-                style={{ background: 'var(--c-cream)', color: 'var(--fg-muted)', minHeight: 52, resize: 'vertical' }}
-                rows={3}
-              />
-            </label>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>Expected Delivery <span style={{ color: 'var(--fg-muted)', fontWeight: 400 }}>(defaults to today)</span></span>
-              <DateField fullWidth value={expectedAt} onChange={(iso) => setExpectedAt(iso)} className={styles.fieldInput}/>
-            </label>
-
-            {/* Mig 0026 — supplier-revised header delivery dates. Optional; the
-                supplier pushes the delivery back. Fan down to lines that don't
-                carry their own revised date. */}
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>Supplier Date 2</span>
-              <DateField fullWidth value={supplierDeliveryDate2} onChange={(iso) => setSupplierDeliveryDate2(iso)} className={styles.fieldInput}/>
-            </label>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>Supplier Date 3</span>
-              <DateField fullWidth value={supplierDeliveryDate3} onChange={(iso) => setSupplierDeliveryDate3(iso)} className={styles.fieldInput}/>
-            </label>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>Supplier Date 4</span>
-              <DateField fullWidth value={supplierDeliveryDate4} onChange={(iso) => setSupplierDeliveryDate4(iso)} className={styles.fieldInput}/>
-            </label>
-
-            <label className={styles.field}>
-              <span className={`${styles.fieldLabel} ${styles.fieldLabelReq}`}>Purchase Location <span className={styles.req}>*</span></span>
-              <select
-                value={purchaseLocationId}
-                onChange={(e) => setPurchaseLocationId(e.target.value)}
-                className={styles.fieldInput}
-                required
-              >
-                <option value="">— Pick a warehouse —</option>
-                {sortByText(warehouses.data ?? []).map((w) => (
-                  <option key={w.id} value={w.id}>{w.code}</option>
-                ))}
-              </select>
-              <span style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)' }}>
-                Default ship-to warehouse for every line; each line can override below.
-              </span>
-            </label>
-            <label className={styles.field}>
-              <span className={styles.fieldLabel}>Notes</span>
-              <textarea
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Free text — supplier instructions, internal notes…"
-                className={styles.fieldInput}
-                rows={3}
-                style={{ minHeight: 52, resize: 'vertical' }}
-              />
-            </label>
-          </div>
-
-          {supplier && (
-            <div style={{
-              marginTop: 'var(--space-3)',
-              background: 'var(--c-cream)',
-              border: '1px solid var(--line)',
-              borderRadius: 'var(--radius-md)',
-              padding: 'var(--space-2) var(--space-3)',
-              fontSize: 'var(--fs-12)',
-              color: 'var(--fg-muted)',
-              display: 'flex',
-              gap: 'var(--space-4)',
-              flexWrap: 'wrap',
-            }}>
-              {supplier.contact_person && <span>Contact: <strong>{supplier.contact_person}</strong></span>}
-              {supplier.phone          && <span>Phone: <strong>{formatPhone(supplier.phone)}</strong></span>}
-              {supplier.email          && <span>Email: <strong>{supplier.email}</strong></span>}
-              {supplier.payment_terms  && <span>Terms: <strong>{supplier.payment_terms}</strong></span>}
-              <span>Currency: <strong>{currency}</strong></span>
-            </div>
-          )}
-        </div>
-      </section>
+      )}
 
       {/* Item-first lookup hint — only renders when commander picked an item
           before a supplier and the reverse lookup found >1 bound suppliers
@@ -998,12 +1314,11 @@ export const PurchaseOrderNew = () => {
               padding: 'var(--space-3) var(--space-4)',
               background: 'var(--c-cream)',
               border: '1px solid var(--line)',
-              borderLeft: '3px solid var(--fg-muted)',
               borderRadius: 'var(--radius-md)',
               fontSize: 'var(--fs-13)',
               color: 'var(--fg)',
             }}>
-              <strong style={{ fontFamily: 'var(--font-mono)' }}>{pendingItemPick.code}</strong> isn't bound to any supplier yet. Pick any Creditor above for a one-off purchase, or add a binding from the supplier detail page first.
+              <strong style={{ fontFamily: 'var(--font-mono)' }}>{pendingItemPick.code}</strong> isn't bound to any supplier yet. Pick any supplier above for a one-off purchase, or add a binding from the supplier detail page first.
             </div>
           );
         }
@@ -1052,23 +1367,33 @@ export const PurchaseOrderNew = () => {
       {/* Items card */}
       <section className={styles.card}>
         <div className={styles.cardHeader}>
-          <h2 className={styles.cardTitle}>Items</h2>
-          <span style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
-            {/* "Pick any item from 0 SKUs" was printed while the catalogue was still loading or had failed (owner,
-                19 Nov 2026), which reads as an empty catalogue. */}
-            {allSkus.isLoading
-              ? 'Loading items…'
-              : allSkus.isError
-              ? "The item list couldn't be loaded — refresh the page to try again."
-              : supplierId
-              ? (pickable.length > 0
-                  ? `${pickable.length} item(s) bound to this supplier — picker filters to these`
-                  // PR — Commander 2026-05-28: a supplier with no SKU bindings used
-                  // to leave the Item Code picker empty (dead field). Fall back to
-                  // the full catalogue so a one-off purchase is still pickable.
-                  : `No SKUs bound to this supplier yet — picker shows all ${(allSkus.data ?? []).length} SKUs (one-off purchase)`)
-              : `Pick any item from ${(allSkus.data ?? []).length} SKUs — supplier auto-narrows`}
-          </span>
+          <h2 className={styles.cardTitle} style={{ whiteSpace: 'nowrap' }}>Items ({lines.length})</h2>
+          {/* "Pick any item from 0 SKUs" was printed while the catalogue was still loading or had failed (owner,
+              19 Nov 2026), which reads as an empty catalogue. */}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {lines.length > 0 && (
+              <Button variant="ghost" size="md" onClick={toggleAllLinesCollapsed} style={{ minHeight: 44 }}>
+                {areAllLinesCollapsed ? <ChevronsUpDown {...ICON} /> : <ChevronsDownUp {...ICON} />}
+                {areAllLinesCollapsed ? 'Expand all' : 'Collapse all'}
+              </Button>
+            )}
+            {allSkus.isError ? (
+              <span style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
+                The item list couldn't be loaded — refresh the page to try again.
+              </span>
+            ) : (
+              <Button variant="secondary" size="md" onClick={() => setItemPicker({ mode: 'add' })} disabled={allSkus.isLoading} style={{ minHeight: 44 }}>
+                <Plus {...ICON} /> {allSkus.isLoading ? 'Loading items…' : isSupplierScoped ? 'Add items from supplier' : 'Add items'}
+              </Button>
+            )}
+            <Button variant="secondary" size="md" onClick={() => setIsPackagePickerOpen(true)} disabled={!canAddPackage} title={canAddPackage ? undefined : 'Choose the supplier first'} style={{ minHeight: 44 }}>
+              <Package {...ICON} /> From package
+            </Button>
+            <PackagePickerDialog open={isPackagePickerOpen} onClose={() => setIsPackagePickerOpen(false)} onPick={(hit) => { void addPackageLines(hit); }} />
+            <PoPackageSupplierDialog packageCode={packageAwaitingSupplier?.code ?? null} groups={packageAwaitingSupplier?.groups ?? []}
+              supplierNameOf={(id) => (suppliers.data ?? []).find((supplier) => supplier.id === id)?.name ?? 'Unknown supplier'}
+              onPick={(id) => { void addPackageForSupplier(id); }} onClose={() => setPackageAwaitingSupplier(null)} />
+          </div>
         </div>
         <div className={styles.cardBody} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
           {/* PR #129 — Card-per-line layout. Commander 2026-05-26: "其实有很
@@ -1077,7 +1402,21 @@ export const PurchaseOrderNew = () => {
               (same shape as SoLineCard from PR #125). Each card has 4
               sections: identity (item + supplier code), description,
               variants (per category), pricing. */}
-          {lines.map((l, idx) => {
+          {lines.length === 0 && (
+            <div style={{
+              border: '1px dashed var(--line-strong)',
+              borderRadius: 'var(--radius-lg)',
+              background: 'var(--c-cream)',
+              padding: 'var(--space-6) var(--space-4)',
+              textAlign: 'center',
+              color: 'var(--fg-muted)',
+              fontSize: 'var(--fs-14)',
+            }}>
+              No items yet. Use {isSupplierScoped ? 'Add items from supplier' : 'Add items'} to pick them, or Add line to type one in.
+            </div>
+          )}
+          {lines.map((l, idx) => (
+            <PoLineMemo key={l.rid} deps={[l, idx, supplierId, pickable, currency, maint, fabrics, specialsPools, allSkus.data, allSkus.isLoading, warehouses.data, collapsedRids.has(l.rid)]} render={() => {
             const lineTotalSen = Math.max(0, l.qty * l.unitPriceSen - (l.discountSen ?? 0));
             const categoryLabel = l.category?.toUpperCase() ?? 'UNSET';
             // PR #135 — drop mattress from the variant editor list.
@@ -1085,7 +1424,8 @@ export const PurchaseOrderNew = () => {
             // 出来呢？不需要带出来啊". For mattress SKUs the size + branding
             // are already encoded in the SKU code itself (e.g. "HAPPI.S
             // DEWCOOL MATT (S)"), so the editor was just visual noise.
-            const showVariants  = showsVariantEditor(l.category) && maint;
+            const variantCategory = purchaseLineVariantCategory(l.category, (allSkus.data ?? []).find((sku) => sku.code === l.itemCode));
+            const showVariants  = showsVariantEditor(variantCategory) && maint;
             /* THE SPECIAL ORDER IS A SEPARATE QUESTION FROM THE VARIANT GRID,
                and the comment directly above is why this had to be said out
                loud: the owner removed the MATTRESS VARIANT editor in 2026-05
@@ -1105,128 +1445,56 @@ export const PurchaseOrderNew = () => {
               pickedSpecialCount: 0,
             });
 
+            const isLineCollapsed = collapsedRids.has(l.rid);
+
             return (
-              <div
+              <PoLineCardFrame
                 key={l.rid}
-                style={{
-                  background: 'var(--c-paper)',
-                  border: '1px solid var(--line)',
-                  borderRadius: 'var(--radius-lg)',
-                  padding: 'var(--space-4)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 'var(--space-3)',
-                }}
+                header={
+                  <PoLineHeader
+                    lineNumber={idx + 1}
+                    isCollapsed={isLineCollapsed}
+                    onToggleCollapsed={() => toggleLineCollapsed(l.rid)}
+                    badges={l.category ? <PoLineCategoryBadge label={categoryLabel} /> : null}
+                    summary={{
+                      itemCode: l.itemCode,
+                      description: l.materialName,
+                      qty: l.qty,
+                      unitPriceLabel: fmtRm(l.unitPriceSen, currency),
+                    }}
+                    totalLabel={fmtRm(lineTotalSen, currency)}
+                    removeButton={<PoLineRemoveButton lineNumber={idx + 1} onRemove={() => dropLine(l.rid)} />}
+                  />
+                }
               >
-                {/* Card header — Line N · category badge · line total · remove */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-3)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-                    <span style={{
-                      fontFamily: 'var(--font-button)',
-                      fontSize: 'var(--fs-12)',
-                      fontWeight: 700,
-                      letterSpacing: '0.10em',
-                      color: 'var(--fg-muted)',
-                    }}>
-                      LINE {idx + 1}
-                    </span>
-                    {l.category && (
-                      <span style={{
-                        fontFamily: 'var(--font-button)',
-                        fontSize: 'var(--fs-11)',
-                        fontWeight: 700,
-                        letterSpacing: '0.10em',
-                        padding: '2px 8px',
-                        borderRadius: 'var(--radius-pill)',
-                        background: 'rgba(166, 71, 30, 0.12)',
-                        color: 'var(--c-burnt)',
-                      }}>
-                        {categoryLabel}
-                      </span>
-                    )}
+                {l.soSourceLabel && (
+                  <div className={`truncate px-3 pt-2 text-xs font-semibold text-ink-muted ${isLineCollapsed ? 'pb-2' : ''}`}>
+                    {l.soSourceLabel}
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
-                    <span className={styles.previewPrice}>{fmtRm(lineTotalSen, currency)}</span>
+                )}
+                {!isLineCollapsed && (
+                <PoLineCardBody>
+                <div className={PO_LINE_IDENTITY_GRID}>
+                  <div className="flex min-w-0 flex-col gap-1 lg:col-span-3">
+                    <PoLineFieldLabel>Item Code</PoLineFieldLabel>
                     <button
                       type="button"
-                      onClick={() => dropLine(l.rid)}
-                      title="Remove line"
-                      style={{
-                        background: 'transparent',
-                        border: 'none',
-                        cursor: 'pointer',
-                        color: 'var(--c-festive-b, #B8331F)',
-                        padding: 4,
-                        display: 'inline-flex',
-                      }}
+                      onClick={() => setItemPicker({ mode: 'replace', rid: l.rid })}
+                      disabled={allSkus.isLoading}
+                      aria-label={`Line ${idx + 1} item code: ${l.itemCode || 'none'}. Change item`}
+                      className={`${styles.fieldInput} field-trigger ${PO_LINE_CONTROL} flex cursor-pointer items-center justify-between gap-2 text-left`}
+                      style={{ fontFamily: 'var(--font-mono)' }}
                     >
-                      <Trash2 {...ICON} />
+                      <span className={`truncate ${l.itemCode ? '' : 'text-ink-muted'}`}>
+                        {l.itemCode || 'Pick an item…'}
+                      </span>
+                      <ArrowRightLeft {...SM_ICON} aria-hidden className="shrink-0" />
                     </button>
                   </div>
-                </div>
-
-                {/* Identity row — Internal code + Supplier SKU side by side */}
-                <div className={styles.formGrid2}>
-                  <label className={styles.field}>
-                    <span className={styles.fieldLabel}>Item Code (Internal)</span>
+                  <PoLineField label="Supplier SKU" className="lg:col-span-3">
                     <input
                       type="text"
-                      list={`bindings-${l.rid}`}
-                      value={l.itemCode}
-                      onChange={(e) => {
-                        const code = e.target.value;
-                        // Bound match wins (autofills supplier SKU + price).
-                        const match = supplierId
-                          ? pickable.find((b) => b.item_code === code)
-                          : undefined;
-                        if (match) { pickBinding(l.rid, match); return; }
-                        // No binding (no supplier yet, OR supplier has no binding
-                        // for this code) → one-off line: pull name + category
-                        // from the master SKU list so the row isn't left blank.
-                        const sku = (allSkus.data ?? []).find((p) => p.code === code);
-                        setLine(l.rid, {
-                          itemCode: code,
-                          materialName: sku?.name ?? l.materialName,
-                          bindingId: undefined,
-                          category: sku?.category.toLowerCase() ?? categoryForCode(code),
-                        });
-                        // Reverse supplier lookup only matters before a supplier
-                        // is chosen; once one is picked we don't re-narrow.
-                        if (!supplierId) setPendingItemPick(code ? { rid: l.rid, code } : null);
-                      }}
-                      placeholder="Type or pick our internal SKU…"
-                      className={styles.fieldInput}
-                      style={{ fontFamily: 'var(--font-mono)' }}
-                    />
-                    <datalist id={`bindings-${l.rid}`}>
-                      {/* PR — Commander 2026-05-28: only show bound SKUs when the
-                          supplier actually HAS bindings; otherwise fall back to
-                          the full catalogue so the picker is never dead. */}
-                      {supplierId && pickable.length > 0
-                        ? sortByText(pickable).map((b) => (
-                            <option key={b.id} value={b.item_code}>
-                              {b.material_name} · {b.supplier_sku} · {fmtRm(b.unit_price_sen, b.currency)}
-                            </option>
-                          ))
-                        : sortByText(allSkus.data ?? []).map((p) => (
-                            <option key={p.id} value={p.code}>
-                              {p.name} · {mfgCategoryLabel(p.category)}
-                            </option>
-                          ))
-                      }
-                    </datalist>
-                  </label>
-                  <label className={styles.field}>
-                    <span className={styles.fieldLabel}>Supplier SKU</span>
-                    {/* PR #134 — Bi-directional picker: typing/picking a
-                        supplier_sku reverse-fills the matching binding's
-                        internal itemCode + name + price (same as
-                        picking from the Item Code side). Commander: "怎么
-                        不能选 Supplier Code 呢". Requires supplier picked
-                        first (we only know which bindings to search). */}
-                    <input
-                      type="text"
-                      list={`supplier-skus-${l.rid}`}
+                      list="po-new-supplier-skus"
                       value={l.supplierSku ?? ''}
                       onChange={(e) => {
                         const sku = e.target.value;
@@ -1244,44 +1512,20 @@ export const PurchaseOrderNew = () => {
                       placeholder={supplierId
                         ? 'Type or pick supplier’s code…'
                         : 'Pick a supplier first to enable picker'}
-                      className={styles.fieldInput}
+                      className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
                       style={{ fontFamily: 'var(--font-mono)' }}
                     />
-                    <datalist id={`supplier-skus-${l.rid}`}>
-                      {supplierId && sortByText(pickable).map((b) => (
-                        <option key={b.id} value={b.supplier_sku || ''}>
-                          {b.item_code} · {b.material_name} · {fmtRm(b.unit_price_sen, b.currency)}
-                        </option>
-                      ))}
-                    </datalist>
-                  </label>
+                  </PoLineField>
+                  <PoLineField label="Description" className="sm:col-span-2 lg:col-span-6">
+                    <input
+                      type="text"
+                      value={l.materialName}
+                      onChange={(changeEvent) => setLine(l.rid, { materialName: changeEvent.target.value })}
+                      placeholder="(auto-filled if bound, editable for one-off purchases)"
+                      className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
+                    />
+                  </PoLineField>
                 </div>
-
-                {/* Description — full width */}
-                <label className={styles.field}>
-                  <span className={styles.fieldLabel}>Description</span>
-                  <input
-                    type="text"
-                    value={l.materialName}
-                    onChange={(e) => setLine(l.rid, { materialName: e.target.value })}
-                    placeholder="(auto-filled if bound — editable for one-off purchases)"
-                    className={styles.fieldInput}
-                  />
-                </label>
-
-                {/* Remarks — full width. Same box PoLineCard renders on Edit,
-                    so a note typed on Create survives into the edit view rather
-                    than appearing only after someone re-opens the line. */}
-                <label className={styles.field}>
-                  <span className={styles.fieldLabel}>Remarks</span>
-                  <input
-                    type="text"
-                    value={l.notes ?? ''}
-                    onChange={(e) => setLine(l.rid, { notes: e.target.value })}
-                    placeholder="Type remarks…"
-                    className={styles.fieldInput}
-                  />
-                </label>
 
                 {/* Per-category variant editor (PR #126 logic, PR #129 card layout) */}
                 {specialSurface.block && (
@@ -1317,8 +1561,49 @@ export const PurchaseOrderNew = () => {
                       color: 'var(--fg-muted)',
                       marginBottom: 'var(--space-2)',
                     }}>
-                      {mfgCategoryLabel(l.category)} Variants
+                      {mfgCategoryLabel(variantCategory)} Variants
                     </div>
+
+                    {variantCategory === 'curtain' && (
+                      <div className={styles.formGrid4}>
+                        <label className={styles.field}>
+                          <span className={styles.fieldLabel}>Fabric 1</span>
+                          <select
+                            className={styles.fieldSelect}
+                            value={String(l.variants.fabricCode ?? '')}
+                            onChange={(changeEvent) => setVariant(l.rid, 'fabricCode', changeEvent.target.value)}
+                          >
+                            <option value="" disabled>Select…</option>
+                            {curtainFabricOptions(String(l.variants.fabricCode ?? '')).map((fabric) => (
+                              <option key={fabric.id} value={fabric.fabric_code}>
+                                {fabricOptionLabel(fabric)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <CurtainExtraFabrics
+                          codes={extraFabricCodesOf(l.variants)}
+                          onChangeCodes={(codes) => setVariant(l.rid, 'extraFabricCodes', codes)}
+                          renderPicker={(code, onPick, label) => (
+                            <label className={styles.field}>
+                              <span className={styles.fieldLabel}>{label}</span>
+                              <select
+                                className={styles.fieldSelect}
+                                value={code}
+                                onChange={(changeEvent) => onPick(changeEvent.target.value)}
+                              >
+                                <option value="" disabled>Select…</option>
+                                {curtainFabricOptions(code).map((fabric) => (
+                                  <option key={fabric.id} value={fabric.fabric_code}>
+                                    {fabricOptionLabel(fabric)}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
+                        />
+                      </div>
+                    )}
 
                     {/* BEDFRAME — Commander 2026-05-28: mirror the Sales Order
                         variant editor exactly — Fabrics · Gaps · Divan · Leg
@@ -1471,98 +1756,118 @@ export const PurchaseOrderNew = () => {
                   </div>
                 )}
 
-                {/* Pricing row — Qty · Unit Price · Discount · Delivery · Ship-to */}
-                <div className={styles.formGrid4} style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))' }}>
-                  <label className={styles.field}>
-                    <span className={styles.fieldLabel}>Qty</span>
+                <div className={PO_LINE_PRICING_GRID}>
+                  <PoLineField label="Qty" className="lg:col-span-1">
                     <NumberInput
                       value={l.qty}
                       sign="unsigned"
                       decimal={false}
-                      onValueChange={(n) => setLine(l.rid, { qty: n ?? 0 })}
-                      className={styles.fieldInput}
+                      onValueChange={(n) => priceLine(l.rid, { qty: n ?? 0 })}
+                      className={`${styles.fieldInput} ${PO_LINE_CONTROL} tabular-nums`}
                       style={{ textAlign: 'right' }}
                     />
-                  </label>
-                  <label className={styles.field}>
-                    <span className={styles.fieldLabel}>Unit Price ({currency})</span>
-                    {/* MoneyInput — free typing, no mid-keystroke reformat
-                        (Commander "500→5" fix). Phase 3 — manual edit wins:
-                        flag priceTouched so supplier-price auto-fill stops
-                        overwriting this line. */}
+                  </PoLineField>
+                  <PoLineField label={`Unit Price (${currency})`} className="lg:col-span-2">
                     <MoneyInput
                       bare
                       valueSen={l.unitPriceSen}
-                      onCommit={(sen) => setLine(l.rid, { unitPriceSen: sen ?? 0, priceTouched: true })}
-                      inputClassName={styles.fieldInput}
+                      onCommit={(sen) => priceLine(l.rid, { unitPriceSen: sen ?? 0, priceTouched: true })}
+                      inputClassName={`${styles.fieldInput} ${PO_LINE_CONTROL} tabular-nums`}
                       selectOnFocus
                     />
-                  </label>
-                  <label className={styles.field}>
-                    <span className={styles.fieldLabel}>Discount ({currency})</span>
+                  </PoLineField>
+                  <PoLineField label={`Discount (${currency})`} className="lg:col-span-2">
                     <DiscountInput
                       bare
                       valueSen={l.discountSen ?? 0}
                       baseSen={l.qty * l.unitPriceSen}
-                      onCommit={(sen) => setLine(l.rid, { discountSen: sen ?? 0 })}
-                      inputClassName={styles.fieldInput}
+                      onCommit={(sen) => priceLine(l.rid, { discountSen: sen ?? 0 })}
+                      inputClassName={`${styles.fieldInput} ${PO_LINE_CONTROL} tabular-nums`}
                       selectOnFocus
                       currency={currency}
                     />
-                  </label>
-                  <label className={styles.field}>
-                    <span className={styles.fieldLabel}>Delivery Date</span>
+                  </PoLineField>
+                  <PoLineTotalField lineNumber={idx + 1} line={l} currency={currency} onTotal={(totalSen) => priceLine(l.rid, { totalSen })} />
+                  <PoLineField label="Delivery Date" className="lg:col-span-2">
                     <DateField
                       fullWidth
                       value={l.deliveryDate ?? ''}
                       onChange={(iso) => setLine(l.rid, { deliveryDate: iso })}
-                      className={styles.fieldInput}
+                      className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
                     />
-                  </label>
-                  <label className={styles.field}>
-                    <span className={styles.fieldLabel}>Ship-to Location</span>
+                  </PoLineField>
+                  <PoLineField label="Ship-to" className="col-span-2 lg:col-span-3">
                     <select
                       value={l.warehouseId ?? ''}
                       onChange={(e) => setLine(l.rid, { warehouseId: e.target.value })}
-                      className={styles.fieldInput}
+                      className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
                     >
                       <option value="">— Inherit Purchase Location —</option>
                       {sortByText(warehouses.data ?? []).map((w) => (
                         <option key={w.id} value={w.id}>{w.code}</option>
                       ))}
                     </select>
-                  </label>
+                  </PoLineField>
+                  <PoLineProjectField
+                    lineNumber={idx + 1}
+                    value={l.projectId ?? null}
+                    orderProject={l.project?.label ?? null}
+                    onChange={(chosen) => setLine(l.rid, { projectId: chosen })}
+                  />
+                  <PoLineField label="Remarks" className="col-span-2 lg:col-span-7">
+                    <input
+                      type="text"
+                      value={l.notes ?? ''}
+                      onChange={(changeEvent) => setLine(l.rid, { notes: changeEvent.target.value })}
+                      placeholder="Type remarks…"
+                      className={`${styles.fieldInput} ${PO_LINE_CONTROL}`}
+                    />
+                  </PoLineField>
                 </div>
-              </div>
+                </PoLineCardBody>
+                )}
+              </PoLineCardFrame>
             );
-          })}
+          }} />
+          ))}
 
+          <datalist id="po-new-supplier-skus">{supplierId && supplierSkuOptions}</datalist>
           <AddLineButton variant="block" onClick={addLine} />
         </div>
       </section>
-
-      {/* Totals card aligned right — lg:pr-32 clears the fixed FAB cluster. */}
-      <div className="lg:pr-32" style={{ display: 'flex', justifyContent: 'flex-end' }}>
-        <section className={styles.card} style={{ maxWidth: 360, width: '100%' }}>
-          <div className={styles.cardBody}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--fs-14)', marginBottom: 'var(--space-2)' }}>
-              <span>Subtotal</span>
-              <span style={{ fontFamily: 'var(--font-mono)' }}>{fmtRm(subtotalSen, currency)}</span>
-            </div>
-            <div style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              fontSize: 'var(--fs-16)',
-              fontWeight: 700,
-              borderTop: '1px solid var(--line)',
-              paddingTop: 'var(--space-2)',
-            }}>
-              <span>Total</span>
-              <span style={{ fontFamily: 'var(--font-mono)' }}>{fmtRm(subtotalSen, currency)}</span>
-            </div>
-          </div>
-        </section>
       </div>
+
+      <PurchaseOrderReceiptPanel
+        meta={{
+          creditorLabel: supplier ? `${supplier.code} · ${supplier.name}` : null,
+          poDate,
+          expectedAt: expectedAsap ? 'ASAP' : expectedAt,
+          purchaseLocationLabel: warehouseOptions.find((option) => option.value === purchaseLocationId)?.label ?? null,
+          currency,
+        }}
+        lines={lines.map((line) => ({
+          rid: line.rid,
+          itemCode: line.itemCode,
+          description: line.materialName,
+          qty: line.qty,
+          lineTotalSen: Math.max(0, line.qty * line.unitPriceSen - (line.discountSen ?? 0)),
+        }))}
+        totals={receiptTotals}
+      />
+      </div>
+      {itemPicker && (
+        <ItemPickerDialog
+          mode={itemPicker.mode}
+          title={replacingLineIndex >= 0 ? `Change item · Line ${replacingLineIndex + 1}` : 'Select items'}
+          currentCode={lines[replacingLineIndex]?.itemCode}
+          subtitle={isSupplierScoped
+            ? `${supplier?.code ?? ''} · ${supplier?.name ?? ''} · ${pickable.length} items offered`
+            : `All ${itemPickerRows.length} SKUs · pick a supplier first to see only theirs with prices`}
+          rows={itemPickerRows}
+          onPick={(row) => (itemPicker.mode === 'replace' ? replacePickedItem(itemPicker.rid, row) : addPickedItem(row))}
+          onClose={() => setItemPicker(null)}
+        />
+      )}
 
       {/* BUG 2 — one-supplier-per-PO guard surfaced in-app (no window.alert). */}
       {dialog && (

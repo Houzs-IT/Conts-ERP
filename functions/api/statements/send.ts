@@ -4,6 +4,7 @@ import { requireSession } from '../../_lib/auth';
 import { notify } from '../../_lib/notify';
 import { auditMany } from '../../_lib/history';
 import { bankAccountsReady, extraLast4Sql } from '../../_lib/ownerBank';
+import { statementsPaidBy } from '../../_lib/ownersOwed';
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
@@ -26,6 +27,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     WHERE id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND state = 'finalised' RETURNING id`, new Date().toISOString(), JSON.stringify(asked.map(r => r.id)))).map(r => r.id)) : new Set<string>();
   const notFinal = rows.filter(r => !changed.has(r.id));
   const sendable = rows.filter(r => changed.has(r.id));
+  // Marked sent, but the email has not gone out: named, so nobody believes the owner has it (drill, 25 Dec 2026).
+  const notEmailed: { id: string; reason: string }[] = [];
 
   if (sendable.length) {
     // The database side in a handful of writes for the whole selection (a month is about 100 owners); it was
@@ -44,7 +47,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       WHERE s.id IN (SELECT jsonb_array_elements_text(?::text::jsonb))`, ids);
     const byId = new Map(info.map(x => [x.id, x]));
     // A sent statement gets its payout row straight away. With no bank details on file it starts as failed, so finance sees it.
-    const payouts = sendable.map(r => byId.get(r.id)).filter((p): p is NonNullable<typeof p> => !!p && !p.has_payout).map(p => {
+    // None for one a payment voucher pays (Paid on the Unit report): its money has gone.
+    const paidBy = await statementsPaidBy(env, sendable.map(r => r.id));
+    const payouts = sendable.map(r => byId.get(r.id)).filter((p): p is NonNullable<typeof p> => !!p && !p.has_payout && !paidBy.has(p.id)).map(p => {
       const last4 = p.bank_account_last4 || p.extra_last4;
       return {
         id: crypto.randomUUID(), statement_id: p.id, owner_id: p.owner_id, amount: p.net_payout, state: last4 ? 'pending' : 'failed',
@@ -62,7 +67,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     for (const r of sendable) {
       const owner = byId.get(r.id);
       if (!owner) continue;
-      await notify(env, {
+      const mail = await notify(env, {
         template: 'owner.statement_ready',
         recipient: owner.email,
         channel: 'email',
@@ -70,6 +75,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
         body: `Your statement is ready. Net payout ${rmText(owner.net_payout)}. Sign in to the owner portal to see every line.`,
         entityTable: 'owner_statements', entityId: r.id,
       });
+      if (mail.state !== 'sent') notEmailed.push({ id: r.id, reason: mail.reason ?? (mail.state === 'queued' ? 'Waiting to be sent.' : 'The email could not be sent.') });
     }
   }
 
@@ -77,5 +83,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   return json({
     sent: sendable.length,
     failed: notFinal.map(r => ({ id: r.id, reason: 'Not sent. This statement is still a draft. Mark it final first.' })),
+    notEmailed,
   });
 };

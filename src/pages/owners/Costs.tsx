@@ -87,7 +87,8 @@ interface UtilityAccount { accountId: string; unitId: string; kind: string; acco
  *  maintenance fee, a clean or repair with no job, other fees), the same flow whoever paid it. The bill date is
  *  required: it decides the month and the owner statement the cost lands on. A utility bill takes the unit's account
  *  number (Details tab) as its reference, as the monthly utility bills screen does, so both read as the same bill.
- *  Recorded to the unit (POST /api/expenses); only what the owner pays is deducted. The condo's maintenance fee comes
+ *  Recorded to the unit (POST /api/expenses); only what the owner pays is deducted. A utility bill the company has paid
+ *  already ("Already paid", with the day) is charged the same way but sends no payment request. The condo's maintenance fee comes
  *  off after the operator's share (the owner's report lists it below "Payout Before O2 Adjustment"), so it is an owner
  *  charge (POST /api/owners/:id/adjustments, with the approval and audit of any owner charge), offered only to those
  *  who may add owner charges. */
@@ -106,6 +107,10 @@ export function BillModal({ units, defaultUnitId, ownerId, canAdjust, month, onC
   const [description, setDescription] = useState('');
   const [receipt, setReceipt] = useState<File | null>(null);
   const [ownerPaid, setOwnerPaid] = useState(false);
+  /* "Already paid" (chew, 8 Dec 2026): the company has paid this utility bill already, so it is charged as usual but no
+     payment request goes to finance; the day it was paid is kept on the bill (Accounts payable shows it). */
+  const [alreadyPaid, setAlreadyPaid] = useState(false);
+  const [paidOn, setPaidOn] = useState(today);
   /* The part the owner bears alone, after the share (chew, 19 Nov 2026): a shared utility bill only. */
   const [ownerPart, setOwnerPart] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -118,7 +123,10 @@ export function BillModal({ units, defaultUnitId, ownerId, canAdjust, month, onC
   const picked = UTILITY.has(category) && account !== '' ? accounts.find(a => a.accountId === account) ?? accounts[0] : undefined;
   const fee = category === 'building_fee';
   const needsReceipt = !fee && receiptRequired(category, chargeTo);
-  const ok = !!unitId && amount != null && amount > 0 && validDay && (!needsReceipt || !!receipt) && !(ownerPart != null && ownerPart > 0 && amount != null && ownerPart > amount);
+  const paidAlready = UTILITY.has(category) && !ownerPaid && alreadyPaid;
+  const paidOnOk = ISO_DAY.test(paidOn) && paidOn <= today;
+  const ok = !!unitId && amount != null && amount > 0 && validDay && (!needsReceipt || !!receipt) && !(ownerPart != null && ownerPart > 0 && amount != null && ownerPart > amount)
+    && (!paidAlready || paidOnOk);
   const kinds = canAdjust ? BILL_KINDS : BILL_KINDS.filter(k => k.value !== 'building_fee');
   const kind = shortKind(BILL_KINDS.find(k => k.value === category)?.label ?? category);
   const payer = PAYERS.find(p => p.value === chargeTo);
@@ -152,13 +160,14 @@ export function BillModal({ units, defaultUnitId, ownerId, canAdjust, month, onC
         unitId, category, amount, incurredOn, chargeTo, reference: picked?.accountNo || reference.trim() || null, description: text, receiptDocumentId,
         ...(UTILITY.has(category) ? { ownerPaid } : {}),
         ...(ownPart ? { ownerPartSen: ownPart } : {}),
+        ...(paidAlready ? { paidAt: paidOn } : {}),
       });
       if (isStaged(res)) { toast(stagedToast(res)); void refreshNavCounts(); onSaved(); onClose(); return; }
       // A utility bill the company pays goes to finance as a payment request (chew, 5 Nov 2026; SOP 3.10).
       const requests = await sendUtilityRequests((res as { toPay?: ToPay[] } | null)?.toPay);
       const sentNote = requestsNote(requests);
       const notice = (res as { notice?: string | null } | null)?.notice;
-      toast({ tone: requests.failed.length ? 'warning' : notice ? 'info' : 'success', title: 'Bill recorded.', body: `${notice ?? `${kind}, ${monthLabel(billMonth)}.`} ${chargeTo === 'owner' ? 'The owner statement deducts it before the operator\'s share.' : `${PAYER_LABEL[chargeTo] ?? chargeTo} pays: not on the owner statement.`}${ownerPaid && UTILITY.has(category) ? ' The owner paid it, so it goes back to them as O2.' : ''}${sentNote ? ` ${sentNote}` : ''}` });
+      toast({ tone: requests.failed.length ? 'warning' : notice ? 'info' : 'success', title: 'Bill recorded.', body: `${notice ?? `${kind}, ${monthLabel(billMonth)}.`} ${chargeTo === 'owner' ? 'The owner statement deducts it before the operator\'s share.' : `${PAYER_LABEL[chargeTo] ?? chargeTo} pays: not on the owner statement.`}${ownerPaid && UTILITY.has(category) ? ' The owner paid it, so it goes back to them as O2.' : ''}${paidAlready ? ' Already paid: no payment request sent to finance.' : ''}${sentNote ? ` ${sentNote}` : ''}` });
       onSaved(); onClose();
     } catch (e) {
       if (e instanceof ApiFailure && e.fields) setFields(e.fields);
@@ -174,7 +183,7 @@ export function BillModal({ units, defaultUnitId, ownerId, canAdjust, month, onC
             : 'A bill or cost on the unit. The bill date decides its month; a bill for a month whose deductions are locked, or a utility bill for a month whose statement is already final, goes on the next open statement.'}
       footer={<>
           <Button size="sm" variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button size="sm" variant="primary" loading={busy} disabled={!ok} disabledReason={needsReceipt && !receipt && amount && validDay ? 'Attach the receipt: the owner pays this bill' : 'Pick the bill and enter the amount and bill date'} onClick={() => void save()}>Add bill</Button>
+          <Button size="sm" variant="primary" loading={busy} disabled={!ok} disabledReason={needsReceipt && !receipt && amount && validDay ? 'Attach the receipt: the owner pays this bill' : paidAlready && !paidOnOk && amount && validDay ? 'Pick the day it was paid: today or before' : 'Pick the bill and enter the amount and bill date'} onClick={() => void save()}>Add bill</Button>
       </>}>
           {units.length > 1 && <Select showLabel size="md" label="Unit" value={unitId} onChange={v => { setUnitId(v); setAccount(null); }} options={units.map(u => ({ value: u.id, label: personName(u.label) }))} />}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -189,6 +198,17 @@ export function BillModal({ units, defaultUnitId, ownerId, canAdjust, month, onC
           </div>
           {!fee && payer && <p className="m-0 -mt-1 text-meta text-muted-ink">{payer.help}</p>}
           {UTILITY.has(category) && <OwnerPaidTick label={`${kind} ${monthLabel(billMonth)}`} checked={ownerPaid} onChange={setOwnerPaid} />}
+          {UTILITY.has(category) && !ownerPaid && (
+            <label className="col-span-full inline-flex items-center gap-2 text-meta text-ink cursor-pointer select-none">
+              <input type="checkbox" aria-label={`Already paid: ${kind} ${monthLabel(billMonth)}`} checked={alreadyPaid} onChange={e => setAlreadyPaid(e.target.checked)} />
+              Already paid <span className="text-muted-ink">(recorded as usual; no payment request to finance)</span>
+            </label>
+          )}
+          {paidAlready && (
+            <DateField label="Paid on" value={paidOn} onChange={setPaidOn} max={today}
+              error={fields.paidAt ?? (ISO_DAY.test(paidOn) ? undefined : 'Pick the day it was paid.')}
+              help="The day the company paid this bill. Finance is not asked to pay it again." />
+          )}
           {takesOwnPart && (
             <MoneyInput label="Owner's own part (RM, optional)" placeholder="0.00" valueSen={ownerPart} onChangeSen={setOwnerPart}
               error={fields.ownerPartSen ?? (partTooBig ? "More than the bill." : undefined)}
@@ -407,8 +427,10 @@ export function CostTotals({ lines }: { lines: CostLine[] }) {
  *  functions/_lib/unitCosts.ts, the rows and month rule the owner statement uses). Costs arrive three ways: a finished
  *  cleaning job, a maintenance job on its billing date, and Add a bill (utilities, the condo fee, anything else). The
  *  cards total the table. Finished cleans that carry no cost are offered to charge. */
-export function UnitCostsCard({ unitId, ownerId, unitLabel, canEdit, cleaningPrice, deepCleaningPrice, legacyCosts, onChanged, month: shownMonth }: {
+export function UnitCostsCard({ unitId, ownerId, unitLabel, canEdit, cleaningPrice, deepCleaningPrice, passKeyFee, needsPassKey, legacyCosts, onChanged, month: shownMonth }: {
   unitId: string; ownerId: string; unitLabel: string; canEdit: boolean; cleaningPrice: number | null | undefined; deepCleaningPrice?: number | null;
+  /** What the owner pays per pass key (sen); offered where the building needs pass keys, or once a fee is set. */
+  passKeyFee?: number | null; needsPassKey?: boolean;
   legacyCosts: { category: string; amount: number }[]; onChanged: () => void;
   /** The month to show, when the page around the card picks it (unit Financials); without it the card steps its own. */
   month?: string;
@@ -500,6 +522,7 @@ export function UnitCostsCard({ unitId, ownerId, unitLabel, canEdit, cleaningPri
       )}
       <div className="px-5 pb-5">
         <CleaningPrice unitId={unitId} price={cleaningPrice} deepPrice={deepCleaningPrice} legacy={legacyCosts} canEdit={canEdit} onSaved={onChanged} />
+        {(needsPassKey || (passKeyFee ?? 0) > 0) && <PassKeyFee unitId={unitId} fee={passKeyFee} canEdit={canEdit} onSaved={changed} />}
       </div>
       {modal === 'bill' && <BillModal units={[{ id: unitId, label: unitLabel }]} defaultUnitId={unitId} ownerId={ownerId} canAdjust={!!data?.canChangeAdjustments}
         month={month} onClose={() => setModal(null)} onSaved={changed} />}
@@ -569,6 +592,38 @@ function CleaningPrice({ unitId, price, deepPrice, legacy, canEdit, onSaved }: {
       </div>
       <span className="text-meta text-muted-ink">Charged to the unit, owner pays, when a clean of that type is finished.{!current || !currentDeep ? ' A price not set falls back to the last price used on this unit, or the default in Settings.' : ''}</span>
       {notDeductedNote}
+    </div>
+  );
+}
+
+/** What the owner pays each time a guest's pass key is handed over (units.pass_key_fee, migration 0441; chew, 4 Dec 2026).
+ *  A Pass key job on the unit marked done charges it once, owner pays, dated the check-in day (functions/_lib/passKeyJobs.ts). */
+function PassKeyFee({ unitId, fee, canEdit, onSaved }: { unitId: string; fee: number | null | undefined; canEdit: boolean; onSaved: () => void }) {
+  const toast = useToast();
+  const current = fee && fee > 0 ? fee : null;
+  const [draft, setDraft] = useState<number | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const shown = draft === undefined ? current : draft;
+  const dirty = draft !== undefined && (draft || null) !== current;
+  async function save() {
+    setBusy(true);
+    try {
+      await api.patch(`/units/${encodeURIComponent(unitId)}`, { passKeyFee: draft || null });
+      toast({ tone: 'success', title: 'Pass key fee saved.', body: draft ? `Each Pass key job marked done charges the owner ${rm(draft)}.` : 'Pass key jobs on this unit charge the owner nothing.' });
+      setDraft(undefined); onSaved();
+    } catch (e) { notifyFailure(e); } finally { setBusy(false); }
+  }
+  return (
+    <div className="flex flex-col gap-3 pt-4 mt-4 [border-top:1px_solid_var(--color-line-soft)]">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="w-[200px] max-w-full">
+          <MoneyInput label="Pass key (RM)" placeholder="Not charged" valueSen={shown ?? null} onChangeSen={v => setDraft(v)} disabled={!canEdit} />
+        </div>
+        {canEdit && <Button size="sm" variant="secondary" loading={busy} disabled={!dirty} disabledReason="Nothing has changed" onClick={() => void save()}>Save pass key fee</Button>}
+      </div>
+      <span className="text-meta text-muted-ink text-pretty">
+        Charged to the owner each time a Pass key job on this unit is marked done, dated the guest's check-in day. A job not marked done charges nothing.
+      </span>
     </div>
   );
 }

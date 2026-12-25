@@ -2,6 +2,7 @@
    phone's proof-of-delivery screen shows. Lives apart from delivery-planning.ts
    (the board) so the board file does not grow, and so delivery-orders-mfg.ts can
    reuse the crew lookup without importing the board. */
+import { pickStopPerKey } from '../shared/trip-stop-pick';
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { scopeToAllowedCompanies } from '../lib/companyScope';
@@ -98,18 +99,23 @@ export async function ownServiceAndProjectRowKeys(
   const assrRows = rows.filter((r) => r.row_type === 'assr' && r.assr_id != null);
   if (assrRows.length) {
     const ids = [...new Set(assrRows.map((r) => Number(r.assr_id)))];
-    const { data: stops, error } = await sb.from('trip_stops').select('assr_case_id, stop_type, trip_id').in('assr_case_id', ids);
+    const { data: stopsAll, error } = await sb.from('trip_stops').select('assr_case_id, stop_type, trip_id, created_at').in('assr_case_id', ids);
     if (error) throw new Error(error.message);
-    const tripIds = [...new Set(((stops ?? []) as Array<{ trip_id: string | null }>).map((s) => s.trip_id).filter(Boolean))];
+    const tripIds = [...new Set(((stopsAll ?? []) as Array<{ trip_id: string | null }>).map((s) => s.trip_id).filter(Boolean))];
     const { data: trips, error: tErr } = tripIds.length
-      ? await sb.from('trips').select('id, driver_id, helper_1_id, helper_2_id').in('id', tripIds)
+      ? await sb.from('trips').select('id, driver_id, helper_1_id, helper_2_id, status').in('id', tripIds)
       : { data: [], error: null };
     if (tErr) throw new Error(tErr.message);
+    /* One stop per leg: a COMPLETED run's stop can still be there after a redelivery, and its crew is not the crew
+       of the leg now (review of #1768). */
+    const statusOfTrip = new Map(((trips ?? []) as Array<{ id: string; status?: string | null }>).map((t) => [String(t.id), t.status]));
+    const stops = [...pickStopPerKey((stopsAll ?? []) as Array<{ assr_case_id: number; stop_type: string; trip_id: string | null; created_at?: string | null }>,
+      (s) => `${s.assr_case_id}#${ASSR_LEG_BY_STOP[s.stop_type] ?? ''}`, (s) => statusOfTrip.get(String(s.trip_id)), (s) => s.created_at ?? null).values()];
     const mine = new Set(((trips ?? []) as Array<Record<string, string | null>>)
       .filter((t) => scopeMatchesAssignment({ mode: 'self', ...scope }, {
         driverIds: [t.driver_id ?? null], helperIds: [t.helper_1_id ?? null, t.helper_2_id ?? null],
       })).map((t) => t.id));
-    const ownLegs = new Set(((stops ?? []) as Array<{ assr_case_id: number; stop_type: string; trip_id: string | null }>)
+    const ownLegs = new Set((stops as Array<{ assr_case_id: number; stop_type: string; trip_id: string | null }>)
       .filter((s) => s.trip_id && mine.has(s.trip_id))
       .map((s) => `${s.assr_case_id}#${ASSR_LEG_BY_STOP[s.stop_type] ?? ''}`));
     for (const r of assrRows) if (ownLegs.has(`${r.assr_id}#${r.job_kind}`)) own.add(r.so_doc_no);

@@ -124,7 +124,7 @@ export const isAbort = (e: unknown): boolean =>
  *  (deductions). And every form that creates a record, where a second copy is as bad as a second payment: a
  *  reservation, a block, a cleaning job, a maintenance job, a receipt or payment request (claims), an owner, a unit, a
  *  contract, a guest. The server honours the key on every write (functions/api/_middleware.ts, once()). */
-const ONCE = /^\/(reservations(\/[^/]+\/payments(\/[^/]+)?)?|payouts(\/run)?|statements\/(generate|finalise|send|[^/]+\/adjust)|expenses(\/utilities)?|credit-notes(\/[^/]+)?|guest-documents(\/[^/]+\/void)?|owners(\/[^/]+\/adjustments(\/[^/]+)?)?|payment-vouchers(\/[^/]+)?|blocks|housekeeping\/tasks|maintenance\/issues|claims\/(receipts|requests)|units|contracts|guests)$/;
+const ONCE = /^\/(reservations(\/[^/]+\/payments(\/[^/]+)?)?|payouts(\/run)?|statements\/(generate|finalise|send|owner-payments|[^/]+\/adjust)|expenses(\/utilities)?|credit-notes(\/[^/]+)?|guest-documents(\/[^/]+\/void)?|owners(\/[^/]+\/adjustments(\/[^/]+)?)?|payment-vouchers(\/[^/]+)?|blocks|housekeeping\/tasks|maintenance\/issues|claims\/(receipts|requests)|units|contracts|guests)$/;
 
 /** What a write says, to tell a second send of the same write from a new one. A form with files (a receipt) is told by
  *  its fields and each file's name, size and date. */
@@ -211,6 +211,8 @@ async function requestOnce<T>(path: string, init: RequestInit | undefined, isRea
     const code = e.error?.code ?? (res.status >= 500 ? 'INTERNAL' : 'UNKNOWN');
     // The account is on a temporary password: the session re-reads itself and the app shows "Set a new password".
     if (code === 'PASSWORD_CHANGE_REQUIRED') window.dispatchEvent(new Event('conts:password-change-required'));
+    // The sign-in ended while the app was open: the session re-reads itself and the sign-in screen shows.
+    if (res.status === 401 && code === 'UNAUTHENTICATED' && !path.startsWith('/auth/')) window.dispatchEvent(new Event('conts:signed-out'));
     // A gateway error on a write: the platform's answer, not our server's, so it says nothing about whether it saved.
     if (!isRead && RETRY_STATUS.has(res.status) && !e.error?.message) throw new ApiFailure(res.status, code, MAYBE_SAVED, undefined, body);
     throw new ApiFailure(res.status, code, friendlyMessage(res.status, code, e.error?.message), e.error?.fields, body);
@@ -256,9 +258,11 @@ export const api = {
  */
 export const CONFIRMATION_REQUIRED = 428;
 
-/** Shows a red "Not saved" message for a change the server refused. Used where a screen updates itself first and sends the change after. */
+/** Shows a red "Not saved" message for a change the server refused. Used where a screen updates itself first and sends the change after.
+ *  On a long form the field with the problem can be scrolled away, so its own sentence is said too. */
 export function notifyFailure(e: unknown) {
-  const message = errorMessage(e, 'Try again in a moment.');
+  const field = e instanceof ApiFailure ? Object.values(e.fields ?? {}).find(m => /[a-z]\.$/.test(m)) : undefined;
+  const message = [errorMessage(e, 'Try again in a moment.'), field].filter(Boolean).join(' ');
   window.dispatchEvent(new CustomEvent('conts:save-failed', { detail: message }));
 }
 

@@ -5,8 +5,9 @@
 // backend/src/scm/routes/ap-invoices.ts.
 // ----------------------------------------------------------------------------
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
+import { idempotentInit } from '../../../lib/idempotency';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { fetchDocFileBlobUrl, type PvFile, type PvFilePayload } from './payment-voucher-queries';
 
@@ -33,6 +34,11 @@ export type ApListRow = {
   status: string;
   /** Conts (chew, 15 Nov 2026): a quotation booked before its formal invoice (SOP 3.8). */
   provisional?: boolean;
+  /** Conts (finance, 10 Dec 2026): the projects and units its lines are on, by name (none on a purchase invoice). */
+  projects?: string[];
+  units?: string[];
+  /** Conts: set on what owners are owed for a month, which is paid on the Unit report only. */
+  ownerMonth?: string | null;
 };
 
 export type ApInvoiceHeader = {
@@ -41,11 +47,15 @@ export type ApInvoiceHeader = {
   status: string; notes: string | null; posted_at: string | null; posted_by: string | null;
   /** Conts (chew, 15 Nov 2026): the payment request it was made from, and a quotation not yet replaced by its formal invoice. */
   payment_request_id?: string | null; provisional?: boolean;
+  /** Conts: the month whose Make final this bill to owners is kept in line with; changed and paid on the Unit report. */
+  owner_month?: string | null;
 };
 export type ApInvoiceLine = {
   id: string; line_no: number; description: string | null; debit_account_code: string; amount_sen: number;
   /** Conts: the unit, and the payment request line it came from (kept through every edit). */
   unit_id?: string | null; source_request_line_id?: string | null;
+  /** Conts (finance, 15 Dec 2026): the line's project and unit by name, as the bill's page shows them. */
+  project_id?: number | null; project_name?: string | null; unit_label?: string | null;
 };
 /** Conts: the payment requests paid through a bill — the one it was made from, a deposit's balance. */
 export type ApInvoiceRequest = { id: string; requestNo: string; type: 'PAYMENT' | 'DEPOSIT'; status: string; amountSen: number; balance: boolean };
@@ -56,9 +66,90 @@ export const useApInvoices = (kind: ApListKind = 'ALL') => useQuery({
   staleTime: 15_000,
 });
 
+/* dates / supplierNames: the Date and Supplier funnels' ticks, applied by the server over every bill (finance,
+   15 Dec 2026: the filter only reached the page on screen, so nothing before 30/11). */
+export type ApListFilters = { kind: ApListKind; supplierId?: string; statuses?: string[]; from?: string; to?: string; q?: string; dates?: string[]; supplierNames?: string[] };
+export type ApListPage = { rows: ApListRow[]; total: number; page: number; pageSize: number };
+
+const apFilterParams = (filters: ApListFilters): URLSearchParams => {
+  const usp = new URLSearchParams({ kind: filters.kind });
+  if (filters.supplierId) usp.set('supplierId', filters.supplierId);
+  if (filters.statuses?.length) usp.set('status', filters.statuses.join(','));
+  if (filters.from) usp.set('from', filters.from);
+  if (filters.to) usp.set('to', filters.to);
+  if (filters.q?.trim()) usp.set('q', filters.q.trim());
+  if (filters.dates?.length) usp.set('dates', filters.dates.join(','));
+  /* A supplier's name may carry a comma: one parameter each. */
+  for (const name of filters.supplierNames ?? []) usp.append('supplierName', name);
+  return usp;
+};
+
+const apListParams = (filters: ApListFilters, page: number, pageSize: number): string => {
+  const usp = apFilterParams(filters);
+  usp.set('page', String(page));
+  usp.set('pageSize', String(pageSize));
+  return usp.toString();
+};
+
+/** The Date, Supplier and Status funnels' options with their counts, over every bill the filters match (GET /facets). */
+export type ApListFacets = Record<'date' | 'supplier' | 'status', Array<[string, number]>>;
+export const useApInvoiceFacets = (filters: ApListFilters) => {
+  const usp = apFilterParams(filters).toString();
+  return useQuery({
+    queryKey: ['ap-invoices', 'facets', usp],
+    queryFn: ({ signal }) => authedFetch<{ facets: ApListFacets }>(`/ap-invoices/facets?${usp}`, { signal }),
+    placeholderData: (previous) => previous,
+    staleTime: 15_000,
+    retry: retryUnlessClientError,
+  });
+};
+
+export const useApInvoicesPaged = (filters: ApListFilters, page: number, pageSize: number) => useQuery({
+  queryKey: ['ap-invoices', 'paged', filters, page, pageSize],
+  queryFn: ({ signal }) => authedFetch<ApListPage>(`/ap-invoices?${apListParams(filters, page, pageSize)}`, { signal }),
+  placeholderData: (previous) => previous,
+  staleTime: 15_000,
+});
+
+const EXPORT_PAGE_SIZE = 100;
+
+export const fetchAllApInvoices = async (filters: ApListFilters): Promise<ApListRow[]> => {
+  const all: ApListRow[] = [];
+  for (let page = 0; ; page += 1) {
+    const read = await authedFetch<ApListPage>(`/ap-invoices?${apListParams(filters, page, EXPORT_PAGE_SIZE)}`);
+    all.push(...read.rows);
+    if (read.rows.length === 0 || all.length >= read.total) return all;
+  }
+};
+
+/** A supplier bill number booked on more than one live invoice of the same
+    supplier (server: routes/ap-duplicate-bills.ts, ported from Houzs).
+    Read-only; Finance cancels the wrong copy on its own page. `quotation`: the
+    copies are quotations booked before the formal invoice (Conts) — a quotation
+    never pairs with a formal invoice. */
+export type DuplicateBillSettlement = { kind: 'PV' | 'CN'; id: string; number: string; status: string; amountSen: number };
+export type DuplicateBillCopy = {
+  id: string; invoiceNumber: string; supplierInvoiceRef: string | null; invoiceDate: string | null;
+  currency: string; totalSen: number; paidSen: number; status: string; settlements: DuplicateBillSettlement[];
+};
+export type DuplicateBillGroup = {
+  kind: 'API' | 'PI'; quotation: boolean; supplierId: string; supplierCode: string | null; supplierName: string | null;
+  billKey: string; paidMoreThanOnce: boolean; copies: DuplicateBillCopy[];
+};
+
+export const useDuplicateSupplierBills = () => useQuery({
+  queryKey: ['ap-invoices', 'duplicate-bills'],
+  queryFn: () => authedFetch<{ groups: DuplicateBillGroup[] }>('/ap-invoices/duplicate-bills'),
+  staleTime: 15_000,
+  retry: retryUnlessClientError,
+});
+
+/** A payment voucher that pays this bill (server: vouchersPaying); `amountSen` is what it put on this bill. */
+export type ApInvoicePayment = { id: string; pvNumber: string; voucherDate: string | null; status: string; amountSen: number; voucherTotalSen: number };
+
 export const useApInvoiceDetail = (id: string | null) => useQuery({
   queryKey: ['ap-invoice', id],
-  queryFn: () => authedFetch<{ invoice: ApInvoiceHeader; lines: ApInvoiceLine[]; supplier: { id: string; code: string; name: string } | null; requests?: ApInvoiceRequest[] }>(`/ap-invoices/${id}`),
+  queryFn: () => authedFetch<{ invoice: ApInvoiceHeader; lines: ApInvoiceLine[]; supplier: { id: string; code: string; name: string } | null; requests?: ApInvoiceRequest[]; projects?: string[]; units?: string[]; payments?: ApInvoicePayment[] }>(`/ap-invoices/${id}`),
   enabled: !!id,
 });
 
@@ -73,10 +164,10 @@ export type ApInvoiceLineInput = { description?: string; debitAccountCode: strin
 export const useCreateApInvoice = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: { supplierId: string; supplierInvoiceRef?: string; invoiceDate: string; dueDate?: string | null; notes?: string; provisional?: boolean; lines: ApInvoiceLineInput[];
+    mutationFn: ({ idempotencyKey, ...body }: { supplierId: string; supplierInvoiceRef?: string; invoiceDate: string; dueDate?: string | null; notes?: string; provisional?: boolean; lines: ApInvoiceLineInput[];
       /** Conts: the payment request this bill is made from (it takes the bill on save). */
-      paymentRequestId?: string }) =>
-      authedFetch<{ ok: boolean; invoice: ApInvoiceHeader }>(`/ap-invoices`, { method: 'POST', body: JSON.stringify(body) }),
+      paymentRequestId?: string; idempotencyKey?: string }) =>
+      authedFetch<{ ok: boolean; invoice: ApInvoiceHeader }>(`/ap-invoices`, idempotentInit(idempotencyKey, { method: 'POST', body: JSON.stringify(body) })),
     onSuccess: () => { invalidate(qc); void qc.invalidateQueries({ queryKey: ['payment-requests'] }); },
   });
 };
@@ -113,12 +204,15 @@ export const useCancelApInvoice = () => {
    row shape (scm.acc_ap_invoice_files), same R2 bucket, same reader; only the
    path differs. The AP Payment's print bundle appends these after the
    voucher's own files. Server: backend/src/scm/routes/ap-invoice-files.ts. */
-export const useApInvoiceFiles = (invoiceId: string | null) => useQuery({
+const apInvoiceFilesQuery = (invoiceId: string | null) => ({
   queryKey: ['ap-invoice-files', invoiceId],
   queryFn: () => authedFetch<{ files: PvFile[] }>(`/ap-invoices/${invoiceId}/files`),
   enabled: !!invoiceId,
   retry: retryUnlessClientError,
 });
+export const useApInvoiceFiles = (invoiceId: string | null) => useQuery(apInvoiceFilesQuery(invoiceId));
+/** The files of several AP invoices at once, in the order asked: a voucher shows those of every bill it pays. */
+export const useFilesOfApInvoices = (invoiceIds: string[]) => useQueries({ queries: invoiceIds.map(apInvoiceFilesQuery) });
 
 export const useUploadApInvoiceFile = () => {
   const qc = useQueryClient();
@@ -140,6 +234,18 @@ export const useDeleteApInvoiceFile = () => {
     mutationFn: ({ invoiceId, fileId }: { invoiceId: string; fileId: string }) =>
       authedFetch<{ ok: true }>(`/ap-invoices/${invoiceId}/files/${fileId}`, { method: 'DELETE' }),
     onSuccess: (_d, vars) => {
+      void qc.invalidateQueries({ queryKey: ['ap-invoice-files', vars.invoiceId] });
+    },
+  });
+};
+
+/* The files in the order they print (finance, 7 Dec 2026). */
+export const useReorderApInvoiceFiles = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ invoiceId, fileIds }: { invoiceId: string; fileIds: string[] }) =>
+      authedFetch<{ ok: true }>(`/ap-invoices/${invoiceId}/files/order`, { method: 'PUT', body: JSON.stringify({ fileIds }) }),
+    onSettled: (_d, _e, vars) => {
       void qc.invalidateQueries({ queryKey: ['ap-invoice-files', vars.invoiceId] });
     },
   });

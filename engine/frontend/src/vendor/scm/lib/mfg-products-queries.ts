@@ -166,8 +166,12 @@ export type MfgProductRow = {
   photoCount?: number;
   mainSupplierId?: string | null;
   mainSupplierName?: string | null;
+  /** The company the SKU belongs to; null or absent: both companies. */
+  companySide?: 'conts' | 'dream_crafter' | null;
   mainCostSen?: number | null;
   supplierCount?: number;
+  /** withMain only: every bound supplier's own SKU code for this item. */
+  supplierSkus?: string[];
   size_code?: string | null;
   size_label?: string | null;
   // HOUZS VENDOR — Products wave. These four are REQUIRED in the source row and
@@ -246,14 +250,17 @@ export function useMfgProducts(opts?: {
      marker). Opt-in and separately cache-keyed so the SO/PO pickers keep their
      lean, un-annotated list. */
   anchorState?: boolean;
+  /** Adds each row's main supplier and its cost (cost viewers only). */
+  withMain?: boolean;
 }) {
   return useQuery({
-    queryKey: ['mfg-products', activeCompanyKey(), opts?.category ?? 'all', opts?.search ?? '', opts?.anchorState ? 'anchor' : ''],
+    queryKey: ['mfg-products', activeCompanyKey(), opts?.category ?? 'all', opts?.search ?? '', opts?.anchorState ? 'anchor' : '', opts?.withMain ? 'main' : ''],
     queryFn: async ({ signal }) => {
       const params = new URLSearchParams();
       if (opts?.category) params.set('category', opts.category);
       if (opts?.search) params.set('search', opts.search);
       if (opts?.anchorState) params.set('anchorState', '1');
+      if (opts?.withMain) params.set('withMain', '1');
       const res = await authedFetch<{ products: MfgProductRow[] }>(
         `/mfg-products${params.toString() ? `?${params.toString()}` : ''}`,
         { signal },
@@ -273,19 +280,64 @@ export function useMfgProducts(opts?: {
   });
 }
 
+/** First matches the search-as-you-type pickers show (server cap 200). */
+export const SKU_PICKER_LIMIT = 50;
+
+/* Search-as-you-type picker read (audit 20 Nov 2026): the server searches and answers the first `limit` ACTIVE SKUs in
+   code order, plus whether there are more, instead of the whole catalogue loading into every picker. The same
+   fields as matchesProductQuery (code, name, description, barcode). Disabled until there is something to ask:
+   a search of 2+ characters, or a category. */
+export function useMfgProductSearch(opts: { search: string; category?: string; enabled?: boolean; limit?: number; withMain?: boolean }) {
+  const search = opts.search.trim();
+  const category = opts.category ?? '';
+  const limit = opts.limit ?? SKU_PICKER_LIMIT;
+  const ready = search.length >= 2 || category !== '';
+  const withMain = opts.withMain === true;
+  return useQuery({
+    queryKey: ['mfg-products', activeCompanyKey(), 'picker', category || 'all', search, limit, withMain ? 'main' : ''],
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ limit: String(limit) });
+      if (search.length >= 2) params.set('search', search);
+      if (category) params.set('category', category);
+      /* The main supplier rides along for the SO picker's details (staff, 24 Dec 2026); its cost only reaches cost viewers. */
+      if (withMain) params.set('withMain', '1');
+      return authedFetch<{ products: MfgProductRow[]; more?: boolean }>(`/mfg-products?${params.toString()}`, { signal });
+    },
+    enabled: (opts.enabled ?? true) && ready,
+    staleTime: 5 * 60_000,
+    placeholderData: keepPreviousData,
+    retry: retryUnlessClientError,
+    retryDelay: 800,
+  });
+}
+
 /* Renovation SKU Master (Conts): every status (a photo-group SKU waits INACTIVE
    for its photo), with the primary photo and the default PO party. Its own
    cache key and never stale, so the SO/PO pickers' lean list is untouched. */
-export function useRenovationSkus(opts: { group?: string | null; sub?: string | null; search?: string }) {
+export const SKU_MASTER_PAGE_SIZE = 100;
+export type RenovationSkuPage = { products: MfgProductRow[]; total: number };
+export type SkuBranding = 'conts' | 'dream_crafter';
+/** The SKU Master's branding filter: one brand, the unbranded ones ('none'), or every SKU (null). */
+export type SkuBrandingFilter = SkuBranding | 'none' | null;
+export const skuBrandingLabel = (side: SkuBranding | null | undefined): string =>
+  side === 'conts' ? 'The Conts' : side === 'dream_crafter' ? 'Dream Crafter' : 'All (open to everyone)';
+
+export function useRenovationSkus(opts: { group?: string | null; sub?: string | null; search?: string; page?: number; branding?: SkuBrandingFilter }) {
   return useQuery({
-    queryKey: ['mfg-products', activeCompanyKey(), 'renovation', opts.group ?? 'all', opts.sub ?? 'all', opts.search ?? ''],
-    queryFn: async ({ signal }) => {
+    queryKey: ['mfg-products', activeCompanyKey(), 'renovation', opts.group ?? 'all', opts.sub ?? 'all', opts.search ?? '', opts.page ?? 'all', opts.branding ?? 'any'],
+    queryFn: async ({ signal }): Promise<RenovationSkuPage> => {
       const params = new URLSearchParams({ status: 'all', withPhotos: '1', withMain: '1' });
+      if (opts.page != null) {
+        params.set('limit', String(SKU_MASTER_PAGE_SIZE));
+        params.set('offset', String((opts.page - 1) * SKU_MASTER_PAGE_SIZE));
+        params.set('withTotal', '1');
+      }
       if (opts.group) params.set('group', opts.group);
       if (opts.sub) params.set('sub', opts.sub);
       if (opts.search) params.set('search', opts.search);
-      const res = await authedFetch<{ products: MfgProductRow[] }>(`/mfg-products?${params.toString()}`, { signal });
-      return res.products;
+      if (opts.branding) params.set('branding', opts.branding);
+      const res = await authedFetch<{ products: MfgProductRow[]; total?: number }>(`/mfg-products?${params.toString()}`, { signal });
+      return { products: res.products, total: res.total ?? res.products.length };
     },
     placeholderData: keepPreviousData,
     retry: retryUnlessClientError,
@@ -302,6 +354,8 @@ export type MfgProductCatalogPatch = {
   status?: 'ACTIVE' | 'INACTIVE';
   name?: string;
   description?: string;
+  /** The company the SKU belongs to: 'conts', 'dream_crafter', or null for both (staff list 24 Dec 2026). */
+  companySide?: 'conts' | 'dream_crafter' | null;
 };
 export function useUpdateMfgProductCatalog() {
   const qc = useQueryClient();
@@ -415,13 +469,18 @@ export function useUpdateMfgProductStatus() {
 type ModelByCodeResult = {
   allowedOptions: ModelAllowedOptions | null;
   category: MfgCategory | null;
+  photoThumbUrl: string | null;
+  /** The SKU's unit as it is now (a line keeps the unit it was picked with). */
+  uom: string | null;
 };
 
-type RawByCode = { allowedOptions?: ModelAllowedOptions | null; category?: string | null };
+type RawByCode = { allowedOptions?: ModelAllowedOptions | null; category?: string | null; photoThumbUrl?: string | null; uom?: string | null };
 
 const normaliseByCode = (res: RawByCode): ModelByCodeResult => ({
   allowedOptions: res.allowedOptions ?? null,
   category: res.category ? (res.category.toUpperCase() as MfgCategory) : null,
+  photoThumbUrl: res.photoThumbUrl ?? null,
+  uom: res.uom ?? null,
 });
 
 /* ── by-code request coalescer ───────────────────────────────────────────────
@@ -499,12 +558,17 @@ function loadModelByCode(code: string): Promise<ModelByCodeResult> {
   });
 }
 
+export async function loadSkuPhotoThumbUrl(itemCode: string): Promise<string | null> {
+  const byCode = await loadModelByCode(itemCode);
+  return byCode.photoThumbUrl;
+}
+
 const modelByCodeQueryOptions = (itemCode: string | undefined) => ({
   enabled: Boolean(itemCode),
   queryKey: ['model-allowed-options-by-code', itemCode] as const,
   staleTime: 60_000,
   queryFn: async (): Promise<ModelByCodeResult> => {
-    if (!itemCode) return { allowedOptions: null, category: null };
+    if (!itemCode) return { allowedOptions: null, category: null, photoThumbUrl: null, uom: null };
     return loadModelByCode(itemCode);
   },
 });
@@ -525,6 +589,19 @@ export const useSkuCategoryByCode = (itemCode: string | undefined) =>
   useQuery({
     ...modelByCodeQueryOptions(itemCode),
     select: (r: ModelByCodeResult) => r.category,
+  });
+
+/** The SKU's unit as it is now, from the same by-code query. */
+export const useSkuUomByCode = (itemCode: string | undefined) =>
+  useQuery({
+    ...modelByCodeQueryOptions(itemCode),
+    select: (byCode: ModelByCodeResult) => byCode.uom,
+  });
+
+export const useSkuPhotoThumbByCode = (itemCode: string | undefined) =>
+  useQuery({
+    ...modelByCodeQueryOptions(itemCode),
+    select: (byCode: ModelByCodeResult) => byCode.photoThumbUrl,
   });
 
 /* ════════════════════════════════════════════════════════════════════════════
@@ -763,6 +840,8 @@ export function useMfgProductSupplierPriceHistory(id: string | null) {
 
 /** Body shape for POST /mfg-products. id + status default server-side. */
 export type NewMfgProductInput = {
+  /** Branding: null or absent = open to everyone. */
+  companySide?: 'conts' | 'dream_crafter' | null;
   code: string;
   name: string;
   category: MfgCategory;
@@ -783,6 +862,26 @@ export type NewMfgProductInput = {
   subCategory?: string;
   uom?: string;
 };
+
+/** Groups and sub-categories with at least one SKU the caller is offered; limited=false means show them all. */
+export function useVisibleSkuCategories() {
+  return useQuery({
+    queryKey: ['mfg-products', activeCompanyKey(), 'visible-categories'],
+    queryFn: ({ signal }) => authedFetch<{ limited: boolean; groups: string[]; subs: string[] }>(`/mfg-products/visible-categories`, { signal }),
+    staleTime: 60_000,
+    retry: retryUnlessClientError,
+  });
+}
+
+/** Sets the branding of many SKUs at once. */
+export function useSetSkuBranding() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { ids: string[]; companySide: SkuBranding | null }) =>
+      authedFetch<{ ok: boolean; changed: number }>(`/mfg-products/branding`, { method: 'POST', body: JSON.stringify(body) }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['mfg-products'] }); },
+  });
+}
 
 export function useCreateMfgProduct() {
   const qc = useQueryClient();

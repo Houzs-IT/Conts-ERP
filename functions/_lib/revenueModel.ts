@@ -1,5 +1,6 @@
 import { checkDate } from './validate';
 import type { ContractTypeOptions } from './contractTypes';
+import { isRentBy, tenantBillsOf, type RentBy, type TenantBill } from '../../src/lib/managedRent';
 
 /** How an owner is paid for a unit: one revenue model per contract (migration 0093). The model decides how the
  *  monthly statement is worked out (ownerStatement.ts); the Units screen's Contract tab shows only its fields. */
@@ -32,8 +33,9 @@ export function modelOf(r: {
   return 'management';
 }
 
-/** A short label for lists and chips: "Share 75/20/5", "Min. RM 2,800", "GRR RM 3,000". Money in sen. */
-export function termsLabel(model: RevenueModel, t: { ownerPct: number | null; agentPct?: number | null; rent?: number; guarantee?: number }): string {
+/** A short label for lists and chips: "Share 75/20/5", "Min. RM 2,800", "GRR RM 3,000"; a managed unit let by the month
+ *  (rentBy, 0527) "Rent RM 5,000/mo, operator 5%". Money in sen. */
+export function termsLabel(model: RevenueModel, t: { ownerPct: number | null; agentPct?: number | null; rent?: number; guarantee?: number; rentBy?: RentBy | null }): string {
   const rm = (sen: number) => `RM ${(sen / 100).toLocaleString('en-MY', { maximumFractionDigits: 0 })}`;
   const pct = (n: number) => Number(n.toFixed(2));
   const split = () => {
@@ -41,6 +43,7 @@ export function termsLabel(model: RevenueModel, t: { ownerPct: number | null; ag
     const op = 100 - t.ownerPct, agent = t.agentPct ?? 0;
     return agent > 0 && agent < op ? `${pct(t.ownerPct)}/${pct(op - agent)}/${pct(agent)}` : `${pct(t.ownerPct)}/${pct(op)}`;
   };
+  if (t.rentBy) return `Rent ${rm(t.rent ?? 0)}/mo${t.rentBy === 'owner' ? ' to the owner' : ''}, operator ${pct(100 - (t.ownerPct ?? 100))}%`;
   switch (model) {
     case 'management': return `Share ${split()}`.trim();
     case 'management_guarantee': return `Share ${split()}, min. ${rm(t.guarantee ?? 0)}`;
@@ -59,10 +62,14 @@ export interface ContractDraft {
   /** The staff's code (0125); its model must match revenueModel. */
   contractCode?: string;
   monthlyRent?: number; deposit?: number | null; tenantName?: string | null;
-  /** MANAGE: the owner's amount a month, sen (owner_contracts.grr_amount, which a share does not use otherwise). The
-   *  management fee is this times the management %. How the statement pays it out is still open (PLAN-units-form.md Q6b). */
+  /** MANAGE: the tenant's rent a month, sen (owner_contracts.grr_amount, which a share does not use otherwise). The
+   *  management fee is this times the management %. */
   ownerAmount?: number | null;
+  /** MANAGE: who collects that rent, and the bills the tenant pays when we do (0527, src/lib/managedRent.ts). */
+  rentCollectedBy?: string | null; tenantPays?: string[] | null;
   startsOn?: string; endsOn?: string | null; renewsOn?: string | null; miscCharges?: boolean;
+  /** The contract ends for good on its end date (0450c): no rent after it. Kept only on a rent with an end date. */
+  notRenewed?: boolean;
   /** Rent to rent, recorded only (0161): the other deposits we pay the owner, and what we rent the unit out for. Sen. */
   depositUtilities?: number | null; depositCard?: number | null;
   rentOutAmount?: number | null; rentOutDeposit?: number | null; rentOutDepositUtilities?: number | null; rentOutDepositCard?: number | null;
@@ -104,7 +111,8 @@ export function invalidDraft(d: ContractDraft, options: ContractTypeOptions): Re
     for (const [k, v] of [['ownerPct', o], ['managementPct', g], ['agentPct', a]] as const) if (!Number.isFinite(v) || v < 0 || v > 100) f[k] = 'Enter 0 to 100.';
     if (!f.ownerPct && !f.managementPct && !f.agentPct && Math.abs(o + g + a - 100) > 0.001) f.ownerPct = `Owner, management and agent must add up to 100% (now ${Number((o + g + a).toFixed(2))}%).`;
     if (m === 'management_yearly_guarantee' && (!sen(d.yearlyGuarantee) || !d.yearlyGuarantee)) f.yearlyGuarantee = 'Enter the guarantee for each contract year.';
-    if (options.hasFixedOwnerAmount && (!sen(d.ownerAmount) || !d.ownerAmount)) f.ownerAmount = "Enter the owner's amount.";
+    if (options.hasFixedOwnerAmount && (!sen(d.ownerAmount) || !d.ownerAmount)) f.ownerAmount = "Enter the tenant's monthly rent.";
+    if (options.hasFixedOwnerAmount && !isRentBy(d.rentCollectedBy)) f.rentCollectedBy = 'Pick who collects the rent.';
     if (!options.hasAgentShare && !f.agentPct && a > 0) f.agentPct = 'This contract type has no agent share.';
     if (m === 'management_guarantee') {
       if (!sen(d.minimumGuarantee) || !d.minimumGuarantee) f.minimumGuarantee = 'Enter the monthly minimum.';
@@ -147,7 +155,35 @@ export function draftColumns(d: ContractDraft, options: ContractTypeOptions) {
     deposit_amount: m === 'master_lease' ? (d.deposit ?? null) : null,
     tenant_name: isTenancy(m) ? (d.tenantName?.trim() || null) : null,
     starts_on: d.startsOn!, ends_on: d.endsOn || null, renews_on: d.renewsOn || null,
-    misc_charges: share && d.miscCharges ? 1 : 0,
+    // Misc goes by the occupancy of short stays: a unit let by the month (a fixed owner amount) has none.
+    misc_charges: share && !options.hasFixedOwnerAmount && d.miscCharges ? 1 : 0,
   };
 }
 export type ContractColumns = ReturnType<typeof draftColumns>;
+/** owner_contracts.not_renewed (0450c) for a draft: only a rent has one to stop (a managed unit's too), and only with an
+ *  end date. Kept out of draftColumns, which every save writes, so a save still works before that column is there. */
+export const notRenewedColumn = (d: ContractDraft, c: Pick<ContractColumns, 'revenue_model' | 'ends_on'>, options: ContractTypeOptions): 0 | 1 =>
+  d.notRenewed === true && (!isShare(c.revenue_model) || options.hasFixedOwnerAmount) && !!c.ends_on ? 1 : 0;
+export interface ManagedColumns { rent_collected_by: RentBy | null; tenant_pays: string | null }
+/** owner_contracts.rent_collected_by and tenant_pays (0527) for a draft: kept on a type with a fixed owner amount, cleared
+ *  on every other. The tenant's bills matter only when we collect the rent. Kept out of draftColumns, as above. */
+export function managedColumns(d: ContractDraft, options: ContractTypeOptions): ManagedColumns {
+  const by = options.hasFixedOwnerAmount && isRentBy(d.rentCollectedBy) ? d.rentCollectedBy : null;
+  const bills: TenantBill[] = by === 'company' && Array.isArray(d.tenantPays) ? tenantBillsOf(d.tenantPays.join(',')) : [];
+  return { rent_collected_by: by, tenant_pays: bills.join(',') || null };
+}
+
+/** Whether a save changes what the statements are worked out on: the type, the shares, the rent and who collects it, the
+ *  tenant's bills, the minimums or the misc box; not dates, names or the rent-to-rent record. Only such a change can apply from a later month (the
+ *  Contract tab's "From which month?", chew 11 Dec 2026). `cur`: the owner_contracts row in force, with its model and
+ *  code as read (modelOf, codeOf); `c` and `code`: the save's columns and code. */
+export function termsDiffer(cur: Record<string, unknown>, curModel: RevenueModel, curCode: string | null,
+  c: Pick<ContractColumns, 'revenue_model' | 'management_fee_pct' | 'agent_fee_pct' | 'grr_amount' | 'minimum_guarantee' | 'misc_charges'> & { minimum_guarantee_annual?: number } & Partial<ManagedColumns>, code: string): boolean {
+  const n = (v: unknown) => Number(v ?? 0);
+  const other = (k: keyof ManagedColumns) => c[k] !== undefined && (cur[k] ?? null) !== c[k];
+  return curModel !== c.revenue_model || (curCode ?? code) !== code
+    || n(cur.management_fee_pct) !== n(c.management_fee_pct) || n(cur.agent_fee_pct) !== n(c.agent_fee_pct)
+    || n(cur.grr_amount) !== n(c.grr_amount) || n(cur.minimum_guarantee) !== n(c.minimum_guarantee)
+    || (c.minimum_guarantee_annual !== undefined && n(cur.minimum_guarantee_annual) !== n(c.minimum_guarantee_annual))
+    || n(cur.misc_charges) !== n(c.misc_charges) || other('rent_collected_by') || other('tenant_pays');
+}

@@ -5,6 +5,7 @@ import {
   projectGaps,
   toProjectBody,
   applyLayout,
+  cleanBedroomsTyped,
   fromProject,
   layoutFor,
   mergeProjectIntoSo,
@@ -72,9 +73,17 @@ describe("what is sent and what is missing", () => {
   });
 
   test("missing and invalid fields ring, same list as the server", () => {
-    const m = missingFields({ ...EMPTY_CUSTOMER_PROPERTY, customerName: "Tan", propertyType: "Condo" });
-    expect([...m].sort()).toEqual(["Address line 1", "Built-up sq ft", "Layout", "Phone number"]);
-    expect(missingFields(fromProject(PROJECT)).size).toBe(0);
+    const m = missingFields({ ...EMPTY_CUSTOMER_PROPERTY, customerName: "Tan", propertyType: "Condo" }, false);
+    expect([...m].sort()).toEqual(["Address line 1", "Layout", "Phone number", "Unit"]);
+    expect(missingFields(fromProject(PROJECT), false).size).toBe(0);
+  });
+
+  test("a blank unit is missing, a blank built-up size is not, an invalid size is", () => {
+    const filled = fromProject(PROJECT);
+    expect([...missingFields({ ...filled, unitNo: " " }, false)]).toEqual(["Unit"]);
+    expect(missingFields({ ...filled, builtUpSqft: "" }, true).size).toBe(0);
+    expect([...missingFields({ ...filled, builtUpSqft: "1.2.3" }, false)]).toEqual(["Built-up sq ft"]);
+    expect(projectGaps({ ...PROJECT, builtUpSqft: null })).toEqual([]);
   });
 
   test("dates read as the numeric year-first rule", () => {
@@ -141,5 +150,25 @@ describe("the brand a new quotation for a project starts on", () => {
     expect(quoteBrandFor(null, BRANDS)).toBeNull();
     expect(quoteBrandFor({ brand: "Old Brand" }, BRANDS)).toBeNull();
     expect(quoteBrandFor({ brand: "Somebody else" }, BRANDS)).toBeNull();
+  });
+});
+
+describe("bedrooms typed as 1+1", () => {
+  test("the box keeps the digits and the plus, so 1+1 is not 11", () => {
+    expect(cleanBedroomsTyped("1+1")).toBe("1+1");
+    expect(cleanBedroomsTyped("1a+1")).toBe("1+1");
+    expect(cleanBedroomsTyped("2")).toBe("2");
+  });
+
+  test("a project with 1+1 opens with 1+1, sends 1+1, and is not missing its bedrooms", () => {
+    const v = fromProject({ ...PROJECT, bedrooms: 1, bedroomsText: "1+1" });
+    expect(v.bedrooms).toBe("1+1");
+    expect(toRenovationBlock(v).bedrooms).toBe("1+1");
+    expect(missingFields(v, true).has("Bedrooms")).toBe(false);
+  });
+
+  test("a plain 2 stays 2 and a project with no text shows its count", () => {
+    expect(fromProject({ ...PROJECT, bedrooms: 2, bedroomsText: "2" }).bedrooms).toBe("2");
+    expect(fromProject({ ...PROJECT, bedrooms: 2, bedroomsText: null }).bedrooms).toBe("2");
   });
 });

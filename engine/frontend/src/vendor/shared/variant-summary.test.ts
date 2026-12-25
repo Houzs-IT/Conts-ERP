@@ -156,3 +156,19 @@ describe("renovation contract lines", () => {
     expect(buildVariantSummary("RENOVATION", { fabricCode: "PC1461-02", seatHeight: "24", legHeight: "DEFAULT" })).toContain("SEAT 24");
   });
 });
+
+describe("curtain lines", () => {
+  test("a curtain with a second fabric prints both fabrics joined by +", () => {
+    expect(buildVariantSummary("soft", { fabricCode: "CT-204", extraFabricCodes: ["SH-12"] }, { labelled: true })).toBe("Fabric: CT-204 + SH-12");
+  });
+  test("an extra fabric row not picked yet prints nothing extra", () => {
+    expect(buildVariantSummary("soft", { fabricCode: "CT-204", extraFabricCodes: [""] })).toBe("CT-204");
+  });
+  test("an older line saved as double layer still prints DOUBLE LAYER after the fabric", () => {
+    expect(buildVariantSummary("soft", { fabricCode: "CT-204", curtainLayer: "DOUBLE" }, { labelled: true })).toBe("Fabric: CT-204 / DOUBLE LAYER");
+  });
+  test("single layer is the default and prints the fabric alone, picked or not", () => {
+    expect(buildVariantSummary("soft", { fabricCode: "CT-204", curtainLayer: "SINGLE" })).toBe("CT-204");
+    expect(buildVariantSummary("soft", { fabricCode: "CT-204" })).toBe("CT-204");
+  });
+});

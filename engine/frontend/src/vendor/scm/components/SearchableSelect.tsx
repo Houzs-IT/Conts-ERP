@@ -50,6 +50,7 @@ export function SearchableSelect({
   invalid = false,
   ariaLabel,
   title,
+  clearable = false,
   onSearchChange,
   searching = false,
 }: {
@@ -64,6 +65,8 @@ export function SearchableSelect({
   ariaLabel?: string;
   /** Hover tooltip (e.g. why a field is locked). Falls back to the selected label. */
   title?: string;
+  /** Emptying the box and leaving it clears the value (onChange("")) instead of restoring it. Not with server search. */
+  clearable?: boolean;
   /** SERVER SEARCH: the caller searches with the typed term and passes back the matches as `options`, which are then
       shown as they are (no second filter here: the server matches fields the label does not show). */
   onSearchChange?: (term: string) => void;
@@ -72,6 +75,7 @@ export function SearchableSelect({
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [hasTypedSearch, setHasTypedSearch] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   // Pin the portalled menu to the input, tracking scroll/resize, and FLIP it
   // above when the room below cannot hold it. Portalling alone only escapes the
@@ -90,11 +94,11 @@ export function SearchableSelect({
   // FILTERING stays over the full list; only what reaches the DOM is capped.
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q || onSearchChange) return options;
+    if (!q || !hasTypedSearch || onSearchChange) return options;
     return options.filter(
       (o) => o.label.toLowerCase().includes(q) || o.value.toLowerCase().includes(q),
     );
-  }, [options, search, onSearchChange]);
+  }, [options, search, hasTypedSearch, onSearchChange]);
 
   // How many of `filtered` are rendered. Rewound whenever the term or the open
   // state changes — DURING RENDER, not in an effect, so no frame ever shows the
@@ -126,12 +130,17 @@ export function SearchableSelect({
           setOpen(true);
           /* A server search starts from the newest rows: the selected label as a search term would match only itself. */
           setSearch(onSearchChange ? "" : (selectedLabel ?? ""));
+          setHasTypedSearch(false);
           onSearchChange?.("");
           e.currentTarget.select();
         }}
-        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onBlur={() => {
+          if (clearable && open && !onSearchChange && value && !search.trim()) onChange("");
+          setTimeout(() => setOpen(false), 150);
+        }}
         onChange={(e) => {
           setSearch(e.target.value);
+          setHasTypedSearch(true);
           onSearchChange?.(e.target.value);
           setOpen(true);
         }}

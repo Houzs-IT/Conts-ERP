@@ -1,7 +1,9 @@
 // Conts only (not part of Houzs's code): Renovation projects — /scm/reno-projects (finance, chew 23 Oct 2026; SOP
 // 4.2.3; plan 2026-10-31-renovation-completion-dashboard.md Task 7). One row per live renovation contract as at a
-// date: the work (completion %, earned), the money, the cost and the margins, with the alerts in words. Management
-// only: the books follow the invoices; completion revenue is never posted.
+// date: the work (completion %, earned), the money, the cost and the margins, with the alerts in words. The money
+// stands under three merged headers, Invoice, Cost and Margin (owner, 21 Dec 2026). Management only: the books follow
+// the invoices; completion revenue is never posted.
+import { oneOf, useListMemory } from "../hooks/useListMemory";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { PageHeader } from "../components/Layout";
@@ -12,7 +14,7 @@ import { TabStrip } from "../components/TabStrip";
 import { Button } from "../components/Button";
 import { useAuth } from "../auth/AuthContext";
 import { useProjectLimit } from "./projectLimitQueries";
-import { alertsOf, kpisOf, useRenoProjects, type RenoProjectRow } from "./renoProjectsQueries";
+import { alertsOf, costLeftSen, expectedGpSen, gpToDateSen, kpisOf, useRenoProjects, type RenoProjectRow } from "./renoProjectsQueries";
 import { AlertSettingsPanel, CostChanges, ExpectedCostDialog, NeedsReview } from "./RenoCostReview";
 import { RenoCloseOut } from "./RenoCloseOut";
 import { CHANGE_KEY, useCostAlerts } from "./renoCostReviewQueries";
@@ -32,19 +34,30 @@ const pct = (bp: number | null): string => (bp == null ? "—" : `${(bp / 100).t
 const days = (d: number | null): string => (d == null ? "—" : `${d}`);
 const num: React.CSSProperties = { fontVariantNumeric: "tabular-nums" };
 
+/** An amount that can go below zero: in brackets and red there, "—" when there is none. */
+function Amount({ sen }: { sen: number | null }) {
+  return <span style={{ ...num, color: (sen ?? 0) < 0 ? BAD : undefined }}>{sen == null ? "—" : rm(sen)}</span>;
+}
+
 /** The project's limit left, read per row from the project limit route (SOP 3.4). */
 function LimitLeft({ projectId }: { projectId: number | null }) {
   const q = useProjectLimit(projectId);
   if (projectId == null) return <>—</>;
   if (q.isLoading) return <span style={{ color: MUTED }}>…</span>;
   if (!q.data) return <>—</>;
-  return <span style={{ ...num, color: q.data.leftSen < 0 ? BAD : undefined }}>{rm(q.data.leftSen)}</span>;
+  return <Amount sen={q.data.leftSen} />;
 }
 
 const money = (key: keyof RenoProjectRow, label: string, defaultHidden = false): Column<RenoProjectRow> => ({
   key, label, align: "right", defaultHidden,
   render: (r) => <span style={num}>{rm(Number(r[key]))}</span>, getValue: (r) => Number(r[key]),
   exportValue: (r) => Number(r[key]) / 100, exportFormat: "money",
+});
+/** An amount worked out from two others on the row. "—" when there is none, sorted below every amount as the percentages are. */
+const workedOut = (key: string, label: string, description: string, sen: (r: RenoProjectRow) => number | null): Column<RenoProjectRow> => ({
+  key, label, description, align: "right",
+  render: (r) => <Amount sen={sen(r)} />, getValue: sen, sortValue: (r) => sen(r) ?? -1e15,
+  exportValue: (r) => { const v = sen(r); return v == null ? null : v / 100; }, exportFormat: "money",
 });
 const percent = (key: "collectedBp" | "completionBp" | "expectedGpBp" | "gpToDateBp", label: string, defaultHidden = false): Column<RenoProjectRow> => ({
   key, label, align: "right", defaultHidden,
@@ -57,59 +70,81 @@ const gap = (which: "gapsByInvoiceDays" | "gapsByPaymentDays", i: number, label:
   exportValue: (r) => r[which][i] ?? null, exportFormat: "number",
 });
 
+/* The limit rule is the server's (backend conts/project-limit.ts); this says it in words. */
+const LIMIT_LEFT = "Limit left = 70% of what the customer paid in this system and finance confirmed (Ledger setup, or the project itself, can have another share), "
+  + "plus extra limit approved, less what is paid or asked for on the project. What AutoCount collected before go-live is not counted, so an old contract "
+  + "can show 0.00 or a minus. While the limit check in Ledger setup is off, it is for reference only.";
+
+/** Columns under one merged header. */
+const under = (headerGroup: string, columns: Column<RenoProjectRow>[]) => columns.map((c) => ({ ...c, headerGroup }));
+/** Columns outside the merged headers: what the project is and how far it has come. One category in the Columns drawer. */
+const about = (columns: Column<RenoProjectRow>[]) => columns.map((c) => ({ ...c, group: "Project" }));
+
 const COLUMNS: Column<RenoProjectRow>[] = [
-  { key: "project", label: "Project", render: (r) => <span style={{ fontWeight: 600 }}>{r.projectName}</span>, getValue: (r) => r.projectName },
-  { key: "so", label: "SO", defaultHidden: true, render: (r) => <span style={{ fontFamily: "var(--font-mono)" }}>{r.soDocNo}</span>, getValue: (r) => r.soDocNo },
-  {
-    key: "customer", label: "Customer",
-    render: (r) => <span>{r.customerName}{r.customerCode && <span style={{ color: MUTED }}> {r.customerCode}</span>}</span>,
-    getValue: (r) => `${r.customerCode ?? ""} ${r.customerName}`,
-  },
-  { key: "salesperson", label: "Salesperson", defaultHidden: true, render: (r) => r.salesperson ?? "—", getValue: (r) => r.salesperson ?? "" },
-  { key: "brand", label: "Brand", defaultHidden: true, render: (r) => r.brand ?? "—", getValue: (r) => r.brand ?? "" },
-  { key: "kind", label: "Type", defaultHidden: true, render: (r) => (r.kind === "INHOUSE_RENOVATION" ? "In-house renovation" : "Renovation"), getValue: (r) => r.kind },
-  { key: "status", label: "Status", render: (r) => r.stage ?? r.status.replace(/^RENO_/, "").replace(/_/g, " ").toLowerCase(), getValue: (r) => r.stage ?? r.status },
-  { key: "handover", label: "Handover", defaultHidden: true, render: (r) => r.handoverDate ?? "—", getValue: (r) => r.handoverDate ?? "" },
-  money("contractSen", "Contract", true),
-  money("voSen", "VO", true),
-  money("revisedContractSen", "Revised contract"),
-  money("receivedSen", "Received"),
-  money("outstandingSen", "Outstanding", true),
-  percent("collectedBp", "Collected %"),
-  {
-    key: "next", label: "Next instalment", defaultHidden: true,
-    render: (r) => (r.nextInstalment ? <span>{r.nextInstalment.seq}. {r.nextInstalment.label} <span style={num}>{rm(r.nextInstalment.amountSen)}</span></span> : "—"),
-    getValue: (r) => r.nextInstalment?.amountSen ?? 0,
-    exportValue: (r) => (r.nextInstalment ? `${r.nextInstalment.seq}. ${r.nextInstalment.label} ${rm(r.nextInstalment.amountSen)}` : ""),
-  },
-  gap("gapsByInvoiceDays", 0, "Days 1→2 (invoice)"), gap("gapsByInvoiceDays", 1, "Days 2→3 (invoice)"), gap("gapsByInvoiceDays", 2, "Days 3→4 (invoice)"),
-  gap("gapsByPaymentDays", 0, "Days 1→2 (paid)"), gap("gapsByPaymentDays", 1, "Days 2→3 (paid)"), gap("gapsByPaymentDays", 2, "Days 3→4 (paid)"),
-  percent("completionBp", "Completion %"),
-  money("earnedSen", "Earned"),
-  money("invoicedSen", "Invoiced"),
-  money("differenceSen", "Difference"),
-  money("advanceLeftSen", "Not yet invoiced", true),
-  money("expectedCostSen", "Expected cost"),
-  money("costSpentSen", "Cost spent"),
-  money("orderedNotBilledSen", "Ordered, not billed", true),
-  money("remainingCostSen", "Still to spend", true),
-  money("owedToSuppliersSen", "Owed to suppliers", true),
-  percent("expectedGpBp", "Expected GP %", true),
-  percent("gpToDateBp", "GP to date %"),
-  /* Read per row on screen from the project limit route: not sorted or exported from this table. */
-  { key: "limit", label: "Limit left", align: "right", defaultHidden: true, render: (r) => <LimitLeft projectId={r.projectId} />, exportValue: () => null },
-  {
-    key: "alerts", label: "Alerts",
-    render: (r) => {
-      const a = alertsOf(r);
-      return a.length === 0 ? <span style={{ color: MUTED }}>—</span> : (
-        <span style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-          {a.map((t) => <span key={t} style={{ color: BAD, border: `1px solid ${BAD}`, borderRadius: 4, padding: "0 4px", fontSize: "var(--fs-11)", whiteSpace: "nowrap" }}>{t}</span>)}
-        </span>
-      );
+  ...about([
+    { key: "project", label: "Project", render: (r) => <span style={{ fontWeight: 600 }}>{r.projectName}</span>, getValue: (r) => `${r.projectCode ?? ""} ${r.projectName}` },
+    { key: "so", label: "SO", defaultHidden: true, render: (r) => <span style={{ fontFamily: "var(--font-mono)" }}>{r.soDocNo}</span>, getValue: (r) => r.soDocNo },
+    {
+      key: "customer", label: "Customer",
+      render: (r) => <span>{r.customerName}{r.customerCode && <span style={{ color: MUTED }}> {r.customerCode}</span>}</span>,
+      getValue: (r) => `${r.customerCode ?? ""} ${r.customerName}`,
     },
-    getValue: (r) => alertsOf(r).join(", "),
-  },
+    { key: "salesperson", label: "Salesperson", defaultHidden: true, render: (r) => r.salesperson ?? "—", getValue: (r) => r.salesperson ?? "" },
+    { key: "brand", label: "Brand", defaultHidden: true, render: (r) => r.brand ?? "—", getValue: (r) => r.brand ?? "" },
+    { key: "kind", label: "Type", defaultHidden: true, render: (r) => (r.kind === "INHOUSE_RENOVATION" ? "In-house renovation" : "Renovation"), getValue: (r) => r.kind },
+    { key: "status", label: "Status", render: (r) => r.stage ?? r.status.replace(/^RENO_/, "").replace(/_/g, " ").toLowerCase(), getValue: (r) => r.stage ?? r.status },
+    { key: "handover", label: "Handover", defaultHidden: true, render: (r) => r.handoverDate ?? "—", getValue: (r) => r.handoverDate ?? "" },
+    percent("completionBp", "Completion %"),
+    gap("gapsByInvoiceDays", 0, "Days 1→2 (invoice)"), gap("gapsByInvoiceDays", 1, "Days 2→3 (invoice)"), gap("gapsByInvoiceDays", 2, "Days 3→4 (invoice)"),
+    gap("gapsByPaymentDays", 0, "Days 1→2 (paid)"), gap("gapsByPaymentDays", 1, "Days 2→3 (paid)"), gap("gapsByPaymentDays", 2, "Days 3→4 (paid)"),
+  ]),
+  ...under("Invoice", [
+    money("contractSen", "Contract", true),
+    money("voSen", "VO", true),
+    money("revisedContractSen", "Revised contract"),
+    money("receivedSen", "Received"),
+    money("outstandingSen", "Outstanding", true),
+    percent("collectedBp", "Collected %"),
+    {
+      key: "next", label: "Next instalment", defaultHidden: true,
+      render: (r) => (r.nextInstalment ? <span>{r.nextInstalment.seq}. {r.nextInstalment.label} <span style={num}>{rm(r.nextInstalment.amountSen)}</span></span> : "—"),
+      getValue: (r) => r.nextInstalment?.amountSen ?? 0,
+      exportValue: (r) => (r.nextInstalment ? `${r.nextInstalment.seq}. ${r.nextInstalment.label} ${rm(r.nextInstalment.amountSen)}` : ""),
+    },
+    money("invoicedSen", "Invoiced"),
+    money("advanceLeftSen", "Not yet invoiced", true),
+    money("earnedSen", "Earned"),
+    money("differenceSen", "Difference"),
+  ]),
+  ...under("Cost", [
+    money("expectedCostSen", "Expected cost"),
+    money("costSpentSen", "Cost spent"),
+    workedOut("costLeftSen", "Cost left", "Expected cost less cost spent. Red: more is spent than expected.", costLeftSen),
+    money("orderedNotBilledSen", "Ordered, not billed", true),
+    money("owedToSuppliersSen", "Owed to suppliers", true),
+    /* Read per row on screen from the project limit route: not sorted or exported from this table. */
+    { key: "limit", label: "Limit left", align: "right", defaultHidden: true, description: LIMIT_LEFT, render: (r) => <LimitLeft projectId={r.projectId} /> },
+  ]),
+  ...under("Margin", [
+    workedOut("expectedGpSen", "Expected GP", "Revised contract less expected cost.", expectedGpSen),
+    percent("expectedGpBp", "Expected GP %", true),
+    workedOut("gpToDateSen", "GP to date", "Invoiced less cost spent. A dash: nothing is invoiced yet.", gpToDateSen),
+    percent("gpToDateBp", "GP to date %"),
+  ]),
+  ...about([
+    {
+      key: "alerts", label: "Alerts",
+      render: (r) => {
+        const a = alertsOf(r);
+        return a.length === 0 ? <span style={{ color: MUTED }}>—</span> : (
+          <span style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+            {a.map((t) => <span key={t} style={{ color: BAD, border: `1px solid ${BAD}`, borderRadius: 4, padding: "0 4px", fontSize: "var(--fs-11)", whiteSpace: "nowrap" }}>{t}</span>)}
+          </span>
+        );
+      },
+      getValue: (r) => alertsOf(r).join(", "),
+    },
+  ]),
 ];
 
 function Kpi({ label, value, note, tone }: { label: string; value: string; note?: string; tone?: "good" | "bad" }) {
@@ -124,7 +159,7 @@ function Kpi({ label, value, note, tone }: { label: string; value: string; note?
 
 export function RenoProjects() {
   const [asOf, setAsOf] = useState(today());
-  const [tab, setTab] = useState<Tab>("projects");
+  const [tab, setTab] = useListMemory<Tab>("reno-projects", "tab", "projects", oneOf("projects", "review", "changes", "closeout"));
   const [changing, setChanging] = useState<RenoProjectRow | null>(null);
   const { can } = useAuth();
   const canChange = can(CHANGE_KEY);
@@ -133,12 +168,12 @@ export function RenoProjects() {
   const now = useRenoProjects(today());
   const alerts = useCostAlerts();
   const rows = useMemo(() => q.data?.rows ?? [], [q.data]);
-  const columns = useMemo<Column<RenoProjectRow>[]>(() => (canChange ? [...COLUMNS, {
-    key: "change", label: "", exportValue: () => null,
+  const columns = useMemo<Column<RenoProjectRow>[]>(() => (canChange ? [...COLUMNS, ...about([{
+    key: "change", label: "",
     render: (r: RenoProjectRow) => (r.handedOver ? null : (
       <Button className="h-8" variant="secondary" onClick={() => setChanging(now.data?.rows.find((x) => x.soDocNo === r.soDocNo) ?? r)}>Change expected cost</Button>
     )),
-  }] : COLUMNS), [canChange, now.data]);
+  }])] : COLUMNS), [canChange, now.data]);
   const k = useMemo(() => kpisOf(rows), [rows]);
   /* Earned against what the books invoiced: ▲ earned is ahead (work not yet invoiced), ▼ behind (invoiced ahead of the work). */
   const diff = k.earnedSen - k.invoicedSen;
@@ -194,10 +229,13 @@ export function RenoProjects() {
         getRowKey={(r) => r.soDocNo}
         clientSearch={{ placeholder: "Project, customer or SO" }}
       />
-      <p style={{ margin: 0, fontSize: "var(--fs-12)", color: MUTED }}>
-        Completion % = cost booked ÷ expected cost, at most 99% until handover. Earned = completion × revised contract.
-        Old contracts need their cost before go-live (<Link to="/scm/ledger-setup">Ledger setup</Link>).
-      </p>
+      <div style={{ display: "grid", gap: 4, fontSize: "var(--fs-12)", color: MUTED }}>
+        <p style={{ margin: 0 }}>
+          Completion % = cost booked ÷ expected cost, at most 99% until handover. Earned = completion × revised contract.
+          Old contracts need their cost before go-live (<Link to="/scm/ledger-setup">Ledger setup</Link>).
+        </p>
+        <p style={{ margin: 0 }}>{LIMIT_LEFT}</p>
+      </div>
       </>)}
       {changing && <ExpectedCostDialog row={changing} onClose={() => setChanging(null)} />}
     </div>

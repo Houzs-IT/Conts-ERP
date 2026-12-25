@@ -183,7 +183,11 @@ export function PoAmendmentCreateModal({
         lines,
         idempotencyKey: `po-amd-${poId}-${Date.now()}`,
       });
-      notify({ title: "Amendment raised", body: `${res.amendment.amendment_no ?? poNumber} is now awaiting approval.` });
+      const amendmentNo = res.amendment.amendment_no ?? poNumber;
+      const applyRefusal = res.applyError?.reason ?? res.applyError?.message ?? res.applyError?.error;
+      notify(res.applyError
+        ? { title: "Amendment raised, not applied", body: `${amendmentNo} could not be applied: ${applyRefusal ?? "unknown reason"}. Open it to fix and apply.`, tone: "error" }
+        : { title: "Amendment applied", body: `${amendmentNo} is applied to the PO.` });
       onCreated?.(res.amendment.id);
       onClose();
     } catch (e) {

@@ -5,7 +5,7 @@
    and so read-only: a delivery's proof-of-delivery photo, a voucher's supplier bill, and a line's files from the
    line upstream (a PO line shows its SO line's). <LineFilesButton> opens the same panel for one line. */
 
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { Camera, FileText, Paperclip, Play, Trash2, Upload, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -13,7 +13,7 @@ import { api } from '../../api/client';
 import { MediaLightbox } from '../MediaLightbox';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import {
-  ACCEPT, MAX_FILE_MB, MAX_VIDEO_MB, docFilesKey, filesBaseUrl, formatSize, formatWhen, lineLabel, listDocFiles, refusal,
+  ACCEPT, MAX_FILE_MB, MAX_VIDEO_MB, docFilesKey, fileBaseUrl, formatSize, formatWhen, lineLabel, listDocFiles, refusal,
   removeDocFile, setCaption, uploadDocFile, type DocFile, type DocType,
 } from './docAttachmentsApi';
 
@@ -52,9 +52,10 @@ export function DocFilesViewer({ files, index, onIndex, onClose, baseUrlFor, edi
   docLabel?: (f: DocFile) => string | undefined;
 }) {
   const f = files.at(index);
-  const [draft, setDraft] = useState(f?.caption ?? '');
+  const caption = f?.caption ?? '';
+  const [draft, setDraft] = useState(caption);
   const [saving, setSaving] = useState(false);
-  useEffect(() => { setDraft(files.at(index)?.caption ?? ''); }, [files, index]);
+  useEffect(() => { setDraft(caption); }, [f?.id, caption]);
   if (!f) return null;
   /* MediaLightbox streams `${baseUrl}/${r2_key}`; here the last segment is the file id. */
   const items = files.map((x) => ({ r2_key: x.id, content_type: x.mime, caption: x.caption || x.name }));
@@ -108,9 +109,11 @@ export function DocFilesViewer({ files, index, onIndex, onClose, baseUrlFor, edi
   );
 }
 
+const NO_FILES: DocFile[] = [];
+
 interface Pending { key: string; name: string; progress: number; error: string | null }
 
-export function DocAttachments({ docType, docId, lineId, canEdit = true, title, hint, bare = false }: {
+export function DocAttachments({ docType, docId, lineId, canEdit = true, title, hint, bare = false, also = NO_FILES }: {
   docType: DocType;
   /** The document's id (a sales order's doc_no). Nothing renders until it is known. */
   docId: string | null | undefined;
@@ -122,6 +125,8 @@ export function DocAttachments({ docType, docId, lineId, canEdit = true, title, 
   hint?: string;
   /** No card border (inside a dialog). */
   bare?: boolean;
+  /** Files kept on another document, shown first and view only (each names its `home`). */
+  also?: DocFile[];
 }) {
   const qc = useQueryClient();
   const id = docId ?? '';
@@ -135,7 +140,8 @@ export function DocAttachments({ docType, docId, lineId, canEdit = true, title, 
   const [viewing, setViewing] = useState<number | null>(null);
   const confirm = useConfirm();
   const line = lineId ? q.data?.lines?.find((l) => l.id === lineId) : undefined;
-  const files = (lineId ? line?.files : q.data?.files) ?? [];
+  const kept = (lineId ? line?.files : q.data?.files) ?? NO_FILES;
+  const files = useMemo(() => (also.length ? [...also, ...kept] : kept), [also, kept]);
   const lineFiles = lineId ? [] : (q.data?.lines ?? []).filter((l) => l.files.length > 0);
   const lineFileCount = lineFiles.reduce((n, l) => n + l.files.length, 0);
   const heading = title ?? (lineId ? 'Line photos & files' : 'Photos & documents');
@@ -261,7 +267,7 @@ export function DocAttachments({ docType, docId, lineId, canEdit = true, title, 
               <li key={f.id} className="group relative min-w-0">
                 <button type="button" onClick={() => setViewing(i)} title={f.caption || f.name}
                   className="block w-full overflow-hidden rounded-md border border-border bg-surface-dim text-left hover:border-primary">
-                  <FileThumb url={`${filesBaseUrl(docType, id)}/${f.id}`} file={f} className="aspect-square w-full" />
+                  <FileThumb url={`${fileBaseUrl(f, docType, id)}/${f.id}`} file={f} className="aspect-square w-full" />
                   <span className="block truncate px-1.5 pt-1 text-[11px] font-medium text-ink">{f.caption || f.name}</span>
                   <span className="block truncate px-1.5 pb-1 text-[10px] text-ink-muted">
                     {f.source === 'pod' ? (docType === 'goods_received' ? 'Proof of receipt' : 'Proof of delivery') : f.from ? `From ${f.from}` : [f.by, formatWhen(f.at).split(',')[0]].filter(Boolean).join(' · ')}
@@ -315,7 +321,7 @@ export function DocAttachments({ docType, docId, lineId, canEdit = true, title, 
           index={viewing}
           onIndex={setViewing}
           onClose={() => setViewing(null)}
-          baseUrlFor={() => filesBaseUrl(docType, id)}
+          baseUrlFor={(f) => fileBaseUrl(f, docType, id)}
           edit={editable ? {
             save: async (f, caption) => {
               try { await setCaption(docType, id, f.id, caption); } catch (e) { setNotes([(e as Error).message]); }
@@ -331,7 +337,7 @@ export function DocAttachments({ docType, docId, lineId, canEdit = true, title, 
 
 /** The paperclip on a document line: how many files the line has, and the line's panel in a dialog
     (a sheet from the bottom on a phone). Every button on a page reads the one list the document panel loads. */
-export function LineFilesButton({ docType, docId, lineId, canEdit = true, label, thumbs = 0 }: {
+export function LineFilesButton({ docType, docId, lineId, canEdit = true, label, thumbs = 0, also = NO_FILES }: {
   docType: DocType;
   docId: string | null | undefined;
   lineId: string | null | undefined;
@@ -341,6 +347,8 @@ export function LineFilesButton({ docType, docId, lineId, canEdit = true, label,
   /** Show the line's first few photos as small thumbs, then "+N" for the rest (owner, 3 Nov 2026: a line with six
       photos made a cramped cell). 0: the paperclip and count only. */
   thumbs?: number;
+  /** Files kept on another document that belong with this line, view only: the AP invoice a voucher's line pays. */
+  also?: DocFile[];
 }) {
   const id = docId ?? '';
   const q = useQuery({ queryKey: docFilesKey(docType, id), queryFn: () => listDocFiles(docType, id), enabled: !!docId, staleTime: 30_000 });
@@ -353,16 +361,16 @@ export function LineFilesButton({ docType, docId, lineId, canEdit = true, label,
   }, [open]);
   if (!docId || !lineId || q.data?.ready === false) return null;
   const line = q.data?.lines?.find((l) => l.id === lineId);
-  const n = line?.files.length ?? 0;
+  const n = (line?.files.length ?? 0) + also.length;
   const title = label ?? (line ? lineLabel(line) : 'Line');
-  const shown = thumbs > 0 ? (line?.files ?? []).filter((f) => f.kind === 'image').slice(0, thumbs) : [];
+  const shown = thumbs > 0 ? [...also, ...(line?.files ?? [])].filter((f) => f.kind === 'image').slice(0, thumbs) : [];
   return (
     <>
       {shown.length > 0 ? (
         <button type="button" onClick={(e) => { e.stopPropagation(); setOpen(true); }}
           aria-label={`Photos and files for ${title} (${n})`} title="Photos and files for this line"
           className="inline-flex shrink-0 flex-nowrap items-center gap-1 rounded-md">
-          {shown.map((f) => <FileThumb key={f.id} url={`${filesBaseUrl(docType, id)}/${f.id}`} file={f} className="h-8 w-8 shrink-0 rounded border border-black/10" />)}
+          {shown.map((f) => <FileThumb key={f.id} url={`${fileBaseUrl(f, docType, id)}/${f.id}`} file={f} className="h-8 w-8 shrink-0 rounded border border-black/10" />)}
           {n > shown.length && (
             <span className="inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded border border-border bg-surface-2 px-1 text-[11px] font-semibold text-ink-secondary">+{n - shown.length}</span>
           )}
@@ -382,7 +390,7 @@ export function LineFilesButton({ docType, docId, lineId, canEdit = true, label,
               <p className="min-w-0 text-[13px] font-semibold text-ink">{title}</p>
               <button type="button" aria-label="Close" onClick={() => setOpen(false)} className="rounded-full p-1 text-ink-secondary hover:bg-surface-dim"><X size={18} /></button>
             </div>
-            <DocAttachments docType={docType} docId={docId} lineId={lineId} canEdit={canEdit} bare
+            <DocAttachments docType={docType} docId={docId} lineId={lineId} canEdit={canEdit} bare also={also}
               hint="Photos, videos or PDFs for this line only. Files on the line it came from show here too." />
           </div>
         </div>,

@@ -109,6 +109,8 @@ const fmtRm = (centi: number): string => fmtSen(centi);
 
 const supplierNameOf = (r: PrRow): string => r.supplier?.name || "—";
 const supplierCodeOf = (r: PrRow): string => r.supplier?.code || "—";
+/** The supplier columns' on-screen words (owner, 25 Dec 2026); the file keeps AutoCount's captions. */
+const SUPPLIER_WORDS = { code: "Supplier code", name: "Supplier" } as const;
 const sourceOf = (r: PrRow): string => r.grn?.grn_number || r.purchase_order?.po_number || "—";
 const refundOf = (r: PrRow): number => r.refund_sen ?? 0;
 
@@ -175,7 +177,7 @@ function SplitDropdown({ onImport, onDuplicate }: { onImport: () => void; onDupl
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="inline-flex h-9 items-center rounded-md border border-primary/60 bg-primary/10 px-2.5 text-primary hover:bg-primary/20"
+        className="inline-flex h-9 items-center rounded-md rounded-l-none border-l border-white/25 bg-primary px-2.5 text-white hover:bg-primary/90"
       >
         <ChevronDown size={14} />
       </button>
@@ -205,7 +207,7 @@ function ViewToggle({ value, onChange }: { value: "table" | "cards"; onChange: (
         onClick={() => onChange(which)}
         aria-pressed={active}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-colors",
+          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-colors",
           active ? "bg-primary text-white shadow-sm" : "text-ink-secondary hover:bg-primary-soft hover:text-primary"
         )}
       >
@@ -314,11 +316,11 @@ function DetailDrawer({
                 <XIcon size={18} />
               </button>
               <div className="min-w-0 flex-1">
-                <div className="font-mono text-[14px] font-bold tracking-wide">{row.return_number}</div>
+                <div className="truncate whitespace-nowrap font-mono text-[14px] font-bold tracking-wide">{row.return_number}</div>
                 <div className="mt-0.5 text-[11px] text-sidebar-ink-muted">Purchase Return</div>
               </div>
               <button type="button" onClick={onOpenFull} className="inline-flex items-center gap-1.5 rounded-md border border-accent-bright/40 px-2.5 py-1.5 text-[11.5px] font-semibold text-accent-bright hover:bg-accent-bright/10">
-                Open full page <ExternalLink size={12} />
+                <span className="hidden sm:inline">Open full page</span> <ExternalLink size={12} aria-label="Open full page" />
               </button>
               <Badge tone={st.tone} variant="solid" size="xs">{st.label}</Badge>
             </div>
@@ -738,8 +740,9 @@ export function PurchaseReturnsListV2() {
       render: (r) => <span className={cn("font-docno text-[12.5px] font-semibold text-ink", cancelledDocNoClass(r.status))}>{r.return_number}</span>,
     },
     doc_date: { doc: (r) => r.return_date ?? null, width: "108px" },
-    creditor_code: { doc: (r) => r.supplier?.code || null, width: "120px", mono: true },
+    creditor_code: { label: SUPPLIER_WORDS.code, doc: (r) => r.supplier?.code || null, width: "120px", mono: true },
     creditor_name: {
+      label: SUPPLIER_WORDS.name,
       doc: (r) => r.supplier?.name || null,
       width: "220px",
       render: (r) => <div className="min-w-0 truncate text-[13px] font-semibold text-ink">{supplierNameOf(r)}</div>,
@@ -824,11 +827,11 @@ export function PurchaseReturnsListV2() {
           </div>
         </div>
 
-        <div className="hidden md:block">
+        <div className="hidden md:contents">
           <PageHeader
             eyebrow="Procurement"
             title="Purchase returns"
-            description="Goods returned to suppliers — Draft through Completed. Click any row for the quick view; open the full page to edit."
+            description="Goods returned to suppliers — Draft through Completed. Click any row for the quick view; double-click to open the full page and edit."
             primaryAction={
               <div className="flex items-stretch">
                 <Button variant="primary" icon={<Plus size={14} />} onClick={goNewPr} className="rounded-r-none">
@@ -844,20 +847,20 @@ export function PurchaseReturnsListV2() {
           />
         </div>
 
-        <div className="mb-5 hidden grid-cols-2 gap-3 md:grid lg:grid-cols-4">
-          <StatCard pending={statsPending} {...statsFail} label="Total Returns" value={stats.total.toLocaleString("en-MY")} subtitle="Scoped to current filter" rail="bg-primary" active />
-          <StatCard pending={statsPending} {...statsFail} label="Credit Value" value={fmtRm(stats.credit)} subtitle="Money owed back to us" tone="success" rail="bg-synced" />
-          <StatCard pending={statsPending} {...statsFail} label="Pending" value={fmtRm(stats.pending)} subtitle="Draft + Posted · awaiting credit note" tone="warning" rail="bg-accent-bright" />
-          <StatCard pending={statsPending} {...statsFail} label="Settled" value={fmtRm(stats.settled)} subtitle="Completed · loop closed" rail="bg-accent" />
+        <div className="mb-3 hidden flex-wrap gap-2 md:flex">
+          <StatCard compact pending={statsPending} {...statsFail} label="Total Returns" value={stats.total.toLocaleString("en-MY")} subtitle="Scoped to current filter" active />
+          <StatCard compact pending={statsPending} {...statsFail} label="Credit Value" value={fmtRm(stats.credit)} subtitle="Money owed back to us" tone="success" />
+          <StatCard compact pending={statsPending} {...statsFail} label="Pending" value={fmtRm(stats.pending)} subtitle="Draft + Posted · awaiting credit note" tone="warning" />
+          <StatCard compact pending={statsPending} {...statsFail} label="Settled" value={fmtRm(stats.settled)} subtitle="Completed · loop closed" />
         </div>
 
-        <div className="sticky top-0 z-10 -mx-4 mb-3 bg-bg/95 px-4 py-2 backdrop-blur-sm md:hidden">
+        <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search return, supplier, reason…"
-            className="h-10 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
+            className="h-11 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
           />
           <SearchScopeHint scope="loaded" loadedLimit={300} resultCount={filtered.length} term={search} className="mt-1 px-1" />
         </div>
@@ -919,6 +922,7 @@ export function PurchaseReturnsListV2() {
                 getRowKey={(r) => r.id}
                 getRowClassName={(r) => cancelledRowClass(r.status)}
                 onRowClick={(r) => setSelected(r)}
+                onRowDoubleClick={goFullPage}
                 contextMenu={prContextMenu}
                 expandable={{
                   render: (r) => <PrLinesExpansion id={r.id} />,

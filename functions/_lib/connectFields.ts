@@ -39,13 +39,14 @@ export const CREDENTIAL_FIELD_MAP: readonly CredentialFieldMap[] = [
   { connectKey: 'wifi',             source: 'secret', sensitive: true,  kinds: ['wifi'] },
   { connectKey: 'wifi_username',    source: 'label',  sensitive: false, kinds: ['wifi'] },
   { connectKey: 'mailbox_passcode', source: 'secret', sensitive: true,  kinds: ['mailbox_pin'] },
-  // ⚑ CS/ops to confirm: which credential gives the mailbox number vs the mailbox name.
+  // "Mailbox" in the approved templates is the mailbox CODE ("Mailbox access: 1234"), not its name.
+  { connectKey: 'mailbox',          source: 'secret', sensitive: true,  kinds: ['mailbox_pin'] },
+  // ⚑ CS/ops to confirm for Regalia and Trion: where the locker number is kept.
   { connectKey: 'mailbox_no',       source: 'label',  sensitive: false, kinds: ['mailbox_pin', 'mailbox_key'] },
-  { connectKey: 'mailbox',          source: 'label',  sensitive: false, kinds: ['mailbox_key'] },
   // Main entry code: smart lock / PIN / key. First one found wins.
   { connectKey: 'maindoor',         source: 'secret', sensitive: true,  kinds: ['main_door_key', 'smartlock_pin', 'smartlock_key', 'room_key'] },
-  // ⚑ per-building / CS to confirm: the second access (lift card, lockbox, access card).
-  { connectKey: 'maindoor2',        source: 'secret', sensitive: true,  kinds: ['lift_card', 'lockbox_pin', 'card'] },
+  // "Lockbox access" in the approved templates (CS, 24 Dec 2026). Never a card number.
+  { connectKey: 'maindoor2',        source: 'secret', sensitive: true,  kinds: ['lockbox_pin'] },
 ] as const;
 
 /** Connect collapses all whitespace to single spaces before sending (Meta rejects multi-line
@@ -70,9 +71,50 @@ export function maskSecret(clear: string): string {
   return '•'.repeat(n);
 }
 
-export interface ReservationRow { name: string | null; phone: string | null; unit_no: string | null; check_in: string | null; check_out: string | null }
+/**
+ * The templates that may be sent, by their Connect automation name, with the fields each one shows the guest. A send
+ * is refused when one of them is empty (the guest would get a blank door code) or when the stay is in another building
+ * (the address and map link are written into the template). Add a building's templates here once its automations exist
+ * in Connect.
+ */
+export interface ConnectTemplate { needs: readonly ConnectFieldKey[]; building?: { name: string; match: RegExp }; notUnits?: Readonly<Record<string, string>> }
+const SKYLINE = { name: 'Skyline', match: /skyline/i };
+export const CONNECT_TEMPLATES: Readonly<Record<string, ConnectTemplate>> = {
+  'The Conts Check-in (Skyline KL)':   { needs: ['unit_no', 'mailbox', 'maindoor2', 'maindoor', 'wifi_username', 'wifi'], building: SKYLINE },
+  'The Conts Check-out (Skyline KL)':  { needs: ['unit_no', 'mailbox', 'maindoor2'], building: SKYLINE,
+    // B-31-15 has its own approved checkout text (theconts_skyline_checkout_b3115); it has no automation in Connect yet.
+    notUnits: { 'B-31-15': 'B-31-15 returns 1 access card and this template says 2. Send its checkout message by hand for now.' } },
+  'The Conts Facilities (Skyline KL)': { needs: ['checkin_date', 'checkout_date'], building: SKYLINE },
+  'The Conts Quiet Hours':             { needs: ['unit_no'] },
+};
+
+/** The field names as staff read them, for a refusal. */
+const FIELD_WORDS: Record<ConnectFieldKey, string> = {
+  unit_no: 'unit number', mailbox: 'mailbox code', mailbox_no: 'mailbox number', mailbox_passcode: 'mailbox passcode',
+  maindoor: 'main door code', maindoor2: 'lockbox code', wifi: 'Wi-Fi password', wifi_username: 'Wi-Fi name',
+  checkin_date: 'check-in date', checkout_date: 'checkout date',
+};
+
+/** Why this template must not go out for this stay, or null when it may. */
+export function templateRefusal(automation: string, a: AssembledContact): string | null {
+  const t = Object.hasOwn(CONNECT_TEMPLATES, automation) ? CONNECT_TEMPLATES[automation] : undefined;
+  if (!t) return `"${automation}" is not a template the ERP can send yet.`;
+  if (t.building && !t.building.match.test(a.building)) return `This template is for ${t.building.name} only. This stay is at ${a.building || 'another building'}.`;
+  const unit = a.attributes.unit_no ?? '';
+  if (t.notUnits && Object.hasOwn(t.notUnits, unit)) return t.notUnits[unit];
+  const empty = t.needs.filter(k => a.missing.includes(k)).map(k => FIELD_WORDS[k]);
+  return empty.length ? `Not sent: the unit has no ${empty.join(', ')} for guests. Add it under Access on the unit, then send again.` : null;
+}
+
+/** Everything Connect should hold for this guest: every key, '' where this stay has no value. Connect merges what it
+ *  gets into what it already has, so a key left out would keep the code of the guest's PREVIOUS unit. */
+export function pushAttributes(attributes: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(CONNECT_FIELD_KEYS.map(k => [k, attributes[k] ?? '']));
+}
+
+export interface ReservationRow { name: string | null; phone: string | null; unit_no: string | null; check_in: string | null; check_out: string | null; building?: string | null }
 export interface CredentialRow { kind: string; label: string | null; secret: string | null }
-export interface AssembledContact { name: string; phone: string; attributes: Record<string, string>; missing: ConnectFieldKey[] }
+export interface AssembledContact { name: string; phone: string; building: string; attributes: Record<string, string>; missing: ConnectFieldKey[] }
 
 /**
  * Turn a reservation row + its guest-visible credential rows into the Connect push payload.
@@ -101,6 +143,7 @@ export function buildConnectAttributes(r: ReservationRow, creds: readonly Creden
   return {
     name: singleLine(r.name),
     phone: singleLine(r.phone),
+    building: singleLine(r.building),
     attributes,
     missing: CONNECT_FIELD_KEYS.filter(k => !(k in attributes)),
   };

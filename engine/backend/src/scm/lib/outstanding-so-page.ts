@@ -1,26 +1,5 @@
-// ----------------------------------------------------------------------------
-// ONE PAGE of the PO-from-SO picker (owner, 19 Nov 2026: "show what I search first, or by scrolling; no need to load
-// everything at once").
-//
-// `GET /mfg-purchase-orders/outstanding-so-items` without `limit` still answers the whole list
-// (lib/outstanding-so-lines.ts) for the mobile convert wizard and the PO detail page. With `limit` it answers one page.
-//
-// HOW A PAGE IS CHOSEN (20 Nov 2026). The column funnels (Project, Customer, Supplier, ...) only ever saw the loaded
-// page, so a project past the first pages could not be picked from its funnel. The server now reads ONE LIGHT LIST of
-// every open SO line in scope (no stock check: that is what made the whole list take 8 to 24 s) and a pure function
-// (`buildPickerPage`) takes it with the search, the top-bar filters, the column funnels and the sort, and returns the
-// funnel counts, the total and the page's ids. Funnels, total and pages come from the same list, so they cannot
-// disagree. Only the page's lines get the full row and the stock check (route).
-//
-// KEYSET, NOT OFFSET. The cursor is the (sort value, doc_no, id) of the last line handed out: a line that a PO
-// converts between two scrolls cannot shift the next page and skip a line.
-//
-// COUNTS AND TOTAL ARE UPPER BOUNDS. They are taken before the stock check. On production (19 Nov 2026) 4,993 of
-// 5,121 live lines passed it, so they are close, but never offered as the count of lines still to order.
-//
-// FUNNEL VALUES ARE THE GRID'S OWN TEXT. The grid re-applies each funnel to the rows it holds, so `facetValue` must
-// give the exact string the page's column hands the grid (PurchaseOrderFromSo.tsx), or a ticked row vanishes.
-// ----------------------------------------------------------------------------
+// Counts are taken before the stock check, so they are upper bounds.
+// facetValue must return the exact text the grid column shows, or the grid's own funnel hides a ticked row.
 
 import { paginateAll, chunkIn } from './paginate-all';
 import { readMfgProductBindings } from './supplier-bindings';
@@ -44,6 +23,7 @@ export type PickerFacets = Record<PickerFacetCol, Array<[string, number]>>;
 export interface PageCursor { d: string; i: string; s?: string | number }
 
 export interface OutstandingSoPageQuery {
+  groups: boolean;
   limit: number;
   cursor: PageCursor | null;
   q: string;
@@ -54,6 +34,9 @@ export interface OutstandingSoPageQuery {
   supplier: string | null;
   location: string | null;
   docNo: string | null;
+  projectIds: number[];
+  noProject: boolean;
+  debtor: string | null;
   colFilters: Partial<Record<PickerFacetCol, string[]>>;
   sort: PickerSort | null;
 }
@@ -64,8 +47,10 @@ export interface PickerLine {
   qty: number; poQtyPicked: number;
   soDate: string | null; processingDate: string | null; deliveryDate: string | null;
   debtorName: string | null; ref: string | null; customerSoNo: string | null;
-  projectCode: string | null; projectName: string | null;
+  projectId: number | null; projectCode: string | null; projectName: string | null;
   mainSupplierCode: string | null; mainSupplierName: string | null;
+  /** Each supplier's own code for this item, [supplier code, supplier SKU]: the search box matches them too. */
+  supplierSkus?: Array<[string, string]>;
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -125,7 +110,8 @@ function parseSort(raw: string | undefined): PickerSort | null {
  */
 export function parseOutstandingSoPageQuery(query: Record<string, string | undefined>):
   { ok: true; page: OutstandingSoPageQuery | null } | { ok: false; reason: string } {
-  if (query.limit == null || query.limit === '') return { ok: true, page: null };
+  const groups = query.groups === '1';
+  if (!groups && (query.limit == null || query.limit === '')) return { ok: true, page: null };
   const n = Number(query.limit);
   const limit = Number.isFinite(n) && n > 0 ? Math.min(PAGE_LIMIT_MAX, Math.floor(n)) : PAGE_LIMIT_DEFAULT;
   const cursor = decodeCursor(query.cursor);
@@ -135,13 +121,16 @@ export function parseOutstandingSoPageQuery(query: Record<string, string | undef
   const dateField: DateFieldKey = query.dateField === 'processing' || query.dateField === 'delivery' ? query.dateField : 'soDate';
   const date = (v: string | undefined): string | null => (v && ISO_DATE.test(v) ? v : null);
   const text = (v: string | undefined): string | null => (v && v.trim() ? v.trim() : null);
+  const projectIds = (query.projectIds ?? '').split(',').filter(Boolean).map(Number);
+  if (projectIds.some((id) => !Number.isInteger(id) || id <= 0)) return { ok: false, reason: 'projectIds is not a list of project ids' };
   return {
     ok: true,
     page: {
-      limit, cursor, q: cleanSearch(query.q),
+      groups, limit, cursor, q: cleanSearch(query.q),
       category: query.category && query.category !== 'all' ? query.category : null,
       dateField, dateFrom: date(query.dateFrom), dateTo: date(query.dateTo),
       supplier: text(query.supplier), location: text(query.location), docNo: text(query.docNo),
+      projectIds, noProject: query.noProject === '1', debtor: query.debtor || null,
       colFilters, sort: parseSort(query.sort),
     },
   };
@@ -212,7 +201,9 @@ export function passesTopBar(l: PickerLine, page: OutstandingSoPageQuery): boole
   if (page.q) {
     const q = page.q.toLowerCase();
     const hay = [l.docNo, l.itemCode, l.description, l.debtorName, l.ref, l.customerSoNo, l.projectCode, l.projectName];
-    if (!hay.some((v) => v != null && v.toLowerCase().includes(q))) return false;
+    // With a supplier chosen, only that supplier's SKU counts; without one, any supplier's.
+    const skus = (l.supplierSkus ?? []).filter(([code]) => !page.supplier || code === page.supplier).map(([, sku]) => sku);
+    if (![...hay, ...skus].some((v) => v != null && v.toLowerCase().includes(q))) return false;
   }
   return true;
 }
@@ -270,6 +261,64 @@ export function buildPickerPage(lines: readonly PickerLine[], page: OutstandingS
   return { ids: slice.map((k) => k.id), nextCursor, total: matched.length, facets };
 }
 
+// Must match frontend lib/projectCustomerHeading.ts.
+export function groupHeading(l: PickerLine): string {
+  const p = projectTitle(l);
+  const c = l.debtorName?.trim();
+  if (p) return c ? `${p} - ${c}` : p;
+  return c ? `No project - ${c}` : 'No project, no customer';
+}
+
+export interface PickerGroup {
+  project: string;
+  customer: string;
+  projectIds: number[];
+  noProject: boolean;
+  heading: string;
+  matching: number;
+  total: number;
+}
+
+export interface PickerGroups {
+  groups: PickerGroup[];
+  suppliers: Array<[string, string, number]>;
+  categories: Array<[string, number]>;
+}
+
+export function buildPickerGroups(lines: readonly PickerLine[], page: OutstandingSoPageQuery): PickerGroups {
+  const byKey = new Map<string, PickerGroup>();
+  const suppliers = new Map<string, [string, string, number]>();
+  const categories = new Map<string, number>();
+  const noSupplier = { ...page, supplier: null };
+  const noCategory = { ...page, category: null };
+  for (const l of lines) {
+    const project = facetValue(l, 'project');
+    const customer = facetValue(l, 'debtorName');
+    const key = JSON.stringify([project, customer]);
+    let g = byKey.get(key);
+    if (!g) { g = { project, customer, projectIds: [], noProject: false, heading: groupHeading(l), matching: 0, total: 0 }; byKey.set(key, g); }
+    if (l.projectId == null) g.noProject = true;
+    else if (!g.projectIds.includes(l.projectId)) g.projectIds.push(l.projectId);
+    g.total += 1;
+    if (passesTopBar(l, page)) g.matching += 1;
+    if (l.mainSupplierCode && passesTopBar(l, noSupplier)) {
+      const s = suppliers.get(l.mainSupplierCode) ?? [l.mainSupplierCode, l.mainSupplierName ?? l.mainSupplierCode, 0];
+      s[2] += 1;
+      suppliers.set(l.mainSupplierCode, s);
+    }
+    if (l.itemGroup && passesTopBar(l, noCategory)) {
+      const c = l.itemGroup.toUpperCase();
+      categories.set(c, (categories.get(c) ?? 0) + 1);
+    }
+  }
+  const byText = (a: string, b: string): number => a.localeCompare(b, undefined, { numeric: true });
+  return {
+    groups: [...byKey.values()].filter((g) => g.matching > 0).sort((a, b) => byText(a.heading, b.heading)),
+    suppliers: [...suppliers.values()].sort((a, b) => byText(a[1], b[1])),
+    categories: [...categories.entries()].sort((a, b) => byText(a[0], b[0])),
+  };
+}
+
 const INDEX_SELECT = `
       id, doc_no, item_code, description, item_group, qty, po_qty_picked, line_delivery_date,
       so:mfg_sales_orders!inner ( debtor_name, status, on_hold, so_date, customer_delivery_date, processing_date, sales_location, ref, customer_so_no, project_id )
@@ -285,7 +334,7 @@ interface IndexRow {
 }
 
 interface SupplierRef { code: string; name: string }
-interface Bind { item_code: string; supplier: SupplierRef | SupplierRef[] | null }
+interface Bind { item_code: string; supplier_sku: string | null; supplier: SupplierRef | SupplierRef[] | null }
 
 /**
  * The light list: every open SO line in scope, with its project and main supplier, filtered by what the database can
@@ -304,6 +353,10 @@ export async function readPickerLines(
       .not('so.status', 'in', '(CANCELLED,DRAFT,ON_HOLD)')
       .not('so.on_hold', 'is', true);
     if (page.docNo) q = q.eq('doc_no', page.docNo);
+    // Narrows the read only; the Project and Customer funnels still pick the exact group.
+    if (page.projectIds.length > 0 && !page.noProject) q = q.in('so.project_id', page.projectIds);
+    if (page.noProject && page.projectIds.length === 0) q = q.is('so.project_id', null);
+    if (page.debtor) q = q.eq('so.debtor_name', page.debtor);
     if (page.location) q = q.eq('so.sales_location', page.location);
     if (page.dateField !== 'delivery') {
       const col = page.dateField === 'soDate' ? 'so.so_date' : 'so.processing_date';
@@ -325,7 +378,7 @@ export async function readPickerLines(
         return (companyId == null ? query : query.eq('company_id', companyId)).order('id').range(from, to);
       },
     ),
-    readMfgProductBindings<Bind>(sb, { codes, companyId, select: 'item_code, is_main_supplier, supplier:suppliers(code, name)' }),
+    readMfgProductBindings<Bind>(sb, { codes, companyId, select: 'item_code, is_main_supplier, supplier_sku, supplier:suppliers(code, name)' }),
   ]);
   if (projects.error) return { lines: [], error: `projects: ${projects.error.message}` };
   if (binds.error) return { lines: [], error: `supplier bindings: ${binds.error.message}` };
@@ -334,9 +387,11 @@ export async function readPickerLines(
   for (const p of projects.data) projectById.set(Number(p.id), { code: p.code, name: p.name });
   // Bindings arrive main supplier first (readMfgProductBindings order), as the route reads them.
   const supplierByCode = new Map<string, SupplierRef>();
+  const skusByCode = new Map<string, Array<[string, string]>>();
   for (const b of binds.data) {
-    if (supplierByCode.has(b.item_code)) continue;
     const s = Array.isArray(b.supplier) ? b.supplier[0] : b.supplier;
+    if (s && b.supplier_sku) skusByCode.set(b.item_code, [...(skusByCode.get(b.item_code) ?? []), [s.code, b.supplier_sku]]);
+    if (supplierByCode.has(b.item_code)) continue;
     if (s) supplierByCode.set(b.item_code, s);
   }
 
@@ -351,9 +406,40 @@ export async function readPickerLines(
       soDate: r.so.so_date, processingDate: r.so.processing_date,
       deliveryDate: r.line_delivery_date ?? r.so.customer_delivery_date,
       debtorName: r.so.debtor_name, ref: r.so.ref, customerSoNo: r.so.customer_so_no,
+      projectId: r.so.project_id == null ? null : Number(r.so.project_id),
       projectCode: project?.code ?? null, projectName: project?.name ?? null,
       mainSupplierCode: supplier?.code ?? null, mainSupplierName: supplier?.name ?? null,
+      supplierSkus: skusByCode.get(r.item_code) ?? [],
     });
   }
   return { lines, error: null };
+}
+
+const PICKER_LINES_TTL_MS = 30_000;
+const PICKER_LINES_MAX_ENTRIES = 8;
+const pickerLinesCache = new Map<string, { expiresAtMs: number; lines: PickerLine[] }>();
+
+const pickerLinesKey = (companyId: number, page: OutstandingSoPageQuery): string => JSON.stringify([
+  companyId, page.docNo, page.projectIds, page.noProject, page.debtor, page.location, page.dateField, page.dateFrom, page.dateTo,
+]);
+
+export async function readPickerLinesCached(
+  sb: Parameters<typeof readPickerLines>[0],
+  scopeQuery: Parameters<typeof readPickerLines>[1],
+  companyId: number | null | undefined,
+  page: OutstandingSoPageQuery,
+  nowMs: number = Date.now(),
+): Promise<{ lines: PickerLine[]; error: string | null }> {
+  if (companyId == null) return readPickerLines(sb, scopeQuery, companyId, page);
+  const key = pickerLinesKey(companyId, page);
+  const hit = pickerLinesCache.get(key);
+  if (hit && hit.expiresAtMs > nowMs) return { lines: hit.lines, error: null };
+
+  const result = await readPickerLines(sb, scopeQuery, companyId, page);
+  if (result.error) return result;
+  pickerLinesCache.delete(key);
+  pickerLinesCache.set(key, { expiresAtMs: nowMs + PICKER_LINES_TTL_MS, lines: result.lines });
+  const oldestKey = pickerLinesCache.keys().next().value;
+  if (pickerLinesCache.size > PICKER_LINES_MAX_ENTRIES && oldestKey !== undefined) pickerLinesCache.delete(oldestKey);
+  return result;
 }

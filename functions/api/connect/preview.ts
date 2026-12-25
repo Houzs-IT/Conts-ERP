@@ -1,7 +1,7 @@
 import { type Env, one, json, fail } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { can } from '../../_lib/access';
-import { isConnectConfigured, assembleConnectContact, connectAutomations, CONNECT_FIELD_KEYS } from '../../_lib/connect';
+import { isConnectConfigured, assembleConnectContact, connectAutomations, templateRefusal, CONNECT_FIELD_KEYS, CONNECT_TEMPLATES } from '../../_lib/connect';
 
 /** GET /api/connect/preview?reservationId= | ?guestId= — the Connect template variables for a stay,
  *  for the operator to check before sending. Sensitive codes come back masked (bullets): the clear
@@ -25,6 +25,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const assembled = await assembleConnectContact(env, reservationId, { mask: true });
   if (!assembled) return fail('NOT_FOUND', 'That reservation no longer exists.', 404);
 
+  // CONNECT_AUTOMATIONS can narrow the list; without it, every template the ERP knows.
+  const listed = connectAutomations(env.CONNECT_AUTOMATIONS);
+  const automations = listed.length ? listed : Object.keys(CONNECT_TEMPLATES);
+
   return json({
     configured: isConnectConfigured(env),
     reservationId,
@@ -33,6 +37,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     attributes: assembled.attributes,
     missing: assembled.missing,
     fields: CONNECT_FIELD_KEYS,
-    automations: connectAutomations(env.CONNECT_AUTOMATIONS),
+    automations,
+    refusals: Object.fromEntries(automations.map(a => [a, templateRefusal(a, assembled)])),
   });
 };

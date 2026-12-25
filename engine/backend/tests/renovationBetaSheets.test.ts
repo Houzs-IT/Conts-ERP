@@ -6,7 +6,7 @@ const ok = { key: "renovation/7/sheet-1-a.pdf", contentType: "application/pdf", 
 describe("cleanSheetSet", () => {
   it("takes a set of named sheets of this project", () => {
     const r = cleanSheetSet({ submittedOn: "2026-10-20", personIds: [3, 3], sheets: [{ ...ok, name: " A-01  Plan " }] }, 7, "2026-10-24");
-    expect(r).toEqual({ ok: true, value: { submittedOn: "2026-10-20", personIds: [3], note: null, sheets: [{ ...ok, name: "A-01 Plan" }] } });
+    expect(r).toEqual({ ok: true, value: { submittedOn: "2026-10-20", personIds: [3], note: null, sheets: [{ ...ok, name: "A-01 Plan" }], startsSet: false } });
   });
 
   it("refuses a sheet stored for another project, a repeated name, a future date and an empty set", () => {

@@ -5,7 +5,8 @@
 // name, BALANCE B/F, the lines with a running balance, TOTAL, then the GRAND
 // TOTAL; the other side prints as an account (code over name) with "+N" when
 // more stand beside it; a reversed line is marked; the tick and an added
-// account are written back to the URL and asked of the server.
+// account are written back to the URL and asked of the server; each line's
+// Unit and Project after the description (chew, 4 Dec 2026).
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -24,7 +25,14 @@ vi.mock('../../vendor/scm/lib/ledger-queries', async (orig) => ({
   useLedger,
 }));
 
+vi.mock('../../conts/projectLimitQueries', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  useUnitOptions: () => ({ data: { units: [{ id: 'u-d1803', building: 'M VERTICA', unitNumber: 'D-18-03' }] } }),
+  useProjectOptions: () => ({ data: { projects: [] } }),
+}));
+
 import { GeneralLedger, ledgerParamsFromSearch } from './GeneralLedger';
+import { ledgerQuery } from '../../vendor/scm/lib/ledger-queries';
 
 const wrap = (ui: ReactNode, at: string) => (
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -38,7 +46,7 @@ const REPORT: LedgerReport = {
   blocks: [{
     code: '310-0010', name: 'CASH AT BANK - MAYBANK', type: 'ASSET', openingSen: 100_000,
     lines: [
-      { lineId: 'l1', date: '2026-08-10', jeNo: '2990-JE-2608-0002', journal: 'BANK', counter: { code: '900-A001', name: 'ADVERTISEMENT', more: 0 }, doc: '2990-HPV-2608-017', doc2: null, description: 'Facebook ads August — LOO WEN WEI', who: 'LOO WEN WEI', debitSen: 0, creditSen: 30_000, balanceSen: 70_000, reversal: '' },
+      { lineId: 'l1', date: '2026-08-10', jeNo: '2990-JE-2608-0002', journal: 'BANK', counter: { code: '900-A001', name: 'ADVERTISEMENT', more: 0 }, doc: '2990-HPV-2608-017', doc2: null, description: 'Facebook ads August — LOO WEN WEI', who: 'LOO WEN WEI', unit: 'M VERTICA D-18-03', project: 'B-22-03A renovation', debitSen: 0, creditSen: 30_000, balanceSen: 70_000, reversal: '' },
       { lineId: 'l2', date: '2026-08-12', jeNo: '2990-JE-2608-0003', journal: 'SALES', counter: { code: '300-0000', name: 'ACCOUNT RECEIVEABLE', more: 1 }, doc: '2990-SI-2608-001', doc2: '2990-SO-2608-067', description: 'Sales invoice 2990-SI-2608-001 — NG KAH YEE', who: 'NG KAH YEE', debitSen: 200_000, creditSen: 0, balanceSen: 270_000, reversal: '' },
     ],
     debitSen: 200_000, creditSen: 30_000, closingSen: 270_000,
@@ -106,6 +114,20 @@ describe('General Ledger — the page', () => {
     expect(document.querySelector('tr[data-reversal]')).toBeNull();
   });
 
+  it('each line shows its Unit and Project after the description; a line that names neither shows dashes', () => {
+    render(wrap(<GeneralLedger />, '/scm/accounting?tab=gl&accounts=310-0010&from=2026-08-01&to=2026-08-31'));
+    const heads = screen.getAllByRole('columnheader').map((h) => h.textContent);
+    expect(heads).toEqual(['Date', 'Entry', 'Journal', 'Other side', 'Ref. 1', 'Ref. 2', 'Description', 'Unit', 'Project', 'Debit', 'Credit', 'Balance']);
+    const rows = within(document.querySelector('tbody[data-account="310-0010"]') as HTMLElement).getAllByRole('row');
+    const cell = (row: HTMLElement, col: string) => row.querySelector(`td[data-col="${col}"]`)!.textContent;
+    expect([cell(rows[2]!, 'unit'), cell(rows[2]!, 'project')]).toEqual(['M VERTICA D-18-03', 'B-22-03A renovation']);
+    expect([cell(rows[3]!, 'unit'), cell(rows[3]!, 'project')]).toEqual(['—', '—']);
+    /* Every row spans the twelve columns: the heading, BALANCE B/F and TOTAL as well as the lines. */
+    const width = (row: HTMLElement) => [...row.querySelectorAll('td')].reduce((s, td) => s + Number(td.getAttribute('colspan') ?? 1), 0);
+    expect(rows.map(width)).toEqual([12, 12, 12, 12, 12]);
+    expect(width(screen.getByText('GRAND TOTAL').closest('tr')!)).toBe(12);
+  });
+
   it('ticked, the pair is asked for, written to the URL, and the reversed line is marked', () => {
     render(wrap(<GeneralLedger />, '/scm/accounting?tab=gl&accounts=310-0010&from=2026-08-01&to=2026-08-31'));
     fireEvent.click(screen.getByLabelText('Show reversed entries'));
@@ -125,5 +147,21 @@ describe('General Ledger — the page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'All accounts' }));
     expect(useLedger).toHaveBeenLastCalledWith(expect.objectContaining({ accounts: [] }));
     expect(screen.getByText(/Every account with a balance or a movement/)).toBeTruthy();
+  });
+});
+
+/* Filter by unit or project (finance, 16 Dec 2026: "add a filter for project / unit"). */
+describe('the ledger by unit or project', () => {
+  it('reads both off the URL, asks the server for them, and shows the chosen unit', () => {
+    const p = ledgerParamsFromSearch(new URLSearchParams('tab=gl&from=2026-11-01&to=2026-11-30&unit=u-d1803&project=7'));
+    expect(p).toMatchObject({ unit: 'u-d1803', project: 7 });
+    expect(new URLSearchParams(ledgerQuery(p)).get('unit')).toBe('u-d1803');
+    expect(new URLSearchParams(ledgerQuery(p)).get('project')).toBe('7');
+    expect(ledgerParamsFromSearch(new URLSearchParams('project=abc')).project).toBeNull();
+    render(wrap(<GeneralLedger />, '/scm/accounting?tab=gl&from=2026-11-01&to=2026-11-30&unit=u-d1803'));
+    expect(useLedger).toHaveBeenLastCalledWith(expect.objectContaining({ unit: 'u-d1803', project: null }));
+    expect(screen.getByLabelText('Ledger unit')).toBeTruthy();
+    expect(screen.getByLabelText('Ledger project')).toBeTruthy();
+    expect(screen.getAllByText('M VERTICA D-18-03').length).toBeGreaterThan(0);
   });
 });

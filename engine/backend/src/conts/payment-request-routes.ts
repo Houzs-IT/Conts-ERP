@@ -18,6 +18,8 @@
 //   GET  /accounting/payment-requests/:id/files/:fileId
 //   POST /accounting/payment-requests/:id/ap-invoice  { debitAccountCode?, provisional? }  (raise AP invoices;
 //        request-ap-invoice.ts): the request becomes an AP invoice and is paid against it on the Payment voucher page
+//   POST /accounting/payment-requests/:id/formal-invoice  { action, note? }  a formal invoice owed, accepted, or the mark
+//        taken back (formal-invoice-routes.ts; the person sends it from My claims)
 // A request has at most one draft voucher at a time (a unique index); each voucher pays what is still owed, line by
 // line, and keeps each line's project and unit. A status change claims the row first, and creating a voucher checks
 // afterwards that the request was still open, so a withdraw, reject or close racing a voucher cannot leave money going
@@ -27,16 +29,24 @@ import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { docMonthTag, insertWithDocNoRetry, mintMonthlyDocNo } from '../scm/lib/doc-no';
 import { todayMyt } from '../scm/lib/my-time';
 import { apControlOf, resolveRoles } from '../acc/rules';
-import { buildLines, defaultLineSubs, withTargetLabels, type LineRow } from './claims-lines';
+import { buildLines, defaultLineSubs, linesOnPo, withTargetLabels, type LineRow } from './claims-lines';
+import { posNamed } from './po-claims';
+import { readRecoveries, recoveriesOf, saveRecoveries } from './owner-recovery';
 import { decodeFiles, fileResponse, MAX_FILES, removeFiles, storeFiles, type Decoded } from './claims-files';
 import { overLimitBody, projectLimit } from './project-limit';
-import { allRows, inChunks, staffNames } from './petty-cash-store';
+import { allRows, inChunks, poNumbersOf, staffNames } from './petty-cash-store';
 import { claimsDeps, EDIT_KEY, FULL_KEY } from './petty-cash-routes';
 import { linesStillOwed } from './payment-requests';
+import { needsRenoReview } from './sub-departments';
 import type { Staff } from './staff-identity';
 import { balanceRequestHandler, billRefusal, liveBillOf, makeRequestApInvoiceHandler } from './request-ap-invoice';
 import { makeCombinedVoucher } from './combined-voucher';
 import { requestPayments, type PvRef } from './request-vouchers';
+import { billDraftVouchers } from './finance-waiting';
+import { billColumns } from './already-booked';
+import { OFFICIAL_DOC_COLS, requestFormalInvoice, type OfficialDocRow } from './formal-invoice';
+import { topUpsDue } from './petty-cash-topup';
+import { syncUtilityCostBestEffort } from './utility-accrual';
 
 export { makeRequestApInvoiceHandler };
 
@@ -49,48 +59,63 @@ const forbid = (c: Ctx) => c.json({ error: 'forbidden', message: "You don't have
 const bodyOf = async (c: Ctx): Promise<Record<string, unknown> | null> => { try { return await c.req.json(); } catch { return null; } };
 const now = () => new Date().toISOString();
 const isUniqueClash = (e: { code?: string; message?: string } | null | undefined) => !!e && (e.code === '23505' || /duplicate key/i.test(String(e.message ?? '')));
-const REQ_COLS = 'id, request_no, type, requester_user_id, supplier_id, payee_name, payee_to_check, purchase_order_id, wanted_on, owes_formal_invoice, note, amount_sen, status, reason, decided_by, decided_at, created_at, source_key, ap_invoice_id, parent_request_id, asked_lines, asked_amount_sen';
+export const REQ_COLS = `id, request_no, type, requester_user_id, supplier_id, payee_name, payee_to_check, purchase_order_id, wanted_on, owes_formal_invoice, note, amount_sen, status, reason, decided_by, decided_at, created_at, source_key, ap_invoice_id, parent_request_id, asked_lines, asked_amount_sen, reno_reviewed_by, reno_reviewed_at, ${OFFICIAL_DOC_COLS}`;
 
-type ReqRow = {
+export type ReqRow = OfficialDocRow & {
   id: string; request_no: string; type: string; requester_user_id: string; supplier_id: string | null; payee_name: string; payee_to_check: boolean;
   purchase_order_id: string | null; wanted_on: string | null; owes_formal_invoice: boolean; note: string | null; amount_sen: number; status: string;
   reason: string | null; decided_by: string | null; decided_at: string | null; created_at: string; source_key?: string | null;
   ap_invoice_id?: string | null; parent_request_id?: string | null; asked_lines?: unknown; asked_amount_sen?: number | null;
+  reno_reviewed_by?: string | null; reno_reviewed_at?: string | null;
 };
 type ReqLine = { id: string; request_id: string; department: string; unit_id: string | null; maintenance_issue_id: string | null; project_id: number | null; account_code: string | null; amount_sen: number; description: string | null; sort: number; sub_department_id?: string | null };
 
 /** Requests with their lines, files, vouchers and names, as the screens show them. Every list is read in full. */
-async function views(sb: any, companyId: number, rows: ReqRow[]) {
+export async function views(sb: any, companyId: number, rows: ReqRow[]) {
   const ids = rows.map(r => r.id);
   if (ids.length === 0) return [];
   const billIds = [...new Set(rows.map(r => r.ap_invoice_id).filter((x): x is string => !!x))];
   const parentIds = [...new Set(rows.map(r => r.parent_request_id).filter((x): x is string => !!x))];
-  const [lines, files, pvs, names, bills, kids, parents] = await Promise.all([
+  const [lines, files, pvs, names, bills, kids, parents, recovers, pos, billDrafts] = await Promise.all([
     inChunks<ReqLine>(ids, (part, f, t) => sb.from('payment_request_lines').select('*').in('request_id', part).order('id').range(f, t)),
-    inChunks<{ id: string; request_id: string; file_name: string; mime: string }>(ids, (part, f, t) => sb.from('payment_request_files').select('id, request_id, file_name, mime').in('request_id', part).order('id').range(f, t)),
+    /* A file sent later as the formal invoice is flagged (0499). */
+    inChunks<{ id: string; request_id: string; file_name: string; mime: string; official_doc?: boolean | null }>(ids, (part, f, t) => sb.from('payment_request_files').select('id, request_id, file_name, mime, official_doc').in('request_id', part).order('id').range(f, t)),
     /* Its vouchers: one for it alone, or one paying several that names it on a line (0330). */
     requestPayments(sb, ids).then(p => p.vouchers),
     staffNames(sb),
-    /* The AP invoice each is paid through, the balance asked on a deposit, a balance's deposit (chew, 15 Nov 2026). */
-    inChunks<{ id: string; invoice_number: string; status: string; provisional: boolean; total_sen: number; paid_sen: number | null }>(billIds, (part, f, t) => sb.from('ap_invoices').select('id, invoice_number, status, provisional, total_sen, paid_sen').in('id', part).order('id').range(f, t)),
-    inChunks<{ id: string; request_no: string; status: string; parent_request_id: string }>(ids, (part, f, t) => sb.from('payment_requests').select('id, request_no, status, parent_request_id').in('parent_request_id', part).order('id').range(f, t)),
+    /* The AP invoice each is paid through, the balance asked on a deposit, a balance's deposit (chew, 15 Nov 2026); the
+       request a bill was made from, for a formal invoice owed on its quotation (formal-invoice.ts). */
+    inChunks<{ id: string; invoice_number: string; status: string; provisional: boolean; total_sen: number; paid_sen: number | null; payment_request_id: string | null }>(billIds, (part, f, t) => sb.from('ap_invoices').select('id, invoice_number, status, provisional, total_sen, paid_sen, payment_request_id').in('id', part).order('id').range(f, t)),
+    inChunks<{ id: string; request_no: string; status: string; parent_request_id: string; owes_formal_invoice: boolean | null }>(ids, (part, f, t) => sb.from('payment_requests').select('id, request_no, status, parent_request_id, owes_formal_invoice').in('parent_request_id', part).order('id').range(f, t)),
     inChunks<{ id: string; request_no: string }>(parentIds, (part, f, t) => sb.from('payment_requests').select('id, request_no').in('id', part).order('id').range(f, t)),
+    /* What each unit's owner pays back (0352). */
+    recoveriesOf(sb, ids),
+    /* The PO's number, for finance to see which PO it pays (chew, 2 Dec 2026). */
+    poNumbersOf(sb, rows.map(r => r.purchase_order_id)),
+    /* The unposted vouchers paying each bill (Make voucher on a balance request; finance, 10 Dec 2026). */
+    billDraftVouchers(sb, billIds),
   ]);
-  const billOf = new Map(bills.map(b => [b.id, b]));
+  const billOf = new Map(bills.filter(b => b.status !== 'CANCELLED').map(b => [b.id, b]));
   const parentNo = new Map(parents.map(p => [p.id, p.request_no]));
   return rows.map(r => ({
     id: r.id, requestNo: r.request_no, type: r.type, requesterUserId: r.requester_user_id, requesterName: names.get(r.requester_user_id) ?? '',
     supplierId: r.supplier_id, payeeName: r.payee_name, payeeToCheck: r.payee_to_check, purchaseOrderId: r.purchase_order_id,
+    poNumber: r.purchase_order_id ? pos.get(r.purchase_order_id) ?? null : null,
     wantedOn: r.wanted_on, owesFormalInvoice: r.owes_formal_invoice, note: r.note, amountSen: Number(r.amount_sen), status: r.status,
     reason: r.reason, decidedBy: r.decided_by, decidedAt: r.decided_at, createdAt: r.created_at,
+    renoReviewedBy: r.reno_reviewed_by ?? null, renoReviewedAt: r.reno_reviewed_at ?? null,
     /* Made from utility bills (utility-bill-routes.ts): fixed and sent again from Utility bills, not My claims. */
     fromBills: String(r.source_key ?? '').startsWith('utility:'),
     apInvoice: (() => {
       const b = r.ap_invoice_id ? billOf.get(r.ap_invoice_id) : undefined;
-      return b && b.status !== 'CANCELLED'
-        ? { id: b.id, invoiceNumber: b.invoice_number, status: b.status, provisional: b.provisional === true, totalSen: Number(b.total_sen), paidSen: Number(b.paid_sen ?? 0) }
+      return b
+        ? { id: b.id, invoiceNumber: b.invoice_number, status: b.status, provisional: b.provisional === true, totalSen: Number(b.total_sen), paidSen: Number(b.paid_sen ?? 0), draftVouchers: billDrafts.get(b.id) ?? [] }
         : null;
     })(),
+    /* A formal invoice finance marked as owed, the person sent or finance accepted; or owed on a quotation paid in full
+       (chew, 18 Dec 2026; formal-invoice.ts). */
+    formalInvoice: requestFormalInvoice(r, r.ap_invoice_id ? billOf.get(r.ap_invoice_id) : null,
+      kids.some(k => k.parent_request_id === r.id && k.owes_formal_invoice === false)),
     /* A balance request names its deposit; a deposit names the balance asked on it (the newest). */
     parentRequestNo: r.parent_request_id ? parentNo.get(r.parent_request_id) ?? null : null,
     balanceRequests: kids.filter(k => k.parent_request_id === r.id).map(k => ({ id: k.id, requestNo: k.request_no, status: k.status })),
@@ -101,8 +126,9 @@ async function views(sb: any, companyId: number, rows: ReqRow[]) {
       /* Its id: the account finance chooses for it on Make voucher / Make AP invoice is keyed by it. */
       id: l.id, department: l.department, subDepartmentId: l.sub_department_id ?? null, unitId: l.unit_id, maintenanceIssueId: l.maintenance_issue_id, projectId: l.project_id, accountCode: l.account_code,
       amountSen: Number(l.amount_sen), description: l.description })),
-    files: files.filter(f => f.request_id === r.id).map(f => ({ id: f.id, fileName: f.file_name, mime: f.mime })),
+    files: files.filter(f => f.request_id === r.id).map(f => ({ id: f.id, fileName: f.file_name, mime: f.mime, officialDoc: f.official_doc === true })),
     vouchers: (pvs.get(r.id) ?? []).map(p => ({ id: p.id, pvNumber: p.pv_number, status: p.status })),
+    recoveries: recovers.get(r.id) ?? [],
   }));
 }
 
@@ -151,11 +177,11 @@ async function overLimit(sb: any, companyId: number, lines: Array<{ project_id: 
 }
 
 /** A request as the person filled it in, checked as finance will pay it. */
-type RequestForm = { type: string; supplierId: string | null; payeeName: string; purchaseOrderId: string | null; wantedOn: string | null; amountSen: number; lines: LineRow[] };
+type RequestForm = { type: string; supplierId: string | null; payeeName: string; purchaseOrderId: string | null; wantedOn: string | null; amountSen: number; lines: LineRow[]; recover: Map<string, number> };
 
 /** Who is paid, how much, by when and on which lines, checked alike for a new request and for one changed and sent again
  *  after a withdraw or a rejection; or the refusal to send back. Files are each caller's own. */
-async function readRequestForm(c: Ctx, sb: any, companyId: number, staff: Staff, b: Record<string, unknown>): Promise<RequestForm | Response> {
+export async function readRequestForm(c: Ctx, sb: any, companyId: number, staff: Staff, b: Record<string, unknown>): Promise<RequestForm | Response> {
   const type = String(b.type ?? '');
   if (type !== 'PAYMENT' && type !== 'DEPOSIT') return c.json({ error: 'validation', message: 'Choose a payment or a deposit.' }, 422);
   /* A field worker may ask finance to pay a supplier they name (chew, 12 Nov 2026: Direct Pay to Supplier on the phone's
@@ -170,13 +196,9 @@ async function readRequestForm(c: Ctx, sb: any, companyId: number, staff: Staff,
   }
   let supplierId = b.supplierId ? String(b.supplierId) : null;
   const purchaseOrderId = b.purchaseOrderId ? String(b.purchaseOrderId) : null;
-  let poProject: number | null = null;
-  if (purchaseOrderId) {
-    const { data: po } = await sb.from('purchase_orders').select('id, supplier_id, project_id').eq('company_id', companyId).eq('id', purchaseOrderId).maybeSingle();
-    if (!po) return c.json({ error: 'validation', message: 'That purchase order was not found.' }, 422);
-    supplierId = String(po.supplier_id);
-    poProject = po.project_id == null ? null : Number(po.project_id);
-  }
+  const po = purchaseOrderId ? (await posNamed(sb, companyId, [purchaseOrderId])).at(0) : null;
+  if (po === undefined) return c.json({ error: 'validation', message: 'That purchase order was not found.' }, 422);
+  if (po) supplierId = po.supplierId;
   let payeeName = String(b.payeeName ?? '').trim();
   if (supplierId) {
     const { data: s } = await sb.from('suppliers').select('id, name').eq('company_id', companyId).eq('id', supplierId).maybeSingle();
@@ -188,10 +210,7 @@ async function readRequestForm(c: Ctx, sb: any, companyId: number, staff: Staff,
   const amountSen = Number(b.amountSen);
   if (!(Number.isInteger(amountSen) && amountSen > 0)) return c.json({ error: 'validation', message: 'Enter the amount.' }, 422);
   const wantedOn = DATE.test(String(b.wantedOn ?? '')) ? String(b.wantedOn) : null;
-  /* A PO's project fills lines that name none. */
-  const rawLines = Array.isArray(b.lines) && poProject != null
-    ? (b.lines as Array<Record<string, unknown>>).map(l => (l.projectId == null || l.projectId === '' ? { ...l, projectId: poProject } : l))
-    : b.lines;
+  const rawLines = po ? linesOnPo(b.lines, po.shares, amountSen) : b.lines;
   const built = await buildLines(sb, staff, rawLines, amountSen, companyId);
   if (!built.ok) return c.json({ error: 'validation', message: built.message }, 422);
   /* SOP 1.1: each line starts on the person's own department's sub-department. */
@@ -204,13 +223,19 @@ async function readRequestForm(c: Ctx, sb: any, companyId: number, staff: Staff,
       ? { error: 'over_project_limit', message: 'This project has no limit left for this amount. Ask the office to raise it, then send again.' }
       : overLimitBody(lim.over), 409);
   }
-  return { type, supplierId, payeeName, purchaseOrderId, wantedOn, amountSen, lines: built.lines };
+  /* What the unit's owner pays back (0352): only on a line for a unit, no more than the line. */
+  const recover = readRecoveries(rawLines, built.lines);
+  if (!recover.ok) return c.json({ error: 'validation', message: recover.message }, 422);
+  return { type, supplierId, payeeName, purchaseOrderId, wantedOn, amountSen, lines: built.lines, recover: recover.byUnit };
 }
 
 /** The header fields a request is saved with, from what the person filled in. */
-const headerOf = (f: RequestForm, b: Record<string, unknown>) => ({
+export const headerOf = (f: RequestForm, b: Record<string, unknown>) => ({
   type: f.type, supplier_id: f.supplierId, payee_name: f.payeeName.slice(0, 200), payee_to_check: !f.supplierId, purchase_order_id: f.purchaseOrderId,
   wanted_on: f.wantedOn, owes_formal_invoice: f.type === 'DEPOSIT' || b.owesFormalInvoice === true, note: b.note ? String(b.note).slice(0, 500) : null, amount_sen: f.amountSen,
+  /* What the bill says (its number, date and items), for the already-booked check (already-booked.ts, migration 0498);
+     a form that sends none leaves what was kept. */
+  ...billColumns(b),
 });
 
 export const submitRequestHandler = async (c: Ctx): Promise<Response> => {
@@ -228,10 +253,10 @@ export const submitRequestHandler = async (c: Ctx): Promise<Response> => {
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const askedId = typeof b.id === 'string' && UUID.test(b.id) ? b.id.toLowerCase() : null;
   if (askedId) {
-    const { data: seen } = await sb.from('payment_requests').select('id, request_no, requester_user_id').eq('id', askedId).maybeSingle();
+    const { data: seen } = await sb.from('payment_requests').select('id, request_no, requester_user_id, status').eq('id', askedId).maybeSingle();
     if (seen) {
       if (seen.requester_user_id !== staff.userId) return c.json({ error: 'conflict', message: 'That request id is taken.' }, 409);
-      return c.json({ id: seen.id, requestNo: seen.request_no }, 200);
+      return c.json({ id: seen.id, requestNo: seen.request_no, renoReview: seen.status === 'RENO_REVIEW' }, 200);
     }
   }
   const form = await readRequestForm(c, sb, co.companyId, staff, b);
@@ -250,10 +275,11 @@ export const submitRequestHandler = async (c: Ctx): Promise<Response> => {
     return c.json({ error: 'save_failed', reason }, 500);
   };
   const today = todayMyt();
+  const renoReview = await needsRenoReview(sb, co.companyId, form.lines);
   const { data: row, error } = await insertWithDocNoRetry<{ id: string; request_no: string }>(
     () => mintMonthlyDocNo(sb, 'payment_requests', 'request_no', `PRQ-${docMonthTag(today)}`),
     no => sb.from('payment_requests').insert({
-      id, company_id: co.companyId, request_no: no, requester_user_id: staff.userId, ...headerOf(form, b), status: 'SUBMITTED',
+      id, company_id: co.companyId, request_no: no, requester_user_id: staff.userId, ...headerOf(form, b), status: renoReview ? 'RENO_REVIEW' : 'SUBMITTED',
     }).select('id, request_no').single(),
   );
   if (error || !row) return fail(error?.message ?? 'insert returned nothing');
@@ -261,11 +287,26 @@ export const submitRequestHandler = async (c: Ctx): Promise<Response> => {
   if (ins.error) return fail(ins.error.message);
   const fr = await sb.from('payment_request_files').insert(stored.map(s => ({ ...s, request_id: id })));
   if (fr.error) return fail(fr.error.message);
-  return c.json({ id, requestNo: row.request_no }, 201);
+  const rv = await saveRecoveries(sb, id, form.recover, staff.userId);
+  if (rv) return fail(rv);
+  /* A line on a utility accrual is a utility bill: its cost stands from now (utility-accrual.ts). */
+  await syncUtilityCostBestEffort(sb, id);
+  return c.json({ id, requestNo: row.request_no, renoReview }, 201);
 };
 
 /** A request its asker may change and send again (resubmitRequestHandler; utility-bill-routes for a utility one). */
 export const RETURNED = new Set(['WITHDRAWN', 'REJECTED']);
+/** A request still waiting for finance: its asker may withdraw it, or change it in one step (resubmitRequestHandler). */
+export const WAITING = new Set(['SUBMITTED', 'RENO_REVIEW']);
+
+/** A waiting request taken back for changing, as Withdraw does: refused once finance has a voucher for it. The row as it
+ *  is now (WITHDRAWN), or null. */
+async function pullBackWaiting(sb: any, companyId: number, id: string, from: string): Promise<{ id: string; status: string; updated_at: string } | null> {
+  if (!(await claimRequest(sb, id, from, { status: 'WITHDRAWN' }))) return null;
+  if (live(await vouchersOf(sb, companyId, id)).length > 0) { await claimRequest(sb, id, 'WITHDRAWN', { status: from }); return null; }
+  const { data } = await sb.from('payment_requests').select('id, status, updated_at').eq('id', id).maybeSingle();
+  return data ?? null;
+}
 
 /** POST /requests/:id/resubmit — the person changes their own withdrawn or rejected request and sends it to finance again
  *  (chew, 13 Nov 2026: "就修改再提交不就行了？"), instead of filling in a new one. The same request and number, checked
@@ -283,7 +324,10 @@ export const resubmitRequestHandler = async (c: Ctx): Promise<Response> => {
   const { data: r } = await sb.from('payment_requests').select('id, request_no, status, source_key, updated_at').eq('company_id', co.companyId).eq('id', c.req.param('id')).eq('requester_user_id', staff.userId).maybeSingle();
   if (!r) return c.json({ error: 'not_found' }, 404);
   if (String(r.source_key ?? '').startsWith('utility:')) return c.json({ error: 'utility_request', message: 'Fix the bills on Utility bills and send them again from there.' }, 409);
-  if (!RETURNED.has(String(r.status))) return c.json({ error: 'not_returned', message: 'Only a withdrawn or rejected request can be changed and sent again.' }, 409);
+  /* Still waiting for finance (staff, 24 Dec 2026: "add an edit before finance approves"): changed in the same step,
+     withdrawn on the server just before the lines are rewritten, so finance never pays it half-changed. */
+  const waiting = WAITING.has(String(r.status));
+  if (!RETURNED.has(String(r.status)) && !waiting) return c.json({ error: 'not_returned', message: 'Only a request finance has not started paying can be changed.' }, 409);
   const liveBill = await liveBillOf(sb, r.id);
   if (liveBill) return billRefusal(c, liveBill);
   const b = await bodyOf(c);
@@ -302,11 +346,21 @@ export const resubmitRequestHandler = async (c: Ctx): Promise<Response> => {
     added = decoded.files;
   }
   if (kept.length + added.length > MAX_FILES) return c.json({ error: 'validation', message: `A request holds up to ${MAX_FILES} files.` }, 422);
-  const claim = await takeReturned(sb, r);
-  if (!claim) return c.json({ error: 'not_returned', message: 'This request was changed somewhere else. Open it again.' }, 409);
+  const wasStatus = String(r.status);
+  let current: { id: string; status: string; updated_at: string } = r;
+  if (waiting) {
+    const pulled = await pullBackWaiting(sb, co.companyId, r.id, wasStatus);
+    if (!pulled) return c.json({ error: 'cannot_change', message: 'Finance has started paying this request, so it can no longer be changed.' }, 409);
+    current = pulled;
+  }
+  /* Any stop from here leaves a request that was waiting as it was: back with finance, unchanged. */
+  const putBack = async () => { if (waiting) await claimRequest(sb, r.id, 'WITHDRAWN', { status: wasStatus }); };
+  const claim = await takeReturned(sb, current);
+  if (!claim) { await putBack(); return c.json({ error: 'not_returned', message: 'This request was changed somewhere else. Open it again.' }, 409); }
 
   let stored: Awaited<ReturnType<typeof storeFiles>> = [];
   try { stored = await storeFiles(bucket, `payment-requests/${co.companyId}/${r.id}`, added); } catch {
+    await putBack();
     return c.json({ error: 'upload_failed', message: 'The files could not be saved. Try again.' }, 502);
   }
   const fail = async (reason: string) => {
@@ -317,18 +371,23 @@ export const resubmitRequestHandler = async (c: Ctx): Promise<Response> => {
   if (gone.error) return fail(gone.error.message);
   const ins = await sb.from('payment_request_lines').insert(form.lines.map(l => ({ ...l, request_id: r.id })));
   if (ins.error) return fail(ins.error.message);
+  const rv = await saveRecoveries(sb, r.id, form.recover, staff.userId);
+  if (rv) return fail(rv);
   if (stored.length) {
     const fr = await sb.from('payment_request_files').insert(stored.map(s => ({ ...s, request_id: r.id })));
     if (fr.error) return fail(fr.error.message);
   }
-  if (!(await claimRequest(sb, r.id, String(r.status), { ...headerOf(form, b), status: 'SUBMITTED' }, claim))) {
+  const renoReview = await needsRenoReview(sb, co.companyId, form.lines);
+  /* `current`: a waiting request was pulled back to WITHDRAWN above, so that is the status it holds now. */
+  if (!(await claimRequest(sb, r.id, current.status, { ...headerOf(form, b), status: renoReview ? 'RENO_REVIEW' : 'SUBMITTED' }, claim))) {
     return c.json({ error: 'not_returned', message: 'This request was changed somewhere else. Open it again.' }, 409);
   }
   if (dropped.length) {
     await sb.from('payment_request_files').delete().in('id', dropped.map(f => f.id));
     await removeFiles(bucket, dropped.map(f => f.r2_key));
   }
-  return c.json({ id: r.id, requestNo: r.request_no }, 200);
+  await syncUtilityCostBestEffort(sb, r.id);
+  return c.json({ id: r.id, requestNo: r.request_no, renoReview }, 200);
 };
 
 export const myRequestsHandler = async (c: Ctx): Promise<Response> => {
@@ -350,9 +409,11 @@ export const withdrawRequestHandler = async (c: Ctx): Promise<Response> => {
   const bill = await liveBillOf(sb, r.id);
   if (bill) return billRefusal(c, bill);
   const refused = () => c.json({ error: 'cannot_withdraw', message: 'Finance has started paying this request.' }, 409);
-  if (!(await claimRequest(sb, r.id, 'SUBMITTED', { status: 'WITHDRAWN' }))) return refused();
+  const from = r.status === 'RENO_REVIEW' ? 'RENO_REVIEW' : 'SUBMITTED';
+  if (!(await claimRequest(sb, r.id, from, { status: 'WITHDRAWN' }))) return refused();
   /* Claimed; a voucher made in the meantime wins, and the request goes back. */
-  if (live(await vouchersOf(sb, co.companyId, r.id)).length > 0) { await claimRequest(sb, r.id, 'WITHDRAWN', { status: 'SUBMITTED' }); return refused(); }
+  if (live(await vouchersOf(sb, co.companyId, r.id)).length > 0) { await claimRequest(sb, r.id, 'WITHDRAWN', { status: from }); return refused(); }
+  await syncUtilityCostBestEffort(sb, r.id);
   return c.json({ ok: true });
 };
 
@@ -368,11 +429,53 @@ export const myRequestFileHandler = async (c: Ctx): Promise<Response> => {
   return fileResponse(stored, file.file_name, file.mime);
 };
 
+/** The files finance attached to this request's payment vouchers (the bank slip, the receipt), for its asker to open
+ *  from My claims once paid (staff, 24 Dec 2026: "after payment, how do we get the receipt?"). A voucher's files are
+ *  scm.acc_pv_files (routes/pv-files.ts, bytes in SLIPS); the asker's own papers, copied onto the voucher when it was
+ *  made, are left out (they are under Papers already), and so are cancelled vouchers'. */
+type PaidFile = { id: string; pv_id: string; file_name: string; mime: string; file_key: string; created_at: string; pvNumber: string };
+async function paidFilesOf(c: Ctx, companyId: number): Promise<PaidFile[] | Response> {
+  const sb = c.get('supabase');
+  const { data: request } = await sb.from('payment_requests').select('id').eq('company_id', companyId).eq('id', c.req.param('id')).eq('requester_user_id', (c.get('staff') as Staff).userId).maybeSingle();
+  if (!request) return c.json({ error: 'not_found' }, 404);
+  const pvs = live(await vouchersOf(sb, companyId, request.id)) as PvRef[];
+  if (pvs.length === 0) return [];
+  const { data: files, error } = await sb.from('acc_pv_files').select('id, pv_id, file_name, mime, file_key, created_at').eq('company_id', companyId).in('pv_id', pvs.map((p) => p.id)).order('sort_no');
+  if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+  const { data: own } = await sb.from('payment_request_files').select('file_name, mime').eq('request_id', request.id);
+  const asked = new Set(((own ?? []) as Array<{ file_name: string; mime: string }>).map((f) => `${f.file_name}|${f.mime}`));
+  const numberOf = new Map(pvs.map((p) => [p.id, p.pv_number]));
+  return ((files ?? []) as Array<Omit<PaidFile, 'pvNumber'>>)
+    .filter((f) => !asked.has(`${f.file_name}|${f.mime}`))
+    .map((f) => ({ ...f, pvNumber: numberOf.get(f.pv_id) ?? '' }));
+}
+
+export const myRequestPaidFilesHandler = async (c: Ctx): Promise<Response> => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const got = await paidFilesOf(c, co.companyId);
+  if (got instanceof Response) return got;
+  return c.json({ files: got.map((f) => ({ id: f.id, name: f.file_name, mime: f.mime, pvNumber: f.pvNumber, at: f.created_at })) });
+};
+
+export const myRequestPaidFileHandler = async (c: Ctx): Promise<Response> => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const got = await paidFilesOf(c, co.companyId);
+  if (got instanceof Response) return got;
+  const file = got.find((f) => f.id === c.req.param('fileId'));
+  const stored = file ? await c.env?.SLIPS?.get(file.file_key) : null;
+  if (!file || !stored) return c.json({ error: 'not_found' }, 404);
+  return fileResponse(stored, file.file_name, file.mime);
+};
+
 /** Adds the staff request routes to the claims router. */
 export function myRequestRoutes(r: { get: (p: string, h: (c: Ctx) => Promise<Response>) => unknown; post: (p: string, h: (c: Ctx) => Promise<Response>) => unknown }) {
   r.post('/requests', submitRequestHandler);
   r.get('/requests', myRequestsHandler);
   r.get('/requests/:id/files/:fileId', myRequestFileHandler);
+  r.get('/requests/:id/paid-files', myRequestPaidFilesHandler);
+  r.get('/requests/:id/paid-files/:fileId', myRequestPaidFileHandler);
   r.post('/requests/:id/withdraw', withdrawRequestHandler);
   r.post('/requests/:id/resubmit', resubmitRequestHandler);
   r.post('/requests/:id/balance', balanceRequestHandler);
@@ -399,7 +502,9 @@ export const listRequestsHandler = async (c: Ctx): Promise<Response> => {
   const waiting = (s: string) => (OPEN.has(s) ? 0 : 1);
   const rows = all.sort((a, b) => waiting(a.status) - waiting(b.status) || (waiting(a.status) === 0 ? a.created_at.localeCompare(b.created_at) : b.created_at.localeCompare(a.created_at)));
   /* Each line names its unit, job or project, as on My claims (chew, 20 Nov 2026: finance sees which unit a bill is for). */
-  return c.json({ requests: await withTargetLabels(sb, co.companyId, await views(sb, co.companyId, rows)) });
+  const [shown, due] = await Promise.all([views(sb, co.companyId, rows).then(v => withTargetLabels(sb, co.companyId, v)), topUpsDue(sb, co.companyId, rows)]);
+  /* A petty cash top-up carries what the float needs now (petty-cash-topup.ts). */
+  return c.json({ requests: shown.map(r => ({ ...r, topUp: due.get(r.id) ?? null })) });
 };
 
 /** POST /accounting/payment-requests/:id/voucher { bankAccountCode, accounts?, debitAccountCode? } — Make voucher on one
@@ -412,6 +517,39 @@ export const requestVoucherHandler = async (c: Ctx): Promise<Response> => {
     requestIds: [String(c.req.param('id'))], receiptIds: [], bankAccountCode: String(b.bankAccountCode ?? ''), accounts,
     fallbackAccount: b.debitAccountCode ? String(b.debitAccountCode) : undefined,
   });
+};
+
+/** PUT /accounting/payment-requests/:id/recoveries { unitId, amountSen | null } — finance sets or clears what a unit's
+ *  owner pays back on a request (chew, 20 Nov 2026), until it is paid: once PAID the owner is charged (0352), and a
+ *  charge made is changed on the owner's statement instead. The unit is one of the request's lines'. */
+export const setRecoveryHandler = async (c: Ctx): Promise<Response> => {
+  if (!hasHouzsPerm(c, EDIT_KEY)) return forbid(c);
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const sb = c.get('supabase');
+  const b = await bodyOf(c);
+  const unitId = typeof b?.unitId === 'string' ? b.unitId : '';
+  const amount = b?.amountSen == null ? null : Number(b.amountSen);
+  if (!unitId) return c.json({ error: 'validation', message: 'Pick the unit.' }, 422);
+  if (amount != null && !(Number.isInteger(amount) && amount > 0)) return c.json({ error: 'validation', message: 'Enter what the owner pays back, more than RM 0.00.' }, 422);
+  const { data: r } = await sb.from('payment_requests').select('id, request_no, status').eq('company_id', co.companyId).eq('id', c.req.param('id')).maybeSingle();
+  if (!r) return c.json({ error: 'not_found' }, 404);
+  if (!['SUBMITTED', 'PART_PAID', 'WITHDRAWN', 'REJECTED'].includes(String(r.status))) {
+    return c.json({ error: 'not_open', message: `${r.request_no} is ${String(r.status).toLowerCase()}: what the owner pays back is changed on the owner's statement now.` }, 409);
+  }
+  /* A maintenance job's line is the job's Who pays' (chew, 21 Nov 2026): only the unit's other lines count. */
+  const { data: ls } = await sb.from('payment_request_lines').select('unit_id, amount_sen, maintenance_issue_id').eq('request_id', r.id);
+  const onUnit = ((ls ?? []) as Array<{ unit_id: string | null; amount_sen: number; maintenance_issue_id: string | null }>)
+    .filter(l => l.unit_id === unitId && !l.maintenance_issue_id).reduce((n, l) => n + Number(l.amount_sen), 0);
+  if (!onUnit) return c.json({ error: 'validation', message: 'That unit is not on this request, or only for a maintenance job (its Who pays decides).' }, 422);
+  if (amount != null && amount > onUnit) return c.json({ error: 'validation', message: 'The owner pays back no more than the request pays for the unit.' }, 422);
+  const { data: had } = await sb.from('payment_request_recoveries').select('adjustment_id').eq('request_id', r.id).eq('unit_id', unitId).maybeSingle();
+  if ((had as { adjustment_id?: string | null } | null)?.adjustment_id) return c.json({ error: 'charged', message: 'The owner is already charged for this. Change it on the owner\'s statement.' }, 409);
+  const res = amount == null
+    ? await sb.from('payment_request_recoveries').delete().eq('request_id', r.id).eq('unit_id', unitId)
+    : await sb.from('payment_request_recoveries').upsert({ request_id: r.id, unit_id: unitId, amount_sen: amount, set_by: (c.get('staff') as Staff | undefined)?.userId ?? null, set_at: new Date().toISOString() }, { onConflict: 'request_id,unit_id' });
+  if (res.error) return c.json({ error: 'save_failed', reason: res.error.message }, 500);
+  return c.json({ ok: true, unitId, amountSen: amount });
 };
 
 export const rejectRequestHandler = async (c: Ctx): Promise<Response> => {
@@ -431,6 +569,8 @@ export const rejectRequestHandler = async (c: Ctx): Promise<Response> => {
     await claimRequest(sb, r.id, 'REJECTED', { status: 'SUBMITTED', reason: null, decided_by: null, decided_at: null });
     return refused();
   }
+  /* Turned back: a utility bill's cost goes, from the month it was in (utility-accrual.ts). */
+  await syncUtilityCostBestEffort(sb, r.id);
   return c.json({ ok: true });
 };
 

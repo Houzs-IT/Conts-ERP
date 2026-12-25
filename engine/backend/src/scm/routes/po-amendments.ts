@@ -55,6 +55,7 @@ import {
 } from '../lib/companyScope';
 import { deferScmAfterCommit, runScmPgCommand } from '../lib/pg-supabase-transaction';
 import { dateOrNull } from '../lib/date-coerce';
+import { poAmendmentAppliesOnRaise } from '../lib/renovation-vo-rule';
 
 export const poAmendments = new Hono<{ Bindings: Env; Variables: Variables }>();
 poAmendments.use('*', supabaseAuth);
@@ -105,8 +106,10 @@ async function loadAmendmentForWrite(
    the result below PostgREST's default cap (SO/DO/GRN list convention). */
 poAmendments.get('/', async (c) => {
   const sb = c.get('supabase');
-  const { data, error } = await scopeToCompany(sb.from('po_amendments')
-    .select('id, po_id, po_number, amendment_no, status, reason, requested_by, resolution, source_so_amendment_id, source_so_amendment_no, created_at, updated_at'), c)
+  const poIdFilter = c.req.query('poId')?.trim();
+  const amendmentQuery = scopeToCompany(sb.from('po_amendments')
+    .select('id, po_id, po_number, amendment_no, status, reason, requested_by, resolution, source_so_amendment_id, source_so_amendment_no, created_at, updated_at'), c);
+  const { data, error } = await (poIdFilter ? amendmentQuery.eq('po_id', poIdFilter) : amendmentQuery)
     .order('created_at', { ascending: false })
     .limit(500);
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
@@ -321,11 +324,7 @@ poAmendments.post('/', async (c) => {
     }
   }
 
-  /* Tell the desk that has to confirm it (owner 2026-09-02) — a PO amendment
-     used to appear in the module and wait for somebody to look. Best-effort:
-     notifyPoAmendmentRaised never throws, so a notify outage cannot 500 a
-     created amendment. */
-  await notifyPoAmendmentRaised(c.env, {
+  const raisedNotice = () => notifyPoAmendmentRaised(c.env, {
     amendmentNo: amendment.amendment_no,
     poNumber: amendment.po_number,
     companyId: activeCompanyId(c),
@@ -333,6 +332,20 @@ poAmendments.post('/', async (c) => {
     requesterName: c.get('houzsUser')?.name ?? null,
     requesterUserId: c.get('houzsUser')?.id ?? null,
   });
+
+  if (poAmendmentAppliesOnRaise()) {
+    const applied = await runScmPgCommand(c, (tx) => approvePoAmendmentHandler(c, tx, { id: amendment.id, onRaise: true }));
+    if (applied.ok) return c.json({ amendment: created }, 201);
+    const applyError = await applied.json().catch(() => ({ error: 'apply_failed' }));
+    await raisedNotice();
+    return c.json({ amendment: created, applyError }, 201);
+  }
+
+  /* Tell the desk that has to confirm it (owner 2026-09-02) — a PO amendment
+     used to appear in the module and wait for somebody to look. Best-effort:
+     notifyPoAmendmentRaised never throws, so a notify outage cannot 500 a
+     created amendment. */
+  await raisedNotice();
 
   return c.json({ amendment: created }, 201);
 });
@@ -346,10 +359,14 @@ poAmendments.post('/', async (c) => {
 
    Received floor: applyPoAmendment throws ReceivedFloorError BEFORE mutating if a
    revised qty would drop below that PO line's already-received_qty → 409. */
-export async function approvePoAmendmentHandler(c: any, sb: any): Promise<Response> {
-  const id = c.req.param('id'); const user = c.get('user');
+export async function approvePoAmendmentHandler(
+  c: any,
+  sb: any,
+  opts?: { id?: string; onRaise?: boolean },
+): Promise<Response> {
+  const id = opts?.id ?? c.req.param('id'); const user = c.get('user');
 
-  if (!hasHouzsPerm(c, 'scm.po_amendment.approve')) {
+  if (!opts?.onRaise && !hasHouzsPerm(c, 'scm.po_amendment.approve')) {
     return c.json({ error: 'approve_forbidden', message: 'You do not have permission to approve a Purchase Order amendment.' }, 403);
   }
 

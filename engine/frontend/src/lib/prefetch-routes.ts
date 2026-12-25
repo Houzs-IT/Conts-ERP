@@ -51,7 +51,9 @@ const ROUTE_CHUNKS: Record<string, () => Promise<unknown>> = {
   "/scm/procurement": () => import("../pages/ScmSubgroupHub"),
   "/scm/transportation": () => import("../pages/ScmSubgroupHub"),
   "/scm/warehouse": () => import("../pages/ScmSubgroupHub"),
-  "/scm/finance": () => import("../pages/ScmSubgroupHub"),
+  "/scm/finance": () => import("../conts/FinanceTodo"),
+  "/scm/finance/menu": () => import("../conts/FinanceTodo"),
+  "/scm/finance/rules": () => import("../conts/FinanceTodoRules"),
   // Sales Order flow.
   "/scm/sales-orders": () => import("../pages/scm-v2/MfgSalesOrdersListV2"),
   "/scm/amendments": () => import("../pages/scm-v2/Amendments"),
@@ -69,6 +71,7 @@ const ROUTE_CHUNKS: Record<string, () => Promise<unknown>> = {
   "/scm/products": () => import("../pages/scm-v2/Products"),
   "/scm/suppliers": () => import("../pages/scm-v2/SuppliersV2Route"),
   "/scm/mrp": () => import("../pages/scm-v2/Mrp"),
+  "/scm/hinlim-stock": () => import("../pages/scm-v2/HinlimStock"),
   "/scm/production-orders": () => import("../pages/scm-v2/ProductionOrdersListV2"),
   "/scm/purchase-orders": () => import("../pages/scm-v2/PurchaseOrdersListV2"),
   "/scm/grns": () => import("../pages/scm-v2/GoodsReceivedListV2"),
@@ -312,6 +315,14 @@ export function prefetchRoute(href: string): void {
     hoverTimer = null;
     enqueue(routeKey(href), false);
   }, HOVER_INTENT_MS);
+}
+
+/** Skips the queue and the idle wait: this page is being opened, not guessed. A path with no entry above loads as before.
+ *  A stylesheet that fails here is not retried by the page's lazy(): only the new-version pill shows. */
+export function loadOpeningPage(href: string): void {
+  const page = routeKey(href);
+  if (page.startsWith("/scm/")) ROUTE_CHUNKS["scm-2990-shell"]().catch(() => {});
+  if (page in ROUTE_CHUNKS) ROUTE_CHUNKS[page]().catch(() => {});
 }
 
 /** Queue the idle warm list. Called once from the app shell (Layout). */

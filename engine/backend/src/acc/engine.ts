@@ -30,7 +30,7 @@
 
 import { nextJeNo, jePrefixForCompany } from '../scm/lib/doc-no';
 import { todayMyt } from '../scm/lib/my-time';
-import { dateOrNull } from '../scm/lib/date-coerce';
+import { dateOrNull, dayText } from '../scm/lib/date-coerce';
 import { REVERSAL_SOURCE, CONTROL_ROLES, DEFAULT_DEPARTMENT, isDepartment, resolveRoles } from './rules';
 import { accMastersCompanyId } from './masters-company';
 import { beforeLedgerStartMessage, isBeforeLedgerStart, loadLedgerSettings } from './ledger-settings';
@@ -272,6 +272,8 @@ export async function postJournal(sb: any, input: PostJournalInput): Promise<Pos
         narration,
         total_debit_sen: dr,
         total_credit_sen: cr,
+        /* Said, not left to the column default: a draft is found by it (rewriteDraftJournal). */
+        posted: false,
       })
       .select('*')
       .single();
@@ -302,22 +304,7 @@ export async function postJournal(sb: any, input: PostJournalInput): Promise<Pos
   }
   if (!je) return { ok: false, status: 'je_insert_failed', reason: lastErr?.message ?? 'mint retries exhausted' };
 
-  const lineRows = lines.map((l, i) => ({
-    ...companyCol,
-    journal_entry_id: je!.id,
-    line_no: i + 1,
-    account_code: l.accountCode,
-    debit_sen: l.debitSen ?? 0,
-    credit_sen: l.creditSen ?? 0,
-    party_type: l.partyType ?? null,
-    party_code: l.partyCode ?? null,
-    party_name: l.partyName ?? null,
-    notes: l.notes ?? null,
-    department: l.department ?? DEFAULT_DEPARTMENT,
-    project_id: l.projectId ?? null,
-    ...(l.unitId ? { unit_id: l.unitId } : {}),
-    ...(l.subDepartmentId ? { sub_department_id: l.subDepartmentId } : {}),
-  }));
+  const lineRows = lineRowsOf(je.id, companyCol, lines);
   const { error: linesErr } = await sb.from('journal_entry_lines').insert(lineRows);
   if (linesErr) {
     // Compensating delete: the header without its lines must not survive.
@@ -335,6 +322,80 @@ export async function postJournal(sb: any, input: PostJournalInput): Promise<Pos
   return { ok: true, status: 'posted', jeNo: je.je_no, jeId: je.id, totalSen: dr };
 }
 
+/** The rows of an entry's lines, as the gate writes them. */
+function lineRowsOf(jeId: string, companyCol: { company_id?: number }, lines: EngineLine[]) {
+  return lines.map((l, i) => ({
+    ...companyCol,
+    journal_entry_id: jeId,
+    line_no: i + 1,
+    account_code: l.accountCode,
+    debit_sen: l.debitSen ?? 0,
+    credit_sen: l.creditSen ?? 0,
+    party_type: l.partyType ?? null,
+    party_code: l.partyCode ?? null,
+    party_name: l.partyName ?? null,
+    notes: l.notes ?? null,
+    department: l.department ?? DEFAULT_DEPARTMENT,
+    project_id: l.projectId ?? null,
+    ...(l.unitId ? { unit_id: l.unitId } : {}),
+    ...(l.subDepartmentId ? { sub_department_id: l.subDepartmentId } : {}),
+  }));
+}
+
+/**
+ * A document's DRAFT entry written again, or posted, IN PLACE, keeping its number (finance, 21 Dec 2026: money in is
+ * drafted when it is recorded and posts when the bank shows it; acc/payments DRAFT_SOURCE). `input` is the entry as
+ * it now stands, under the source it will carry: the draft's own while it stays a draft (postNow false), the
+ * document's real one when it posts. Every check postJournal makes is made here too: the ledger start, the shape,
+ * the balance, the chart, and, when posting, one active entry per source document.
+ *
+ * Null when there is no usable draft — it is gone, already posted, or the entry has moved to another month, whose
+ * running number the draft's cannot be: the caller then discards it and goes through postJournal as usual.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the untyped PostgREST client, as every function of the gate takes it
+export async function rewriteDraftJournal(sb: any, draftId: string, input: PostJournalInput): Promise<PostJournalResult | null> {
+  const { companyId, sourceType, sourceDocNo } = input;
+  const entryDate = dateOrNull(input.entryDate) ?? todayMyt();
+  const postNow = input.postNow !== false;
+  const { data: headRaw, error: headErr } = await sb.from('journal_entries').select('id, je_no, entry_date, posted').eq('id', draftId).maybeSingle();
+  if (headErr) return { ok: false, status: 'idempotency_read_failed', reason: headErr.message };
+  const head = headRaw as { id: string; je_no: string; entry_date: string | null; posted: boolean | null } | null;
+  if (!head || head.posted === true) return null;
+  if (String(head.entry_date ?? '').slice(0, 7) !== entryDate.slice(0, 7)) return null;
+
+  if (!OPENING_SOURCES.has(sourceType)) {
+    const ls = await loadLedgerSettings(sb, companyId ?? null);
+    if (!ls.ok) return { ok: false, status: 'ledger_settings_failed', reason: 'The ledger settings could not be read.' };
+    if (isBeforeLedgerStart(entryDate, ls.settings)) {
+      return { ok: false, status: 'before_ledger_start', reason: beforeLedgerStartMessage(ls.settings.ledgerStartDate as string) };
+    }
+  }
+  const v = await validateJournal(sb, input);
+  if (!v.ok) return v;
+
+  if (sourceDocNo != null) {
+    let q = sb.from('journal_entries').select('id, je_no, reversed').eq('source_type', sourceType).eq('source_doc_no', sourceDocNo);
+    if (companyId != null) q = q.eq('company_id', companyId);
+    const { data: existingRows, error: existErr } = await q;
+    if (existErr) return { ok: false, status: 'idempotency_read_failed', reason: existErr.message };
+    const active = ((existingRows ?? []) as Array<{ id: string; je_no: string; reversed: boolean | null }>).find((r) => !r.reversed && r.id !== head.id);
+    if (active) return { ok: true, status: 'already_posted', jeNo: active.je_no, jeId: active.id, totalSen: v.totalSen };
+  }
+
+  const companyCol = companyId != null ? { company_id: companyId } : {};
+  const { error: delErr } = await sb.from('journal_entry_lines').delete().eq('journal_entry_id', head.id);
+  if (delErr) return { ok: false, status: 'lines_insert_failed', reason: delErr.message };
+  const { error: linesErr } = await sb.from('journal_entry_lines').insert(lineRowsOf(head.id, companyCol, input.lines));
+  if (linesErr) return { ok: false, status: 'lines_insert_failed', reason: linesErr.message };
+  const { data: won, error: upErr } = await sb.from('journal_entries').update({
+    entry_date: entryDate, source_type: sourceType, source_doc_no: sourceDocNo, narration: input.narration,
+    total_debit_sen: v.totalSen, total_credit_sen: v.totalSen, ...(postNow ? { posted: true } : {}),
+  }).eq('id', head.id).eq('posted', false).select('id').maybeSingle();
+  if (upErr) return { ok: false, status: 'post_failed', reason: upErr.message };
+  if (!won) return { ok: true, status: 'already_posted', jeNo: head.je_no, jeId: head.id, totalSen: v.totalSen };
+  return { ok: true, status: postNow ? 'posted' : 'draft', jeNo: head.je_no, jeId: head.id, totalSen: v.totalSen };
+}
+
 /* ═══════════════════════════ Reversal (void) ═══════════════════════════════ */
 
 export type ReverseJournalInput = {
@@ -350,6 +411,9 @@ export type ReverseJournalInput = {
   narration: (orig: { je_no: string }) => string;
   /** entry_date for the contra. Defaults to today (MYT) — a void happens when it happens. */
   entryDate?: string;
+  /** Date the contra on the ORIGINAL entry's own day instead (from Houzs): the pair then nets to zero in the month
+      the original sits in. `entryDate`, when given, wins. */
+  onOriginalDate?: boolean;
   /** canonical 2-line fallback if the original somehow has no lines. */
   fallbackLines?: (totalSen: number) => EngineLine[];
   /** The source document's own date. Before the ledger start nothing is
@@ -410,7 +474,7 @@ export async function reverseJournal(sb: any, input: ReverseJournalInput): Promi
     const ls = await loadLedgerSettings(sb, orig.company_id ?? input.companyId ?? null);
     if (!ls.ok) return { ok: false, status: 'reversal_read_failed', reason: 'The ledger settings could not be read.' };
     if (isBeforeLedgerStart(dateOrNull(input.entryDate) ?? todayMyt(), ls.settings)) return { ok: true, status: 'before_ledger_start' };
-    if (isBeforeLedgerStart(orig.entry_date, ls.settings)) return { ok: true, status: 'before_ledger_start' };
+    if (isBeforeLedgerStart(dayText(orig.entry_date), ls.settings)) return { ok: true, status: 'before_ledger_start' };
   }
 
   // A contra tied to THIS original already exists (the flag never stuck) —
@@ -467,7 +531,9 @@ export async function reverseJournal(sb: any, input: ReverseJournalInput): Promi
   // NUMBERED in that same month's series — mirror postJournal, which mints from
   // the entry's OWN date. Minting from orig.entry_date put an Aug void into the
   // original's (e.g. Jan) JE-YYMM series while the row itself was dated Aug.
-  const contraEntryDate = dateOrNull(input.entryDate) ?? todayMyt();
+  const contraEntryDate = dateOrNull(input.entryDate)
+    ?? (input.onOriginalDate ? dateOrNull(dayText(orig.entry_date)) : null)
+    ?? todayMyt();
 
   let revJe: { id: string; je_no: string } | null = null;
   let lastErr: { code?: string; message?: string } | null = null;

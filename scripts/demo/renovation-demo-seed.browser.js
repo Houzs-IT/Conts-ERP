@@ -572,6 +572,7 @@
       /* quotation */
       const header = {
         customerName: customerOf(spec.name), attention: customerOf(spec.name).replace(/^DEMO - /, ''), building: spec.building, unitNo: spec.unit,
+        siteAddress: `${spec.unit} ${spec.building}\nJalan Ampang`, state: 'Selangor', city: 'Ampang', postcode: '68000',
         preparedBy: SALES[v % SALES.length], docDate: addDays(TODAY, Math.min(-3, spec.base - 30)), termTemplateId: termId(spec.terms),
         ...(spec.format ? { printFormat: spec.format } : {}),
         ...(spec.docDiscount ? { docDiscountSen: RM(spec.docDiscount[0]), docDiscountLabel: spec.docDiscount[1] } : {}),

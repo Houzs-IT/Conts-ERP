@@ -28,8 +28,10 @@
 // any gap the next time the receipt is needed.
 // ----------------------------------------------------------------------------
 
-import { docMonthTag, mintMonthlyDocNo } from '../scm/lib/doc-no';
+/* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped throughout the acc layer (as in Houzs, where this code comes from) */
+import { companyCodeById, docMonthTag, mintMonthlyDocNo } from '../scm/lib/doc-no';
 import { docPrefixForCode } from '../scm/lib/companyScope';
+import { chunkIn } from '../scm/lib/paginate-all';
 import { resolveRoles } from './rules';
 
 export const CASH_SERIES_LETTER = 'C';
@@ -72,6 +74,138 @@ export async function channelLetterFor(
     .select('letter').eq('company_id', companyId).eq('account_code', accountCode).maybeSingle();
   if (error) return { ok: false, reason: error.message };
   return { ok: true, letter: (data as { letter?: string } | null)?.letter ?? null };
+}
+
+/** Who a receipt is from — RECEIVED FROM on its print (ported from Houzs, owner 2026-11-09: 为甚没有name 这些): the
+    order's customer name, phone and address, and its brand (the letterhead the paper prints under); an invoice
+    payment's, its invoice's name and brand with its order's phone and address, and the order's number. Keyed
+    `${payment_source}:${doc_no}`. A Conts invoice payment's doc_no is its invoice number (receiptPaper); an older one
+    may still hold the invoice's id, so both are looked up. Best-effort: a read that fails leaves the map short — a
+    receipt prints without them rather than not at all. */
+export type ReceiptParty = { name: string | null; phone: string | null; addressLines: string[]; salesOrder: string | null; branding: string | null;
+  /** The order's building and unit, printed in the receipt's description (chew, 30 Nov 2026). */
+  building?: string | null; unitNo?: string | null };
+
+const textOf = (v: unknown): string | null => {
+  const s = String(v ?? '').trim();
+  return s === '' ? null : s;
+};
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function loadReceiptParties(
+  sb: Parameters<typeof receiptPaper>[0],
+  companyId: number,
+  receipts: ReadonlyArray<{ payment_source?: unknown; doc_no?: unknown }>,
+): Promise<Map<string, ReceiptParty>> {
+  const out = new Map<string, ReceiptParty>();
+  const soDocs = new Set<string>();
+  const siIds = new Set<string>();
+  const siNos = new Set<string>();
+  for (const r of receipts) {
+    const doc = textOf(r.doc_no);
+    if (!doc) continue;
+    if (String(r.payment_source ?? '') === 'SIPAY') (UUID_RE.test(doc) ? siIds : siNos).add(doc); else soDocs.add(doc);
+  }
+  try {
+    type Inv = { name: string | null; soDocNo: string | null; branding: string | null };
+    const invoices = new Map<string, Inv>();
+    const readInvoices = async (keys: Set<string>, col: 'id' | 'invoice_number') => {
+      if (keys.size === 0) return;
+      const si = await chunkIn<Record<string, unknown>>([...keys], (batch, lo, hi) => sb.from('sales_invoices')
+        .select('id, invoice_number, debtor_name, so_doc_no, branding').eq('company_id', companyId).in(col, batch).order('id').range(lo, hi));
+      if (si.error) throw new Error(`invoices: ${si.error.message}`);
+      for (const r of si.data) {
+        const soDocNo = textOf(r.so_doc_no);
+        invoices.set(String(r[col]), { name: textOf(r.debtor_name), soDocNo, branding: textOf(r.branding) });
+        if (soDocNo) soDocs.add(soDocNo);
+      }
+    };
+    await readInvoices(siIds, 'id');
+    await readInvoices(siNos, 'invoice_number');
+    const orders = new Map<string, ReceiptParty>();
+    if (soDocs.size > 0) {
+      const so = await chunkIn<Record<string, unknown>>([...soDocs], (batch, lo, hi) => sb.from('mfg_sales_orders')
+        .select('doc_no, debtor_name, phone, address1, address2, city, postcode, customer_state, branding, building, unit_no')
+        .eq('company_id', companyId).in('doc_no', batch).order('doc_no').range(lo, hi));
+      if (so.error) throw new Error(`orders: ${so.error.message}`);
+      for (const r of so.data) {
+        const town = [textOf(r.postcode), textOf(r.city)].filter(Boolean).join(' ');
+        orders.set(String(r.doc_no), {
+          name: textOf(r.debtor_name),
+          phone: textOf(r.phone),
+          addressLines: [textOf(r.address1), textOf(r.address2), textOf(town), textOf(r.customer_state)].filter((x): x is string => x !== null),
+          salesOrder: String(r.doc_no),
+          branding: textOf(r.branding),
+          building: textOf(r.building),
+          unitNo: textOf(r.unit_no),
+        });
+      }
+    }
+    for (const r of receipts) {
+      const doc = textOf(r.doc_no);
+      if (!doc) continue;
+      if (String(r.payment_source ?? '') === 'SIPAY') {
+        const inv = invoices.get(doc);
+        if (!inv) continue;
+        const o = inv.soDocNo ? orders.get(inv.soDocNo) : undefined;
+        out.set(`SIPAY:${doc}`, {
+          name: inv.name ?? o?.name ?? null, phone: o?.phone ?? null, addressLines: o?.addressLines ?? [],
+          salesOrder: inv.soDocNo, branding: inv.branding ?? o?.branding ?? null, building: o?.building ?? null, unitNo: o?.unitNo ?? null,
+        });
+      } else {
+        const o = orders.get(doc);
+        if (o) out.set(`SOPAY:${doc}`, o);
+      }
+    }
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error('[receipts] customer details not read:', e);
+  }
+  return out;
+}
+
+export function withReceiptParty<T extends { payment_source?: unknown; doc_no?: unknown; customer_name?: unknown }>(
+  r: T,
+  parties: Map<string, ReceiptParty>,
+): T & { customer_name: string | null; phone: string | null; address_lines: string[]; sales_order: string | null; branding: string | null; building: string | null; unit_no: string | null } {
+  const p = parties.get(`${String(r.payment_source ?? '')}:${String(r.doc_no ?? '')}`);
+  return {
+    ...r,
+    customer_name: p?.name ?? textOf(r.customer_name) ?? null,
+    phone: p?.phone ?? null,
+    address_lines: p?.addressLines ?? [],
+    sales_order: p?.salesOrder ?? null,
+    branding: p?.branding ?? null,
+    building: p?.building ?? null,
+    unit_no: p?.unitNo ?? null,
+  };
+}
+
+/** Each receipt with `approval_code`: its payment's approval code (the Ref No. a The Conts receipt prints; chew,
+    3 Dec 2026), or null. Best-effort: a read that fails prints the receipt without it rather than not at all. */
+export async function withApprovalCodes<T extends object>(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- same untyped PostgREST client as the other helpers here
+  sb: any, companyId: number, rows: T[],
+): Promise<Array<T & { approval_code: string | null }>> {
+  const keyOf = (r: T): { payment_source?: unknown; payment_id?: unknown } => r as { payment_source?: unknown; payment_id?: unknown };
+  const codes = new Map<string, string>();
+  try {
+    for (const [source, table] of [['SOPAY', 'mfg_sales_order_payments'], ['SIPAY', 'sales_invoice_payments']] as const) {
+      const ids = [...new Set(rows.map(keyOf).filter((r) => String(r.payment_source ?? '') === source).map((r) => String(r.payment_id ?? '')).filter(Boolean))];
+      for (let i = 0; i < ids.length; i += 150) {
+        const { data, error } = await sb.from(table).select('id, approval_code').eq('company_id', companyId).in('id', ids.slice(i, i + 150));
+        if (error) throw new Error(error.message);
+        for (const p of (data ?? []) as Array<{ id: string; approval_code: string | null }>) {
+          const code = textOf(p.approval_code);
+          if (code) codes.set(`${source}:${String(p.id)}`, code);
+        }
+      }
+    }
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error('[receipts] approval codes not read:', e);
+  }
+  return rows.map((r) => ({ ...r, approval_code: codes.get(`${String(keyOf(r).payment_source ?? '')}:${String(keyOf(r).payment_id ?? '')}`) ?? null }));
 }
 
 /**
@@ -189,6 +323,7 @@ export async function formaliseReceipt(
       issued_at: at,
       issued_by: input.actor,
     }).eq('id', r.id).eq('status', 'DRAFT').select('id').maybeSingle();
+    /* Its draft entry, if it has one, is posted in place by the payment's posting that follows (acc/payments). */
     if (!error && won) return { ok: true, orNumber: formalNo };
     if (!error) {
       const { data: again, error: againErr } = await sb.from('acc_official_receipts')
@@ -293,7 +428,29 @@ export async function confirmedPaymentIds(
     number, and confirming money that is gone must be impossible. A FORMAL one
     stays on file (the receipts check names it as a receipt whose payment is
     gone); its number is never re-used and it cannot be confirmed again. */
+/** The DRAFT entry money waiting for the bank carries (acc/payments DRAFT_SOURCE; finance, 21 Dec 2026), thrown away:
+    a draft booked nothing, so it is deleted, never reversed. Called when the payment is deleted, when an edit leaves
+    nothing to draft, and when a draft cannot be posted in place. Best-effort and quiet. Spelled out here rather than
+    imported: acc/payments reads this module. */
+export async function discardDraftEntry(sb: any, source: 'SOPAY' | 'SIPAY', paymentId: string): Promise<void> {
+  try {
+    const { data, error } = await sb.from('journal_entries').select('id')
+      .eq('source_type', `${source}_DRAFT`).eq('source_doc_no', paymentId).eq('posted', false);
+    if (error) throw new Error(error.message);
+    for (const je of (data ?? []) as Array<{ id: string }>) {
+      const lines = await sb.from('journal_entry_lines').delete().eq('journal_entry_id', je.id);
+      if (lines.error) throw new Error(lines.error.message);
+      const head = await sb.from('journal_entries').delete().eq('id', je.id).eq('posted', false);
+      if (head.error) throw new Error(head.error.message);
+    }
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error('[receipts] draft entry not discarded:', source, paymentId, e instanceof Error ? e.message : e);
+  }
+}
+
 export async function dropDraftReceipt(sb: any, source: 'SOPAY' | 'SIPAY', paymentId: string): Promise<void> {
+  await discardDraftEntry(sb, source, paymentId);
   const { error } = await sb.from('acc_official_receipts').delete()
     .eq('payment_source', source).eq('payment_id', paymentId).eq('status', 'DRAFT');
   // eslint-disable-next-line no-console
@@ -421,6 +578,48 @@ export async function ensureReceiptForPayment(
     paidAt: String(pay.paid_at ?? '').slice(0, 10) || null,
     createdBy: (pay.created_by as string | null) ?? null,
   });
+}
+
+/**
+ * Money matched in bank reconciliation → the receipts of the customer payments the matched entries hold turn FORMAL
+ * on that bank (Houzs, 2026-11-09; brought over with its bank reconciliation, 14 Dec 2026). In The Conts a payment is
+ * in the books only once finance has confirmed it, which is when its receipt turns formal, so this mostly finds them
+ * formal already. BEST-EFFORT: a match never fails over a receipt.
+ */
+export async function formaliseReceiptsForBankMatch(
+  sb: any,
+  companyId: number,
+  accountCode: string,
+  jeNos: string[],
+  actor: string | null,
+): Promise<Array<{ paymentId: string; outcome: string }>> {
+  if (jeNos.length === 0) return [];
+  try {
+    const { data, error } = await sb.from('v_gl_entries')
+      .select('je_no, source_type, source_doc_no')
+      .eq('company_id', companyId).eq('account_code', accountCode).in('je_no', jeNos);
+    if (error) return [];
+    const legs = (Array.isArray(data) ? data : []) as Array<{ je_no: string; source_type: string | null; source_doc_no: string | null }>;
+    const seen = new Set<string>();
+    const payments: Array<{ source: string; id: string }> = [];
+    for (const je of jeNos) {
+      for (const g of legs) {
+        const source = String(g.source_type ?? '');
+        const id = String(g.source_doc_no ?? '');
+        if (g.je_no !== je || (source !== 'SOPAY' && source !== 'SIPAY') || !id || seen.has(`${source}:${id}`)) continue;
+        seen.add(`${source}:${id}`);
+        payments.push({ source, id });
+      }
+    }
+    if (payments.length === 0) return [];
+    const code = await companyCodeById(sb, companyId);
+    if (!code) return [];
+    return await formaliseReceiptsForSettlement(sb, companyId, code, payments, accountCode, actor);
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.error('[receipts] bank match formalise skipped:', e);
+    return [];
+  }
 }
 
 /**

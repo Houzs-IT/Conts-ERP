@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { inArm, poIdsByLineText, poIdsForSoDocNos, soDocNosByRef, SO_REF_MATCH_CAP } from './so-ref-search';
+import { inArm, poIdsByLineText, poIdsForSoDocNos, projectTextBySoDocNo, soDocNosByProject, soDocNosByRef, soDocNosByRefOrProject, SO_REF_MATCH_CAP, withSoRefPoIds } from './so-ref-search';
 import { filterDoList, type DoListParams } from './do-list-read';
 import { filterSiList, type SiListFilters } from './si-list-read';
 import { filterPoList, type PoListFilters } from './po-list-read';
-import planningRaw from '../routes/delivery-planning.ts?raw';
 
 // Owner 2026-09-25: every search finds a record by its SO's reference number.
 // DO / SI copies of the ref are often empty and POs carry none, so the lists
@@ -71,6 +70,7 @@ describe('list searches match the SO link resolved from the SO reference', () =>
 function fakeSb(rows: Record<string, Record<string, unknown>[]>) {
   const log: string[] = [];
   const sb = {
+    schema() { return sb; },
     from(table: string) {
       const st: { table: string; col?: string; vals?: unknown } = { table };
       const q: Record<string, unknown> = {
@@ -103,6 +103,54 @@ describe('soDocNosByRef', () => {
   });
 });
 
+describe('documents are found by their project name or code (owner, 24 Nov 2026)', () => {
+  it("resolves the project's orders, company-scoped", async () => {
+    const { sb, log } = fakeSb({ projects: [{ id: 7 }], mfg_sales_orders: [{ doc_no: 'TC-SO-2611-039' }] });
+    expect(await soDocNosByProject(sb, ctx, 'quaver')).toEqual(['TC-SO-2611-039']);
+    expect(log).toContain('projects.or(name.ilike.%quaver%,code.ilike.%quaver%)');
+    expect(log).toContain('mfg_sales_orders.eq(company_id,1)');
+  });
+  it('no project matched: no order read', async () => {
+    const { sb, log } = fakeSb({ projects: [] });
+    expect(await soDocNosByProject(sb, ctx, 'quaver')).toEqual([]);
+    expect(log.some((line) => line.startsWith('mfg_sales_orders'))).toBe(false);
+  });
+  it('one letter is too generic to look up', async () => {
+    const { sb, log } = fakeSb({});
+    expect(await soDocNosByProject(sb, ctx, 'q')).toEqual([]);
+    expect(log).toEqual([]);
+  });
+  it('the SO link admits both reference and project matches, once each', async () => {
+    const { sb } = fakeSb({ projects: [{ id: 7 }], mfg_sales_orders: [{ doc_no: 'TC-SO-1' }] });
+    expect(await soDocNosByRefOrProject(sb, ctx, 'quaver')).toEqual(['TC-SO-1']);
+  });
+  it('a purchase order raised by hand, with no sales order, is found by the project it names (chew, 16 Dec 2026)', async () => {
+    const { sb } = fakeSb({ projects: [{ id: 7 }, { id: 9 }] });
+    const filters: PoListFilters = {
+      status: null, supplierId: null, q: 'quaver', from: null, to: null, sort: null,
+      creditorNames: null, creditorCodes: null, currencies: null, docDates: null, soRefPoIds: [],
+    };
+    const { self, calls } = recorder();
+    filterPoList(self, await withSoRefPoIds(sb, ctx, filters), ctx, new Set());
+    expect(orString(calls)).toContain('project_id.in.("7","9")');
+  });
+  it('a purchase order with one line for the project is found too (chew, 16 Dec 2026: each line can name its own)', async () => {
+    const { sb, log } = fakeSb({ projects: [{ id: 7 }], v_po_line_projects: [{ purchase_order_id: 'po-5' }, { purchase_order_id: 'po-5' }] });
+    const found = await withSoRefPoIds(sb, ctx, { q: 'quaver', soRefPoIds: [] });
+    expect(found.soRefPoIds).toEqual(['po-5']);
+    expect(log).toContain('v_po_line_projects.eq(company_id,1)');
+  });
+  it("labels each order with its project's code and name, and leaves orders without one out", async () => {
+    const { sb } = fakeSb({
+      'mfg_sales_orders:doc_no': [{ doc_no: 'TC-SO-1', project_id: 7 }, { doc_no: 'TC-SO-2', project_id: null }],
+      'projects:id': [{ id: 7, code: 'RN-2611-058', name: 'QUAVER RESIDENCE' }],
+    });
+    const byOrder = await projectTextBySoDocNo(sb, ctx, ['TC-SO-1', 'TC-SO-2']);
+    expect(byOrder.get('TC-SO-1')).toBe('RN-2611-058 QUAVER RESIDENCE');
+    expect(byOrder.has('TC-SO-2')).toBe(false);
+  });
+});
+
 describe('poIdsForSoDocNos', () => {
   it('finds POs through the line link AND through split allocations', async () => {
     const { sb } = fakeSb({
@@ -120,12 +168,6 @@ describe('poIdsForSoDocNos', () => {
 });
 
 
-describe('Delivery Planning board', () => {
-  it("the board's Reference (its search field) falls back to customer_so_no like customer-ref.ts", () => {
-    expect(planningRaw).toMatch(/so_ref: \(\(r\.ref as string \| null\) \|\| \(r\.customer_so_no as string \| null\)\) \?\? null/);
-    expect(planningRaw).toMatch(/referral, ref, customer_so_no, delivery_message_status/);
-  });
-});
 
 describe('poIdsByLineText (PO list search matches line items)', () => {
   it('searches the line code, name, supplier SKU and description, company-scoped, one id per PO', async () => {

@@ -5,23 +5,26 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Copy, FileCheck2, Printer, Save, Send } from 'lucide-react';
+import { FileCheck2, FileDown, Printer, Save, Send } from 'lucide-react';
 import { QuotationSoPrint } from '../scm-v2/renovationQuotationPrint';
 import { PageHeader } from '../../components/Layout';
 import { Button } from '../../components/Button';
 import { useAuth } from '../../auth/AuthContext';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
-import { useDialog } from '../../hooks/useDialog';
 import { useToast } from '../../hooks/useToast';
 import {
-  contractPostingWarning, instalmentsForSave, refusalOf, renoSend, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTerms,
+  contractPostingWarning, instalmentsForSave, refusalOf, renoSend, sectionsForSave, sectionsWithRemarkInItem, useBrands, useQuotation, useQuotationNumberInAddress, useRenoMutation, useTerms,
   type ContractPosting, type DocHeader, type DocSection, type Instalment,
 } from '../../lib/renovation/api';
 import { DocEditor, type RoomLayout } from './DocEditor';
+import { PackageConfirmDialog, SaveAsPackageDialog, type PackageAdd } from './renovationPackagePick';
+import { withPackageAdd } from './renovationPackageAdd';
+import type { PackageKind } from '../../lib/renovation/renovationPackagesApi';
 import { DocAttachments } from '../../components/doc-attachments/DocAttachments';
 import { useQuery } from '@tanstack/react-query';
 import { soInfoApi, useSoInfoLists } from '../projects/renovation/customerPropertyApi';
 import { HeaderForm, InstalmentEditor, totalsOfSections, TotalsCard } from './DocParts';
+import { useConvertAskingCustomer } from './useCustomerForSo';
 import { QuotationCustomerCard } from './QuotationCustomerCard';
 import { useRenovationDraft } from '../../lib/renovation/renovationFormDraft';
 import { RenovationDraftBanner } from './renovationDraftBanner';
@@ -32,12 +35,12 @@ export function QuotationEditor() {
   const [params, setParams] = useSearchParams();
   const rev = params.get('rev') ? Number(params.get('rev')) : undefined;
   const q = useQuotation(id, rev);
+  useQuotationNumberInAddress(id, rev, q.data);
   const brands = useBrands();
   const terms = useTerms();
   const navigate = useNavigate();
   const toast = useToast();
   const { can } = useAuth();
-  const dialog = useDialog();
   const canQuote = can('scm.renovation.quote');
 
   const [header, setHeader] = useState<DocHeader | null>(null);
@@ -47,17 +50,23 @@ export function QuotationEditor() {
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
+  const convertAskingCustomer = useConvertAskingCustomer();
+  const [isSavingPackage, setIsSavingPackage] = useState(false);
   /* What keeps the customer + property block from saving (an invalid sq ft), [] when fine. */
   const [partyProblems, setPartyProblems] = useState<string[]>([]);
+  /* Saved, and the server's copy is on its way: the form stays shut until it lands, or the refetch would replace what was typed meanwhile. */
+  const [settling, setSettling] = useState(false);
+  const [packagePick, setPackagePick] = useState<{ packageId: string; kind: PackageKind; defaultArea: string; sectionIndex: number; lineIndex: number } | null>(null);
 
   useEffect(() => {
     if (!q.data) return;
     setHeader(q.data.revision.header);
-    setSections(q.data.revision.sections);
+    setSections(sectionsWithRemarkInItem(q.data.revision.sections));
     setInstalments(q.data.revision.instalments);
     setBrandId(q.data.quotation.brandId);
     setDirty(false);
     setPartyProblems([]);
+    setSettling(false);
   }, [q.data]);
 
   /* Generate rooms from layout (owner, 14 Oct 2026): the quotation's own layout (mig 0116),
@@ -92,6 +101,15 @@ export function QuotationEditor() {
   };
   const totals = useMemo(() => totalsOfSections(sections, header?.docDiscountSen ?? 0), [sections, header?.docDiscountSen]);
   const run = useRenoMutation(async (fn: () => Promise<unknown>) => fn());
+  const locked = !editable || run.isPending || (settling && q.isFetching);
+  const addPackage = (added: PackageAdd) => {
+    if (!packagePick) return;
+    const quotationLines = { ...added, sections: added.sections.map((s) => ({ ...s, lines: s.lines.map((l) => ({ ...l, voChange: null })) })) };
+    setSections((cur) => withPackageAdd(cur, quotationLines, packagePick.kind, packagePick, false));
+    setDirty(true);
+    setPackagePick(null);
+    toast.success(`${added.code} added. Check the lines, then save.`);
+  };
   const act = async (fn: () => Promise<unknown>) => {
     setError(null);
     try { await run.mutateAsync(fn); } catch (e) { setError(refusalOf(e).message); throw e; }
@@ -105,7 +123,7 @@ export function QuotationEditor() {
 
   const save = () => (partyProblems.length ? Promise.resolve(setError(partyProblems.join(' '))) : act(() => renoSend(`/quotations/${quotation.id}`, 'PUT', {
     version, header: { ...header, brandId }, sections: sectionsForSave(sections), instalments: instalmentsForSave(instalments),
-  })).then(() => { setDirty(false); draft.clear(); }).catch(() => undefined));
+  })).then(() => { setDirty(false); setSettling(true); draft.clear(); }).catch(() => undefined));
   const partyHere = q.data.propertyReady === true;
   const status = async (to: string, confirm?: string) => {
     if (confirm && !(await serviceConfirm({ title: confirm }))) return;
@@ -124,16 +142,13 @@ export function QuotationEditor() {
     if (!(await serviceConfirm({ title: 'Convert to the sales order?', body: `Every line of ${revision.docNo} becomes the contract of this project, and the quotation locks.`, confirmLabel: 'Convert' }))) return;
     setError(null);
     try {
-      const r = await run.mutateAsync(() => renoSend<{ docNo: string; posting?: ContractPosting }>(`/quotations/${quotation.id}/convert`, 'POST', { version, soDate: todayIso() })) as { docNo: string; posting?: ContractPosting };
+      const r = await run.mutateAsync(() => convertAskingCustomer(revision.header, (customer) => (
+        renoSend<{ docNo: string; posting?: ContractPosting }>(`/quotations/${quotation.id}/convert`, 'POST', { version, soDate: todayIso(), ...customer })))) as { docNo: string; posting?: ContractPosting } | null;
+      if (!r) return;
       const warning = contractPostingWarning(r.posting);
       if (warning) toast.warning(warning);
       navigate(`/scm/renovation/contracts/${encodeURIComponent(r.docNo)}`);
     } catch (e) { setError(refusalOf(e).message); }
-  };
-  const saveAsTemplate = async () => {
-    const name = await dialog.prompt('Name for the package template (e.g. Skyline Embassy Type A Classic)');
-    if (!name) return;
-    await act(() => renoSend('/quotations/' + quotation.id + '/save-as-template', 'POST', { name, revNo: revision.revNo })).catch(() => undefined);
   };
   const brand = brands.data?.brands.find((b) => b.brandId === brandId);
 
@@ -176,27 +191,32 @@ export function QuotationEditor() {
           {quotation.status === 'ACCEPTED' && <Button variant="ghost" onClick={() => status('SENT')}>Undo accept</Button>}
           {quotation.status !== 'ACCEPTED' && quotation.status !== 'DRAFT' && <Button variant="secondary" onClick={newRevision}>New revision R{quotation.currentRev + 1}</Button>}
           {quotation.status === 'ACCEPTED' && <Button onClick={convert}>Convert to sales order</Button>}
-          <Button variant="ghost" icon={<Copy size={15} />} onClick={saveAsTemplate}>Save as package template</Button>
+          <Button variant="ghost" icon={<FileDown size={15} />} onClick={() => setIsSavingPackage(true)}>Save as package</Button>
         </div>
       )}
       <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[1fr_300px]">
         <div className="min-w-0 space-y-4">
           {partyHere && (
             <Card title="Customer and property">
-              <QuotationCustomerCard header={header} projectId={quotation.projectId} disabled={!editable}
+              <QuotationCustomerCard header={header} projectId={quotation.projectId} disabled={locked}
                 resetKey={`${revision.id}:${version}`}
                 onChange={(p, problems) => { setHeader((h) => (h ? { ...h, ...p } : h)); setPartyProblems(problems); setDirty(true); }} />
             </Card>
           )}
           <Card title="Header">
-            <HeaderForm header={header} disabled={!editable} brands={brands.data?.brands ?? []} brandId={brandId} partyElsewhere={partyHere}
+            <HeaderForm header={header} disabled={locked} brands={brands.data?.brands ?? []} brandId={brandId} partyElsewhere={partyHere}
               onBrand={(b) => { setBrandId(b); setDirty(true); }} onChange={(p) => { setHeader({ ...header, ...p }); setDirty(true); }} />
           </Card>
-          <DocEditor sections={sections} disabled={!editable} roomLayout={roomLayout} onChange={(s) => { setSections(s); setDirty(true); }}
-            files={{ docType: 'quotation', docId: quotation.id, canEdit: canQuote }} />
+          <DocEditor sections={sections} disabled={locked} roomLayout={roomLayout} onChange={(s) => { setSections(s); setDirty(true); }}
+            files={{ docType: 'quotation', docId: quotation.id, canEdit: canQuote }}
+            onPickPackage={locked ? undefined : (hit, sectionIndex, lineIndex) => setPackagePick({ packageId: hit.id, kind: hit.kind, defaultArea: sections[sectionIndex]?.heading ?? '', sectionIndex, lineIndex })} />
+          <SaveAsPackageDialog docNo={revision.docNo} defaultName={`${header.building || header.customerName} ${header.unitNo}`.trim()} sections={sections}
+        open={isSavingPackage} onClose={() => setIsSavingPackage(false)}
+        onSaved={(id, code, openIt, replaced) => { setIsSavingPackage(false); toast.success(replaced ? `Lines in ${code} replaced.` : `${code} saved as a draft package.`); if (openIt) navigate(`/scm/renovation/packages/${id}`); }} />
+          <PackageConfirmDialog packageId={packagePick?.packageId ?? null} defaultArea={packagePick?.defaultArea ?? ''} onClose={() => setPackagePick(null)} onAdd={addPackage} />
           <DocAttachments docType="quotation" docId={quotation.id} canEdit={canQuote} />
-          <Card title="Payment terms">
-            <InstalmentEditor rows={instalments} disabled={!editable} terms={(terms.data?.templates ?? []).filter((t) => t.brandId == null || t.brandId === brandId)} totalSen={totals.finalSen}
+          <Card title="Payment schedule">
+            <InstalmentEditor rows={instalments} disabled={locked} terms={(terms.data?.templates ?? []).filter((t) => t.brandId == null || t.brandId === brandId)} totalSen={totals.finalSen}
               onChange={(r) => { setInstalments(r); setDirty(true); }} />
           </Card>
         </div>

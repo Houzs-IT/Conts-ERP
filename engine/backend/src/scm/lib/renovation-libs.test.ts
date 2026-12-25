@@ -55,6 +55,24 @@ describe('normaliseSections', () => {
   });
 });
 
+describe('quotation line photos', () => {
+  const key = 'reno-lines/1/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg';
+
+  test('photo keys are kept on the line, and a key outside reno-lines or past ten is refused', () => {
+    const kept = normaliseSections([{ lines: [{ kind: 'ITEM', itemCode: 'RN-X', photoUrls: [key] }] }]);
+    expect(kept.ok && kept.value[0].lines[0].photoUrls).toEqual([key]);
+    expect(normaliseSections([{ lines: [{ kind: 'ITEM', itemCode: 'RN-X', photoUrls: ['so-items/SO-1/x/y.jpg'] }] }]).ok).toBe(false);
+    expect(normaliseSections([{ lines: [{ kind: 'ITEM', itemCode: 'RN-X', photoUrls: Array(11).fill(key) }] }]).ok).toBe(false);
+  });
+
+  test('converting a quotation puts the line photos on the sales order line', () => {
+    const normalised = normaliseSections([{ lines: [{ kind: 'ITEM', itemCode: 'RN-X', unitPriceSen: 500, photoUrls: [key] }, { kind: 'ITEM', itemCode: 'RN-Y', unitPriceSen: 500 }] }]);
+    if (!normalised.ok) throw new Error(normalised.problems.join());
+    const rows = mirrorRowsFor(normalised.value, () => 'name', 1);
+    expect(rows.map((x) => x.photo_urls)).toEqual([[key], undefined]);
+  });
+});
+
 describe('instalments and schedules', () => {
   test('customer instalments must add to 100% and name real stages', () => {
     expect(normaliseInstalments([{ seq: 1, pctBp: 3000 }, { seq: 2, pctBp: 7000, stageCode: 'handover', trigger: 'stage_done' }]).ok).toBe(true);
@@ -99,6 +117,10 @@ describe('write fence on /mfg-sales-orders', () => {
     expect(customerOnlyPatch({ debtorCode: '301-M144', version: 2 })).toBe(true);
     expect(customerOnlyPatch({ version: 2 })).toBe(false);
     expect(customerOnlyPatch(null)).toBe(false);
+    // Owner, 24 Nov 2026: customer details, address and dates change from Edit SO on a contract too.
+    expect(customerOnlyPatch({ phone: '0123', address1: 'A-1', city: 'KL', postcode: '50000', customerState: 'WP', version: 3 })).toBe(true);
+    expect(customerOnlyPatch({ processingDate: '2026-12-01', customerDeliveryDate: '2026-12-20' })).toBe(true);
+    expect(customerOnlyPatch({ phone: '0123', deliveryFeeSen: 100 })).toBe(false);
   });
 });
 
@@ -295,10 +317,19 @@ describe('groupForPo: contract line settings', () => {
     unit_cost_sen: 1000, supply_by_owner: false, supplier_id: 'sup', supplier_code: 'S', supplier_name: 'Sup', category: 'FURNITURE', item_description2: null,
     item_uom: 'PCS', ordered_qty: 0, ...over,
   });
+  test('a measured line tells the supplier its size, never our sell rate (owner, 2 Dec 2026)', () => {
+    const r = groupForPo([row({ measure: '10.5', measure_uom: 'SQFT', item_description2: '10.5 SQFT @ RM20.00', unit_cost_sen: 1000 })]);
+    expect(r.groups[0]?.lines[0]).toMatchObject({ description2: '10.5 SQFT', qty: 1, unitCostSen: 10500 });
+  });
   test('a line marked No PO is not ordered', () => {
     const r = groupForPo([row({ no_po: true })]);
     expect(r.groups).toEqual([]);
     expect(r.skipped[0]?.reason).toBe('Marked No PO on the PO tab');
+  });
+  test('an in-house service is not ordered unless No PO is unticked', () => {
+    const pm = { item_code: 'RN-PROJECT_MGMT', category: 'SERVICE' };
+    expect(groupForPo([row({ ...pm, no_po: null })]).skipped[0]?.reason).toMatch(/^In-house service/);
+    expect(groupForPo([row({ ...pm, no_po: false })]).groups).toHaveLength(1);
   });
   test('lines for two warehouses go on two POs', () => {
     const r = groupForPo([row({ warehouse_id: 'W1' }), row({ line_id: 'l2', so_item_id: 's2', warehouse_id: 'W2' })]);

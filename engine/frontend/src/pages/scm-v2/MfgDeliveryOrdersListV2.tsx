@@ -69,8 +69,6 @@ import { PullToRefresh } from "../../components/PullToRefresh";
 import { ListErrorPanel, SearchPendingPanel, SearchProgress } from "../../components/SearchProgress";
 import { SearchScopeHint } from "../../components/SearchScopeHint";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
-import { useBranding } from "../../hooks/useBranding";
-import { shortCompanyName } from "../../lib/branding";
 import { useDebouncedSearchTerm, useSearchResultTransition } from "../../hooks/useServerSearch";
 import {
   useMfgDeliveryOrdersPaged,
@@ -217,7 +215,7 @@ function SplitDropdown({
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="inline-flex h-9 items-center rounded-md border border-primary/60 bg-primary/10 px-2.5 text-primary hover:bg-primary/20"
+        className="inline-flex h-9 items-center rounded-md rounded-l-none border-l border-white/25 bg-primary px-2.5 text-white hover:bg-primary/90"
       >
         <ChevronDown size={14} />
       </button>
@@ -284,7 +282,7 @@ function ViewToggle({
         onClick={() => onChange(which)}
         aria-pressed={active}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-colors",
+          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-colors",
           active
             ? "bg-primary text-white shadow-sm"
             : "text-ink-secondary hover:bg-primary-soft hover:text-primary"
@@ -448,7 +446,7 @@ function DetailDrawer({
                 <XIcon size={18} />
               </button>
               <div className="min-w-0 flex-1">
-                <div className="font-mono text-[14px] font-bold tracking-wide">
+                <div className="truncate whitespace-nowrap font-mono text-[14px] font-bold tracking-wide">
                   {row.do_number}
                 </div>
                 <div className="mt-0.5 text-[11px] text-sidebar-ink-muted">Delivery Order</div>
@@ -458,7 +456,7 @@ function DetailDrawer({
                 onClick={onOpenFull}
                 className="inline-flex items-center gap-1.5 rounded-md border border-accent-bright/40 px-2.5 py-1.5 text-[11.5px] font-semibold text-accent-bright hover:bg-accent-bright/10"
               >
-                Open full page <ExternalLink size={12} />
+                <span className="hidden sm:inline">Open full page</span> <ExternalLink size={12} aria-label="Open full page" />
               </button>
               <Badge tone={st.tone} variant="solid" size="xs">
                 {st.label}
@@ -482,8 +480,8 @@ function DetailDrawer({
                 {/* Owner 2026-07-24 — Processing date (linked SO's
                     processing_date) must be visible in every quick view. */}
                 <MetaItem k="Processing" v={fmtDate(row.so_processing_date ?? null)} />
-                <MetaItem k="Delivery Date" v={fmtDate(row.customer_delivery_date)} />
-                <MetaItem k="Expected at" v={fmtDate(row.expected_delivery_at)} />
+                <MetaItem k="Customer delivery date" v={fmtDate(row.customer_delivery_date)} />
+                <MetaItem k="Delivery date" v={fmtDate(row.expected_delivery_at)} />
                 <MetaItem k="Driver" v={row.driver_name || "—"} />
                 <MetaItem k="Vehicle" v={row.vehicle || "—"} />
                 <MetaItem k="Location" v={shipFrom || "—"} />
@@ -818,7 +816,6 @@ export function MfgDeliveryOrdersListV2() {
   const askChoice = useChoice();
   // Active company (top-bar switcher) — the header subtitle reflects it so a
   // per-company list is never mislabelled as another company's (e.g. Houzs).
-  const branding = useBranding();
   // Finance-viewer gate (auth/me = isFinanceViewer). Finance columns below are
   // DECLARED only for a finance-viewer; the backend also omits their keys from
   // the payload for everyone else (canViewScmFinance).
@@ -1003,7 +1000,10 @@ export function MfgDeliveryOrdersListV2() {
     status !== "all" || doType !== "all" || view !== "table" || search.trim().length > 0;
 
   const onPullToRefresh = async () => {
-    await queryClient.invalidateQueries({ queryKey: ["mfg-delivery-orders"] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["mfg-delivery-orders"] }),
+      queryClient.invalidateQueries({ queryKey: ["mfg-delivery-orders-paged"] }),
+    ]);
   };
 
   // Wired actions
@@ -1299,7 +1299,9 @@ export function MfgDeliveryOrdersListV2() {
     },
     {
       key: "debtor_name",
-      label: DO_LABELS.debtorName,
+      // On screen the owner's word (25 Dec 2026); the file keeps AutoCount's caption.
+      label: "Customer",
+      exportLabel: DO_LABELS.debtorName,
       getValue: (r) => r.debtor_name,
       // Server-filterable: seed the checklist with every customer (not just the
       // loaded page's), so a customer whose DOs are all on a later page is pickable.
@@ -1312,8 +1314,11 @@ export function MfgDeliveryOrdersListV2() {
     },
     {
       key: "delivery_date",
-      label: DO_LABELS.deliveryDate,
-      width: "128px",
+      /* The customer's date, named as on the DO page; "Delivery date" there and on the printed DO is
+         expected_delivery_at (the column below). The file keeps AutoCount's caption. */
+      label: "Customer delivery date",
+      exportLabel: DO_LABELS.deliveryDate,
+      width: "170px",
       exportFormat: "date",
       getValue: (r) => r.customer_delivery_date ?? "",
       lineValue: (_r, l) => l.delivery_date, // the file: the line's own date, else the order's
@@ -1399,7 +1404,7 @@ export function MfgDeliveryOrdersListV2() {
     },
     {
       key: "expected_delivery_at",
-      label: "Expected",
+      label: "Delivery date",
       width: "128px",
       defaultHidden: true,
       disableSort: true,
@@ -1461,7 +1466,8 @@ export function MfgDeliveryOrdersListV2() {
     },
     {
       key: "debtor_code",
-      label: DO_LABELS.debtorCode,
+      label: "Customer code",
+      exportLabel: DO_LABELS.debtorCode,
       width: "120px",
       defaultHidden: true,
       disableSort: true,
@@ -1540,7 +1546,7 @@ export function MfgDeliveryOrdersListV2() {
     },
     {
       key: "note",
-      label: "Note",
+      label: "Remarks",
       width: "200px",
       defaultHidden: true,
       disableSort: true,
@@ -1616,68 +1622,67 @@ export function MfgDeliveryOrdersListV2() {
 
       {/* Desktop sticky page chrome — pinned PageHeader + KPIs + FilterPills
           + ViewToggle. Matches SO listing V2 pattern. */}
+      <div className="hidden md:contents">
+        <PageHeader
+          eyebrow="Sales"
+          title="Delivery orders"
+          dense
+          primaryAction={
+            canWriteDo ? (
+              <div className="flex items-stretch gap-2">
+                <Button
+                  variant="secondary"
+                  icon={<ArrowRightLeft size={14} />}
+                  onClick={goFromSo}
+                >
+                  {transferFromLabel('so')}
+                </Button>
+                <div className="flex items-stretch">
+                  <Button
+                    variant="primary"
+                    icon={<Plus size={14} />}
+                    onClick={goNewDo}
+                    className="rounded-r-none"
+                  >
+                    New Delivery Order
+                  </Button>
+                  <SplitDropdown
+                    onFromSo={goFromSo}
+                    onImport={goImport}
+                    onDuplicate={goDuplicate}
+                  />
+                </div>
+              </div>
+            ) : undefined
+          }
+          secondaryActions={[
+            { label: "Sales Orders", icon: Wrench, onClick: goSoList },
+            { label: "Delivery Planning", icon: Truck, onClick: goPlanning },
+          ]}
+        />
+      </div>
       <div className="-mx-4 hidden pb-3 sm:-mx-6 md:block">
         <div className="px-4 sm:px-6">
-          <PageHeader
-            eyebrow="Sales"
-            title="Delivery orders"
-            description={`Every ${shortCompanyName(branding.companyName)} delivery order — Loaded to Delivered. Click any row for the quick view; open the full page to edit.`}
-            primaryAction={
-              canWriteDo ? (
-                <div className="flex items-stretch gap-2">
-                  <Button
-                    variant="secondary"
-                    icon={<ArrowRightLeft size={14} />}
-                    onClick={goFromSo}
-                  >
-                    {transferFromLabel('so')}
-                  </Button>
-                  <div className="flex items-stretch">
-                    <Button
-                      variant="primary"
-                      icon={<Plus size={14} />}
-                      onClick={goNewDo}
-                      className="rounded-r-none"
-                    >
-                      New Delivery Order
-                    </Button>
-                    <SplitDropdown
-                      onFromSo={goFromSo}
-                      onImport={goImport}
-                      onDuplicate={goDuplicate}
-                    />
-                  </div>
-                </div>
-              ) : undefined
-            }
-            secondaryActions={[
-              { label: "Sales Orders", icon: Wrench, onClick: goSoList },
-              { label: "Delivery Planning", icon: Truck, onClick: goPlanning },
-            ]}
-          />
-
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="mb-3 flex flex-wrap gap-2">
             {/* Every tile describes the rows ON SCREEN and says so while a
                 column funnel narrows them (owner 2026-08-13). The count tiles
                 switch SOURCE, not just wording: the server's counts are right
                 until a client-side funnel hides part of the page, at which
                 point they contradict the table beneath them. */}
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Total Orders"
               value={(visible.filtered ? visible.rows.length : total).toLocaleString("en-MY")}
               subtitle={visible.filtered ? "Filtered · shown below" : "All matching orders"}
-              rail="bg-primary"
               active
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Revenue"
               value={fmtRm(revenueSen)}
               subtitle={visible.filtered ? "Filtered · sum shown below" : "Sum on this page"}
-              rail="bg-accent"
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="In transit"
               value={(visible.filtered
@@ -1686,9 +1691,8 @@ export function MfgDeliveryOrdersListV2() {
               ).toLocaleString("en-MY")}
               subtitle={visible.filtered ? "En route · filtered" : "Loaded · en route"}
               tone="warning"
-              rail="bg-accent-bright"
             />
-            <StatCard
+            <StatCard compact
               pending={statsPending} {...statsFail}
               label="Delivered"
               value={(visible.filtered
@@ -1699,7 +1703,6 @@ export function MfgDeliveryOrdersListV2() {
                 visible.filtered ? "Delivered · filtered" : "Delivered · including invoiced"
               }
               tone="success"
-              rail="bg-synced"
             />
           </div>
 
@@ -1717,16 +1720,16 @@ export function MfgDeliveryOrdersListV2() {
       </div>
 
       {/* Mobile sticky search */}
-      <div className="sticky top-0 z-10 -mx-4 mb-3 bg-bg/95 px-4 py-2 backdrop-blur-sm md:hidden">
+      <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">
         <input
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search DO, customer, phone, driver…"
-          className="h-10 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
+          className="h-11 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
         />
         <SearchProgress active={searchTransition.isSearching} label={searchTransition.statusText} className="mt-1.5" />
-        <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1" />
+        <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1 px-1" />
       </div>
 
       {/* Mobile filter row — desktop pills live inside the sticky chrome above. */}
@@ -1815,6 +1818,7 @@ export function MfgDeliveryOrdersListV2() {
                 isCancelledDocStatus(r.status) ? "dt-row-cancelled" : undefined
               }
               onRowClick={(r) => setSelected(r)}
+              onRowDoubleClick={goFullPage}
               expandable={{
                 render: (r) => <DoLinesExpansion doId={r.id} />,
                 rowKey: (r) => r.id,

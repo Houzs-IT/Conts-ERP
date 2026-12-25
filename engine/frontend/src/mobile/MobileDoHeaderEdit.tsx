@@ -61,6 +61,7 @@ import { PhoneInput } from "../vendor/scm/components/PhoneInput";
 import { DateField } from "../vendor/scm/components/DateField";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
 import { todayMyt } from "../vendor/scm/lib/dates";
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from "../lib/addressLineCopy";
 
 type ItemRow = { id?: unknown; line_delivery_date?: unknown; line_delivery_date_overridden?: unknown };
 
@@ -226,11 +227,11 @@ export function MobileDoHeaderEdit({ id, onBack, onSaved }: {
       {field("Phone", <PhoneInput aria-label="Phone" value={form.phone} disabled={lockedKey("phone")} onChange={(v) => set({ phone: v })} />)}
       {text("Email", "email", "email", { inputMode: "email" })}
       {choice("Customer type", "customerType", "customerType", customerTypeOpts.map((o) => [o.value, o.label]))}
-      {choice("Salesperson", "salespersonId", "salespersonId", salesStaff.map((s) => [s.id, `${s.name} (${s.staffCode})`]))}
+      {choice("Salesperson", "salespersonId", "salespersonId", salesStaff.map((s) => [s.id, s.name]))}
 
       {section("Delivery address")}
-      {text("Address line 1", "address1", "address1", { placeholder: "Unit, street, area" })}
-      {text("Address line 2", "address2", "address2", { placeholder: "Apt, floor, building (optional)" })}
+      {text(ADDRESS_LINE_1_LABEL, "address1", "address1", { placeholder: ADDRESS_LINE_1_PLACEHOLDER })}
+      {text(ADDRESS_LINE_2_LABEL, "address2", "address2", { placeholder: ADDRESS_LINE_2_PLACEHOLDER })}
       {field("State", (
         <StatePicker compact value={form.state} disabled={addrLocked} placeholder="Pick state" selectClassName="cal-sel"
           onChange={(next) => {
@@ -271,10 +272,10 @@ export function MobileDoHeaderEdit({ id, onBack, onSaved }: {
       {text("Vehicle", "vehicle", "vehicle", { placeholder: "Lorry plate no." })}
       {choice("Building type", "buildingType", "buildingType", BUILDING_TYPES.map((b) => [b, b]))}
       {text("Venue", "venue", "venue", { placeholder: "Residence / site" })}
-      {date("Expected delivery", "expectedDate", "expectedDeliveryAt")}
+      {date("Delivery date", "expectedDate", "expectedDeliveryAt")}
       {date("Customer delivery date", "customerDelDate", "customerDeliveryDate")}
-      {field("Note", (
-        <textarea className="cal-sel" aria-label="Note" rows={3} value={form.note} disabled={lockedKey("note")}
+      {field("Remarks", (
+        <textarea className="cal-sel" aria-label="Remarks" rows={3} value={form.note} disabled={lockedKey("note")}
           onChange={(e) => set({ note: e.target.value })} />
       ))}
     </Shell>

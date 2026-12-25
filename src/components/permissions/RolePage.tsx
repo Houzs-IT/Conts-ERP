@@ -8,7 +8,7 @@ import type { AccessChart, Department, Position } from '../../lib/types';
 import { BackLink } from './MasterDetail';
 import RoleGrid, { groupByCompany } from './RoleGrid';
 import { SaveBar } from './SaveBar';
-import { NO_POSITION_LABEL, closedCompanyLabel, headCountWithoutPosition, sideLabel, visibleCategoriesOf, type RoleTarget } from './shared';
+import { NO_POSITION_LABEL, headCountWithoutPosition, sideLabel, type RoleTarget } from './shared';
 
 export interface RolePageProps {
   chart: AccessChart;
@@ -53,7 +53,7 @@ function RoleEditor({ chart, department, position, onBack, onSaved, onDirtyChang
   const toast = useToast();
   const [isSaving, setIsSaving] = useState(false);
 
-  const categories = useMemo(() => visibleCategoriesOf(chart.categories, department), [chart.categories, department]);
+  const categories = chart.categories;
   const areaKeys = useMemo(() => areaKeysOf(categories), [categories]);
   const companies = useMemo(() => groupByCompany(categories), [categories]);
 
@@ -74,9 +74,6 @@ function RoleEditor({ chart, department, position, onBack, onSaved, onDirtyChang
   const isLocked = !chart.canEdit || isSaving;
   const roleName = position?.name ?? NO_POSITION_LABEL;
   const people = position ? position.headCount : headCountWithoutPosition(department);
-  const closedNote = department.side === 'both'
-    ? null
-    : `${department.name} works on ${sideLabel(department.side)} only. ${closedCompanyLabel(department.side)} areas are closed for it, so they are not shown.`;
 
   async function save() {
     const scope = position ? 'position' : 'department';
@@ -104,7 +101,6 @@ function RoleEditor({ chart, department, position, onBack, onSaved, onDirtyChang
           {' · '}{sideLabel(department.side)} · {plural(people, 'person', 'people')}
         </span>
         <span className="text-copy"><b>{granted}</b> of {available} areas{full > 0 && <> · <b>{full}</b> Full</>}</span>
-        {closedNote && <p className="m-0 mt-1 py-2 px-2.5 rounded-control bg-muted text-meta text-muted-ink">{closedNote}</p>}
         {!chart.canEdit && <p className="m-0 text-meta text-muted-ink">Only management can change this.</p>}
       </div>
 

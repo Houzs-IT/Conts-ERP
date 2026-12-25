@@ -11,6 +11,7 @@ import {
 // Multi-company (Phase 0c): stamp the active company on every request. Returns
 // {} when no company is selected (single-company / pre-activation), so the
 // backend falls back to its hostname default and nothing changes.
+import { sentenceForCode, wordsAndNextStep } from "../lib/error-sentences";
 import { companyHeader } from "../lib/activeCompany";
 // The token's storage key + the read that knows about BOTH backing stores.
 // Shared with the vendored SCM fetch layer — see lib/authToken.
@@ -131,15 +132,6 @@ function emitTelemetry(event: RequestTelemetry): void {
   }
 }
 
-function extractErrorMessage(body: string): string {
-  if (!body) return "";
-  try {
-    const parsed = JSON.parse(body);
-    if (parsed && typeof parsed.error === "string") return parsed.error;
-  } catch {}
-  return "";
-}
-
 /** Thrown when the server returns a non-OK HTTP status. Distinct from a
  *  network/timeout failure so request() knows NOT to retry it — a 403/404/500
  *  is a real answer, not a transient hang. Message keeps the historic
@@ -230,13 +222,18 @@ export function humanHttpMessage(status: number, body: string): string {
       // A code-shaped `error` is looked up, never shown raw; a sentence-shaped
       // `error` keeps the historic behaviour of being surfaced as-is.
       if (typeof j?.error === "string" && isErrorCode(j.error.trim())) {
-        const mapped = ERROR_CODE_MESSAGES[j.error.trim()];
+        const code = j.error.trim();
+        const mapped = ERROR_CODE_MESSAGES[code];
         if (mapped) return mapped;
         const fallback = j?.message ?? j?.detail ?? j?.reason;
         if (typeof fallback === "string") {
           const safe = presentable(fallback);
           if (safe) return safe;
         }
+        // No sentence from the server: the written list, then the code's own words with what to do (lib/error-sentences).
+        const written = sentenceForCode(code);
+        if (written) return written;
+        if ((status === 400 || status === 404 || status === 409 || status === 422) && code.length >= 3) return wordsAndNextStep(status, code);
       } else {
         const m = j?.error ?? j?.message ?? j?.detail ?? j?.reason;
         if (typeof m === "string") {
@@ -312,6 +309,13 @@ async function binaryFetch(
     if (!caller && e instanceof DOMException && (e.name === "TimeoutError" || e.name === "AbortError")) {
       throw correlateError(
         new Error("The server took too long to respond. Please check your connection and try again."),
+        requestId,
+      );
+    }
+    /* The browser's own "Failed to fetch" (no connection, or the connection dropped mid-upload) is not a sentence. */
+    if (!caller && e instanceof TypeError) {
+      throw correlateError(
+        new Error("The connection dropped before this got through. Check your internet connection and try again."),
         requestId,
       );
     }
@@ -397,7 +401,7 @@ async function handleResponse<T>(
       body = await res.text();
     } catch {}
     if (res.status === 403) {
-      const msg = extractErrorMessage(body) || "You don't have permission to do that";
+      const msg = humanHttpMessage(403, body);
       /* "Off, not hide": a 403 on a background GET read is a query the UI
          shouldn't have fired for this user — it must NEVER surface as a toast
          (that was the "Forbidden: missing …" storm). Only a user-initiated
@@ -440,6 +444,10 @@ async function handleResponse<T>(
 // how this whole perf campaign started). Pure observability, no behaviour change.
 const SLOW_FETCH_MS = 800;
 
+/** Wait on a keyed save's idempotency_in_flight answer (same values as vendor/scm/lib/authed-fetch.ts). */
+const IN_FLIGHT_POLL_MS = 1000;
+const IN_FLIGHT_MAX_WAIT_MS = 60_000;
+
 async function request<T>(path: string, opts?: RequestInit): Promise<T> {
   const token = tokenStore.get();
   const method = (opts?.method || "GET").toUpperCase();
@@ -448,6 +456,8 @@ async function request<T>(path: string, opts?: RequestInit): Promise<T> {
   // Whether THIS request carried an idempotency key decides what we may honestly
   // tell the operator when it times out — see the two messages below.
   const hasIdemKey = new Headers(opts?.headers).has("Idempotency-Key");
+  /* How long this keyed save has waited on the server's idempotency_in_flight answer (see IN_FLIGHT_MAX_WAIT_MS). */
+  let inFlightWaited = 0;
 
   for (let attempt = 0; ; attempt++) {
     const ctrl = new AbortController();
@@ -496,6 +506,14 @@ async function request<T>(path: string, opts?: RequestInit): Promise<T> {
       // HTTP answer (500, 4xx) is a real result — surfaced as-is so genuine
       // errors fail fast and are never masked.
       if (e instanceof HttpError) {
+        /* The same save pressed twice: the first is still running under this key. Its answer replays once it has
+           one, so wait for it instead of reporting a failure (click sweep F11/F12). */
+        if (e.status === 409 && hasIdemKey && inFlightWaited < IN_FLIGHT_MAX_WAIT_MS && e.rawBody.includes('"idempotency_in_flight"')) {
+          await abortableDelay(IN_FLIGHT_POLL_MS, opts?.signal);
+          inFlightWaited += IN_FLIGHT_POLL_MS;
+          attempt--;
+          continue;
+        }
         if (e.status === 503 && method === "GET" && attempt < retries) {
           await abortableDelay(600 + attempt * 1200, opts?.signal);
           continue;
@@ -569,6 +587,8 @@ function cachedGet<T>(path: string): Promise<T> {
   return p;
 }
 
+// Uploads below call invalidateForMutation too: a just-uploaded photo or file
+// was otherwise hidden by the cached read for up to its TTL.
 function mutate<T>(path: string, opts: RequestInit): Promise<T> {
   return request<T>(path, opts).then((r) => {
     invalidateForMutation(path);
@@ -630,6 +650,7 @@ export const api = {
       } catch {}
       throw new HttpError(res.status, txt || res.statusText, requestIdFromResponse(res));
     }
+    invalidateForMutation(path);
     return consumeCorrelated(res, () => res.json() as Promise<T>);
   },
 
@@ -683,6 +704,7 @@ export const api = {
       } catch {}
       throw new HttpError(res.status, txt || res.statusText, requestIdFromResponse(res));
     }
+    invalidateForMutation(path);
     if (res.status === 204) return undefined as T;
     return consumeCorrelated(res, () => res.json() as Promise<T>);
   },
@@ -710,6 +732,7 @@ export const api = {
       } catch {}
       throw new HttpError(res.status, txt || res.statusText, requestIdFromResponse(res));
     }
+    invalidateForMutation(path);
     if (res.status === 204) return undefined as T;
     return consumeCorrelated(res, () => res.json() as Promise<T>);
   },

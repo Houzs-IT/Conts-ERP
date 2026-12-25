@@ -151,6 +151,9 @@ const exportNow = async () => {
   return { header, body, cell };
 };
 
+/** Where the screen says the owner's word (25 Dec 2026) the file keeps AutoCount's caption; every other column is the same. */
+const FILE_CAPTION: Readonly<Record<string, string>> = { Customer: "Debtor Name", "Customer Delivery Date": "Delivery Date" };
+
 /** The grid's header captions, left to right, as the operator sees them. */
 const gridHeader = (): string[] =>
   Array.from(document.querySelectorAll("table thead th"))
@@ -176,7 +179,8 @@ describe("Delivery Orders list: the ONE Export", () => {
     const onScreen = gridHeader();
     const { header, body, cell } = await exportNow();
     expect(onScreen.length).toBeGreaterThan(5);
-    expect(header).toEqual(onScreen);
+    expect(onScreen).toEqual(expect.arrayContaining(["Customer", "Customer Delivery Date"]));
+    expect(header).toEqual(onScreen.map((caption) => FILE_CAPTION[caption] ?? caption));
     // 2 + 1 + 1 lines across the three delivery orders the server matched.
     expect(body).toHaveLength(4);
     expect(body.map((r) => cell(r, "Doc No"))).toEqual(["DO-000601", "DO-000601", "DO-000602", "DO-000603"]);

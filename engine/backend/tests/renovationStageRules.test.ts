@@ -57,11 +57,13 @@ describe("Design steps (same rules as the Beta board's Design progress)", () => 
     expect(step(empty, "w2d")).toMatchObject({ done: false, state: "Not started" });
   });
   // Second payment left Design work (migration 0344); a company that still had the rule would read it this way.
-  test("second payment: two instalments fully received", () => {
+  test("second payment: two instalments received, or recorded and waiting for finance", () => {
     const withPay = { ...empty, workTypes: [...empty.workTypes, { id: 98, code: "payment_2", label: "Second payment", rule: "payment_2" as const, bookable: false, inDesign: true, sortOrder: 40, active: true, system: true }] };
     const step2 = (f: typeof withPay) => designSteps(f, TODAY).find((s) => s.code === "payment_2")!;
     expect(step2(withPay)).toMatchObject({ done: false, state: "Waiting payment" });
-    expect(step2({ ...withPay, payment: { contractSen: 1, receivedSen: 1, paidInstalments: 2 } }).done).toBe(true);
+    expect(step2({ ...withPay, payment: { contractSen: 1, receivedSen: 1, paidInstalments: 2 } })).toMatchObject({ done: true, state: "Received" });
+    expect(step2({ ...withPay, payment: { contractSen: 1, receivedSen: 0, paidInstalments: 0, recordedInstalments: 2 } })).toMatchObject({ done: true, state: "Finance to confirm" });
+    expect(step2({ ...withPay, payment: { contractSen: 1, receivedSen: 0, paidInstalments: 0, recordedInstalments: 1 } })).toMatchObject({ done: false, state: "Waiting payment" });
     expect(step2({ ...withPay, payment: null })).toMatchObject({ done: false, state: "No sales order" });
   });
   test("variants: lines exist and none misses a required variant", () => {

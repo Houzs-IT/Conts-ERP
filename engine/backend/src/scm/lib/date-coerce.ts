@@ -31,6 +31,10 @@ export function dateOrNull(v: unknown): string | null {
   return s === '' ? null : s;
 }
 
+/** A date column's day, YYYY-MM-DD. PostgREST answers one as that text; a transaction (pg-supabase-transaction.ts) as a
+ *  Date, whose own words ("Thu Nov 12 ...") would read back as a day in 2001. */
+export const dayText = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v ?? '')).slice(0, 10);
+
 /**
  * The value a PATCH LEAVES in a date column: the request's value when the
  * request names the key at all, else the stored one.

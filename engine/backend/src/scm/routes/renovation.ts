@@ -10,44 +10,59 @@
 // write is one PostgreSQL transaction (lib/renovation-db.ts); revenue and
 // credit-note journals post after commit and never fail the bill.
 // ----------------------------------------------------------------------------
+import { callerCompanySide } from '../lib/sku-company-side';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';
-import { hasHouzsPerm } from '../lib/houzs-perms';
+import { scmAreaAllows } from '../middleware/area-guard';
+import { canViewAllSales, canViewScmProductCost, hasHouzsPerm } from '../lib/houzs-perms';
+import { keepLineCosts, previousLines, stripLineCosts } from '../lib/renovation-cost-guard';
+import { soDocOutOfScope } from '../lib/salesScope';
 import { activeCompanyId, companyDocPrefix } from '../lib/companyScope';
 import type { Env, Variables } from '../env';
+import { isConnFailure } from '../../db/retryingSql';
 import { inRenoTx, qtyCapRefusalOf, renoDbOf, RenoError, sqlFor, type RenoDb } from '../lib/renovation-db';
 import {
   createQuotation, createTemplate, getQuotation, getTemplate, listQuotations, listTemplates, newRevision, saveRevision, saveTemplate,
   setQuotationStatus, type QuotationStatus, type RenoActor,
 } from '../lib/renovation-quotation';
 import { convertQuotationToSo, patchContract, readContract, setContractStatus, type RenoSoStatus } from '../lib/renovation-so';
+import { readTurnFacts, suggestAccounts, turnOrderIntoContract, turnPreview, type TurnInput } from '../lib/renovation-from-order';
 import { previewPoSplit, raisePos } from '../lib/renovation-po-split';
 import { billingView, billInstalment, creditContract } from '../lib/renovation-billing';
 import { applyCustomerCreditToSi } from '../lib/customer-credits';
-import { recomputeSiPaid } from '../lib/si-order-deposit';
-import { applyVo, createVo, listPoFlags, quickVo, readVo, resolvePoFlag, saveVo, setVoStatus, type QuickLineEdit, type QuickLineAdd } from '../lib/renovation-vo';
+import { recomputeSiPaid, recomputeSiPaidForOrder } from '../lib/si-order-deposit';
+import { approveVo, createVoWithEdits, listPoFlags, quickVo, readVo, resolvePoFlag, saveVo, saveVoEdits, setVoStatus, type QuickLineEdit, type QuickLineAdd } from '../lib/renovation-vo';
 import { voucherForPoPayment } from '../lib/renovation-po-voucher';
-import { applyDefaultPoSchedule, readPoSchedule, recordPoPayment, releasePoInstalment, savePoSchedule } from '../lib/renovation-po-schedule';
-import { applyTermsToContract, listBrandProfiles, listTermTemplates, saveBrandProfile, saveTermTemplate } from '../lib/renovation-terms';
-import { normaliseHeader, normaliseInstalments, normalisePoSchedule, normaliseSections, PRINT_FORMATS } from '../lib/renovation-validate';
+import { applyDefaultPoSchedule, readPoSchedule, recordPoPayment, releasePoInstalment, savePoSchedule, takeBackPoPayment } from '../lib/renovation-po-schedule';
+import { applyTermsToContract, listBrandProfiles, listTermTemplates, saveBrandProfile, saveTermTemplate, setContractInstalments } from '../lib/renovation-terms';
+import { normaliseHeader, normaliseInstalments, normalisePoSchedule, normaliseSections, PRINT_FORMATS, type NormSection } from '../lib/renovation-validate';
 import { onRenovationSoLinesChanged } from '../lib/renovation-hooks';
 import { postSiRevenue } from '../lib/post-si-revenue';
 import { cancelGate, contractPostingState, postContractCancel, postContractChange } from '../../acc/reno-ledger';
+import { bookPaymentsOnCustomer, type RebookResult } from '../../acc/reno-order-payments';
+import { applyGoLiveCorrection, goLiveCorrectionPreview, goLiveCorrectionProblems, readGoLiveCorrectionState } from '../../acc/reno-golive-correction';
+import { paidBeforeGoLiveOf } from '../../acc/reno-paid-before-golive';
 import { CREDIT_NOTE_HEADER, postCreditNote } from '../../acc/credit-notes';
 import { einvoiceWarning, type DocKind } from '../../acc/einvoice-outbox';
 import { categoryGroupOf, type UomDef } from '../shared/renovation-catalog';
 import { loadUomsSql } from './renovation-catalog-settings';
+import { renovationLinePhotos } from './renovation-line-photos';
 
 type C = Context<{ Bindings: Env; Variables: Variables }>;
 
+export const pageEditRefusal = (c: C, page: string): Response | null =>
+  scmAreaAllows(c.get('user'), page, 'edit') ? null : c.json({ error: `Forbidden: needs edit access to ${page}` }, 403);
+
 export const renovation = new Hono<{ Bindings: Env; Variables: Variables }>();
 renovation.use('*', supabaseAuth);
+renovation.route('/quotations/photos', renovationLinePhotos);
 
 const PERM = {
   quote: 'scm.renovation.quote',
   voApply: 'scm.renovation.vo.apply',
   bill: 'scm.renovation.bill',
+  billOwn: 'scm.renovation.bill_own',
   terms: 'scm.renovation.terms',
   poSplit: 'scm.renovation.po_split',
 } as const;
@@ -90,17 +105,32 @@ export function handle(perm: string | null, fn: (c: C, ctx: { sqlRead: RenoDb; t
     if (perm && !hasHouzsPerm(c, perm)) return c.json({ error: 'forbidden', message: `You need the "${perm}" permission for this.` }, 403);
     const sql = sqlFor(c.env);
     if (!sql) return c.json({ error: 'database_unavailable', message: 'The database connection is not configured.' }, 503);
+    let began = false as boolean;
     try {
-      return await fn(c, { sqlRead: renoDbOf(sql), tx: (f) => inRenoTx(sql, (db) => f(db)) });
+      return await fn(c, { sqlRead: renoDbOf(sql), tx: (f) => inRenoTx(sql, (db) => { began = true; return f(db); }) });
     } catch (err) {
       if (err instanceof RenoError) return c.json({ error: err.code, message: err.message, ...(err.detail ?? {}) }, err.status);
       const capped = qtyCapRefusalOf(err);
       if (capped) return c.json(capped, 409);
       console.error('[renovation] request failed:', err);
+      /* Still no connection after the tries in db/retryingSql, and no transaction has run. The screens ask a read again by
+         themselves on a 503. */
+      if (!began && isConnFailure(err)) {
+        return c.json({ error: 'database_busy', message: `The database is busy right now${c.req.method === 'GET' ? '' : ', so nothing was saved'}. Please try again.` }, 503);
+      }
       return c.json({ error: 'renovation_failed', message: 'Something went wrong; nothing was saved. Please try again.' }, 500);
     }
   };
 }
+
+/* A document answer for this caller: lines without their cost and supplier unless they may see product cost
+   (lib/renovation-cost-guard.ts). */
+const docOut = <T>(c: C, value: T): T => (canViewScmProductCost(c) ? value : stripLineCosts(value));
+/* Sections as the caller saved them, with cost and supplier from the database unless they may see product cost. */
+const docIn = async (c: C, db: RenoDb, sections: NormSection[] | undefined, before?: () => Promise<unknown>): Promise<NormSection[] | undefined> =>
+  sections === undefined || canViewScmProductCost(c)
+    ? sections
+    : keepLineCosts(db, sections, actorOf(c).companyId, before ? previousLines(await before()) : []);
 
 /* ── Quotations ─────────────────────────────────────────────────────────── */
 
@@ -117,28 +147,30 @@ renovation.get('/quotations', handle(null, async (c, { sqlRead }) => {
 renovation.post('/quotations', handle(PERM.quote, async (c, { tx, sqlRead }) => {
   const b = await json(c);
   const header = need(normaliseHeader(b.header));
-  const sections = b.sections !== undefined ? need(normaliseSections(b.sections, 'doc', await loadUomsSql(sqlRead))) : undefined;
+  const sections = await docIn(c, sqlRead, b.sections !== undefined ? need(normaliseSections(b.sections, 'doc', await loadUomsSql(sqlRead))) : undefined);
   const instalments = b.instalments !== undefined ? need(normaliseInstalments(b.instalments)) : undefined;
   const out = await tx((db) => createQuotation(db, actorOf(c), {
     projectId: b.projectId == null || b.projectId === '' ? null : intParam(b.projectId, 'projectId'), brandId: b.brandId ?? header.brandId ?? null, templateId: b.templateId ?? null, header, sections, instalments,
   }));
-  return c.json(out, 201);
+  return c.json(docOut(c, out), 201);
 }));
 
 renovation.get('/quotations/:id', handle(null, async (c, { sqlRead }) => {
   const rev = c.req.query('rev');
-  return c.json(await getQuotation(sqlRead, param(c, 'id'), actorOf(c).companyId, rev ? intParam(rev, 'rev') : undefined));
+  return c.json(docOut(c, await getQuotation(sqlRead, param(c, 'id'), actorOf(c).companyId, rev ? intParam(rev, 'rev') : undefined)));
 }));
 
 renovation.put('/quotations/:id', handle(PERM.quote, async (c, { tx, sqlRead }) => {
   const b = await json(c);
   const body = {
     version: intParam(b.version, 'version'),
+    projectId: b.projectId === undefined ? undefined : b.projectId == null || b.projectId === '' ? null : intParam(b.projectId, 'projectId'),
     header: b.header !== undefined ? need(normaliseHeader(b.header)) : undefined,
-    sections: b.sections !== undefined ? need(normaliseSections(b.sections, 'doc', await loadUomsSql(sqlRead))) : undefined,
+    sections: await docIn(c, sqlRead, b.sections !== undefined ? need(normaliseSections(b.sections, 'doc', await loadUomsSql(sqlRead))) : undefined,
+      () => getQuotation(sqlRead, param(c, 'id'), actorOf(c).companyId)),
     instalments: b.instalments !== undefined ? need(normaliseInstalments(b.instalments)) : undefined,
   };
-  return c.json(await tx((db) => saveRevision(db, actorOf(c), param(c, 'id'), body)));
+  return c.json(docOut(c, await tx((db) => saveRevision(db, actorOf(c), param(c, 'id'), body))));
 }));
 
 renovation.post('/quotations/:id/revisions', handle(PERM.quote, async (c, { tx }) => {
@@ -156,7 +188,14 @@ renovation.post('/quotations/:id/status', handle(PERM.quote, async (c, { tx }) =
 renovation.post('/quotations/:id/convert', handle(PERM.quote, async (c, { tx, sqlRead }) => {
   const b = await json(c);
   const actor = actorOf(c);
-  const out = await tx((db) => convertQuotationToSo(db, actor, param(c, 'id'), { version: intParam(b.version, 'version'), soDate: b.soDate ?? null }));
+  const customer = z.object({
+    customerName: z.string().max(200).optional(), customerPhone: z.string().max(50).optional(), unitNo: z.string().max(50).optional(),
+    deliveryAddress: z.object({
+      address1: z.string().max(200), address2: z.string().max(200), state: z.string().max(100), city: z.string().max(100), postcode: z.string().max(20), country: z.string().max(100),
+    }).partial().optional(),
+  }).safeParse(b);
+  if (!customer.success) throw new RenoError(400, 'invalid_customer', 'Check the customer name, phone, unit and delivery address.');
+  const out = await tx((db) => convertQuotationToSo(db, actor, param(c, 'id'), { version: intParam(b.version, 'version'), soDate: b.soDate ?? null, ...customer.data }));
   await onRenovationSoLinesChanged(out.docNo, sqlRead);
   const posting = await postContractAfterCommit(c, actor, out.docNo, out.soDate);
   return c.json({ ...out, posting }, 201);
@@ -203,6 +242,18 @@ async function postContractAfterCommit(c: C, actor: RenoActor, soDocNo: string, 
   }
 }
 
+/** After an order became a contract: its payments move to the contract's customer and the contract posts. After the
+    commit, so a refusal here never reads as "nothing was saved": each is reported on its own. */
+export async function bookNewContract(c: C, actor: RenoActor, soDocNo: string, soDate: string): Promise<{ payments: RebookResult; posting: { status: string; reason?: string } }> {
+  let payments: RebookResult;
+  try {
+    payments = await bookPaymentsOnCustomer(c.get('supabase'), { companyId: actor.companyId, soDocNo });
+  } catch (err) {
+    payments = { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+  return { payments, posting: await postContractAfterCommit(c, actor, soDocNo, soDate) };
+}
+
 renovation.post('/quotations/:id/save-as-template', handle(PERM.quote, async (c, { tx, sqlRead }) => {
   const b = await json(c);
   const q = await getQuotation(sqlRead, param(c, 'id'), actorOf(c).companyId, b.revNo ? intParam(b.revNo, 'revNo') : undefined);
@@ -214,7 +265,7 @@ renovation.post('/quotations/:id/save-as-template', handle(PERM.quote, async (c,
 renovation.get('/templates', handle(null, async (c, { sqlRead }) =>
   c.json({ templates: await listTemplates(sqlRead, actorOf(c).companyId, c.req.query('all') === '1') })));
 
-renovation.get('/templates/:id', handle(null, async (c, { sqlRead }) => c.json(await getTemplate(sqlRead, param(c, 'id'), actorOf(c).companyId))));
+renovation.get('/templates/:id', handle(null, async (c, { sqlRead }) => c.json(docOut(c, await getTemplate(sqlRead, param(c, 'id'), actorOf(c).companyId)))));
 
 const templateFields = (b: Record<string, any>, uoms: readonly UomDef[]) => ({
   name: b.name, brandId: b.brandId, description: b.description, printFormat: b.printFormat && (PRINT_FORMATS as readonly string[]).includes(b.printFormat) ? b.printFormat : undefined,
@@ -226,12 +277,14 @@ const templateFields = (b: Record<string, any>, uoms: readonly UomDef[]) => ({
 renovation.post('/templates', handle(PERM.quote, async (c, { tx, sqlRead }) => {
   const b = await json(c);
   const fields = templateFields(b, await loadUomsSql(sqlRead));
-  return c.json(await tx((db) => createTemplate(db, actorOf(c), fields)), 201);
+  fields.sections = await docIn(c, sqlRead, fields.sections);
+  return c.json(docOut(c, await tx((db) => createTemplate(db, actorOf(c), fields))), 201);
 }));
 
 renovation.put('/templates/:id', handle(PERM.quote, async (c, { tx, sqlRead }) => {
   const b = await json(c);
   const fields = templateFields(b, await loadUomsSql(sqlRead));
+  fields.sections = await docIn(c, sqlRead, fields.sections, () => getTemplate(sqlRead, param(c, 'id'), actorOf(c).companyId));
   await tx((db) => saveTemplate(db, actorOf(c), param(c, 'id'), fields));
   return c.json({ ok: true });
 }));
@@ -265,6 +318,7 @@ renovation.put('/brands/:brandId', handle(PERM.terms, async (c, { tx }) => {
 
 renovation.get('/lookups/products', handle(null, async (c, { sqlRead }) => {
   const q = (c.req.query('q') ?? '').trim();
+  const seesCost = canViewScmProductCost(c);
   const rows = await sqlRead.q(
     `select p.code, p.name, p.category::text as category, to_jsonb(p) ->> 'sub_category' as sub_category, to_jsonb(p) ->> 'uom' as uom,
             p.cost_price_sen,
@@ -280,15 +334,16 @@ renovation.get('/lookups/products', handle(null, async (c, { sqlRead }) => {
        left join scm.suppliers s on s.id = b.supplier_id
       where p.company_id = $1 and p.status = 'ACTIVE' and p.code not like 'RENO-%'
         and ($2 = '' or p.code ilike '%' || $2 || '%' or p.name ilike '%' || $2 || '%')
-      order by (p.code ilike 'RN-%') desc, p.code
+        and ($3::text is null or p.company_side is null or p.company_side = $3::text)
+      order by lower(p.code) = lower($2) desc, (p.code ilike 'RN-%') desc, p.code
       limit 50`,
-    [actorOf(c).companyId, q],
+    [actorOf(c).companyId, q, await callerCompanySide(c).catch(() => null)],
   );
   return c.json({
     products: rows.map((r) => ({
       code: r.code, name: r.name, category: r.category, group: categoryGroupOf(r.category), subCategory: r.sub_category, uom: r.uom,
-      costSen: Number(r.binding_cost_sen ?? r.cost_price_sen ?? 0), sellPriceSen: Number(r.sell_price_sen ?? 0),
-      supplierId: r.supplier_id, supplierName: r.supplier_name,
+      costSen: seesCost ? Number(r.binding_cost_sen ?? r.cost_price_sen ?? 0) : 0, sellPriceSen: Number(r.sell_price_sen ?? 0),
+      supplierId: seesCost ? r.supplier_id : null, supplierName: seesCost ? r.supplier_name : null,
     })),
   });
 }));
@@ -313,18 +368,26 @@ renovation.get('/sales-orders/:docNo', handle(null, async (c, { sqlRead }) => {
   const docNo = param(c, 'docNo');
   const companyId = actorOf(c).companyId;
   const contract = await readContract(sqlRead, docNo, companyId);
-  return c.json({ ...contract, billing: await billingView(sqlRead, docNo, companyId) });
+  return c.json(docOut(c, { ...contract, billing: await billingView(sqlRead, docNo, companyId) }));
 }));
 
 renovation.patch('/sales-orders/:docNo', handle(PERM.quote, async (c, { tx }) => {
+  const refused = pageEditRefusal(c, 'scm.sales.orders');
+  if (refused) return refused;
   const b = await json(c);
   const header = b.header !== undefined ? need(normaliseHeader(b.header)) : undefined;
   return c.json(await tx((db) => patchContract(db, actorOf(c), param(c, 'docNo'), {
-    version: intParam(b.version, 'version'), header, sections: Array.isArray(b.sections) ? b.sections : undefined, lines: Array.isArray(b.lines) ? b.lines : undefined,
+    version: intParam(b.version, 'version'), header, sections: Array.isArray(b.sections) ? b.sections : undefined,
+    /* Cost and supplier are left as stored when the caller may not see product cost. */
+    lines: Array.isArray(b.lines)
+      ? (canViewScmProductCost(c) ? b.lines : b.lines.map(({ supplierId: _s, unitCostSen: _u, ...rest }: Record<string, unknown>) => rest))
+      : undefined,
   })));
 }));
 
 renovation.post('/sales-orders/:docNo/status', handle(PERM.quote, async (c, { tx }) => {
+  const refused = pageEditRefusal(c, 'scm.sales.orders');
+  if (refused) return refused;
   const b = await json(c);
   const s = z.enum(['RENO_CONFIRMED', 'RENO_IN_PROGRESS', 'RENO_COMPLETED', 'CLOSED', 'CANCELLED']).safeParse(b.status);
   if (!s.success) throw new RenoError(400, 'invalid_status', 'Unknown contract status.');
@@ -351,6 +414,9 @@ async function cancelContract(c: C, tx: <T>(f: (db: RenoDb) => Promise<T>) => Pr
   } catch (err) {
     posting = { status: 'post_failed', reason: err instanceof Error ? err.message : String(err) };
   }
+  /* What was paid in AutoCount no longer counts on the contract: it is the customer's credit again
+     (acc/reno-paid-before-golive). Its invoices may not go on reading PAID by it. */
+  await recomputeSiPaidForOrder(c.get('supabase'), docNo, actor.companyId);
   return { ...out, posting };
 }
 
@@ -394,7 +460,8 @@ async function postNoteAfterCommit(c: C, actor: RenoActor, creditNoteId: string)
   }
 }
 
-renovation.get('/sales-orders/:docNo/po-split', handle(null, async (c, { sqlRead }) =>
+/* The PO split preview prices each PO at cost: only for whoever raises the POs (owner, 27 Nov 2026: sales see no costs). */
+renovation.get('/sales-orders/:docNo/po-split', handle(PERM.poSplit, async (c, { sqlRead }) =>
   c.json(await previewPoSplit(sqlRead, param(c, 'docNo'), actorOf(c).companyId))));
 
 renovation.post('/sales-orders/:docNo/po-split', handle(PERM.poSplit, async (c, { tx }) => {
@@ -408,7 +475,20 @@ renovation.get('/sales-orders/:docNo/billing', handle(null, async (c, { sqlRead 
   c.json(await billingView(sqlRead, param(c, 'docNo'), actorOf(c).companyId))));
 
 /* A paid invoice that was cancelled left its money as customer credit, and a new bill spends it as every other invoice does.
-   After commit, because a failure must not undo the bill: the credit stands and the invoice reads unpaid. */
+   Then its status, as every other invoice gets it: money already on the contract, what was paid in AutoCount included
+   (lib/si-order-deposit), pays it from the start. After commit, because a failure must not undo the bill: the credit
+   stands and the invoice reads unpaid. */
+async function settleNewBill(c: Context<{ Bindings: Env; Variables: Variables }>, siId: string): Promise<number> {
+  const sb = c.get('supabase');
+  const applied = await spendCustomerCredit(c, siId);
+  try {
+    await recomputeSiPaid(sb, siId);
+  } catch (e) {
+    console.error('[si-recompute-paid] a new bill was not rolled', siId, e);
+  }
+  return applied;
+}
+
 async function spendCustomerCredit(c: Context<{ Bindings: Env; Variables: Variables }>, siId: string): Promise<number> {
   const sb = c.get('supabase');
   try {
@@ -420,7 +500,6 @@ async function spendCustomerCredit(c: Context<{ Bindings: Env; Variables: Variab
       debtorCode: si.debtor_code, debtorName: si.debtor_name, siId, siNumber: si.invoice_number,
       remainingDueSen: Math.max(0, Number(si.total_sen) - Number(si.paid_sen ?? 0)), createdBy: c.get('user')?.id,
     });
-    if (res.applied > 0) await recomputeSiPaid(sb, siId);
     return res.applied;
   } catch (e) {
     console.error('[customer-credit] apply-on-bill failed', siId, e);
@@ -435,11 +514,72 @@ renovation.post('/sales-orders/:docNo/instalments/terms', handle(PERM.terms, asy
   return c.json(await tx((db) => applyTermsToContract(db, actor.companyId, param(c, 'docNo'), String(b.templateId ?? ''))));
 }));
 
-renovation.post('/sales-orders/:docNo/instalments/:id/bill', handle(PERM.bill, async (c, { tx }) => {
+/** May the caller bill this contract's instalments? scm.renovation.bill bills any; scm.renovation.bill_own (every
+    salesperson, chew 21 Nov 2026) only an order in the caller's sales scope: their own, their downline's, one shared
+    with them or open to all (the rule every sales-order read follows, lib/salesScope). An order out of scope answers
+    as one that does not exist. */
+async function scopedRefusal(c: C, docNo: string, allPerm: string, ownPerm: string, verb: string): Promise<Response | null> {
+  if (hasHouzsPerm(c, allPerm)) return null;
+  if (!hasHouzsPerm(c, ownPerm)) return c.json({ error: 'forbidden', message: `You need the "${allPerm}" permission for this.` }, 403);
+  const sb = c.get('supabase');
+  const { data, error } = await sb.from('mfg_sales_orders').select('salesperson_id, access_staff_ids, open_to_all')
+    .eq('doc_no', docNo).eq('company_id', actorOf(c).companyId).maybeSingle();
+  if (error) return c.json({ error: 'load_failed', message: `The sales order could not be read; nothing was ${verb}. Please try again.` }, 500);
+  const so = data as { salesperson_id?: string | null; access_staff_ids?: string[] | null; open_to_all?: boolean | null } | null;
+  const out = !so || await soDocOutOfScope(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c), {
+    salespersonId: so.salesperson_id, accessStaffIds: so.access_staff_ids, openToAll: so.open_to_all,
+  });
+  return out ? c.json({ error: 'so_not_found', message: `Sales order ${docNo} does not exist.` }, 404) : null;
+}
+
+const billRefusal = (c: C, docNo: string) => scopedRefusal(c, docNo, PERM.bill, PERM.billOwn, 'billed');
+
+renovation.put('/sales-orders/:docNo/instalments', handle(null, async (c, { tx }) => {
+  const refused = await scopedRefusal(c, param(c, 'docNo'), PERM.terms, PERM.quote, 'changed')
+    ?? (hasHouzsPerm(c, PERM.terms) ? null : pageEditRefusal(c, 'scm.sales.orders'));
+  if (refused) return refused;
+  const requestBody = await json(c);
+  const rows = need(normaliseInstalments(requestBody.instalments));
+  /* After a payment is recorded only finance may change the split (lib/renovation-terms setContractInstalments). */
+  const afterPayment = requestBody.afterPayment === true;
+  if (afterPayment && !(hasHouzsPerm(c, PERM.terms) && hasHouzsPerm(c, 'scm.payment_voucher.post'))) {
+    return c.json({ error: 'forbidden', message: 'Changing the payment terms after a payment needs the "scm.renovation.terms" and "scm.payment_voucher.post" permissions.' }, 403);
+  }
+  const saved = await tx((db) => setContractInstalments(db, actorOf(c), param(c, 'docNo'), rows, hasHouzsPerm(c, PERM.terms), afterPayment));
+  /* An ordinary order on a renovation project becomes its contract once its terms are in (finance, 22 Dec 2026): the
+     terms of a job keyed before they were known are set here later. Imported here: renovation-new-order imports this file. */
+  const { signOrderNow } = await import('./renovation-new-order');
+  const contract = await signOrderNow(c, param(c, 'docNo'));
+  return c.json({ ...saved, ...(contract ? { contract } : {}) });
+}));
+
+/* Self-check (finance, 22 Dec 2026): the ordinary orders on a renovation project that are not contracts yet, with why
+   each waits, and signing the ones nothing stops. The same step as saving them (routes/renovation-new-order). */
+renovation.get('/orders-to-sign', handle(FINANCE_POST, async (c) => {
+  const { listOrdersToSign } = await import('./renovation-new-order');
+  const orders = await listOrdersToSign(c);
+  return c.json({ orders: orders ?? [], signsContracts: orders !== null });
+}));
+
+renovation.post('/orders-to-sign/run', handle(FINANCE_POST, async (c) => {
+  const { listOrdersToSign, signOrderNow } = await import('./renovation-new-order');
+  const ready = (await listOrdersToSign(c) ?? []).filter((o) => o.waits === null);
+  const results: Array<{ docNo: string; signed: boolean; reason: string | null }> = [];
+  for (const o of ready) {
+    const r = await signOrderNow(c, o.docNo);
+    results.push({ docNo: o.docNo, signed: r?.signed === true, reason: r === null ? 'It could not be read just now, or it is no longer waiting.' : r.signed ? null : r.reason });
+  }
+  return c.json({ results });
+}));
+
+renovation.post('/sales-orders/:docNo/instalments/:id/bill', handle(null, async (c, { tx }) => {
+  const refused = await billRefusal(c, param(c, 'docNo'));
+  if (refused) return refused;
   const b = await json(c);
   const actor = actorOf(c);
   const result = await tx((db) => billInstalment(db, actor, param(c, 'docNo'), param(c, 'id'), {
     invoiceDate: b.invoiceDate ?? null, expectedAmountSen: intParam(b.expectedAmountSen, 'expectedAmountSen'), confirmCreditNote: b.confirmCreditNote === true,
+    amountSen: b.amountSen === undefined || b.amountSen === null ? null : intParam(b.amountSen, 'amountSen'),
   }));
   // After commit: book the journal. A failure leaves the document unposted (the engine's own
   // confirm / resync paths post it later) and is reported, never thrown.
@@ -455,7 +595,7 @@ renovation.post('/sales-orders/:docNo/instalments/:id/bill', handle(PERM.bill, a
   } catch (err) {
     posting = { status: 'post_failed', reason: err instanceof Error ? err.message : String(err) };
   }
-  const creditApplied = result.kind === 'INVOICE' && result.salesInvoiceId ? await spendCustomerCredit(c, result.salesInvoiceId) : 0;
+  const creditApplied = result.kind === 'INVOICE' && result.salesInvoiceId ? await settleNewBill(c, result.salesInvoiceId) : 0;
   const einvoice = result.kind === 'INVOICE' ? await warningAfterPosting(c, actor, 'INVOICE', result.invoiceNumber)
     : result.kind === 'CREDIT_NOTE' ? await warningAfterPosting(c, actor, 'CREDIT_NOTE', result.noteNumber) : null;
   return c.json({ ...result, posting, creditApplied, einvoiceWarning: einvoice }, 201);
@@ -464,19 +604,52 @@ renovation.post('/sales-orders/:docNo/instalments/:id/bill', handle(PERM.bill, a
 /* ── Variation orders ───────────────────────────────────────────────────── */
 
 renovation.post('/sales-orders/:docNo/variation-orders', handle(PERM.quote, async (c, { tx }) => {
-  const b = await json(c);
-  return c.json(await tx((db) => createVo(db, actorOf(c), param(c, 'docNo'), { title: typeof b.title === 'string' ? b.title : '' })), 201);
+  const refused = pageEditRefusal(c, 'scm.sales.amendments');
+  if (refused) return refused;
+  const s = voFirstSaveSchema.safeParse(await json(c));
+  if (!s.success) throw new RenoError(400, 'invalid_edits', 'Send the lines to change.');
+  return c.json(await tx((db) => createVoWithEdits(db, actorOf(c), param(c, 'docNo'), s.data)), 201);
 }));
 
-renovation.get('/variation-orders/:id', handle(null, async (c, { sqlRead }) => c.json(await readVo(sqlRead, param(c, 'id'), actorOf(c).companyId))));
+renovation.get('/variation-orders/:id', handle(null, async (c, { sqlRead }) => c.json(docOut(c, await readVo(sqlRead, param(c, 'id'), actorOf(c).companyId)))));
 
 renovation.put('/variation-orders/:id', handle(PERM.quote, async (c, { tx, sqlRead }) => {
   const b = await json(c);
   const uoms = await loadUomsSql(sqlRead);
-  return c.json(await tx((db) => saveVo(db, actorOf(c), param(c, 'id'), {
+  const sections = await docIn(c, sqlRead, b.sections !== undefined ? need(normaliseSections(b.sections, 'vo', uoms)) : undefined,
+    () => readVo(sqlRead, param(c, 'id'), actorOf(c).companyId));
+  return c.json(docOut(c, await tx((db) => saveVo(db, actorOf(c), param(c, 'id'), {
     version: intParam(b.version, 'version'), title: typeof b.title === 'string' ? b.title : undefined, docDate: b.docDate ?? undefined,
-    sections: b.sections !== undefined ? need(normaliseSections(b.sections, 'vo', uoms)) : undefined,
-  })));
+    sections,
+  }))));
+}));
+
+const lineEditSchema = z.object({
+  soItemId: z.string().uuid(), qty: z.number().int().min(1).optional(), measure: z.number().positive().max(1_000_000).nullable().optional(),
+  itemCode: z.string().max(80).optional(), unitPriceSen: z.number().int().min(0).optional(),
+  remove: z.boolean().optional(), variants: z.record(z.string(), z.unknown()).optional(), remark: z.string().max(500).optional(),
+  label: z.string().max(300).optional(),
+});
+const lineAddSchema = z.object({
+  room: z.string().max(120), itemCode: z.string().min(1).max(80), qty: z.number().int().min(1), measure: z.number().positive().max(1_000_000).nullable().optional(),
+  unitPriceSen: z.number().int().min(0),
+  variants: z.record(z.string(), z.unknown()).optional(), remark: z.string().max(500).optional(), fromPackageId: z.string().uuid().nullable().optional(),
+  label: z.string().max(300).optional(),
+});
+
+const voEditsSchema = z.object({ lines: z.array(lineEditSchema).max(200), adds: z.array(lineAddSchema).max(200) });
+const voFirstSaveSchema = z.object({
+  title: z.string().max(200).optional(), docDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), edits: voEditsSchema.optional(),
+});
+
+renovation.put('/variation-orders/:id/edits', handle(PERM.quote, async (c, { tx }) => {
+  const s = z.object({
+    version: z.number().int(), title: z.string().max(200).optional(), docDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    edits: voEditsSchema,
+  }).safeParse(await json(c));
+  if (!s.success) throw new RenoError(400, 'invalid_edits', 'Send the lines to change.');
+  const { version, title, docDate, edits } = s.data;
+  return c.json(await tx((db) => saveVoEdits(db, actorOf(c), param(c, 'id'), { version, title, docDate, edits })));
 }));
 
 renovation.post('/variation-orders/:id/status', handle(PERM.quote, async (c, { tx }) => {
@@ -489,7 +662,7 @@ renovation.post('/variation-orders/:id/status', handle(PERM.quote, async (c, { t
 renovation.post('/variation-orders/:id/approve', handle(PERM.voApply, async (c, { tx, sqlRead }) => {
   const b = await json(c);
   const actor = actorOf(c);
-  const out = await tx((db) => applyVo(db, actor, param(c, 'id'), {
+  const out = await tx((db) => approveVo(db, actor, param(c, 'id'), {
     version: intParam(b.version, 'version'), signedName: typeof b.signedName === 'string' ? b.signedName : null, signedAt: b.signedAt ?? null,
   }));
   await onRenovationSoLinesChanged(out.soDocNo, sqlRead);
@@ -502,30 +675,106 @@ renovation.post('/sales-orders/:docNo/line-edits', handle(PERM.voApply, async (c
   const b = await json(c);
   const s = z.object({
     title: z.string().max(200).optional(),
-    edits: z.array(z.object({
-      soItemId: z.string().uuid(), qty: z.number().int().min(1).optional(), itemCode: z.string().max(80).optional(), unitPriceSen: z.number().int().min(0).optional(),
-      remove: z.boolean().optional(), variants: z.record(z.string(), z.unknown()).optional(), remark: z.string().max(500).optional(),
-    })).max(200).default([]),
-    adds: z.array(z.object({
-      room: z.string().max(120), itemCode: z.string().min(1).max(80), qty: z.number().int().min(1), unitPriceSen: z.number().int().min(0),
-      variants: z.record(z.string(), z.unknown()).optional(), remark: z.string().max(500).optional(),
-    })).max(200).default([]),
+    edits: z.array(lineEditSchema).max(200).default([]),
+    adds: z.array(lineAddSchema).max(200).default([]),
+    discountSen: z.number().int().min(0).max(2_000_000_000).optional(),
+    discountRemark: z.string().max(500).optional(),
   }).safeParse(b);
   if (!s.success) throw new RenoError(400, 'invalid_edits', 'Send the lines to change.');
-  return c.json(await runQuickVo(c, { tx, sqlRead }, param(c, 'docNo'), s.data.edits, s.data.adds, s.data.title ?? 'Changed on the order'));
+  return c.json(await runQuickVo(c, { tx, sqlRead }, param(c, 'docNo'), s.data.edits, s.data.adds, s.data.title ?? 'Changed on the order', s.data.discountSen, s.data.discountRemark));
+}));
+
+/* A contract AutoCount booked before go-live whose amount was seeded wrong (acc/reno-golive-correction; finance, 8 Dec
+   2026: KL 48). { contractSen, receivedSen, dryRun? } → dryRun: { ok, preview }; else the package price, the seeded
+   amount and paid are corrected in one transaction, with a History entry; the ledger has nothing to post (the posting
+   check is returned to show it). Finance's alone (the ledger's post permission) on top of applying VOs. */
+renovation.post('/sales-orders/:docNo/golive-correction', handle(PERM.voApply, async (c, { tx, sqlRead }) => {
+  if (!hasHouzsPerm(c, 'scm.payment_voucher.post')) {
+    return c.json({ error: 'forbidden', message: "Only finance (the ledger's post permission) can correct a contract to AutoCount's figures." }, 403);
+  }
+  const s = z.object({ contractSen: z.number().int(), receivedSen: z.number().int(), dryRun: z.boolean().optional() }).safeParse(await json(c));
+  if (!s.success) throw new RenoError(400, 'invalid_body', 'Send contractSen and receivedSen, in sen.');
+  const actor = actorOf(c);
+  const input = { soDocNo: param(c, 'docNo'), contractSen: s.data.contractSen, receivedSen: s.data.receivedSen };
+  const paidNow = (await paidBeforeGoLiveOf(c.get('supabase'), actor.companyId, [input.soDocNo])).get(input.soDocNo) ?? null;
+  const preview = goLiveCorrectionPreview(await readGoLiveCorrectionState(sqlRead, actor.companyId, input.soDocNo), input, paidNow);
+  if (s.data.dryRun) return c.json({ ok: true, preview });
+  if (preview.problems.length) return c.json({ error: 'goLive_correction_refused', message: `Nothing was changed: ${preview.problems.join(' ')}`, preview }, 409);
+  try {
+    await tx(async (db) => {
+      const state = await readGoLiveCorrectionState(db, actor.companyId, input.soDocNo, true);
+      const problems = goLiveCorrectionProblems(state, input);
+      if (problems.length) throw new RenoError(409, 'goLive_correction_refused', `Nothing was changed: ${problems.join(' ')}`);
+      await applyGoLiveCorrection(db, actor.companyId, state, input, actor.name);
+    });
+  } catch (err) {
+    if (err instanceof RenoError) throw err;
+    /* Finance's own tool: say what the database refused, so it can be fixed (the transaction rolled back). */
+    console.error('[renovation] go-live correction failed:', err);
+    return c.json({ error: 'goLive_correction_failed', message: `Nothing was changed: ${err instanceof Error ? err.message : String(err)}` }, 500);
+  }
+  await onRenovationSoLinesChanged(input.soDocNo, sqlRead);
+  const sb = c.get('supabase');
+  const paidAfter = (await paidBeforeGoLiveOf(sb, actor.companyId, [input.soDocNo])).get(input.soDocNo) ?? null;
+  /* The contract now equals its seeded amount: 'in_step', nothing to post. */
+  const posting = await contractPostingState(sb, { companyId: actor.companyId, soDocNo: input.soDocNo });
+  return c.json({ ok: true, contractSen: input.contractSen, paidSen: paidAfter, posting });
+}));
+
+/* An ordinary sales order turned into the renovation contract it should have been (lib/renovation-from-order; owner,
+   19 Dec 2026). { customerCode?, advanceAccountCode?, receivedSen?, version, dryRun? } → dryRun: { ok, preview }; else
+   the order becomes a contract in one transaction, then its payments move to the contract's customer and the contract
+   posts. Each of those can be refused on its own and is reported; sending it again on an order turned here finishes
+   only what is left. Finance's alone (the ledger's post permission). */
+const TURN_BODY = z.object({
+  customerCode: z.string().nullish(), advanceAccountCode: z.string().nullish(), receivedSen: z.number().int().nullish(),
+  version: z.number().int().optional(), dryRun: z.boolean().optional(),
+});
+
+renovation.post('/sales-orders/:docNo/turn-into-contract', handle(FINANCE_POST, async (c, { tx, sqlRead }) => {
+  const s = TURN_BODY.safeParse(await json(c));
+  if (!s.success) throw new RenoError(400, 'invalid_body', 'Send customerCode, advanceAccountCode, receivedSen (in sen) and the version of the order.');
+  const actor = actorOf(c);
+  const input: TurnInput = {
+    soDocNo: param(c, 'docNo'), customerCode: s.data.customerCode?.trim() || null, advanceAccountCode: s.data.advanceAccountCode?.trim() || null,
+    receivedSen: s.data.receivedSen ?? null,
+  };
+  const facts = await readTurnFacts(sqlRead, actor.companyId, input);
+  const preview = turnPreview(facts, input, await suggestAccounts(sqlRead, actor.companyId, facts));
+  if (s.data.dryRun) return c.json({ ok: true, preview });
+  if (preview.problems.length) return c.json({ error: 'order_not_ready', message: `Nothing was changed: ${preview.problems.join(' ')}`, preview }, 409);
+  if (!preview.turned) {
+    if (s.data.version === undefined) throw new RenoError(400, 'invalid_body', 'Send the version of the order that was checked.');
+    const version = s.data.version;
+    await tx((db) => turnOrderIntoContract(db, actor, input, version));
+    await onRenovationSoLinesChanged(input.soDocNo, sqlRead);
+  }
+  return c.json({ ok: true, soDocNo: input.soDocNo, ...await bookNewContract(c, actor, input.soDocNo, preview.soDate) });
 }));
 
 async function runQuickVo(
   c: C, ctx: { sqlRead: RenoDb; tx: <T>(f: (db: RenoDb) => Promise<T>) => Promise<T> }, docNo: string, edits: QuickLineEdit[], adds: QuickLineAdd[], title: string,
+  discountSen?: number, discountRemark?: string,
 ) {
   const actor = actorOf(c);
-  const out = await ctx.tx((db) => quickVo(db, actor, docNo, edits, adds, title));
+  const out = await ctx.tx((db) => quickVo(db, actor, docNo, edits, adds, title, discountSen, discountRemark));
   await onRenovationSoLinesChanged(out.soDocNo, ctx.sqlRead);
   const posting = await postContractAfterCommit(c, actor, out.soDocNo, out.docDate);
   return { voNo: out.voNo, netSen: out.netSen, revisedContractSen: out.revisedContractSen, flags: out.flags, posting };
 }
 
 renovation.get('/sales-orders/:docNo/po-flags', handle(null, async (c, { sqlRead }) => c.json({ flags: await listPoFlags(sqlRead, param(c, 'docNo')) })));
+
+/* One flag as it is now, this company only (AI connector gap brief, 16 Dec 2026: shown before "resolve" and checked again
+   at approval). The same open read as the order's flag list above. */
+renovation.get('/po-flags/:id', handle(null, async (c, { sqlRead }) => {
+  const flag = (await sqlRead.q(
+    `select id, action, new_qty, status, note, created_at::text as created_at, resolved_at::text as resolved_at, resolved_by
+       from scm.reno_po_line_flags where id = $1 and company_id = $2`,
+    [param(c, 'id'), actorOf(c).companyId],
+  )).at(0);
+  return flag ? c.json({ flag }) : c.json({ error: 'flag_not_found', message: 'That flag does not exist.' }, 404);
+}));
 
 renovation.post('/po-flags/:id/resolve', handle(PERM.poSplit, async (c, { tx }) => {
   await tx((db) => resolvePoFlag(db, actorOf(c), param(c, 'id')));
@@ -549,6 +798,19 @@ renovation.post('/purchase-orders/:poId/schedule/default', handle(PERM.poSplit, 
   return c.json({ ok: true }, 201);
 }));
 
+/* One instalment as the PO's schedule shows it now, with its PO (AI connector gap brief, 16 Dec 2026: shown before
+   "release" or "record a payment" and checked again at approval). The same read, permission and company as the
+   schedule above; an instalment of another company is not found. */
+renovation.get('/po-instalments/:id', handle(null, async (c, { sqlRead }) => {
+  const companyId = actorOf(c).companyId;
+  const inst = (await sqlRead.q<{ purchase_order_id: string }>(
+    `select purchase_order_id from scm.reno_po_instalments where id = $1 and company_id = $2`, [param(c, 'id'), companyId])).at(0);
+  if (!inst) return c.json({ error: 'instalment_not_found', message: 'That instalment does not exist.' }, 404);
+  const view = await readPoSchedule(sqlRead, inst.purchase_order_id, companyId);
+  const instalment = view.instalments.find((i) => i.id === param(c, 'id'));
+  return instalment ? c.json({ po: view.po, instalment }) : c.json({ error: 'instalment_not_found', message: 'That instalment does not exist.' }, 404);
+}));
+
 renovation.post('/po-instalments/:id/release', handle(PERM.bill, async (c, { tx }) => {
   const b = await json(c);
   await tx((db) => releasePoInstalment(db, actorOf(c), param(c, 'id'), String(b.note ?? '')));
@@ -561,5 +823,10 @@ renovation.post('/po-instalments/:id/payments', handle(PERM.bill, async (c, { tx
     amountSen: intParam(b.amountSen, 'amountSen'), paidOn: b.paidOn ?? null, paymentVoucherId: b.paymentVoucherId ?? null, note: typeof b.note === 'string' ? b.note : '',
   }));
   const voucher = paid.voucher ? await voucherForPoPayment(c, paid.id, paid.voucher) : null;
+  if (voucher && !voucher.tied) {
+    const why = voucher.problem ?? 'The voucher could not be made.';
+    await tx((db) => takeBackPoPayment(db, actorOf(c), paid.id, why));
+    return c.json({ error: 'voucher_not_made', message: `Not paid: ${why} Nothing was recorded; press Record again once it is fixed.` }, 409);
+  }
   return c.json({ id: paid.id, voucher }, 201);
 }));

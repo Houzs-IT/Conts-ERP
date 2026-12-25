@@ -1,4 +1,4 @@
-import { maySee, mayRun } from '../lib/areaAccess';
+import { maySee, mayRun, mayWork } from '../lib/areaAccess';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
@@ -19,6 +19,7 @@ import { sizeLine } from '../lib/unitSize';
 import SplitPane from '../components/SplitPane';
 import { useToast } from '../components/Toast';
 import { useApi } from '../lib/useApi';
+import { shownFor, type JustGiven } from '../lib/justGiven';
 import { refreshNavCounts } from '../lib/navBadges';
 import { api, errorMessage } from '../lib/api';
 import { useCleaners, type Cleaner } from '../lib/useCleaners';
@@ -33,6 +34,7 @@ import { rm, plural, count, buildingName } from '../lib/format';
 import type { Tone } from '../lib/types';
 import { PhoneHistory, RecordHistory } from '../components/RecordHistory';
 import { PricesView, PayView } from './CleaningSetup';
+import { OutsideBillingView } from './cleaning/OutsideBilling';
 import { JobMoneyPanel, JobProfitView } from '../components/ops/JobMoney';
 import {
   KIND_LABEL, TimeLeft, Segmented, OpsModal, FormRow, INPUT, TEXTAREA, CloseButton, ReportDamageModal, dayLabel, hm, stamp, minutesLabel, mytDay, type CleanStatus, type MediaItem,
@@ -41,6 +43,7 @@ import { statusOf } from '../lib/status';
 import { cleanRowTone, type CleanRowTone } from '../lib/cleanRowTone';
 import { StatusBadge } from '../components/StatusBadge';
 import { ChoiceChips } from '../components/ChoiceChips';
+import { CLEAN_PAYERS, CLEAN_PAYER_LABEL, isCleanPayer, payerEffect, payerLock, type CleanPayer } from '../lib/cleanPayer';
 import { KeyFacts } from '../components/KeyFacts';
 import { PhoneJobCard, PhoneJobList, PhoneStayTime } from '../components/ops/PhoneJobCard';
 import { CleanProof, stageCounts, stageOf } from '../components/ops/CleanProof';
@@ -87,14 +90,18 @@ interface Detail {
   completedBy: string | null; createdAt: string | null; reservationId: string | null;
   media: MediaItem[];
   access: { id: string; kind: string; label: string; instruction: string; masked: string; hasCode: boolean }[]; mayReveal: boolean; parking?: string | null;
-  cost: { amount: number; source: 'unit' | 'history' | 'default' | 'job' | 'table'; charged: boolean; cleanerPay?: number | null; priceSet?: boolean } | null;
+  cost: { amount: number; source: 'unit' | 'history' | 'default' | 'job' | 'table'; charged: boolean; cleanerPay?: number | null; priceSet?: boolean;
+    /** What the clean is charged and paid as each type the office picks between: a change of type re-prices it. */
+    asKind?: Record<string, { amount: number; cleanerPay: number | null }> | null;
+    /** Who pays (migration 0455): the charge's payer once charged, else the job's choice; null for an external job. */
+    payer?: { chargeTo: string; chargeId: string | null; ready: boolean; mayChange: boolean; fixed: string | null } | null } | null;
   external?: { address: string; clientName: string | null; clientPhone: string | null } | null;
   damage: { id: string; title: string; state: string; reportedAt: string }[];
   day?: string | null;
   cleaners?: TaskCleaner[]; unit?: UnitSize;
 }
 
-type Tab = 'board' | 'history' | 'prices' | 'pay' | 'profit';
+type Tab = 'board' | 'history' | 'prices' | 'pay' | 'profit' | 'billing';
 type DayPick = 'today' | 'tomorrow' | 'pick';
 
 const KIND_NAME: Record<string, string> = { turnover: 'Basic clean', deep_clean: 'Deep clean', light_clean: 'Light clean' };
@@ -104,10 +111,18 @@ const cleanTitle = (kind: string, title: string) => (Object.values(KIND_NAME).in
 /* Basic (BC) is the default and Deep (DC) the other choice (26 Oct 2026); Light only shows on an old Light job. */
 const COST_SOURCE: Record<string, string> = { unit: "the unit's own price", history: 'last charged on this unit', default: 'standard rate', job: 'set on this job', table: 'price table' };
 
+const TAB_AREA: Partial<Record<Tab, string>> = { prices: 'cleaningPay', pay: 'cleaningPay', billing: 'cleaningBilling', profit: 'finance' };
+const isTabOpen = (user: Parameters<typeof maySee>[0], tab: Tab): boolean => {
+  const area = TAB_AREA[tab];
+  return !area || maySee(user, area);
+};
+
 export default function CleaningPage() {
   const [params, setParams] = useSearchParams();
+  const { user } = useSession();
   const asked = params.get('tab');
-  const tab: Tab = asked === 'history' || asked === 'prices' || asked === 'pay' || asked === 'profit' ? asked : 'board';
+  const isKnownTab = asked === 'history' || asked === 'prices' || asked === 'pay' || asked === 'profit' || asked === 'billing';
+  const tab: Tab = isKnownTab && isTabOpen(user, asked) ? asked : 'board';
   const setTab = (t: Tab) => setParams(p => {
     const n = new URLSearchParams(p);
     if (t !== 'board') n.set('tab', t); else n.delete('tab');
@@ -117,6 +132,7 @@ export default function CleaningPage() {
 
   if (tab === 'prices') return <PricesView tabs={<TabSwitch tab={tab} onTab={setTab} />} />;
   if (tab === 'pay') return <PayView tabs={<TabSwitch tab={tab} onTab={setTab} />} />;
+  if (tab === 'billing') return <OutsideBillingView tabs={<TabSwitch tab={tab} onTab={setTab} />} />;
   if (tab === 'profit') return (
     <div className="flex flex-col gap-4 flex-1 min-h-0 overflow-y-auto">
       <PageHeader title="Cleaning" sub="Profit by job: what each clean billed against what it cost" actions={<TabSwitch tab={tab} onTab={setTab} />} />
@@ -128,9 +144,9 @@ export default function CleaningPage() {
 
 function TabSwitch({ tab, onTab, className }: { tab: Tab; onTab: (t: Tab) => void; className?: string }) {
   const { user } = useSession();
-  const profit = maySee(user, 'finance');
-  return <Segmented label="View" value={tab} onChange={onTab} className={className} options={[{ value: 'board', label: 'Board' }, { value: 'history', label: 'History' }, { value: 'prices', label: 'Prices' }, { value: 'pay', label: 'Pay' },
-    ...(profit ? [{ value: 'profit' as const, label: 'Profit' }] : [])]} />;
+  const options: { value: Tab; label: string }[] = [{ value: 'board', label: 'Board' }, { value: 'history', label: 'History' }, { value: 'prices', label: 'Prices' }, { value: 'pay', label: 'Pay' },
+    { value: 'billing', label: 'Outside billing' }, { value: 'profit', label: 'Profit' }];
+  return <Segmented label="View" value={tab} onChange={onTab} className={className} options={options.filter(option => isTabOpen(user, option.value))} />;
 }
 
 /* ============================== board ============================== */
@@ -262,8 +278,8 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
 
   async function act(key: string, fn: () => Promise<unknown>, ok: { title: string; body?: string }) {
     setBusy(key);
-    try { await fn(); toast({ tone: 'success', ...ok }); reload(); }
-    catch (e) { toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') }); }
+    try { await fn(); toast({ tone: 'success', ...ok }); reload(); return true; }
+    catch (e) { toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') }); return false; }
     finally { setBusy(null); }
   }
   const guestLeft = (body: { taskId?: string; reservationId?: string }, unit: string) =>
@@ -401,10 +417,10 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
           onDone={(title, body) => { setBulk(null); setPicks(new Set()); toast({ tone: 'success', title, body }); reload(); }} />
       )}
       {bulk === 'delete' && (
-        <DeleteCleansModal jobs={pickedRows} onClose={() => setBulk(null)}
-          onDone={(title, body) => { setBulk(null); setPicks(new Set()); toast({ tone: body ? 'warning' : 'success', title, body }); reload(); }} />
+        <DeleteCleansModal jobs={pickedRows.map(boardJob)} onClose={() => setBulk(null)}
+          onDone={({ title, body, tone }) => { setBulk(null); setPicks(new Set()); toast({ tone, title, body }); reload(); }} />
       )}
-      {creating && <NewCleanModal date={date} onClose={() => setCreating(false)} onDone={() => { setCreating(false); reload(); }} />}
+      {creating && <NewCleanModal date={date} onClose={() => setCreating(false)} onDone={(title, body, tone) => { setCreating(false); if (title) toast({ tone: tone ?? 'success', title, body }); reload(); }} />}
       {assignJobs && <BulkAssignCleaner taskIds={assignJobs.ids} onClose={() => setAssignJobs(null)}
         onDone={() => { assignJobs.clear?.(); setAssignJobs(null); reload(); }} />}
       {assignFor && (
@@ -445,48 +461,87 @@ function BulkCloseModal({ jobs, onClose, onDone }: { jobs: Row[]; onClose: () =>
     <OpsModal title={`Mark ${plural(n, 'overdue cleaning job')} done?`} eyebrow="Cleaning" size="sm" onClose={onClose} busy={busy}
       sub="Recorded as done by you, now, with the note 'closed in bulk'. No photo is asked for. Each one is charged to its unit like a finished clean, on the job's own day."
       footer={<><Button size="sm" variant="secondary" onClick={onClose} disabled={busy}>Back</Button><Button size="sm" variant="primary" loading={busy} onClick={() => void save()}>Mark {plural(n, 'job')} done</Button></>}>
-      <CleanJobList jobs={jobs} />
+      <CleanJobList jobs={jobs.map(boardJob)} />
       {estimate > 0 && <p className="m-0 text-copy text-muted-ink">About {rm(estimate)} to units ({plural(priced.length, 'priced job')}). A unit already charged for a clean that day is not charged twice.</p>}
       {error && <p role="alert" className="m-0 text-copy text-danger">{error}</p>}
     </OpsModal>
   );
 }
 
-interface DeleteCleansResult { deleted: number; skipped: { id: string; unitNumber: string | null; reason: string }[] }
+interface DeleteCleansResult {
+  deleted: number; skipped: { id: string; unitNumber: string | null; reason: string }[];
+  /** The finished jobs' charges taken off their units: how many, and their total in sen. */
+  uncharged?: { count: number; amount: number };
+}
 
-function DeleteCleansModal({ jobs, onClose, onDone }: { jobs: Row[]; onClose: () => void; onDone: (title: string, body?: string) => void }) {
+/** A job as the delete list shows it, from the board or from History. `files`: its photos and videos. */
+interface DeleteJob { id: string; unitNumber: string; propertyName: string; day: string; done: boolean; files: number }
+const boardJob = (r: Row): DeleteJob => ({ id: r.id, unitNumber: r.unitNumber, propertyName: r.propertyName, day: r.day, done: r.status === 'done', files: r.photoCount + r.videoCount });
+const historyJob = (r: HistoryRow): DeleteJob => ({ id: r.id, unitNumber: r.unitNumber, propertyName: r.propertyName, day: r.date, done: r.state === 'resolved', files: r.photoCount });
+
+/** What a delete did: the toast, and how many jobs went (the job panel closes only when its job did). */
+interface DeletedCleans { title: string; body?: string; tone: 'success' | 'warning'; deleted: number }
+
+/** Deletes cleaning jobs: functions/api/housekeeping/cancel.ts. A finished one (management only) takes its charge to the
+ *  unit, the cleaner's pay for it and its photos and videos with it. */
+function DeleteCleansModal({ jobs, onClose, onDone }: { jobs: DeleteJob[]; onClose: () => void; onDone: (done: DeletedCleans) => void }) {
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const jobCount = jobs.length;
+  const finished = jobs.filter(job => job.done);
+  const files = finished.reduce((sum, job) => sum + job.files, 0);
   async function save() {
     if (!reason.trim()) { setError(jobCount === 1 ? 'Say why the job is deleted.' : 'Say why these jobs are deleted.'); return; }
     setBusy(true);
-    try {
-      const result = await api.post<DeleteCleansResult>('/housekeeping/cancel', { taskIds: jobs.map(job => job.id), reason: reason.trim() });
-      const keptNote = skippedNote(result.skipped.map(kept => ({ label: kept.unitNumber ?? 'A job', reason: kept.reason })));
-      onDone(`${plural(result.deleted, 'cleaning job')} deleted.`, keptNote || undefined);
-    } catch (e) { setError(errorMessage(e, 'Not deleted. Try again in a moment.')); setBusy(false); }
+    // In parts of 50: each finished job is deleted on its own on the server, so a part stays a short request.
+    const result = { deleted: 0, skipped: [] as DeleteCleansResult['skipped'], uncharged: { count: 0, amount: 0 } };
+    let failed: string | null = null;
+    for (let i = 0; i < jobs.length && !failed; i += 50) {
+      try {
+        const part = await api.post<DeleteCleansResult>('/housekeeping/cancel', { taskIds: jobs.slice(i, i + 50).map(job => job.id), reason: reason.trim() });
+        result.deleted += part.deleted; result.skipped.push(...part.skipped);
+        result.uncharged.count += part.uncharged?.count ?? 0; result.uncharged.amount += part.uncharged?.amount ?? 0;
+      } catch (e) { failed = errorMessage(e, 'Try again in a moment.'); }
+    }
+    if (failed && !result.deleted) { setError(`Not deleted. ${failed}`); setBusy(false); return; }
+    const keptNote = skippedNote(result.skipped.map(kept => ({ label: kept.unitNumber ?? 'A job', reason: kept.reason })));
+    const unchargedNote = result.uncharged.count ? `${plural(result.uncharged.count, 'charge to the unit', 'charges to units')} taken off, ${rm(result.uncharged.amount)}.` : '';
+    const failedNote = failed ? `The rest were not deleted: ${failed}` : '';
+    onDone({ title: `${plural(result.deleted, 'cleaning job')} deleted.`, body: [unchargedNote, keptNote, failedNote].filter(Boolean).join(' ') || undefined,
+      tone: keptNote || failedNote ? 'warning' : 'success', deleted: result.deleted });
   }
+  const one = finished.length === 1;
+  const whose = finished.length === jobCount ? (one ? 'Its' : 'Their') : one ? 'The finished job\'s' : 'The finished jobs\'';
+  const charges = `${whose} ${one ? 'charge to the unit' : 'charges to the units'}`;
+  const pay = one ? 'the cleaner\'s pay' : 'the cleaners\' pay';
+  const media = `${one ? 'its' : 'their'} ${files === 1 ? 'photo or video' : `${count(files)} photos and videos`}`;
+  const goes = files ? `${charges}, ${pay} and ${media} go too.` : `${charges} and ${pay} go too.`;
+  const sub = !finished.length
+    ? 'Removed for everyone and nothing is charged. The reason is kept in the history, and the checkout is not planned again. A job a cleaner started, or one with photos, is kept: mark it done instead.'
+    : ['Removed for everyone, and the reason is kept in the history.', goes,
+      'A finished job is kept when its owner statement is final or its cleaning is locked on the unit report.',
+      finished.length < jobCount ? 'An unfinished job a cleaner started, or one with photos, is kept: mark it done instead.' : ''].filter(Boolean).join(' ');
   return (
     <OpsModal title={jobCount === 1 ? 'Delete this cleaning job?' : `Delete ${plural(jobCount, 'cleaning job')}?`} eyebrow="Cleaning" size="sm" onClose={onClose} busy={busy}
-      sub="Removed for everyone and nothing is charged. The reason is kept in the history, and the checkout is not planned again. A job a cleaner started, or one with photos, is kept: mark it done instead."
+      sub={sub}
       footer={<><Button size="sm" variant="secondary" onClick={onClose} disabled={busy}>Back</Button><Button size="sm" variant="danger" loading={busy} onClick={() => void save()}>{jobCount === 1 ? 'Delete job' : `Delete ${plural(jobCount, 'job')}`}</Button></>}>
       <CleanJobList jobs={jobs} />
       <FormRow label="Reason" error={error}>
-        <textarea className={TEXTAREA} value={reason} maxLength={500} onChange={e => { setReason(e.target.value); setError(null); }} placeholder="e.g. Guest extended, the unit is not turned over today" />
+        <textarea className={TEXTAREA} value={reason} maxLength={500} onChange={e => { setReason(e.target.value); setError(null); }}
+          placeholder={finished.length ? 'e.g. Marked done on the wrong unit; no clean that day' : 'e.g. Guest extended, the unit is not turned over today'} />
       </FormRow>
     </OpsModal>
   );
 }
 
-function CleanJobList({ jobs }: { jobs: Row[] }) {
+function CleanJobList({ jobs }: { jobs: DeleteJob[] }) {
   return (
     <ul className="m-0 p-0 list-none max-h-[180px] overflow-y-auto rounded-control border border-solid border-line divide-y divide-[var(--color-line-soft)]">
       {jobs.map(j => (
         <li key={j.id} className="px-3 py-1.5 text-copy flex items-baseline gap-2">
           <b>{j.unitNumber}</b><span className="text-muted-ink truncate">{buildingName(j.propertyName)}</span>
-          <span className="ml-auto text-meta text-muted-ink whitespace-nowrap">{dayLabel(j.day)}</span>
+          <span className="ml-auto text-meta text-muted-ink whitespace-nowrap">{j.done ? `Done${j.files ? ` · ${count(j.files)} proof` : ''} · ` : ''}{dayLabel(j.day)}</span>
         </li>
       ))}
     </ul>
@@ -502,7 +557,7 @@ function BuildingCard({ group, now, future, selected, busy, onSelect, onGuestLef
   group: { id: string; name: string; rows: Row[]; departures: Departure[]; repairs: RepairOnDay[] }; now: number; future: boolean; selected: string | null; busy: string | null;
   onSelect: (id: string) => void; onGuestLeft: (b: { taskId?: string; reservationId?: string }, unit: string) => void; onUndoLeft: (taskId: string, unit: string) => void;
   onCheckIn: (reservationId: string, time: string, unit: string) => void; onPlan: (d: Departure) => void; onAssign?: () => void; picks?: Picks;
-  cleaners: Cleaner[]; onAssignOne: (taskId: string, unit: string, cleanerIds: string[], label: string) => void;
+  cleaners: Cleaner[]; onAssignOne: (taskId: string, unit: string, cleanerIds: string[], label: string) => Promise<boolean>;
 }) {
   const external = group.id === 'external';
   const doneN = group.rows.filter(r => r.status === 'done').length;
@@ -626,13 +681,15 @@ function CardLine({ icon, className, children }: { icon: string; className?: str
 
 /** The chip under the lines: "Assign cleaner" opens a small list where you tick one or more cleaners (the first ticked is the
  *  main one), then press Apply. A started or finished job only shows its names: change those in the job's panel. */
-function CleanerChip({ r, cleaners, assigning, onAssign }: { r: Row; cleaners: Cleaner[]; assigning: boolean; onAssign: (cleanerIds: string[], label: string) => void }) {
+function CleanerChip({ r, cleaners, assigning, onAssign }: { r: Row; cleaners: Cleaner[]; assigning: boolean; onAssign: (cleanerIds: string[], label: string) => Promise<boolean> }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
-  const current = useMemo(() => [...new Set([r.cleanerId, ...r.cleaners.map(c => c.cleanerId)].filter((id): id is string => !!id))], [r.cleanerId, r.cleaners]);
+  const savedIds = useMemo(() => [...new Set([r.cleanerId, ...r.cleaners.map(c => c.cleanerId)].filter((id): id is string => !!id))], [r.cleanerId, r.cleaners]);
+  const [given, setGiven] = useState<JustGiven<Row, { ids: string[]; names: string[] }> | null>(null);
+  const savedNames = r.cleaners.length ? r.cleaners.map(c => c.name) : r.assigneeName ? [r.assigneeName] : [];
+  const { ids: current, names } = shownFor(given, r, { ids: savedIds, names: savedNames });
   const [picked, setPicked] = useState<string[]>(current);
   const anchor = useRef<HTMLButtonElement>(null);
-  const names = r.cleaners.length ? r.cleaners.map(c => c.name) : r.assigneeName ? [r.assigneeName] : [];
   const text = names.length ? `${names[0]}${names.length > 1 ? ` +${names.length - 1}` : ''}` : 'Assign cleaner';
   const editable = r.status !== 'cleaning' && r.status !== 'done';
   const close = useCallback(() => { setOpen(false); setQ(''); }, []);
@@ -645,7 +702,10 @@ function CleanerChip({ r, cleaners, assigning, onAssign }: { r: Row; cleaners: C
   const changed = picked.length !== current.length || picked.some((id, i) => id !== current[i]);
   const apply = () => {
     close();
-    if (changed) onAssign(picked, picked.map(id => cleaners.find(c => c.id === id)?.name ?? 'cleaner').join(', '));
+    if (!changed) return;
+    const people = picked.map(id => cleaners.find(c => c.id === id)?.name ?? 'cleaner');
+    setGiven({ row: r, value: { ids: picked, names: people } });
+    void onAssign(picked, people.join(', ')).then(ok => { if (!ok) setGiven(null); });
   };
   const chip = cx('inline-flex items-center gap-1.5 h-8 px-2.5 max-w-full min-w-0 rounded-control border border-solid border-line bg-card text-meta font-medium', names.length ? 'text-ink' : 'text-muted-ink');
   if (!editable) return <span title={names.join(', ') || undefined} className={chip}><Icon name="UserPlus" size="sm" /><span className="truncate">{text}</span></span>;
@@ -654,7 +714,7 @@ function CleanerChip({ r, cleaners, assigning, onAssign }: { r: Row; cleaners: C
       <button ref={anchor} type="button" disabled={assigning} aria-haspopup="dialog" aria-expanded={open} aria-label={`Cleaners for ${r.unitNumber}: ${text}`}
         onClick={e => { e.stopPropagation(); if (!open) setPicked(current); setOpen(o => !o); }} onKeyDown={e => e.stopPropagation()} title={names.join(', ') || undefined}
         className={cx(chip, 'cursor-pointer [font-family:inherit] hover:border-ink disabled:opacity-60 disabled:cursor-default', open && 'border-ink bg-page')}>
-        <Icon name="UserPlus" size="sm" /><span className="truncate">{assigning ? 'Saving...' : text}</span>
+        <Icon name="UserPlus" size="sm" /><span className="truncate">{text}</span>
         <span className={cx('grid transition-transform duration-150', open && 'rotate-180')}><Icon name="ChevronDown" size="sm" /></span>
       </button>
       <Floating anchor={anchor} open={open} onClose={close} width={296} maxHeight={420} label={`Pick cleaners for ${r.unitNumber}`}>
@@ -714,7 +774,7 @@ const CARD_NOTE = 'pl-6 text-meta';
  *  status, leaving guest, arriving guest, cleaner, then the one action that is next), so they line up across the grid. */
 function CleanCard({ r, now, active, busy, assigning, savingIn, cleaners, onSelect, onGuestLeft, onUndoLeft, onCheckIn, onAssign, picked, onPick }: {
   r: Row; now: number; active: boolean; busy: boolean; assigning: boolean; savingIn: boolean; cleaners: Cleaner[]; onSelect: () => void; onGuestLeft: () => void; onUndoLeft: () => void;
-  onCheckIn: (time: string) => void; onAssign: (cleanerIds: string[], label: string) => void; picked?: boolean; onPick?: (on: boolean) => void;
+  onCheckIn: (time: string) => void; onAssign: (cleanerIds: string[], label: string) => Promise<boolean>; picked?: boolean; onPick?: (on: boolean) => void;
 }) {
   const st = statusOf('cleaning', r.status);
   const files = r.photoCount + r.videoCount;
@@ -971,8 +1031,10 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
   const [damage, setDamage] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const { user } = useSession();
-  const canDeleteJob = mayRun(user, 'cleaning') && row.status !== 'done';
-  const isCleanStarted = !!row.startedAt || row.state === 'in_progress';
+  // A finished job only for management: its charge to the unit and the cleaner's pay go with it.
+  const isDone = row.status === 'done';
+  const canDeleteJob = mayRun(user, 'cleaning') && (!isDone || user?.role === 'management');
+  const isCleanStarted = !isDone && (!!row.startedAt || row.state === 'in_progress');
   const openAdd = useRef<(() => void) | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -1162,18 +1224,20 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
 
       {damage && row.unitId && (
         <ReportDamageModal unitId={row.unitId} unitLabel={unitLabel} taskId={row.id} onClose={() => setDamage(false)}
-          onDone={() => { setDamage(false); toast({ tone: 'success', title: 'Damage reported.', body: 'A Maintenance job is open on this unit.' }); refresh(); }} />
+          onDone={() => { setDamage(false); toast({ tone: 'success', title: 'Damage reported.', body: 'It is on the Maintenance page. With nobody named to do it, it waits under Waiting for office.' }); refresh(); }} />
       )}
       {isDeleting && (
-        <DeleteCleansModal jobs={[row]} onClose={() => setIsDeleting(false)}
-          onDone={(title, body) => { setIsDeleting(false); toast({ tone: body ? 'warning' : 'success', title, body }); onClose(); onChanged(); }} />
+        <DeleteCleansModal jobs={[boardJob(row)]} onClose={() => setIsDeleting(false)}
+          onDone={({ title, body, tone, deleted }) => { setIsDeleting(false); toast({ tone, title, body }); if (deleted) { onClose(); onChanged(); } else refresh(); }} />
       )}
     </div>
   );
 }
 
 /** The clean's amount: what it is charged (the cleaning fee on the unit's costs, or the external job's price) and what the
- *  cleaner is paid. The office may type its own figure until the clean is charged. */
+ *  cleaner is paid. The office may type its own figure until the clean is charged. Paid by (migration 0455; chew, 8 Dec
+ *  2026): the owner, on the owner statement as before, or the company, whose charge stays on the unit's costs as the
+ *  record and off the owner statement; chosen before or after the clean is done. */
 function CleanAmount({ taskId, cost, external, done, kindName, onSaved }: {
   taskId: string; cost: NonNullable<Detail['cost']>; external: boolean; done: boolean; kindName: string; onSaved: () => void;
 }) {
@@ -1181,7 +1245,10 @@ function CleanAmount({ taskId, cost, external, done, kindName, onSaved }: {
   const [editing, setEditing] = useState(false);
   const [sen, setSen] = useState<number | null>(cost.amount);
   const [busy, setBusy] = useState(false);
+  const [paying, setPaying] = useState(false);
   const notSet = cost.priceSet === false;
+  const payer = !external && cost.payer?.ready ? cost.payer : null;
+  const company = payer?.chargeTo === 'the_conts';
   async function save() {
     if (external && sen == null) { toast({ tone: 'critical', title: 'An external job needs its amount.' }); return; }
     setBusy(true);
@@ -1189,6 +1256,17 @@ function CleanAmount({ taskId, cost, external, done, kindName, onSaved }: {
     catch (e) { toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') }); }
     finally { setBusy(false); }
   }
+  async function pay(chargeTo: CleanPayer) {
+    if (!payer || chargeTo === payer.chargeTo) return;
+    setPaying(true);
+    try {
+      const r = await api.patch<{ notice?: string | null }>(`/housekeeping/tasks/${taskId}`, { chargeTo });
+      toast({ tone: r?.notice ? 'info' : 'success', title: `Paid by: ${CLEAN_PAYER_LABEL[chargeTo]}.`, body: r?.notice ?? payerEffect(chargeTo, cost.charged, done) });
+      onSaved();
+    } catch (e) { toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') }); }
+    finally { setPaying(false); }
+  }
+  const payerLocked = payer && payerLock(payer);
   return (
     <section className="rounded-control border border-solid border-line p-3 flex flex-col gap-1.5">
       <div className="flex items-baseline gap-2">
@@ -1208,20 +1286,33 @@ function CleanAmount({ taskId, cost, external, done, kindName, onSaved }: {
       )}
       <span className="text-meta text-muted-ink">
         {external ? 'The price of this external job.'
+          : company ? `${cost.charged ? 'Recorded on the unit' : 'Recorded on the unit when complete'}, paid by the company: ${kindName}. Not on the owner statement.`
           : cost.charged ? `Charged to the unit: ${kindName}.` : `Charged to the unit when complete: ${kindName} (${COST_SOURCE[cost.source] ?? cost.source}).`}
         {cost.cleanerPay != null ? ` Internal cost ${rm(cost.cleanerPay)}.` : ''}
       </span>
+      {payer && (payerLocked
+        ? <div className="flex items-baseline gap-2 pt-1">
+            <span className="flex-1 font-semibold">Paid by</span>
+            <span>{isCleanPayer(payer.chargeTo) ? CLEAN_PAYER_LABEL[payer.chargeTo] : payer.chargeTo}</span>
+          </div>
+        : <div className="pt-1">
+            <ChoiceChips<CleanPayer> label="Paid by" value={isCleanPayer(payer.chargeTo) ? payer.chargeTo : ''} disabled={paying}
+              onChange={v => void pay(v)} options={CLEAN_PAYERS.map(p => ({ value: p, label: CLEAN_PAYER_LABEL[p] }))} />
+          </div>)}
+      {payer && payerLocked && <span className="text-meta text-muted-ink">{payerLocked}</span>}
     </section>
   );
 }
 
 /* ---------- dialogs ---------- */
 
-function NewCleanModal({ date, onClose, onDone }: { date: string; onClose: () => void; onDone: () => void }) {
+function NewCleanModal({ date, onClose, onDone }: { date: string; onClose: () => void; onDone: (title?: string, body?: string, tone?: 'success' | 'warning') => void }) {
   const units = useUnitRoster();
   const { user } = useSession();
   // CS (operations staff) asks for the clean; Basic or Deep is the cleaning team's call (26 Oct 2026).
   const picksType = user?.role !== 'operations_staff';
+  const canSeePay = maySee(user, 'cleaningPay');
+  const canBill = mayWork(user, 'cleaningBilling');
   const [unitId, setUnitId] = useState('');
   const [day, setDay] = useState(date);
   const { cleaners } = useCleaners(true, day);
@@ -1237,8 +1328,17 @@ function NewCleanModal({ date, onClose, onDone }: { date: string; onClose: () =>
   const [touchedPay, setTouchedPay] = useState(false);
   const [itemId, setItemId] = useState('');
   const [layout, setLayout] = useState('studio');
+  // An outside job may be billed as it is added (chew, 26-27 Nov 2026): later on Outside billing, a new invoice, or added
+  // to an invoice already made this month (paid or not).
+  const [bill, setBill] = useState<'later' | 'new' | 'add'>('later');
+  const [addTo, setAddTo] = useState('');
+  const monthInvoices = useApi<{ invoices: { id: string; invoiceNo: string; customerName: string; totalSen: number; status: string; lump: boolean }[] }>(unitId === EXTERNAL && canBill ? `/housekeeping/cleaning-invoices?month=${day.slice(0, 7)}` : null);
+  const openInvoices = (monthInvoices.data?.invoices ?? []).filter(i => i.status !== 'CANCELLED');
+  const sameClient = (n: string) => n.trim().replace(/\s+/g, ' ').toLowerCase();
+  const pickedInvoice = openInvoices.find(i => i.id === addTo) ?? openInvoices.find(i => client.trim() && sameClient(i.customerName) === sameClient(client)) ?? openInvoices[0];
+  const billNew = bill === 'new' && !!amount;
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ unit?: string; address?: string; amount?: string; form?: string }>({});
+  const [error, setError] = useState<{ unit?: string; address?: string; amount?: string; client?: string; form?: string }>({});
   const external = unitId === EXTERNAL;
   // The job is priced from Service prices: the item for the clean type (or another one picked, or Other with typed
   // amounts), at the unit's layout, its own figures first. Both amounts can be typed over.
@@ -1257,18 +1357,30 @@ function NewCleanModal({ date, onClose, onDone }: { date: string; onClose: () =>
   useEffect(() => { if (!touchedAmount) setAmount(suggested); }, [unitId, kind, itemId, layout, suggested]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!touchedPay) setPay(suggestedPay); }, [unitId, kind, itemId, layout, suggestedPay]); // eslint-disable-line react-hooks/exhaustive-deps
   async function save() {
-    const bad = { unit: unitId ? undefined : 'Pick a unit, or External.', address: external && !address.trim() ? 'Enter the address.' : undefined, amount: external && amount == null ? 'Enter the amount.' : undefined };
-    if (bad.unit || bad.address || bad.amount) { setError(bad); return; }
+    const bad = { unit: unitId ? undefined : 'Pick a unit, or External.', address: external && !address.trim() ? 'Enter the address.' : undefined, amount: external && amount == null ? 'Enter the amount.' : undefined,
+      client: external && billNew && !client.trim() ? 'The invoice needs the client\'s name.' : undefined };
+    if (bad.unit || bad.address || bad.amount || bad.client) { setError(bad); return; }
     setBusy(true); setError({});
     try {
       const title = item && itemId ? item.name : KIND_NAME[kind] ?? 'Basic clean';
-      await api.post('/housekeeping/tasks', {
+      const made = await api.post<{ id: string }>('/housekeeping/tasks', {
         ...(external ? { external: { address: address.trim(), clientName: client.trim() || undefined, clientPhone: phone.trim() || undefined }, layout } : { unitId }),
         date: day, kind, cleanerIds, instructions: notes.trim() || undefined, title,
         ...(ready && itemId ? { serviceItemId: itemId } : {}),
         ...(amount != null && (external || touchedAmount || itemId === 'other') ? { amount } : {}),
         ...(pay != null && (touchedPay || itemId === 'other') ? { cleanerPay: pay } : {}),
       });
+      if (external && canBill && (billNew || (bill === 'add' && pickedInvoice))) {
+        try {
+          const no = billNew
+            ? (await api.post<{ invoices: { invoiceNo: string }[] }>('/housekeeping/cleaning-invoices', { mode: 'each', taskIds: [made.id] })).invoices[0]?.invoiceNo
+            : (await api.post<{ invoiceNo: string }>(`/housekeeping/cleaning-invoices/${pickedInvoice!.id}/jobs`, { taskId: made.id })).invoiceNo;
+          onDone(`Cleaning job added and billed on ${no}.`);
+        } catch (e) {
+          onDone('Cleaning job added, not billed yet.', `${errorMessage(e, 'The invoice was not made.')} Bill it from Outside billing.`, 'warning');
+        }
+        return;
+      }
       onDone();
     } catch (e) { setError({ form: errorMessage(e, 'Not saved. Try again.') }); setBusy(false); }
   }
@@ -1284,7 +1396,7 @@ function NewCleanModal({ date, onClose, onDone }: { date: string; onClose: () =>
             <input className={INPUT} value={address} onChange={e => { setAddress(e.target.value); setError(x => ({ ...x, address: undefined })); }} maxLength={300} placeholder="e.g. 12 Jalan Ampang, Kuala Lumpur" />
           </FormRow>
           <div className="grid grid-cols-2 gap-3">
-            <FormRow label="Client name (optional)"><input className={INPUT} value={client} onChange={e => setClient(e.target.value)} maxLength={120} /></FormRow>
+            <FormRow label={billNew ? 'Client name' : 'Client name (optional)'} error={error.client}><input className={INPUT} value={client} onChange={e => { setClient(e.target.value); setError(x => ({ ...x, client: undefined })); }} maxLength={120} /></FormRow>
             <FormRow label="Client phone (optional)"><input className={INPUT} value={phone} onChange={e => setPhone(e.target.value)} maxLength={40} inputMode="tel" /></FormRow>
           </div>
         </>
@@ -1319,13 +1431,32 @@ function NewCleanModal({ date, onClose, onDone }: { date: string; onClose: () =>
         </div>
       )}
       {external && (
-        <div className="grid grid-cols-2 gap-3">
+        <div className={cx('grid gap-3', canSeePay && 'grid-cols-2')}>
           <FormRow label="Charge, RM" error={error.amount} hint="What the client is charged.">
             <MoneyInput className={INPUT} valueSen={amount} onChangeSen={v => { setAmount(v); setTouchedAmount(true); setError(x => ({ ...x, amount: undefined })); }} aria-label="Charge in RM" />
           </FormRow>
-          <FormRow label="Internal cost, RM" hint="What the cleaner is paid for this job.">
+          {canSeePay && <FormRow label="Internal cost, RM" hint="What the cleaner is paid for this job.">
             <MoneyInput className={INPUT} valueSen={pay} onChangeSen={v => { setPay(v); setTouchedPay(true); }} aria-label="Internal cost in RM" placeholder="Not set" />
-          </FormRow>
+          </FormRow>}
+        </div>
+      )}
+      {external && canBill && (
+        <div className="flex flex-col gap-2">
+          <ChoiceChips<'later' | 'new' | 'add'> label="Bill the client" value={bill === 'new' && !amount ? 'later' : bill} onChange={setBill}
+            options={[{ value: 'later', label: 'Not yet' }, ...(amount ? [{ value: 'new' as const, label: 'New invoice' }] : []), ...(openInvoices.length ? [{ value: 'add' as const, label: "Add to this month's invoice" }] : [])]} />
+          {bill === 'later' && <span className="text-meta text-muted-ink">Bill it later on Outside billing, alone or together with other jobs.</span>}
+          {billNew && <span className="text-meta text-muted-ink">A new invoice for {rm(amount!)} is issued and booked as the job is saved.</span>}
+          {bill === 'add' && pickedInvoice && (
+            <>
+              <select className={INPUT} value={pickedInvoice.id} onChange={e => setAddTo(e.target.value)} aria-label="Invoice to add to">
+                {openInvoices.map(i => <option key={i.id} value={i.id}>{i.invoiceNo} · {i.customerName} · {rm(i.totalSen)}{i.lump ? ' (lump sum)' : ''}</option>)}
+              </select>
+              <span className="text-meta text-muted-ink">{pickedInvoice.lump
+                ? `Its day is added under the lump sum; ${pickedInvoice.invoiceNo} stays ${rm(pickedInvoice.totalSen)}.`
+                : amount ? `${pickedInvoice.invoiceNo} goes from ${rm(pickedInvoice.totalSen)} to ${rm(pickedInvoice.totalSen + amount)}, same number. Print it again for the client.`
+                : `${pickedInvoice.invoiceNo} lists each job at its amount: enter the charge first.`}</span>
+            </>
+          )}
         </div>
       )}
       <div className="flex flex-col gap-1.5 min-w-0">
@@ -1371,7 +1502,7 @@ function AssignBuildingModal({ building, date, onClose, onDone }: { building: { 
 /* ============================== history ============================== */
 
 interface HistoryRow {
-  id: string; unitNumber: string; propertyName: string; propertyId: string; kind: string; state: string; date: string;
+  id: string; unitNumber: string; propertyName: string; propertyId: string; kind: string; state: string; date: string; title: string;
   assigneeName: string | null; sheetCleaner: string | null; completedAt: string | null; photoCount: number;
 }
 interface HistoryPayload { total: number; page: number; pageSize: number; data: HistoryRow[] }
@@ -1393,6 +1524,9 @@ function HistoryView({ onTab }: { onTab: (t: Tab) => void }) {
   const toast = useToast();
   const { user } = useSession();
   const canBulk = !!user && !FIELD_ROLES.includes(user.role);
+  // Deleting: an unfinished job for whoever runs Cleaning, a finished one for management only.
+  const mayDelete = mayRun(user, 'cleaning');
+  const isManagement = user?.role === 'management';
   const [params, setParams] = useSearchParams();
   const update = (mut: (p: URLSearchParams) => void) => setParams(prev => { const n = new URLSearchParams(prev); mut(n); n.delete('page'); return n; }, { replace: true });
   const setParam = (k: string, v: string) => update(p => { if (v) p.set(k, v); else p.delete(k); });
@@ -1423,6 +1557,8 @@ function HistoryView({ onTab }: { onTab: (t: Tab) => void }) {
   const [bulkAssign, setBulkAssign] = useState<{ ids: string[]; clear: () => void } | null>(null);
   const [confirmDone, setConfirmDone] = useState<{ rows: HistoryRow[]; clear: () => void } | null>(null);
   const [bulkBusy, setBulkBusy] = useState<string | null>(null);
+  const [editing, setEditing] = useState<HistoryRow | null>(null);
+  const [deleting, setDeleting] = useState<{ rows: HistoryRow[]; clear: () => void } | null>(null);
 
   async function fetchAll(onProgress: (got: number, of: number) => void) {
     const r = await fetchAllPages<HistoryRow>(async (page, size) => {
@@ -1487,11 +1623,14 @@ function HistoryView({ onTab }: { onTab: (t: Tab) => void }) {
         viewParams={['state', 'cleaner', 'q']} filtered={filtered} onClearFilters={clearAll}
         noun={['cleaning job', 'cleaning jobs']} exportName="cleaning-history" selectionKey={`${show}|${from}|${to}`}
         empty={{ title: show === 'active' ? 'No unfinished cleaning jobs in these dates.' : 'No cleaning jobs in these dates.', icon: 'Sparkles' }}
-        selectable={canBulk}
+        selectable={canBulk} onRowClick={canBulk ? setEditing : undefined}
         bulkActions={(picked, clear) => <>
           <Button size="sm" variant="secondary" icon={<Icon name="UserPlus" size="sm" />} onClick={() => setBulkAssign({ ids: picked.map(r => r.id), clear })}>Assign cleaner</Button>
           <Button size="sm" variant="secondary" icon={<Icon name="Play" size="sm" />} loading={bulkBusy === 'start'} onClick={() => void bulkMove(picked, 'start', clear)}>Start</Button>
           <Button size="sm" variant="primary" icon={<Icon name="CheckCircle2" size="sm" />} onClick={() => setConfirmDone({ rows: picked, clear })}>Mark done</Button>
+          {mayDelete && (isManagement || show === 'active') && (
+            <Button size="sm" variant="secondary" icon={<Icon name="Trash2" size="sm" />} onClick={() => setDeleting({ rows: picked, clear })}>Delete</Button>
+          )}
         </>}
         toolbar={<ListToolbar bare className="w-full" filters={historyGroups} onClearAll={clearAll}
           search={{ value: draft, onChange: setDraft, placeholder: 'Search unit or building', label: 'Search', debounce: false }}
@@ -1504,6 +1643,12 @@ function HistoryView({ onTab }: { onTab: (t: Tab) => void }) {
             badge={show ? <StatusBadge tone={TASK_STATE[r.state]?.tone ?? 'neutral'} size="sm">{TASK_STATE[r.state]?.label ?? r.state}</StatusBadge> : undefined} />
         )}
       />
+      {editing && <HistoryEditModal row={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }}
+        onDelete={mayDelete && (isManagement || editing.state !== 'resolved') ? () => { setDeleting({ rows: [editing], clear: () => {} }); setEditing(null); } : undefined} />}
+      {deleting && (
+        <DeleteCleansModal jobs={deleting.rows.map(historyJob)} onClose={() => setDeleting(null)}
+          onDone={({ title, body, tone }) => { deleting.clear(); setDeleting(null); toast({ tone, title, body }); reload(); }} />
+      )}
       {bulkAssign && <BulkAssignCleaner taskIds={bulkAssign.ids} onClose={() => setBulkAssign(null)}
         onDone={() => { bulkAssign.clear(); setBulkAssign(null); reload(); }} />}
       {confirmDone && (
@@ -1520,6 +1665,121 @@ function HistoryView({ onTab }: { onTab: (t: Tab) => void }) {
   );
 }
 
+interface HistoryForm { team: string[]; kind: string; day: string; doneDay: string; doneTime: string; payer: CleanPayer | '' }
+
+/** Malaysian day and HH:MM of a stored time. */
+const mytParts = (iso: string | null) => {
+  if (!iso) return { day: '', time: '' };
+  const d = new Date(Date.parse(iso) + 8 * 3600e3).toISOString();
+  return { day: d.slice(0, 10), time: d.slice(11, 16) };
+};
+
+/** History: corrects a cleaning job after the fact (who cleaned it, the type, the day, when it was finished, who pays),
+ *  or opens its delete (`onDelete`, when the person may delete it). Paid by (chew, 8 Dec 2026) is the clean's panel's
+ *  choice: saved with the rest, refused as the panel refuses it. */
+function HistoryEditModal({ row, onClose, onSaved, onDelete }: { row: HistoryRow; onClose: () => void; onSaved: () => void; onDelete?: () => void }) {
+  const toast = useToast();
+  const { data, error, reload } = useApi<Detail>(`/housekeeping/tasks/${row.id}`);
+  const { cleaners } = useCleaners(true);
+  // Who pays, once migration 0455 is applied; an external job has no payer (its client pays).
+  const payer = data && !data.external && data.cost?.payer?.ready ? data.cost.payer : null;
+  const payerLocked = payer && payerLock(payer);
+  const start = useMemo<HistoryForm | null>(() => {
+    if (!data) return null;
+    const done = mytParts(data.completedAt);
+    const paidBy = data.cost?.payer?.ready && isCleanPayer(data.cost.payer.chargeTo) ? data.cost.payer.chargeTo : '';
+    return { team: (data.cleaners ?? []).map(c => c.cleanerId).filter((x): x is string => !!x), kind: data.kind, day: data.day ?? row.date, doneDay: done.day, doneTime: done.time, payer: paidBy };
+  }, [data, row.date]);
+  const [form, setForm] = useState<HistoryForm | null>(null);
+  useEffect(() => { if (start) setForm(start); }, [start]);
+  const [busy, setBusy] = useState(false);
+  const set = (patch: Partial<HistoryForm>) => setForm(f => (f ? { ...f, ...patch } : f));
+
+  const finished = row.state === 'resolved';
+  const names: Record<string, string> = Object.fromEntries((data?.cleaners ?? []).filter(c => c.cleanerId).map(c => [c.cleanerId!, c.name]));
+  const charged = data?.cost?.charged ? data.cost.amount : null;
+  // A new type is priced as that type (chew, 7 Dec 2026): what it will be charged and paid, shown before it is saved.
+  const asNew = form && start && form.kind !== start.kind ? data?.cost?.asKind?.[form.kind] ?? null : null;
+  const unitLabel = historyLabel(row);
+
+  async function save() {
+    if (!form || !start) return;
+    const patch: Record<string, unknown> = {};
+    if (form.kind !== start.kind) { patch.kind = form.kind; patch.title = cleanTitle(form.kind, row.title); }
+    if (form.day !== start.day) patch.day = form.day;
+    if (finished && (form.doneDay !== start.doneDay || form.doneTime !== start.doneTime)) {
+      if (!form.doneDay || !form.doneTime) { toast({ tone: 'critical', title: 'Pick the day and time it was finished.' }); return; }
+      patch.completedAt = `${form.doneDay}T${form.doneTime}:00+08:00`;
+    }
+    if (form.payer && form.payer !== start.payer) patch.chargeTo = form.payer;
+    const teamChanged = form.team.join('|') !== start.team.join('|');
+    if (!teamChanged && !Object.keys(patch).length) { onClose(); return; }
+    setBusy(true);
+    try {
+      const res = Object.keys(patch).length
+        ? await api.patch<{ charge?: { was: number; now: number } | null; notice?: string | null }>(`/housekeeping/tasks/${row.id}`, patch) : null;
+      if (teamChanged) await api.post(`/housekeeping/tasks/${row.id}/assign`, { cleanerIds: form.team, force: true });
+      const repriced = res?.charge ? ` Charge ${rm(res.charge.was)} → ${rm(res.charge.now)}.` : '';
+      const said = `${repriced}${isCleanPayer(patch.chargeTo) ? ` Paid by: ${CLEAN_PAYER_LABEL[patch.chargeTo]}.` : ''}`;
+      // A month whose Cleaning is locked keeps the old charge; the notice says where the difference goes.
+      toast(res?.notice ? { tone: 'info', title: 'Cleaning job updated.', body: `${unitLabel}.${said} ${res.notice}` }
+        : { tone: 'success', title: 'Cleaning job updated.', body: `${unitLabel}${said ? `.${said}` : ''}` });
+      onSaved();
+    } catch (e) {
+      toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') });
+      setBusy(false);
+    }
+  }
+
+  return (
+    <OpsModal title={`Edit ${unitLabel}`} eyebrow="Cleaning history" size="sm" onClose={onClose} busy={busy}
+      sub={finished ? 'Fix this finished cleaning job. Cleaners are not notified.' : 'Fix this cleaning job.'}
+      footer={<>
+        {onDelete && <Button size="sm" variant="tertiary" className="mr-auto" icon={<Icon name="Trash2" size="sm" />} onClick={onDelete} disabled={busy}>Delete job</Button>}
+        <Button size="sm" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button size="sm" variant="primary" loading={busy} disabled={!form} onClick={() => void save()}>Save</Button>
+      </>}>
+      {error && <StaleBanner message={error} onRetry={reload} />}
+      {!form ? <Skeleton height={220} /> : (
+        <div className="flex flex-col gap-3.5">
+          <FormRow label={form.team.length > 1 ? 'Cleaners' : 'Cleaner'} hint={finished ? 'Pay follows the cleaners on the job.' : undefined}>
+            <CleanerChips cleaners={cleaners} value={form.team} names={names} onChange={team => set({ team })} disabled={busy} />
+          </FormRow>
+          <ChoiceChips<string> label="Type" value={form.kind} disabled={busy} onChange={kind => set({ kind })}
+            options={[{ value: 'turnover', label: 'Basic clean (BC)' }, { value: 'deep_clean', label: 'Deep clean (DC)' }, ...(start?.kind === 'light_clean' ? [{ value: 'light_clean', label: 'Light clean' }] : [])]} />
+          <FormRow label="Day"><DateField aria-label="Day" className={INPUT} value={form.day} onChange={v => v && set({ day: v })} /></FormRow>
+          {finished && (
+            <FormRow label="Finished" hint="Pay counts the clean in the month it was finished.">
+              <div className="grid grid-cols-2 gap-2">
+                <DateField aria-label="Finished on" className={INPUT} value={form.doneDay} onChange={v => set({ doneDay: v })} />
+                <TimeField aria-label="Finished at" className={INPUT} value={form.doneTime} onChange={v => set({ doneTime: v })} />
+              </div>
+            </FormRow>
+          )}
+          {payer && (payerLocked
+            ? <FormRow label="Paid by" hint={payerLocked}>
+                <span>{isCleanPayer(payer.chargeTo) ? CLEAN_PAYER_LABEL[payer.chargeTo] : payer.chargeTo}</span>
+              </FormRow>
+            : <ChoiceChips<CleanPayer> label="Paid by" value={form.payer} disabled={busy} onChange={p => set({ payer: p })}
+                options={CLEAN_PAYERS.map(p => ({ value: p, label: CLEAN_PAYER_LABEL[p] }))}
+                help={form.payer && form.payer !== start?.payer ? payerEffect(form.payer, !!data?.cost?.charged, finished) : undefined} />)}
+          {asNew ? (
+            <p className="m-0 text-meta text-warning">
+              {charged != null ? `Charged to the unit at ${rm(charged)}. As ${KIND_NAME[form.kind] ?? 'this type'} it is charged ${rm(asNew.amount)}` : `As ${KIND_NAME[form.kind] ?? 'this type'} it is priced ${rm(asNew.amount)}`}
+              {asNew.cleanerPay != null ? `, and the cleaner is paid ${rm(asNew.cleanerPay)}.` : '.'}
+            </p>
+          ) : charged != null && (
+            <p className="m-0 text-meta text-muted-ink">
+              {start?.payer === 'the_conts' ? `Recorded on the unit at ${rm(charged)}, paid by the company: not on the owner statement.` : `Charged to the unit at ${rm(charged)}.`}
+              {' '}A new type changes the charge and the cleaner's pay to that type's price; a new day does not.
+            </p>
+          )}
+        </div>
+      )}
+    </OpsModal>
+  );
+}
+
 /** Phones only: the other Cleaning views as small links under the board, in place of the tab strip (owner, 2 Nov 2026). */
 function PhoneMoreLinks({ onTab, onCleaners }: { onTab: (t: Tab) => void; onCleaners: () => void }) {
   const { user } = useSession();
@@ -1528,9 +1788,9 @@ function PhoneMoreLinks({ onTab, onCleaners }: { onTab: (t: Tab) => void; onClea
     <nav aria-label="More cleaning views" className="md:hidden flex-none flex items-center flex-wrap gap-x-3 px-1 text-meta text-muted-ink">
       <span>More:</span>
       <button type="button" className={link} onClick={() => onTab('history')}>History</button>
-      <button type="button" className={link} onClick={() => onTab('prices')}>Prices</button>
-      <button type="button" className={link} onClick={() => onTab('pay')}>Pay</button>
-      {maySee(user, 'finance') && <button type="button" className={link} onClick={() => onTab('profit')}>Profit</button>}
+      {isTabOpen(user, 'prices') && <button type="button" className={link} onClick={() => onTab('prices')}>Prices</button>}
+      {isTabOpen(user, 'pay') && <button type="button" className={link} onClick={() => onTab('pay')}>Pay</button>}
+      {isTabOpen(user, 'profit') && <button type="button" className={link} onClick={() => onTab('profit')}>Profit</button>}
       <button type="button" className={link} onClick={onCleaners}>Cleaners</button>
     </nav>
   );

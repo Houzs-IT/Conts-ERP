@@ -23,6 +23,7 @@ import { isMissingRelation, type Db } from "../services/renovation/load";
 import {
   HANDOVER_NOT_READY as NOT_READY, checkProgress, cleanItemMark, cleanTemplate, finishRefusal, itemMarkRefusal, templateItemsJson,
 } from "../services/renovation/handoverChecks";
+import { brandVisibleSql, loadBrandSide } from "../services/projectBrandScope";
 
 type Ctx = Context<{ Bindings: Env }>;
 type Row = Record<string, unknown>;
@@ -261,6 +262,20 @@ app.post("/handover-check-items/:itemId", requirePermission("projects.write"), g
   return c.json({ ok: true });
 }));
 
+/* One check as it is now, with its items and progress (AI connector gap brief, 16 Dec 2026: shown before "finish" or
+   "reopen" and checked again at approval). The same page access and company as the project's list of checks above. */
+app.get("/handover-checks/:id", requirePageAccess("projects.list"), guarded(true, async (c) => {
+  const id = parseId(c.req.param("id"));
+  if (!id) return c.json({ error: "invalid_id" }, 400);
+  const k = await checkOf(c, id);
+  if (!k) return c.json({ error: "not_found" }, 404);
+  const items = await db(c).prepare(
+    `SELECT id::int AS id, area, item, criteria, result, note, defect_id::int AS defect_id FROM project_handover_check_items WHERE check_id = ? ORDER BY sequence`,
+  ).bind(id).all<Row>();
+  const its = items.results ?? [];
+  return c.json({ check: { ...k, progress: checkProgress(its.map((i) => ({ result: str(i.result) }))), items: its } });
+}));
+
 app.post("/handover-checks/:id/finish", requirePermission("projects.write"), guarded(false, async (c) => {
   const id = parseId(c.req.param("id"));
   if (!id) return c.json({ error: "invalid_id" }, 400);
@@ -326,7 +341,7 @@ app.post("/handover-checks/:id/remove", requirePermission("projects.write"), gua
 // ── The queue across projects ────────────────────────────────────────────
 
 app.get("/defect-queue", requirePageAccess("projects.defects"), async (c) => {
-  const scope = `p.project_kind = 'renovation' AND p.archived_at IS NULL${coSql(c, "p.company_id")}`;
+  const scope = `p.project_kind = 'renovation' AND p.archived_at IS NULL${coSql(c, "p.company_id")}${brandVisibleSql(await loadBrandSide(db(c), c.get("user")))}`;
   try {
     const defects = await db(c).prepare(
       `SELECT d.id::int AS id, d.project_id::int AS project_id, p.code AS project_code, p.name AS project_name, p.customer_name,

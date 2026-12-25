@@ -24,6 +24,7 @@ import { ownerOwnPart, ownerPaidCredit } from './utilityRequests';
 import { o2Date } from './lockGuards';
 import { notifyUsers } from './notify';
 import { auditMany } from './history';
+import { statementsPaidBy } from './ownersOwed';
 
 export const APPROVAL_KINDS = ['guest_refund', 'payout_run', 'owner_adjustment', 'expense', 'debt_write_off'] as const;
 export type ApprovalKind = typeof APPROVAL_KINDS[number];
@@ -324,12 +325,17 @@ const EXECUTE: Record<ApprovalKind, Executor> = {
     const runRef = String(p.runRef);
     const started: string[] = [], skipped: { id: string; reason: string }[] = [];
     let total = 0;
+    // One whose statement a payment voucher pays (Paid on the Unit report) is left out: its money has gone.
+    const of = ids.length ? await all<{ id: string; statement_id: string | null }>(tx, `SELECT id, statement_id FROM payouts WHERE id IN (SELECT jsonb_array_elements_text(?::text::jsonb))`, JSON.stringify(ids)) : [];
+    const paidBy = await statementsPaidBy(tx, of.flatMap(y => y.statement_id ?? []));
+    const voucherOf = new Map(of.map(y => [y.id, paidBy.get(y.statement_id ?? '')?.no]));
+    const open = ids.filter(id => !voucherOf.get(id));
     // One UPDATE for the whole run; a payout named twice moves once and its repeat is skipped, as one at a time would.
-    const movedRows = ids.length ? await all<{ id: string; amount: number }>(tx, `UPDATE payouts SET state = 'processing'
-      WHERE id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND state = 'pending' AND bank_last4 IS NOT NULL RETURNING id, amount`, JSON.stringify(ids)) : [];
+    const movedRows = open.length ? await all<{ id: string; amount: number }>(tx, `UPDATE payouts SET state = 'processing'
+      WHERE id IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND state = 'pending' AND bank_last4 IS NOT NULL RETURNING id, amount`, JSON.stringify(open)) : [];
     const amounts = new Map(movedRows.map(m => [m.id, Number(m.amount)]));
     for (const id of ids) {
-      if (!amounts.has(id) || started.includes(id)) { skipped.push({ id, reason: 'No longer pending, or no bank account.' }); continue; }
+      if (!amounts.has(id) || started.includes(id)) { skipped.push({ id, reason: voucherOf.get(id) ? `${voucherOf.get(id)} pays its statement already.` : 'No longer pending, or no bank account.' }); continue; }
       started.push(id); total += amounts.get(id)!;
     }
     await auditMany(tx, started.map(id => ({ ...actor(c), action: 'payout.run', entityTable: 'payouts', entityId: id, before: { state: 'pending' },
@@ -382,10 +388,12 @@ const EXECUTE: Record<ApprovalKind, Executor> = {
     if (ownerPart && !ownerId) throw new ApprovalRefused('VALIDATION', "This unit has no owner to charge the owner's own part to.");
     const now = nowIso();
     await run(tx, `
-      INSERT INTO expenses (id, unit_id, maintenance_id, task_id, parent_expense_id, category, description, amount, currency, incurred_on, deduct_month, rolled, reference, charge_to, receipt_document_id, created_by, created_at, owner_paid)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MYR', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      INSERT INTO expenses (id, unit_id, maintenance_id, task_id, parent_expense_id, category, description, amount, currency, incurred_on, deduct_month, rolled, reference, charge_to, receipt_document_id, created_by, created_at, owner_paid, paid_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'MYR', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id, p.unitId, p.maintenanceId ?? null, p.taskId ?? null, p.parentExpenseId ?? null, p.category, p.description ?? '', Number(p.amount) - ownerPart,
-      p.incurredOn, deduction?.deductMonth ?? null, deduction?.rolled ?? false, p.reference ?? null, p.chargeTo ?? 'owner', p.receiptDocumentId ?? null, c.requestedBy, now, ownerPaid);
+      p.incurredOn, deduction?.deductMonth ?? null, deduction?.rolled ?? false, p.reference ?? null, p.chargeTo ?? 'owner', p.receiptDocumentId ?? null, c.requestedBy, now, ownerPaid,
+      // "Already paid" (chew, 8 Dec 2026), checked when the bill was entered: nothing goes to finance for it.
+      !ownerPaid && typeof p.paidAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.paidAt) ? p.paidAt : null);
     if (ownerPaid && Number(p.amount) > 0) {
       await ownerPaidCredit(tx, { expenseId: id, unitId: p.unitId, ownerId: ownerId!, kind: p.category, label: p.description || p.category, amountSen: Number(p.amount),
         deductMonth: deduction?.deductMonth ?? String(p.incurredOn).slice(0, 7), accountNo: p.reference ?? null }, c.requestedBy, now);

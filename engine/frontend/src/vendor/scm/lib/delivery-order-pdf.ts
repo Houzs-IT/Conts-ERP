@@ -16,6 +16,7 @@
 // its header on every page it spills onto.
 // ----------------------------------------------------------------------------
 
+import { noteRenderedFrom } from '../../../lib/printedPdfArchive';
 import { formatPhone } from '@2990s/shared/phone';
 import {
   COMPANY,
@@ -55,10 +56,12 @@ import {
   type PdfPhotoImage,
 } from './pdf-item-photos';
 import { isAttachmentKey, loadDocPdfPhotos } from './pdf-doc-photos';
+import { ROW_PHOTO_PX, loadRowSkuPhotos, rowSkuPhotoHooks } from './pdf-row-sku-photos';
 import { fetchDoItemPhotoBlob } from './sales-order-queries';
 import { renoDetailRows, renoLineNote, type RenoDocInfo } from './renovation-doc-print';
 /* Conts prints no "The Conts ERP · date" footer (owner, 17 Nov 2026). */
 import { CONTS_LINES_BY_NAME } from '../../../conts/flowRules';
+import { publicLinkOrigin } from '../../../conts/embed';
 
 type DoHeader = {
   /* Row id — the photo proxy route is keyed by it. Optional so the
@@ -209,7 +212,7 @@ function drawDoHeader(
   if (withQr && header.scanToken) {
     const x = head.columnLeft;
     const top = head.columnTop;
-    const url = `${window.location.origin}/d/${encodeURIComponent(header.scanToken)}`;
+    const url = `${publicLinkOrigin()}/d/${encodeURIComponent(header.scanToken)}`;
     const drawn = drawQrIntoPdf(doc, url, x, top, QR);
     font(doc, S.footer, 'bold');
     setInk(doc, T.ink);
@@ -306,7 +309,7 @@ function drawInfoPanel(doc: Doc, top: number, header: DoHeader, reno?: RenoDocIn
       font(doc, S.body);
       const noteLines = doc.splitTextToSize(note, Math.min(78, colW)) as string[];
       y += 2.5 + pt(S.body);
-      if (draw) doc.text('Note:', leftX, y);
+      if (draw) doc.text('Remarks:', leftX, y);
       for (const line of noteLines) {
         y += pt(S.body * LINE);
         if (draw) doc.text(line, leftX, y);
@@ -511,7 +514,7 @@ export async function renderDeliveryOrderInto(
     ? await collectPhotoImages(
         photoGroups,
         (key) => {
-          if (isAttachmentKey(key)) return attached.fetch(key);
+          if (isAttachmentKey(key)) return attached.readBlob(key);
           const ownerId = photoOwners.get(key);
           if (!ownerId) return Promise.reject(new Error('photo_owner_missing'));
           return fetchLinePhotoForPdf((k) => fetchDoItemPhotoBlob(doId, ownerId, k), key);
@@ -519,6 +522,10 @@ export async function renderDeliveryOrderInto(
         blobToSquarePdfImage,
       )
     : new Map<string, PdfPhotoImage>();
+  const rowSkuPhotos = await loadRowSkuPhotos(
+    items.map((it) => it.item_code),
+    (blob) => blobToSquarePdfImage(blob, ROW_PHOTO_PX),
+  );
 
   const ruleY = drawDoHeader(doc, header, {
     docTitle: opts?.docTitle ?? 'DELIVERY ORDER',
@@ -639,6 +646,7 @@ export async function renderDeliveryOrderInto(
     },
     columnStyles: columnStylesShown,
     margin: { left: M, right: M, bottom: PAGE_H - FOOTER_RULE_Y + 6 },
+    ...rowSkuPhotoHooks(doc, shiftKey(2), (rowIndex) => rowSkuPhotos.get((items[rowIndex]?.item_code ?? '').trim())),
     /* The header row: bold upper-cased labels over a heavy rule. autoTable
        cannot upper-case a cell, so each head cell paints its own text and
        cancels autoTable's; the rule is drawn once, from the first cell. */
@@ -715,6 +723,8 @@ export async function generateDeliveryOrderPdf(
   const autoTable = (await import('jspdf-autotable')).default;
   const doc = new jsPDF({ unit: 'mm', format: DO_PAGE_FORMAT });
   await renderDeliveryOrderInto(doc, autoTable, header, items, opts);
+  // Conts: the kept copy records the version this PDF was drawn from (lib/printedPdfArchive.ts).
+  noteRenderedFrom(header);
   deliverPdf(doc, `${header.do_number}-${safeName(header.debtor_name || 'customer')}.pdf`, opts?.action);
 }
 

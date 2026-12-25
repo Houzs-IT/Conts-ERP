@@ -20,6 +20,8 @@
 //   • an invoice                 Dr the advance sub-account (the contract was posted whole to it at signing);
 //   • a contract credit note     Cr the customer control — the credit lowers what the customer owes and the contract;
 //   • a negative instalment      Cr the advance — the VO that made it already lowered the customer.
+// An inhouse contract's revenue lines name the In-house Reno team, as its costs do (SOP 1.1; owner, 19 Dec 2026); a Dream
+// Crafter one's name none, which reads as Renovation (Dream Crafter).
 // Cancel contract (Task 7) clears the advance left — Dr advance / Cr customer — with no credit note.
 
 import { paginateAll } from '../scm/lib/paginate-all';
@@ -27,9 +29,12 @@ import { postJournal, reverseJournal } from './engine';
 import { isBeforeLedgerStart, loadLedgerSettings } from './ledger-settings';
 import { renoGoLiveDay } from './go-live';
 import { noCustomerAccountReason } from '../conts/parties';
+import { loadSubDepartments } from '../conts/sub-departments';
 import { todayMyt } from '../scm/lib/my-time';
 import { allocationDelta, waterfallTarget } from './reno-waterfall';
 import { resolveLineAccounts } from './reno-accounts';
+import { ADVANCE_PARENT } from './reno-advance-account';
+import { billedBeforeGoLiveOf } from './reno-paid-before-golive';
 import { contractRevenueLines, type ContractRevenueLine } from '../scm/lib/reno-contract-lines';
 import { fmtSen } from '../scm/shared/format';
 
@@ -130,9 +135,11 @@ async function loadContractCtx(sb: Sb, companyId: number, soDocNo: string): Prom
   const jes = await contractJournals(sb, companyId, soDocNo);
   if (!jes.ok) return { ok: false, status: 'load_failed', reason: jes.error };
   const signedInLedger = jes.rows.some((r) => !r.reversed && r.source_type === CONTRACT_SIGNED);
-  const golive = !signedInLedger && (gl.day ? signed < gl.day : isBeforeLedgerStart(signed, ls.settings));
-  const goLiveDay = gl.day ?? ls.settings.ledgerStartDate ?? null;
   const baseline = contract?.golive_contract_sen == null ? null : Number(contract.golive_contract_sen);
+  /* A go-live baseline means AutoCount's figures carry the contract, whatever its order date: a contract AutoCount
+     booked but entered again after go-live is handed back that way (acc/reno-autocount-contract; chew, 3 Dec 2026). */
+  const golive = !signedInLedger && (baseline != null || (gl.day ? signed < gl.day : isBeforeLedgerStart(signed, ls.settings)));
+  const goLiveDay = gl.day ?? ls.settings.ledgerStartDate ?? null;
   if (golive && baseline == null) {
     return { ok: true, beforeStart: true, status: String(so.status ?? ''), reason: `Contract ${soDocNo} was signed before go-live (${goLiveDay}); AutoCount's figures carry it until it is seeded.` };
   }
@@ -247,11 +254,11 @@ async function readAllocations(sb: Sb, companyId: number, soDocNo: string): Prom
 }
 
 type RevenueCtx = {
-  status: string; advance: string; control: string; debtorCode: string; partyName: string | null; billedBeforeSen: number;
+  status: string; advance: string; subDepartmentId: string | null; control: string; debtorCode: string; partyName: string | null; billedBeforeSen: number;
   lines: ContractRevenueLine[]; accountOf: (l: ContractRevenueLine) => string; allocs: AllocRow[];
 };
 
-/** What a revenue event needs: the contract's accounts, its lines with their revenue accounts, and its allocations.
+/** What a revenue event needs: the contract's accounts and team, its lines with their revenue accounts, and its allocations.
     A line whose product has no group, or whose sub-category and group have no sales account, refuses by name. */
 async function loadRevenueCtx(sb: Sb, companyId: number, soDocNo: string): Promise<{ ok: true; ctx: RevenueCtx } | { ok: false; status: string; reason: string }> {
   const { data: so, error: soErr } = await sb.from('mfg_sales_orders').select('doc_no, so_kind, debtor_code, status')
@@ -259,7 +266,7 @@ async function loadRevenueCtx(sb: Sb, companyId: number, soDocNo: string): Promi
   if (soErr) return { ok: false, status: 'load_failed', reason: soErr.message };
   if (!so || so.so_kind !== 'RENOVATION') return { ok: false, status: 'not_renovation', reason: `${soDocNo} is not a renovation contract.` };
 
-  const { data: contract, error: cErr } = await sb.from('reno_so_contracts').select('advance_account_code, billed_before_golive_sen')
+  const { data: contract, error: cErr } = await sb.from('reno_so_contracts').select('advance_account_code, billed_before_golive_sen, golive_contract_sen')
     .eq('so_doc_no', soDocNo).maybeSingle();
   if (cErr) return { ok: false, status: 'load_failed', reason: cErr.message };
   const advance = String(contract?.advance_account_code ?? '').trim();
@@ -268,6 +275,13 @@ async function loadRevenueCtx(sb: Sb, companyId: number, soDocNo: string): Promi
   const debtorCode = String(so.debtor_code ?? '').trim();
   const customer = await customerOf(sb, companyId, debtorCode);
   if (!customer.ok) return customer;
+
+  let subDepartmentId: string | null = null;
+  if (advance.slice(0, 3) === ADVANCE_PARENT.INHOUSE_RENOVATION.code.slice(0, 3)) {
+    const subs = await loadSubDepartments(sb, companyId);
+    if (!subs.ok) return { ok: false, status: 'load_failed', reason: subs.error };
+    subDepartmentId = subs.list.find((s) => s.fixedKey === 'theconts')?.id ?? null;
+  }
 
   let lines: ContractRevenueLine[];
   try {
@@ -291,8 +305,8 @@ async function loadRevenueCtx(sb: Sb, companyId: number, soDocNo: string): Promi
   return {
     ok: true,
     ctx: {
-      status: String(so.status ?? ''), advance, control: customer.control, debtorCode, partyName: customer.partyName,
-      billedBeforeSen: Number(contract?.billed_before_golive_sen ?? 0),
+      status: String(so.status ?? ''), advance, subDepartmentId, control: customer.control, debtorCode, partyName: customer.partyName,
+      billedBeforeSen: billedBeforeGoLiveOf(contract),
       lines, accountOf: (l) => accounts.accountOf({ group: l.group, subCategory: l.subCategory }), allocs: allocs.rows,
     },
   };
@@ -423,7 +437,7 @@ async function postRevenueEvent(sb: Sb, p: {
   const amount = Math.abs(p.amountSen);
   const lines = [
     { ...counterLine, debitSen: p.amountSen > 0 ? amount : 0, creditSen: p.amountSen > 0 ? 0 : amount },
-    ...[...nets].filter(([, n]) => n !== 0).map(([accountCode, n]) => ({ accountCode, debitSen: n < 0 ? -n : 0, creditSen: n > 0 ? n : 0 })),
+    ...[...nets].filter(([, n]) => n !== 0).map(([accountCode, n]) => ({ accountCode, debitSen: n < 0 ? -n : 0, creditSen: n > 0 ? n : 0, subDepartmentId: ctx.subDepartmentId })),
   ];
   const r = await postJournal(sb, { companyId: p.companyId, entryDate: p.date, sourceType: p.journalSource, sourceDocNo: p.docNo, narration: p.narration, lines });
   if (!r.ok) return { ok: false, status: r.status, reason: r.reason ?? r.status };

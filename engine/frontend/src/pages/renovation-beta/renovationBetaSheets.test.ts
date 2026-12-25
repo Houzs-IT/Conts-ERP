@@ -28,6 +28,14 @@ describe("sheetSetAt", () => {
     expect(sheetSetAt(fs, ss, 2).map((s) => s.url)).toEqual(["https://x"]);
     expect(sheetSetAt(fs, ss, 3).map((s) => s.key)).toEqual(["s2"]);
   });
+
+  it("a new full set holds only its own sheets, and the version before keeps its set", () => {
+    const fs = [file(1, 1), file(2, 2)];
+    const ss = [sheet(1, 1, "Plan 30 Nov p1"), sheet(2, 1, "Plan 30 Nov p2"), { ...sheet(3, 2, "Plan 3 Dec p1"), startsSet: true }, { ...sheet(4, 2, "Plan 3 Dec p2"), startsSet: true }];
+    expect(sheetSetAt(fs, ss, 2).map((s) => s.key)).toEqual(["s3", "s4"]);
+    expect(sheetSetAt(fs, ss, 1).map((s) => s.key)).toEqual(["s1", "s2"]);
+    expect(versionWhat(fs, ss, fs[1]!)).toBe("full set · 2 sheets");
+  });
 });
 
 describe("versionWhat", () => {

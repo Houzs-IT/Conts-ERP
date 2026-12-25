@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button } from './Button';
-import { Field } from './Field';
 import { Select } from './Select';
 import Icon from './Icon';
 import { useToast } from './Toast';
@@ -11,7 +10,7 @@ import { cx } from '../lib/design-tokens';
 /** Human labels for the Connect contact-field keys, in the order they are shown. */
 const FIELD_LABELS: Record<string, string> = {
   unit_no: 'Unit', mailbox: 'Mailbox', mailbox_no: 'Mailbox no.', mailbox_passcode: 'Mailbox passcode',
-  maindoor: 'Main door', maindoor2: 'Second access', wifi: 'Wi-Fi password', wifi_username: 'Wi-Fi name',
+  maindoor: 'Main door', maindoor2: 'Lockbox', wifi: 'Wi-Fi password', wifi_username: 'Wi-Fi name',
   checkin_date: 'Check-in', checkout_date: 'Checkout',
 };
 
@@ -24,6 +23,8 @@ interface Preview {
   missing: string[];
   fields: string[];
   automations: string[];
+  /** Per template: why it cannot go out for this stay, or null. */
+  refusals: Record<string, string | null>;
 }
 
 /**
@@ -68,6 +69,7 @@ export function ConnectTemplatePanel({ reservationId, guestId, guestName, onSent
     setBusy(false);
   }
 
+  const refusal = preview?.refusals[automation] ?? null;
   const rowClass = 'flex items-baseline justify-between gap-3 py-[3px]';
   const keyClass = 'text-meta text-muted-ink shrink-0';
   const valClass = 'text-meta text-ink text-right break-words';
@@ -107,19 +109,15 @@ export function ConnectTemplatePanel({ reservationId, guestId, guestName, onSent
           <p className="m-0 text-meta text-faint">Door codes and Wi-Fi passwords are shown as •••• here; the real values are sent only to the guest.</p>
 
           <div className="flex flex-col gap-[6px]">
-            {preview.automations.length > 0 ? (
-              <Select label="Template" showLabel size="md" value={automation} onChange={setAutomation}
+            <Select label="Template" showLabel size="md" value={automation} onChange={setAutomation}
                 placeholder="Choose a template…" options={preview.automations.map(a => ({ value: a, label: a }))} />
-            ) : (
-              <Field label="Template (automation name)" value={automation} onChange={e => setAutomation(e.target.value)}
-                placeholder="e.g. Check-in Instructions" help="The exact Houzs Connect automation name to fire." />
-            )}
+            {refusal && <p role="alert" className="m-0 text-meta text-danger">{refusal}</p>}
           </div>
 
           <div className="flex justify-end">
             <Button type="button" size="sm" variant="primary" icon={<Icon name="Send" size="sm" />}
-              loading={busy} disabled={!automation.trim() || !preview.configured || !preview.phone}
-              disabledReason={!preview.configured ? 'Houzs Connect is not connected yet.' : !preview.phone ? 'This guest has no phone number on file.' : 'Choose a template first.'}
+              loading={busy} disabled={!automation.trim() || !preview.configured || !preview.phone || !!refusal}
+              disabledReason={!preview.configured ? 'Houzs Connect is not connected yet.' : !preview.phone ? 'This guest has no phone number on file.' : refusal ?? 'Choose a template first.'}
               onClick={send}>Send template</Button>
           </div>
         </>

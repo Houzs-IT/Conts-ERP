@@ -110,6 +110,27 @@ export function useUpdateSubCategory() {
   });
 }
 
+export interface SubCategoryUse { text: string; canDelete: boolean }
+
+export function useSubCategoryUses(enabled: boolean) {
+  return useQuery({
+    queryKey: [...KEY, 'sub-category-uses'],
+    queryFn: () => authedFetch<{ uses: Record<string, SubCategoryUse> }>('/renovation-catalog/sub-categories/uses'),
+    enabled,
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
+
+export function useDeleteSubCategory() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) =>
+      authedFetch<{ ok: boolean }>(`/renovation-catalog/sub-categories/${encodeURIComponent(code)}`, { method: 'DELETE' }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: KEY }),
+  });
+}
+
 export function useUpdateGroup() {
   const qc = useQueryClient();
   return useMutation({
@@ -131,7 +152,7 @@ export function useAddUom() {
 export function useUpdateUom() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ code, ...patch }: { code: string; label?: string; sortOrder?: number; active?: boolean }) =>
+    mutationFn: ({ code, ...patch }: { code: string; label?: string; printLabel?: string; sortOrder?: number; active?: boolean }) =>
       authedFetch<{ ok: boolean }>(`/renovation-catalog/uoms/${encodeURIComponent(code)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: KEY }),
   });

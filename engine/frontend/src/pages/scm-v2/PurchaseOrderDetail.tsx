@@ -75,6 +75,8 @@ import {
   type PoPriceMatrix,
 } from '@2990s/shared/mfg-pricing';
 import { PoLineCard, emptyPoLine, type PoLineDraft } from '../../vendor/scm/components/PoLineCard';
+import { PoLineTotalField } from '../../conts/PoLineTotalField';
+import { withTotal } from '../../conts/poLineTotal';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { SkeletonDetailPage } from '../../vendor/scm/components/Skeleton';
@@ -104,7 +106,11 @@ import { ADD_LINE_LABEL } from '../../vendor/scm/lib/add-line-handoff';
 import { purchaseOrderLinesLocked } from '../../vendor/scm/lib/line-add-lock';
 import { useAddLineHandoff } from '../../vendor/scm/lib/useAddLineHandoff';
 import { useRenoDocInfo } from './RenovationDocInfo';
+import { useFormDraft } from '../../lib/formDraft';
+import { FormDraftBar } from '../../components/FormDraftBar';
 import { renoPoCategoryClashes, renoPoCategoryRefusal } from './renovationPoCategory';
+import { PoLineProjectField } from '../../conts/PoLineProjectField';
+import { fromOrder, poProjectName, usePoProject } from '../../conts/poProject';
 
 /** The one-category note: the same red as the SO-drift note on a line. */
 const RENO_CATEGORY_NOTE = {
@@ -131,6 +137,8 @@ type HeaderDraft = {
   supplierId: string;
   poDate: string;
   expectedAt: string;
+  /* CONTS-0138 — the delivery date is not known yet; then expectedAt is blank. */
+  expectedAsap: boolean;
   supplierDeliveryDate2: string;
   supplierDeliveryDate3: string;
   supplierDeliveryDate4: string;
@@ -174,6 +182,7 @@ const headerSnapshot = (p: any): HeaderDraft => ({
   supplierId:            p.supplier_id ?? '',
   poDate:                p.po_date ?? '',
   expectedAt:            p.expected_at ?? '',
+  expectedAsap:          p.expected_asap === true,
   supplierDeliveryDate2: p.supplier_delivery_date_2 ?? '',
   supplierDeliveryDate3: p.supplier_delivery_date_3 ?? '',
   supplierDeliveryDate4: p.supplier_delivery_date_4 ?? '',
@@ -213,20 +222,22 @@ const draftFromItem = (it: PoItemRow): EditLine => ({
      this the draft always read null, so the Save diff could never tell a bound
      line from an unbound one. */
   soItemId:       it.so_item_id ?? null,
+  projectId:      it.project_id ?? null,
   /* An existing line's stored price is authoritative — don't let the cost
      auto-recompute clobber it on enter-edit. Editing the variants re-arms it. */
   priceTouched:   true,
 });
 
 export const PurchaseOrderDetail = () => {
-  const { id } = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   const navigate = useNavigate();
   /* "Add line" from the detail page. At the TOP with the other hooks: this
      editor returns early while the document loads, and a hook written below
      that return is the rules-of-hooks violation the linter caught when this
      was first pasted in per-file (docs/bugs/0853). */
   const addLineHandoff = useAddLineHandoff();
-  const detail = usePurchaseOrderDetail(id ?? null);
+  const detail = usePurchaseOrderDetail(docRef ?? null);
+  const id = detail.data?.purchaseOrder.id;
   const updateHeader = useUpdatePurchaseOrderHeader();
   // PR-DRAFT-removal — Submit button removed (POs are SUBMITTED on create).
   const { cancelPo, isPending: cancelling } = usePoCancelAction();
@@ -351,6 +362,7 @@ export const PurchaseOrderDetail = () => {
      rule), so renoPoCategoryClashes holds nothing back; a database still on the old rule has its refusal shown here in
      plain words instead of a generic failed save. */
   const reno = useRenoDocInfo('po', id);
+  const named = usePoProject(id).data;
   const [categoryRefusal, setCategoryRefusal] = useState<string | null>(null);
 
   // PR-DRAFT-removal — POs are always SUBMITTED on create (no DRAFT). Header
@@ -396,6 +408,18 @@ export const PurchaseOrderDetail = () => {
     setEditLines(items.map(draftFromItem));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isEditing, items]);
+
+  /* Unsaved edits kept in this browser per PO (lib/formDraft.ts), offered back the next time it is opened in Edit;
+     a draft from before the PO was saved again says so. */
+  const editDraftValue = { headerDraft, editLines };
+  const editDraft = useFormDraft('po-edit', po?.id ?? null, editDraftValue, {
+    enabled: isEditing && !!po && !hardLocked,
+    version: po?.updated_at ? Date.parse(po.updated_at) || null : null,
+  });
+  const restoreEditDraft = (v: typeof editDraftValue) => {
+    setHeaderDraft(v.headerDraft);
+    if (Array.isArray(v.editLines) && v.editLines.length > 0) setEditLines(v.editLines);
+  };
 
   /* Cost auto-recompute (mirrors Create) — resolve a line's supplier price
      matrix + maintenance surcharges into a unit cost. Defined above the early
@@ -532,7 +556,8 @@ export const PurchaseOrderDetail = () => {
   const soLinkBinderFor = (l: EditLine): { linkedLabel: string | null } => {
     if (!l.soItemId) return { linkedLabel: null };
     const stored = items.find((it) => it.id === l.itemId);
-    return { linkedLabel: `${stored?.so_doc_no ?? 'Linked Sales Order'} · currently linked` };
+    const soLabel = [stored?.so_doc_no ?? 'Linked Sales Order', stored?.so_project].filter(Boolean).join(' · ');
+    return { linkedLabel: `${soLabel} · currently linked` };
   };
 
   /* SO→PO drift (Commander 2026-06-16) — lines whose source SO was edited AFTER
@@ -573,6 +598,14 @@ export const PurchaseOrderDetail = () => {
   };
 
   const headerView = headerDraft ?? headerSnapshot(po);
+
+  /* CONTS-0138 — ASAP has no date: ticking it blanks the header date and, unless
+     a GRN has locked the lines, every line's delivery date. */
+  const setExpectedAsap = (asap: boolean) => {
+    // Unticking puts back the saved header date, so an untick does not erase it.
+    setHeaderDraft((h) => ({ ...(h ?? headerSnapshot(po)), expectedAsap: asap, expectedAt: asap ? '' : headerSnapshot(po).expectedAt }));
+    if (asap && !lockedDueToChildren) setEditLines((prev) => prev.map((d) => ({ ...d, deliveryDate: undefined })));
+  };
 
   const setHeaderField = (k: keyof HeaderDraft, v: string) => {
     setHeaderDraft((h) => ({ ...(h ?? headerSnapshot(po)), [k]: v }));
@@ -627,6 +660,10 @@ export const PurchaseOrderDetail = () => {
   /* Patch one editLine by rid (mirrors Create's setLine). */
   const patchLine = (rid: string, patch: Partial<EditLine>) =>
     setEditLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...patch } : l)));
+  /* Conts — what the card's boxes change goes through the line's price: a typed total works it out
+     (conts/poLineTotal.ts). */
+  const priceLine = (rid: string, patch: Partial<EditLine>) =>
+    setEditLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...withTotal(l, patch) } : l)));
 
   /* Adopt a supplier binding into a line (mirrors Create's pickBinding) — fills
      code + name + SKU + price + category and re-arms supplier-price auto-fill. */
@@ -685,6 +722,14 @@ export const PurchaseOrderDetail = () => {
         { onSuccess: () => setEditLines((prev) => prev.filter((x) => x.rid !== rid)) },
       );
     }
+  };
+
+  /** The project a saved line has from its order, which it keeps; not once it is bound to another order's line here. */
+  const orderProjectOf = (l: EditLine): string | null => {
+    const read = named?.lines.find((x) => x.itemId === l.itemId);
+    if (!read?.project || !fromOrder(read)) return null;
+    if (read.from === 'sales order' && (l.soItemId ?? null) !== (items.find((it) => it.id === l.itemId)?.so_item_id ?? null)) return null;
+    return poProjectName(read.project);
   };
 
   const enterEdit = () => {
@@ -754,6 +799,7 @@ export const PurchaseOrderDetail = () => {
             itemGroup:      d.category,
             variants:       Object.keys(d.variants).length ? d.variants : undefined,
             soItemId:       d.soItemId ?? null,
+            projectId:      d.projectId ?? undefined,
           });
           savedNow.set(d.rid, added.item);
           continue;
@@ -775,6 +821,7 @@ export const PurchaseOrderDetail = () => {
           (d.supplierDeliveryDate4 ?? null) !== (it.supplier_delivery_date_4 ?? null) ||
           (d.warehouseId ?? null) !== (it.warehouse_id ?? null) ||
           (d.soItemId ?? null) !== (it.so_item_id ?? null) ||
+          (d.projectId ?? null) !== (it.project_id ?? null) ||
           JSON.stringify(d.variants ?? {}) !== JSON.stringify((it.variants as Record<string, unknown> | null) ?? {});
         if (!changed) continue;
         await updateItem.mutateAsync({
@@ -798,8 +845,10 @@ export const PurchaseOrderDetail = () => {
           /* Explicit null UNBINDS; the key is always sent so a cleared picker
              actually reaches the server (an absent key means "keep"). */
           soItemId:       d.soItemId ?? null,
+          projectId:      d.projectId ?? null,
         });
       }
+      editDraft.clear();
       setIsEditing(false);
       setHeaderDraft(null);
       setEditLines([]);
@@ -901,6 +950,7 @@ export const PurchaseOrderDetail = () => {
     <div className={styles.page}>
       {/* Commander 2026-05-29 — dropped the GRNs/Invoice/Returns smart-button
           row + the "PO date · N lines · Expected" subtitle (not needed). */}
+      {isEditing && <div className="mb-3"><FormDraftBar draft={editDraft} onRestore={restoreEditDraft} staleText="This PO changed after your draft; restoring will overwrite those changes." /></div>}
 
       {/* ── Header — V2-parity chrome (owner 2026-07-27 "这里设计不对"): the
           edit surface opens with the same header language as the V2 detail
@@ -931,10 +981,10 @@ export const PurchaseOrderDetail = () => {
                 </span>
                 <span>·</span>
                 <span>Ordered {fmtDmy(po.po_date)}</span>
-                {po.expected_at && (
+                {(po.expected_asap || po.expected_at) && (
                   <>
                     <span>·</span>
-                    <span>Expected {fmtDmy(po.expected_at)}</span>
+                    <span>Delivery date {po.expected_asap ? 'ASAP' : fmtDmy(po.expected_at)}</span>
                   </>
                 )}
                 <span>·</span>
@@ -1260,6 +1310,7 @@ export const PurchaseOrderDetail = () => {
         po={po}
         draft={headerView}
         onField={setHeaderField}
+        onExpectedAsap={setExpectedAsap}
         onApplySupplierDateToAll={applySupplierDateToAll}
         locked={hardLocked}
         identityLocked={lockedDueToChildren}
@@ -1356,6 +1407,16 @@ export const PurchaseOrderDetail = () => {
                        the add-item and the update-item payload below, which is
                        what the prop's contract requires. */
                     showRemarks
+                    projectBox={(
+                      <PoLineProjectField
+                        lineNumber={idx + 1}
+                        value={l.projectId ?? null}
+                        orderProject={orderProjectOf(l)}
+                        poProject={named?.project && poProjectName(named.project)}
+                        disabled={isLocked}
+                        onChange={(projectId) => patchLine(l.rid, { projectId })}
+                      />
+                    )}
                     currency={po.currency}
                     supplierId={poSupplierId}
                     bindings={bindings}
@@ -1364,7 +1425,11 @@ export const PurchaseOrderDetail = () => {
                     maint={maint}
                     fabrics={fabrics}
                     specialsPools={specialsPools}
-                    onChange={(patch) => patchLine(l.rid, patch)}
+                    totalBox={(
+                      <PoLineTotalField lineNumber={idx + 1} line={l} currency={po.currency} disabled={isLocked}
+                        onTotal={(totalSen) => priceLine(l.rid, { totalSen })} />
+                    )}
+                    onChange={(patch) => priceLine(l.rid, patch)}
                     onPickBinding={(b) => pickBinding(l.rid, b)}
                     onSetVariant={(k, v) => setVariant(l.rid, k, v)}
                     /* Item-first reverse lookup is a Create-only affordance (no
@@ -1531,13 +1596,15 @@ export const PurchaseOrderDetail = () => {
    ════════════════════════════════════════════════════════════════════════ */
 
 const SupplierCard = ({
-  po, draft, onField, onApplySupplierDateToAll, locked, identityLocked = false, isEditing = true,
+  po, draft, onField, onExpectedAsap, onApplySupplierDateToAll, locked, identityLocked = false, isEditing = true,
 }: {
   po: any;
   /** Draft header values (page-owned). In View these mirror the saved PO. */
   draft: HeaderDraft;
   /** Update a single header field on the page draft. */
   onField: (k: keyof HeaderDraft, v: string) => void;
+  /** CONTS-0138 — tick or untick ASAP for the delivery date. */
+  onExpectedAsap: (asap: boolean) => void;
   /** Overwrite this supplier-date slot on EVERY line. Returns the line count. */
   onApplySupplierDateToAll: (k: SupplierDateKey) => number;
   /** Hard lock — Received / Cancelled: every field read-only. */
@@ -1599,7 +1666,7 @@ const SupplierCard = ({
             <InfoCell label="Currency" value={po.currency || null} />
             <div />
             <InfoCell label="PO Date" value={po.po_date || null} />
-            <InfoCell label="Expected Delivery" value={po.expected_at || null} />
+            <InfoCell label="Delivery date" value={po.expected_asap ? 'ASAP' : (po.expected_at || null)} />
             {/* Mig 0026 — supplier-revised header delivery dates (shown only
                 when the supplier has pushed a revised date). */}
             {po.supplier_delivery_date_2 && <InfoCell label="Supplier Date 2" value={po.supplier_delivery_date_2} />}
@@ -1618,7 +1685,7 @@ const SupplierCard = ({
                 })()} />
             </div>
             <div style={{ gridColumn: 'span 2' }}>
-              <InfoCell label="Notes" value={po.notes || null} />
+              <InfoCell label="Remarks" value={po.notes || null} />
             </div>
           </div>
         ) : (
@@ -1627,7 +1694,7 @@ const SupplierCard = ({
           <div className={styles.bannerWarn} style={{ marginBottom: 'var(--space-3)' }}>
             <span>
               This PO has a Goods Receipt, so its <strong>supplier, currency, purchase location</strong> and
-              line items are locked — a GRN was received against them. Its dates and notes are still editable.
+              line items are locked — a GRN was received against them. Its dates and remarks are still editable.
               To change a locked field, cancel the GRN first, then edit the PO.
             </span>
           </div>
@@ -1678,18 +1745,25 @@ const SupplierCard = ({
             <span className={styles.fieldLabel}>PO Date</span>
             <DateField fullWidth className={styles.fieldInput} value={draft.poDate} disabled={locked} onChange={(iso) => onField('poDate', iso)}/>
           </label>
-          <label className={styles.field}>
-            <span className={styles.fieldLabel}>Expected Delivery</span>
+          <div className={styles.field}>
+            <span className={styles.fieldLabel}>Delivery date</span>
             {/* Commander 2026-05-29 — changing this cascades to every line's
                 Delivery Date (handled in the page's setHeaderField). */}
-            <DateField
-              fullWidth
-              className={styles.fieldInput}
-              value={draft.expectedAt}
-              disabled={locked}
-              onChange={(iso) => onField('expectedAt', iso)}
-            />
-          </label>
+            {draft.expectedAsap
+              ? <input type="text" readOnly aria-label="Delivery date" value="ASAP" className={styles.fieldInput} />
+              : <DateField
+                  fullWidth
+                  aria-label="Delivery date"
+                  className={styles.fieldInput}
+                  value={draft.expectedAt}
+                  disabled={locked}
+                  onChange={(iso) => onField('expectedAt', iso)}
+                />}
+            {/* CONTS-0138 — the date is not known yet. */}
+            <label className={styles.fieldLabel}>
+              <input type="checkbox" checked={draft.expectedAsap} disabled={locked} onChange={(e) => onExpectedAsap(e.target.checked)} /> ASAP
+            </label>
+          </div>
           {/* Mig 0026 — supplier-revised header delivery dates. Typing one fans
               it down to lines that have NO value in that slot (setHeaderField).
               "Apply to all" (owner 2026-08-03) is the explicit overwrite for a
@@ -1751,7 +1825,7 @@ const SupplierCard = ({
             </span>
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
-            <span className={styles.fieldLabel}>Notes</span>
+            <span className={styles.fieldLabel}>Remarks</span>
             <input className={styles.fieldInput} value={draft.notes} disabled={locked}
               onChange={(e) => onField('notes', e.target.value)} />
           </label>

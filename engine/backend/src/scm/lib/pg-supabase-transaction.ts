@@ -4,6 +4,7 @@ import {
 import type { Sql } from 'postgres';
 import { parsePgrestInList } from './pgrest-in-list';
 import { getSql, resolveDatabaseUrl } from '../../db/pg';
+import { isConnFailure, retryingSql } from '../../db/retryingSql';
 
 type QueryResult<T = unknown> = { data: T | null; error: { message: string } | null; count?: number | null };
 type Predicate = { sql: string; values: unknown[] };
@@ -144,7 +145,7 @@ class PgPostgrestQuery implements PromiseLike<QueryResult<any>> {
   private conflictColumns: string[] = [];
   private ignoreDuplicates = false;
 
-  constructor(private readonly sql: Sql, private readonly table: string) {}
+  constructor(private readonly sql: Sql, private readonly table: string, private readonly schemaName = 'scm') {}
 
   select(columns = '*', options?: { count?: string; head?: boolean }) {
     this.projection = columns;
@@ -169,6 +170,11 @@ class PgPostgrestQuery implements PromiseLike<QueryResult<any>> {
   gte(column: string, value: unknown) { return this.where(column, '>=', value); }
   lt(column: string, value: unknown) { return this.where(column, '<', value); }
   lte(column: string, value: unknown) { return this.where(column, '<=', value); }
+  /* nextJeNo reads the month's last JE number with `.like('je_no', 'JE-2611-%')`. Missing here, every journal posted
+     inside a command threw "like is not a function" and rolled the command back: editing a posted AP invoice (its
+     re-post) failed with "The operation was rolled back" (chew, 4 Dec 2026, TC-API-2611-113). */
+  like(column: string, pattern: string) { return this.where(column, 'LIKE', pattern); }
+  ilike(column: string, pattern: string) { return this.where(column, 'ILIKE', pattern); }
   is(column: string, value: unknown) {
     this.predicates.push({ sql: `${columnExpr(column)} IS ${value === null ? 'NULL' : value === true ? 'TRUE' : value === false ? 'FALSE' : 'NULL'}`, values: [] });
     return this;
@@ -251,7 +257,7 @@ class PgPostgrestQuery implements PromiseLike<QueryResult<any>> {
   }
 
   private async execute(): Promise<QueryResult<any>> {
-    const table = `scm.${ident(this.table)}`;
+    const table = `${this.schemaName === 'scm' ? 'scm' : ident(this.schemaName)}.${ident(this.table)}`;
     let text = '';
     let values: unknown[] = [];
     if (this.operation === 'select') {
@@ -342,6 +348,9 @@ class PgPostgrestQuery implements PromiseLike<QueryResult<any>> {
 export const pgTransactionSupabase = (sql: Sql) => ({
   __atomicCommand: true,
   from: (table: string) => new PgPostgrestQuery(sql, table),
+  /* The real client's .schema('public'): the journal gate reads public.companies for the JE prefix
+     (jePrefixForCompany), so a journal posted inside a command needs it (PR #1126 D3/D4). */
+  schema: (name: 'public' | 'scm') => ({ from: (table: string) => new PgPostgrestQuery(sql, table, name) }),
   rpc: async (name: string, args: Record<string, unknown> = {}) => {
     if (name === 'pg_try_advisory_lock') {
       const rows = await sql.unsafe<Array<{ locked: boolean }>>(
@@ -396,6 +405,18 @@ export const pgTransactionSupabase = (sql: Sql) => ({
            wrote", never as "it refused" — a silent no-op is not a refusal. */
         const rebuilt = (rows as Array<{ rebuilt?: boolean }>)[0]?.rebuilt;
         return { data: rebuilt ?? true, error: null };
+      } catch (e) {
+        return { data: null, error: { message: e instanceof Error ? e.message : String(e) } };
+      }
+    }
+    if (name === 'next_doc_no_n') {
+      /* The document-number counter (0316) is a plain function: inside the command it advances with the command and
+         rolls back with it, so a rolled-back post never burns a number. Without it the minter fell back to the live
+         max, which a later deletion of the top number could re-issue. */
+      try {
+        const rows = await sql.unsafe<Array<{ n: number }>>('SELECT scm.next_doc_no_n($1::text, $2::integer) AS n', [args.p_series, args.p_floor ?? 0] as never[]);
+        const first = rows[0] as { n: number } | undefined;
+        return { data: first ? first.n : null, error: null };
       } catch (e) {
         return { data: null, error: { message: e instanceof Error ? e.message : String(e) } };
       }
@@ -490,10 +511,12 @@ export async function runScmPgCommand(
       message: 'This operation requires the PostgreSQL command transaction service.',
     }, 503);
   }
-  const sql = getSql(url);
+  const sql = retryingSql(() => getSql(url));
+  let hasBegun = false as boolean;
   try {
     (c as any)[AFTER_COMMIT] = [];
     const response = await sql.begin(async (tx) => {
+      hasBegun = true;
       if (options?.docNo) {
         const lease = await lockSoCommandLease(
           tx as unknown as Sql,
@@ -522,6 +545,9 @@ export async function runScmPgCommand(
   } catch (error) {
     if (error instanceof CommandRollback) return error.response;
     console.error('[scm-command] transaction rolled back:', error);
+    if (!hasBegun && isConnFailure(error)) {
+      return c.json({ error: 'database_busy', message: 'The database is busy right now, so this change was not made. Please try again.' }, 503);
+    }
     return c.json({ error: 'command_failed', message: 'The operation was rolled back. Please try again.' }, 500);
   } finally {
     delete (c as any)[AFTER_COMMIT];

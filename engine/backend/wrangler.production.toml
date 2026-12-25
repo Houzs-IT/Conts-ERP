@@ -14,9 +14,16 @@ SESSION_FALLBACK_ENABLED = "false"
 SESSION_FALLBACK_TTL_MS = "60000"
 HOUZS_OWNS_2990 = "true"
 PUBLIC_APP_URL = "https://erp.theconts.com"
+# Where invitation and password reset links open: the screens site (PUBLIC_APP_URL has no such pages).
+SIGN_IN_SITE_URL = "https://theconts-scm-live.pages.dev"
 EMAIL_FROM = "The Conts <noreply@theconts.com>"
+MAIL_EXTRA_DOMAINS = "dreamcrafter.my"
 SO_ITEM_PHOTOS_BUCKET_NAME = "theconts-scm"
 SENTRY_ENVIRONMENT = "production"
+# The Dream Crafter AI Connector (src/conts/mcp): the address it is given out at (the screens site, whose /api proxy
+# reaches this Worker) and its Allow screen (Property OS on Dream Crafter's own address).
+MCP_PUBLIC_URL = "https://theconts-scm-live.pages.dev"
+MCP_PORTAL_SITE = "https://erp.dreamcrafter.my"
 
 # conts-scm-engine-prod: the production database as the engine's own role, scm_engine (migration 0047),
 # which owns the engine's tables and has nothing in schema pos. Caching off.

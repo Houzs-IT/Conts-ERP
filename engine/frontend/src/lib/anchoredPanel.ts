@@ -164,9 +164,9 @@ export function useAnchoredPanel(
 /** The placement half of a portalled panel's inline style. Scrolling and paint
  *  stay with the caller, because they differ (a bordered card that clips its
  *  own rounded corners and scrolls an inner list is not the same as a list that
- *  scrolls itself). `zIndex` matches every other body-portalled menu here
- *  (SoLineCard, SearchableSelect, StatePicker); it clears the drawer backdrops
- *  these forms sit in (z-index 50). */
+ *  scrolls itself). */
+export const ABOVE_DIALOGS_Z_INDEX = 3002;
+
 export function anchoredPanelStyle(pos: AnchoredPanelPos): React.CSSProperties {
   return {
     position: 'fixed',
@@ -204,6 +204,6 @@ export function anchoredPanelStyle(pos: AnchoredPanelPos): React.CSSProperties {
     top: pos.top ?? 'auto',
     bottom: pos.bottom ?? 'auto',
     maxHeight: pos.maxHeight,
-    zIndex: 1000,
+    zIndex: ABOVE_DIALOGS_Z_INDEX,
   };
 }

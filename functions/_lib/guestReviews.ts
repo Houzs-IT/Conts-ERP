@@ -92,11 +92,12 @@ export type GuestStay = ReturnType<typeof stayOut>;
 
 /** Airbnb stays for the Review guests tab. view: due (window open, not sent), sent, all (checked out in the last 30
  *  days). Newest checkout first. */
-export async function guestStays(env: Env, o: { view: 'due' | 'sent' | 'all'; reservationId?: string | null; now?: Date }) {
+export async function guestStays(env: Env, o: { view: 'due' | 'sent' | 'all'; reservationId?: string | null; reviewId?: string | null; now?: Date }) {
   const today = mytDay(o.now);
   const lookback = new Date(Date.parse(`${today}T00:00:00Z`) - (o.view === 'due' ? GUEST_REVIEW_WINDOW_DAYS + 1 : 30) * 864e5).toISOString().slice(0, 10);
   const where = [AIRBNB_STAY, 'r.check_out <= ?'], args: unknown[] = [today];
   if (o.reservationId) { where.push('r.id = ?'); args.push(o.reservationId); }
+  else if (o.reviewId) { where.push('gr.id = ?'); args.push(o.reviewId); }
   else { where.push('r.check_out >= ?'); args.push(lookback); }
   if (o.view === 'due') where.push(`gr.state IS DISTINCT FROM 'sent'`);
   if (o.view === 'sent') where.push(`gr.state = 'sent'`);

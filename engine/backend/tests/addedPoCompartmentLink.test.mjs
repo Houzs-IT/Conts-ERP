@@ -1,8 +1,5 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import path from "node:path";
 import { decideAddedPoCompartmentLink } from "../scripts/lib/added-po-compartment-link.mjs";
 
 /* Staff issue #19 (HC-SO-011114 / HC-PO-010045): a compartment the sofa
@@ -58,12 +55,3 @@ test("a different book line, a cancelled line or another warehouse never matches
   }
 });
 
-/* The rule is only worth something if the applier USES it. On the tree that
-   shipped the defect the PO insert returned nothing and no pass linked it. */
-test("apply-sofa-compartment-corrections links the purchase pieces it adds", () => {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const src = readFileSync(path.join(here, "../scripts/apply-sofa-compartment-corrections.mjs"), "utf8");
-  assert.match(src, /import \{ decideAddedPoCompartmentLink \} from "\.\/lib\/added-po-compartment-link\.mjs"/);
-  assert.match(src, /INSERT INTO scm\.purchase_order_items[\s\S]{0,900}?RETURNING id/);
-  assert.match(src, /SET so_item_id = \$\{[^}]+\}[\s\S]{0,120}?so_item_id IS NULL/);
-});

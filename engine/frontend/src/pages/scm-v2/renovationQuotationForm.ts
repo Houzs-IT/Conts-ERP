@@ -2,7 +2,7 @@
    rooms and flat lines; a quotation keeps sections and doc lines. These two functions carry one to the other, and a
    saved line keeps every field the SO's row does not show (lump sums, TEXT lines, amount overrides, highlights). */
 
-import type { DocHeader, DocLine, DocSection } from '../../lib/renovation/api';
+import { descriptionWithRemark, type DocHeader, type DocLine, type DocSection } from '../../lib/renovation/api';
 import { EMPTY_CUSTOMER_PROPERTY, type CustomerPropertyValue } from '../projects/renovation/customerPropertyModel';
 import type { QuoteParty } from '../renovation/QuotationCustomerCard';
 import { placeRows } from '../renovation/roomSections';
@@ -22,6 +22,8 @@ export interface QuoteFormLine {
   discountSen: number;
   unitCostSen: number;
   remark: string;
+  photoUrls?: string[];
+  variants: Record<string, unknown>;
 }
 
 export interface QuoteSources {
@@ -47,6 +49,42 @@ export function qtyFields(qty: number, uom: string, keepMeasure = false): Pick<D
   return { qty: 1, measure: String(qty), measureUom: uom.trim().toUpperCase() || 'FT' };
 }
 
+export const QUOTE_DISCOUNT_CODE = 'RENO-DISCOUNT';
+
+const MAX_DISCOUNT_LABEL_LENGTH = 200;
+
+/** A Discount line added on the quotation is the quotation's document discount, as on the contract SO (PR #1537): the
+    server refuses RENO-DISCOUNT as a line, so the line leaves the sections and its amount, as a positive number,
+    replaces the Document discount. A section left with nothing but that line goes with it. No such line: unchanged. */
+export function discountLinesToHeader(sections: readonly DocSection[], header: Pick<DocHeader, 'docDiscountSen' | 'docDiscountLabel'>): {
+  sections: DocSection[]; docDiscountSen: number; docDiscountLabel: string;
+} {
+  const isDiscount = (l: DocLine) => (l.itemCode ?? '').trim().toUpperCase() === QUOTE_DISCOUNT_CODE;
+  const found = sections.flatMap((s) => s.lines.filter(isDiscount));
+  if (found.length === 0) return { sections: [...sections], docDiscountSen: header.docDiscountSen, docDiscountLabel: header.docDiscountLabel };
+  const docDiscountSen = found.reduce((sum, l) => sum + Math.abs(l.amountOverrideSen ?? grossSen(formQty(l), l.unitPriceSen)), 0);
+  const typed = found.map((l) => l.description.trim()).find((d) => d !== '' && d.toLowerCase() !== 'discount') ?? '';
+  const label = header.docDiscountLabel.trim() || typed;
+  const remarks = [...new Set(found.map((l) => (l.remark ?? '').trim()))].filter((remark) => remark !== '' && !` - ${label} - `.includes(` - ${remark} - `));
+  return {
+    sections: sections
+      .filter((s) => s.lumpSumSen != null || s.lines.length === 0 || s.lines.some((l) => !isDiscount(l)))
+      .map((s) => ({ ...s, lines: s.lines.filter((l) => !isDiscount(l)) })),
+    docDiscountSen,
+    docDiscountLabel: remarks.length === 0 ? label : [label || 'Discount', ...remarks].join(' - ').slice(0, MAX_DISCOUNT_LABEL_LENGTH),
+  };
+}
+
+/** A discount typed in RM is kept to the sen. The line stores it as a percent with two decimals, which cannot hold
+    every amount (RM 175 off RM 1,050 is 16.666...%, and 16.67% gives back RM 175.03, CONTS-0150), so when the percent
+    does not give the typed amount back, the line also keeps its amount. */
+export function discountFields(grossSen: number, discountSen: number): Pick<DocLine, 'discountBp' | 'amountOverrideSen'> {
+  const discountBp = grossSen > 0 ? Math.min(10000, Math.round((discountSen / grossSen) * 10000)) : 0;
+  const fromPercent = Math.round((grossSen * (10000 - discountBp)) / 10000);
+  const typed = grossSen - discountSen;
+  return { discountBp, amountOverrideSen: discountSen > 0 && grossSen > 0 && fromPercent !== typed ? typed : null };
+}
+
 const openingDiscount = (l: DocLine): number => {
   const gross = grossSen(formQty(l), l.unitPriceSen);
   return l.amountOverrideSen != null ? gross - l.amountOverrideSen : Math.round((gross * l.discountBp) / 10000);
@@ -70,7 +108,7 @@ export function seedQuoteForm(sections: readonly DocSection[], newRid: () => str
       const discountSen = openingDiscount(l);
       lines.push({
         rid, itemCode: l.itemCode ?? '', description: l.description, uom: (l.measure ? l.measureUom : null) ?? l.uom ?? 'UNIT', qty: formQty(l),
-        unitPriceSen: l.unitPriceSen, discountSen, unitCostSen: l.unitCostSen, remark: '',
+        unitPriceSen: l.unitPriceSen, discountSen, unitCostSen: l.unitCostSen, remark: l.remark ?? '', photoUrls: l.photoUrls, variants: l.variants ?? {},
       });
       lineRoom[rid] = room;
       sources.lines[rid] = l;
@@ -80,11 +118,94 @@ export function seedQuoteForm(sections: readonly DocSection[], newRid: () => str
   return { rooms, lineRoom, lines, sources };
 }
 
+/** The quotation's total discount as the Discount line it was typed as, so reopening shows it among the lines and
+    removing that line removes the discount (staff, 24 Dec 2026: the discount moved to a field below the lines when
+    saved, so deleting lines never cleared it). It saves back through discountLinesToHeader. */
+export function discountIntoForm(
+  seed: { rooms: string[]; lineRoom: Record<string, string>; lines: QuoteFormLine[] },
+  header: Pick<DocHeader, 'docDiscountSen' | 'docDiscountLabel'>,
+  newRid: () => string,
+): { rooms: string[]; lineRoom: Record<string, string>; lines: QuoteFormLine[] } {
+  if (!(header.docDiscountSen > 0)) return seed;
+  const rooms = seed.rooms.length ? seed.rooms : [DEFAULT_ROOM];
+  const rid = newRid();
+  return {
+    rooms,
+    lineRoom: { ...seed.lineRoom, [rid]: rooms[rooms.length - 1] },
+    lines: [...seed.lines, {
+      rid, itemCode: QUOTE_DISCOUNT_CODE, description: header.docDiscountLabel.trim() || 'Discount', uom: 'LOT', qty: 1,
+      unitPriceSen: -header.docDiscountSen, discountSen: 0, unitCostSen: 0, remark: '', variants: {},
+    }],
+  };
+}
+
+export function packageIntoForm(sections: readonly DocSection[], rooms: readonly string[], fallbackRoom: string, newRid: () => string) {
+  const nextRooms = [...rooms];
+  const lineRoom: Record<string, string> = {};
+  const lines: QuoteFormLine[] = [];
+  const sourceLines: Record<string, DocLine> = {};
+  for (const section of sections) {
+    const wanted = section.heading.trim() || fallbackRoom.trim() || DEFAULT_ROOM;
+    const room = nextRooms.find((r) => r.toLowerCase() === wanted.toLowerCase()) ?? wanted;
+    if (!nextRooms.includes(room)) nextRooms.push(room);
+    for (const packageLine of section.lines) {
+      if (!packageLine.itemCode) continue;
+      const rid = newRid();
+      lines.push({
+        rid, itemCode: packageLine.itemCode, description: packageLine.description, uom: (packageLine.measure ? packageLine.measureUom : null) ?? packageLine.uom ?? 'UNIT', qty: formQty(packageLine),
+        unitPriceSen: packageLine.unitPriceSen, discountSen: 0, unitCostSen: packageLine.unitCostSen,
+        remark: packageLine.remark ?? '', variants: packageLine.variants ?? {},
+      });
+      lineRoom[rid] = room;
+      sourceLines[rid] = { ...packageLine, voChange: null };
+    }
+  }
+  return { rooms: nextRooms, lineRoom, lines, sourceLines };
+}
+
+export function withoutPackageRows<Row extends { rid: string }>(
+  form: { rooms: readonly string[]; lineRoom: Readonly<Record<string, string>>; lines: readonly Row[] },
+  packageId: string,
+  packageOfRow: (rid: string) => string | null,
+): { rooms: string[]; lineRoom: Record<string, string>; lines: Row[] } {
+  const isFromPackage = (row: Row) => packageOfRow(row.rid) === packageId;
+  const roomRows = (rows: readonly Row[]) => placeRows(form.rooms, rows.map((row) => ({ key: row.rid, room: form.lineRoom[row.rid] ?? '' })));
+  const keptLines = form.lines.filter((row) => !isFromPackage(row));
+  const before = roomRows(form.lines);
+  const roomsLosingRows = new Set(form.lines.filter(isFromPackage).map((row) => before.roomOf[row.rid]));
+  const after = roomRows(keptLines);
+  const occupiedRooms = new Set(keptLines.map((row) => after.roomOf[row.rid]));
+  const keptRids = new Set(keptLines.map((row) => row.rid));
+  return {
+    rooms: form.rooms.filter((room) => !roomsLosingRows.has(room) || occupiedRooms.has(room)),
+    lineRoom: Object.fromEntries(Object.entries(form.lineRoom).filter(([rid]) => keptRids.has(rid))),
+    lines: keptLines,
+  };
+}
+
 const emptyDocLine = (room: string): DocLine => ({
   kind: 'ITEM', room, itemCode: null, description: '', qty: 1, measure: null, measureUom: null, uom: null, unitPriceSen: 0, listPriceSen: null,
   discountBp: 0, amountOverrideSen: null, isFoc: false, supplyByOwner: false, highlight: 'NONE', supplierId: null, unitCostSen: 0,
   stageCode: null, pageBreakBefore: false,
 });
+
+export function newPageFor(room: string, marks: Readonly<Record<string, boolean>>, sources: QuoteSources): boolean {
+  if (Object.hasOwn(marks, room)) return marks[room] === true;
+  return (sources.rooms[room] as DocSection | undefined)?.pageBreakBefore ?? false;
+}
+
+export function marksAfterRoomChange(
+  marks: Readonly<Record<string, boolean>>,
+  rooms: readonly string[],
+  sources: QuoteSources,
+  rename?: { from: string; to: string; on: boolean },
+): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  for (const r of new Set([...Object.keys(marks), ...Object.keys(sources.rooms)])) if (!rooms.includes(r)) out[r] = false;
+  for (const [r, on] of Object.entries(marks)) if (rooms.includes(r)) out[r] = on;
+  if (rename) out[rename.to] = rename.on;
+  return out;
+}
 
 /** The form's rooms and rows as the quotation's sections. A row with no product and nothing saved behind it is left out. */
 export function sectionsFromForm(
@@ -92,13 +213,15 @@ export function sectionsFromForm(
   lines: readonly QuoteFormLine[],
   lineRoom: Readonly<Record<string, string>>,
   sources: QuoteSources,
+  pageBreaks: Readonly<Record<string, boolean>> = {},
 ): DocSection[] {
   const placed = placeRows(rooms, lines.map((l) => ({ key: l.rid, room: lineRoom[l.rid] ?? '' })));
   return placed.rooms.map((room) => {
     const saved = sources.rooms[room] as DocSection | undefined;
     const heading = saved ? saved.heading : room;
     return {
-      heading, bandColor: saved?.bandColor ?? null, lumpSumSen: saved?.lumpSumSen ?? null, pageBreakBefore: saved?.pageBreakBefore ?? false,
+      heading, bandColor: saved?.bandColor ?? null, lumpSumSen: saved?.lumpSumSen ?? null,
+      pageBreakBefore: newPageFor(room, pageBreaks, sources),
       lines: lines.filter((l) => placed.roomOf[l.rid] === room && (l.itemCode.trim() !== '' || sources.lines[l.rid])).map((l): DocLine => {
         const o = sources.lines[l.rid] as DocLine | undefined;
         if (o?.kind === 'TEXT') return { ...o, room: heading, description: l.description };
@@ -108,9 +231,8 @@ export function sectionsFromForm(
           ...(o ?? emptyDocLine(heading)),
           room: heading, itemCode: l.itemCode.trim() || (o?.itemCode ?? null), uom: l.uom || null, ...(unchanged ? { qty: o.qty, measure: o.measure, measureUom: o.measureUom } : qtyFields(l.qty, l.uom, Boolean(o?.measure))),
           unitPriceSen: l.unitPriceSen, unitCostSen: l.unitCostSen,
-          description: [l.description, l.remark].filter((t) => t.trim()).join(' - '),
-          discountBp: unchanged ? o.discountBp : gross > 0 ? Math.min(10000, Math.round((l.discountSen / gross) * 10000)) : 0,
-          amountOverrideSen: unchanged ? o.amountOverrideSen : null,
+          description: l.description, remark: l.remark.trim(), ...(l.photoUrls ? { photoUrls: l.photoUrls } : {}), variants: l.variants,
+          ...(unchanged ? { discountBp: o.discountBp, amountOverrideSen: o.amountOverrideSen } : discountFields(gross, l.discountSen)),
         };
       }),
     };
@@ -126,7 +248,7 @@ export function blockFromQuote(h: DocHeader, projectId: number | null): Customer
     ...EMPTY_CUSTOMER_PROPERTY, salespersonId: h.salespersonId ?? '', state: h.state ?? '', city: h.city ?? '', postcode: h.postcode ?? '', country: h.country ?? '',
     salesLocation: h.salesLocation ?? '', projectId, customerName: h.customerName, customerPhone: h.customerPhone ?? '', customerEmail: h.customerEmail ?? '',
     address1, address2: rest.join('\n'), building: h.building, unitNo: h.unitNo, propertyType: h.propertyType ?? '', layoutLabel: h.layoutLabel ?? '',
-    bedrooms: numText(h.bedrooms), bathrooms: numText(h.bathrooms), builtUpSqft: numText(h.builtUpSqft), landAreaSqft: numText(h.landAreaSqft), landSize: h.landSize ?? '',
+    bedrooms: h.bedroomsText || numText(h.bedrooms), bathrooms: numText(h.bathrooms), builtUpSqft: numText(h.builtUpSqft), landAreaSqft: numText(h.landAreaSqft), landSize: h.landSize ?? '',
   };
 }
 
@@ -144,9 +266,11 @@ export function quotationLines(sections: readonly DocSection[]): { rows: Quotati
   const rows: QuotationLine[] = [];
   const order: string[] = [];
   const byItem: Record<string, string> = {};
+  const breakBefore: string[] = [];
   sections.forEach((s, si) => {
     const room = s.heading.trim() || DEFAULT_ROOM;
     if (!order.some((r) => r.toLowerCase() === room.toLowerCase())) order.push(room);
+    if (s.pageBreakBefore) breakBefore.push(room);
     if (s.lumpSumSen != null) {
       const id = `lump-${si}`;
       rows.push({ id, item_code: 'RENO-ADJUST', description: room, description2: null, uom: 'LOT', qty: 1, unit_price_sen: s.lumpSumSen, discount_sen: 0, total_sen: s.lumpSumSen });
@@ -157,13 +281,14 @@ export function quotationLines(sections: readonly DocSection[]): { rows: Quotati
       const gross = grossSen(formQty(l), l.unitPriceSen);
       const total = s.lumpSumSen != null ? 0 : l.netSen ?? gross;
       rows.push({
-        id, item_code: l.itemCode ?? '', description: l.description, description2: null, uom: (l.measure ? l.measureUom : null) ?? l.uom ?? '', qty: formQty(l), unit_price_sen: l.unitPriceSen,
+        id, item_code: l.itemCode ?? '', description: descriptionWithRemark(l), description2: null, uom: (l.measure ? l.measureUom : null) ?? l.uom ?? '', qty: formQty(l), unit_price_sen: l.unitPriceSen,
         discount_sen: s.lumpSumSen != null ? 0 : Math.max(0, gross - total), total_sen: total,
+        item_group: 'RENOVATION', variants: l.variants ?? null, photo_urls: l.photoUrls ?? [],
       });
       byItem[id] = room;
     });
   });
-  return { rows, rooms: { order, byItem } };
+  return { rows, rooms: { order, byItem, breakBefore } };
 }
 
 /** The sales order fields the quotation's save carries beside the party. */

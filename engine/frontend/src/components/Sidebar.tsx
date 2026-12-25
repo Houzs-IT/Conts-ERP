@@ -349,26 +349,26 @@ export const ALL_NAV_TABS: NavTab[] = [
     children: [
       // The renovation list and calendar (Beta until 3 Nov 2026) replaced the old Project List and Calendar.
       {
-        to: "/beta/projects",
+        to: "/renovation/projects",
         label: "Projects",
         icon: ClipboardList,
         pageAccess: "projects.list",
       },
       {
-        to: "/beta/calendar",
+        to: "/renovation/calendar",
         label: "Calendar",
         icon: Calendar,
         pageAccess: "projects.list",
       },
       // Handover snag list (TODO item 17): every project's open defects, and the checklists a handover check starts from.
       {
-        to: "/beta/defects",
+        to: "/renovation/defects",
         label: "Defects",
         icon: ClipboardCheck,
         pageAccess: "projects.list",
       },
       {
-        to: "/beta/handover-checklists",
+        to: "/renovation/handover-checklists",
         label: "Handover checklists",
         icon: ListChecks,
         pageAccess: "projects.list",
@@ -498,18 +498,18 @@ export const ALL_NAV_TABS: NavTab[] = [
         groupId: "scm-sales",
         to: "/scm/sales-order",
         anyPerm: ["*", "scm.access"],
-        anyAccess: ["scm.sales", "scm.sales.orders", "scm.sales.delivery", "scm.sales.invoices", "scm.sales.returns"],
+        anyAccess: ["scm.sales", "scm.sales.orders", "scm.sales.delivery", "scm.sales.invoices", "scm.sales.returns", "scm.sales.quotations", "scm.sales.packages", "scm.sales.amendments"],
         children: [
           { to: "/scm/sales-orders", label: "Sales orders", icon: ShoppingCart, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.orders"] },
           // The Packages module (owner, 20 Nov 2026): packages and kits the SO / VO product search offers.
-          { to: "/scm/renovation/packages", label: "Packages", icon: Package, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.orders"], hideForSalesRep: true },
+          { to: "/scm/renovation/packages", label: "Packages", icon: Package, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.packages"], hideForSalesRep: true },
           // Renovation quotations, contracts and VOs (Conts, 2026-10-09).
-          { to: "/scm/renovation/quotations", label: "Quotations", icon: FileText, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.orders"], hideForSalesRep: true },
+          { to: "/scm/renovation/quotations", label: "Quotations", icon: FileText, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.quotations"], hideForSalesRep: true },
           // The office / director path to Amendments. A rep reaches it via the
           // rep-only leaf above instead, so this carries hideForSalesRep like its
           // DO / SI siblings — belt-and-braces against the parent's flag being
           // removed, which would otherwise render the row TWICE for a rep.
-          { to: "/scm/amendments", label: "VO", icon: History, anyPerm: ["*", "scm.access", "scm.amendment.create", "scm.amendment.supplier_confirm", "scm.amendment.approve_so", "scm.amendment.approve_po", "scm.so_cancel.approve_l1", "scm.so_cancel.approve_l2"], anyAccess: ["scm.sales.orders"], hideForSalesRep: true, badge: "amendment-approvals" },
+          { to: "/scm/amendments", label: "VO", icon: History, anyPerm: ["*", "scm.access", "scm.amendment.create", "scm.amendment.supplier_confirm", "scm.amendment.approve_so", "scm.amendment.approve_po", "scm.so_cancel.approve_l1", "scm.so_cancel.approve_l2"], anyAccess: ["scm.sales.amendments"], hideForSalesRep: true, badge: "amendment-approvals" },
           { to: "/scm/delivery-orders", label: "Delivery orders", icon: Send, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.delivery"], hideForSalesRep: true },
           { to: "/scm/sales-invoices", label: "Sales invoices", icon: FileText, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.invoices"], hideForSalesRep: true },
           { to: "/scm/delivery-returns", label: "Delivery returns", icon: RotateCcw, anyPerm: ["*", "scm.access"], anyAccess: ["scm.sales.returns"], hideForSales: true },
@@ -539,11 +539,12 @@ export const ALL_NAV_TABS: NavTab[] = [
         groupId: "scm-procurement",
         to: "/scm/procurement",
         anyPerm: ["*", "scm.access"],
-        anyAccess: ["scm.procurement", "scm.procurement.products", "scm.procurement.suppliers", "scm.procurement.mrp", "scm.procurement.po", "scm.procurement.grn", "scm.procurement.pi", "scm.procurement.pr"],
+        anyAccess: ["scm.procurement", "scm.procurement.products", "scm.procurement.suppliers", "scm.procurement.mrp", "scm.procurement.hinlim_stock", "scm.procurement.po", "scm.procurement.grn", "scm.procurement.pi", "scm.procurement.pr"],
         children: [
           { to: "/scm/products", label: "Products & maintenance", icon: Sofa, anyPerm: ["*", "scm.access"], anyAccess: ["scm.procurement.products"], hideForSalesRep: true },
           { to: "/scm/suppliers", label: "Suppliers", icon: Truck, anyPerm: ["*", "scm.access"], anyAccess: ["scm.procurement.suppliers"], hideForSalesRep: true },
           { to: "/scm/mrp", label: "MRP · stock status", icon: Calculator, anyPerm: ["*", "scm.access"], anyAccess: ["scm.procurement.mrp"], hideForSalesRep: true },
+          { to: "/scm/hinlim-stock", label: "Hinlim stock status", icon: Boxes, anyPerm: ["*", "scm.access"], anyAccess: ["scm.procurement.hinlim_stock"], hideForSalesRep: true },
           { to: "/scm/purchase-orders", label: "Purchase orders", icon: ClipboardList, anyPerm: ["*", "scm.access"], anyAccess: ["scm.procurement.po"], hideForSalesRep: true },
           { to: "/scm/po-amendments", label: "PO amendments", icon: History, anyPerm: ["*", "scm.access", "scm.po_amendment.create", "scm.po_amendment.approve"], anyAccess: ["scm.procurement.po"], hideForSalesRep: true, badge: "po-amendment-approvals" },
           { to: "/scm/cancel-requests", label: "Cancellation requests", icon: ClipboardCheck, anyPerm: ["*", "scm.access", "scm.so_cancel.approve_l1", "scm.so_cancel.approve_l2"], anyAccess: ["scm.procurement.po", "scm.sales.orders"], hideForSalesRep: true },
@@ -695,6 +696,9 @@ export const ALL_NAV_TABS: NavTab[] = [
     anyPerm: ["*", "scm.access"],
     anyAccess: ["scm.finance", "scm.finance.accounting", "scm.finance.outstanding"],
     children: [
+      // ── To do leads (Conts, ported from Houzs's Finance redesign): what waits on finance, each job linking to
+      //    its screen (conts/FinanceTodo.tsx). It is the Finance landing; the menu hub moved to /scm/finance/menu.
+      { to: "/scm/finance", end: true, label: "To do", icon: ListChecks, badge: "finance-todo", anyPerm: ["*", "scm.access", "scm.payment_voucher.create", "scm.payment_voucher.write", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
       // ── SIX GROUPS, BY THE JOB (owner 2026-09-12: finance 的 function 分到很散,
       //    我希望我要 maintenance 的东西一个子 side bar, report 一个 side bar;
       //    docs/bugs/0824). Fifteen flat entries and the Accounting page's
@@ -721,9 +725,12 @@ export const ALL_NAV_TABS: NavTab[] = [
           // E-invoice (Conts) — renovation invoices and credit notes prepared for LHDN; nothing is sent yet.
           { to: "/scm/einvoice", label: "E-invoice", icon: FileText, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
           // Renovation projects (Conts, SOP 4.2.3) — completion % and the money per project; management only.
+          // Commission (Conts, owner 25 Nov 2026) — sales commission on renovation contracts; management only.
+          { to: "/scm/commission", label: "Commission", icon: HandCoins, anyPerm: ["*"] },
           { to: "/scm/reno-projects", label: "Renovation projects", icon: AlertCircle, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"], badge: "reno-cost-alerts" },
           { to: "/scm/rental-unit-costs", label: "Rental unit costs", icon: FileText, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/department-spend", label: "Spending by department", icon: FileText, anyPerm: ["*", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
+          { to: "/scm/maintenance-spend", label: "Maintenance spend", icon: FileText, anyPerm: ["*", "scm.access", "scm.payment_voucher.create", "scm.payment_voucher.write"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/other-debtors", label: "Other debtors", icon: SettingsIcon, anyPerm: ["*", "scm.access", "scm.payment_voucher.create"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/outstanding", label: "Outstanding", icon: AlertCircle, anyPerm: ["*", "scm.access"], anyAccess: ["scm.finance.outstanding"] },
           { to: "/scm/unbilled-deliveries", label: "Not yet billed", icon: HandCoins, anyPerm: ["*", "scm.access"], anyAccess: ["scm.finance.outstanding"] },
@@ -739,9 +746,12 @@ export const ALL_NAV_TABS: NavTab[] = [
         groupId: "scm-finance-out",
         children: [
           { to: "/scm/payment-vouchers", label: "Payment vouchers", icon: Wallet, anyPerm: ["*", "scm.access", "scm.payment_voucher.create", "scm.payment_voucher.write", "scm.payment_voucher.post", "scm.payment_voucher.cancel"], anyAccess: ["scm.finance.accounting"] },
+          // Payment listing (ported from Houzs): each day's vouchers to pay and post, one line each with its bank, printable.
+          { to: "/scm/payment-listing", label: "Payment listing", icon: FileText, anyPerm: ["*", "scm.access", "scm.payment_voucher.create", "scm.payment_voucher.write", "scm.payment_voucher.post", "scm.payment_voucher.cancel"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/ap-invoices", label: "AP invoices", icon: FileText, anyPerm: ["*", "scm.access", "scm.payment_voucher.create"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/payment-requests", label: "Payment requests", icon: FileText, anyPerm: ["*", "scm.access", "scm.payment_voucher.create", "scm.payment_voucher.write"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/staff-banks", label: "Staff bank details", icon: FileText, anyPerm: ["*", "scm.payment_voucher.approve"], anyAccess: ["scm.finance.accounting"] },
+          { to: "/scm/staff-emails", label: "Staff emails", icon: FileText, anyPerm: ["*", "scm.payment_voucher.approve"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/petty-cash", label: "Petty cash", icon: Wallet, anyPerm: ["*", "scm.access", "scm.payment_voucher.create", "scm.payment_voucher.write"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/limit-requests", label: "Limit requests", icon: FileText, anyPerm: ["*", "scm.access", "scm.payment_voucher.create", "scm.project_limit.approve"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/party-ledger?kind=creditor", label: "Supplier ledger", icon: FileText, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
@@ -755,6 +765,8 @@ export const ALL_NAV_TABS: NavTab[] = [
           { to: "/scm/daily-bank", label: "Daily bank", icon: Landmark, anyPerm: ["*", "scm.access"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/merchant-recon", label: "Merchant recon", icon: CreditCard, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/bank-recon", label: "Bank recon", icon: Banknote, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
+          // Unmatched payments (ported from Houzs): customer payments not confirmed or not on the bank yet, and bank lines nothing is matched to.
+          { to: "/scm/unmatched-payments", label: "Unmatched payments", icon: AlertCircle, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
         ],
       },
       {
@@ -809,6 +821,8 @@ export const ALL_NAV_TABS: NavTab[] = [
         icon: SettingsIcon,
         groupId: "scm-finance-setup",
         children: [
+          // What fills To do: its built-in rules, each switched on or off (Conts; Ledger full switches them).
+          { to: "/scm/finance/rules", label: "To do rules", icon: ListChecks, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/chart-of-accounts", label: "Chart of accounts", icon: SettingsIcon, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/accounting?tab=groups", label: "Item groups", icon: SettingsIcon, anyPerm: ["*", "scm.access"], anyAccess: ["scm.finance.accounting"] },
           { to: "/scm/settlement-setup", label: "Recon setup", icon: SettingsIcon, anyPerm: ["*", "scm.access", "scm.payment_voucher.post"], anyAccess: ["scm.finance.accounting"] },
@@ -868,6 +882,7 @@ export const ALL_NAV_TABS: NavTab[] = [
     label: "Mail center",
     icon: Mail,
     anyPerm: ["mail_center.read"],
+    badge: "mail-waiting",
   },
 
   // ── Announcements — office-wide notices + read receipts (ported from Hookka).
@@ -1198,7 +1213,7 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: Prop
         onMouseEnter={() => prefetchRoute(to)}
         title={
           tab.badge && badgeCounts[tab.badge] > 0
-            ? `${tab.label} · ${badgeCounts[tab.badge]} awaiting your approval`
+            ? `${tab.label} · ${badgeCounts[tab.badge]} ${tab.badge === "mail-waiting" ? "waiting for your reply" : "awaiting your approval"}`
             : collapsed
               ? tab.label
               : undefined

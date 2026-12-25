@@ -49,6 +49,7 @@ export type AllowedOptionsLite = {
 export type ProductForCheck = {
   code:        string;
   category:    string;             // 'BEDFRAME' | 'SOFA' | 'MATTRESS' | 'ACCESSORY' | 'SERVICE'
+  sub_category?: string | null;
   model_id:    string | null;
   size_code:   string | null;
   /** Optional: the SKU's base model. Conts's supplier-prefixed sofa codes (SOF-HKA-5530-2S, base model
@@ -465,7 +466,7 @@ export async function loadProductAndModel(
 
   let pq = sb
     .from('mfg_products')
-    .select('code, category, model_id, size_code')
+    .select('code, category, sub_category, model_id, size_code, base_model')
     .eq('code', code);
   if (companyId != null) pq = pq.eq('company_id', companyId);
   const { data: productRow, error: pErr } = await pq.maybeSingle();
@@ -502,7 +503,7 @@ export async function loadProductsAndModels(
 
   let pq = pgrestIn(sb
     .from('mfg_products')
-    .select('code, category, model_id, size_code, base_model'), 'code', codes);
+    .select('code, category, sub_category, model_id, size_code, base_model'), 'code', codes);
   if (companyId != null) pq = pq.eq('company_id', companyId);
   const { data: productRows, error: pErr } = await pq;
   if (pErr) return { byCode: out, lookupError: `mfg_products: ${pErr.message}` };

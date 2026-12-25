@@ -96,6 +96,15 @@ export interface Column<T, L = never> {
    */
   group?: string;
   /**
+   * The merged header above the column names ("Invoice", "Cost", "Margin"): the
+   * columns naming the same block share one wide cell there. The page fixes the
+   * blocks and their order; a person moves a column inside its block, never out
+   * of it. Also the column's category in the Columns drawer and a merged row in
+   * the .xlsx export. No column with one = no such row, nothing changes
+   * (dataTableHeaderGroups.ts).
+   */
+  headerGroup?: string;
+  /**
    * Footer total (owner 2026-09-25). Called with the rows on screen after
    * search and filters, or only the ticked rows while any are ticked; returns
    * the formatted figure. A table with no `total` column has no footer.
@@ -210,6 +219,12 @@ export interface DataTableProps<T, L = never> {
    *  once. `undefined` renders everything (the default). The full filtered count
    *  is unchanged — search, filters and `onFilteredRowsChange` still see them all. */
   initialRowLimit?: number;
+  /** Real pages of N rows (after search / filter / sort) with the house
+   *  <Pagination> under the table. Resets to page 1 when the row count or sort
+   *  changes. `undefined` = no paging. Wins over `initialRowLimit`. */
+  pageSize?: number;
+  pageSizeOptions?: number[];
+  onPageSizeChange?: (pageSize: number) => void;
   /** The order rows open in while no header sort is active (client-side). */
   defaultSort?: (a: T, b: T) => number;
   /** Enable drag-to-reorder of rows. Called with the new full order of the
@@ -486,6 +501,8 @@ export interface DataTableProps<T, L = never> {
    * so a caller turning this on should give its wide columns an explicit `width`.
    */
   fixedColumnWidths?: boolean;
+  lockedLayout?: boolean;
+  frozenColumns?: readonly string[];
 }
 
 export type SortDir = "asc" | "desc";

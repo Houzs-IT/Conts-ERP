@@ -131,11 +131,13 @@ export const PI_LINE_AUDIT_FIELDS: AuditFieldMap = [
   ['description', 'description'],
   ['uom', 'uom'],
   ['notes', 'notes'],
+  /* The account a line books to (a line keyed by account, chew 18 Nov 2026; changed at any stage, chew 2 Dec 2026). */
+  ['accountCode', 'account_code'],
 ];
 
 export const PI_LINE_AUDIT_SELECT =
   'qty, unit_price_sen, discount_sen, unit_cost_sen, line_total_sen, ' +
-  'item_code, material_name, item_group, description, uom, notes';
+  'item_code, material_name, item_group, description, uom, notes, account_code';
 
 /**
  * Which audited columns are MISSING from a select string — empty means covered.

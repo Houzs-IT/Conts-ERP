@@ -117,10 +117,21 @@ export type Env = {
   // same service-tier caller as DASHBOARD_API_KEY (see middleware/auth.ts),
   // so Connect authenticates with its own credential.
   CONNECT_SERVICE_TOKEN: string;
+  SERVICE_KEYS_ENABLED?: string;
+  CORS_ALLOW_LOCALHOST?: string;
+  // Shared with the Pages proxy (engine/frontend/functions/api/[[path]].ts), which signs the person's address with it
+  // (middleware/clientIpProof.ts). A secret, at least 32 characters. Unset: the proxy's address is used, as before.
+  CLIENT_IP_PROOF_SECRET?: string;
+  /** Conts: the IR CRM's own key (conts/ir-crm). A secret, at least 32 characters; unset, its calls are refused. */
+  IR_CRM_KEY?: string;
+  /** Conts: the IR CRM's https address, told at once when a SKU changes (conts/ir-crm/push.ts). Unset: it is not told. */
+  IR_CRM_URL?: string;
   GOOGLE_MAPS_API_KEY?: string;
   // Email (Resend). Leave RESEND_API_KEY unset to run in no-op mode —
   // send() will log + skip, never throw.
   RESEND_API_KEY?: string;
+  HINLIM_API_USER?: string;
+  HINLIM_API_PASSWORD?: string;
   // Singapore postcode lookup via OneMap (scm/routes/sg-postcode.ts). Leave
   // BOTH unset to run in no-op mode — the endpoint returns { configured: false }
   // and every SG address form keeps the seeded 55-area picker. Set as Worker
@@ -140,6 +151,8 @@ export type Env = {
   // Public origin for building email links (portal survey URLs etc.).
   // Falls back to the worker URL if unset.
   PUBLIC_APP_URL?: string;
+  /** Conts: the supply chain screens' own site, where the invitation and password reset pages are. */
+  SIGN_IN_SITE_URL?: string;
   // Commit this Worker build was deployed from. Stamped ONLY by deploy.yml
   // (`wrangler deploy --var GIT_SHA:<sha>`); absent on any bare local deploy.
   // Read by GET /health and compared against main by the deploy-watchdog
@@ -194,6 +207,8 @@ export type Env = {
   // POST /api/mail-center/inbound route 503s until this is set and >= 16 chars.
   // Set via `wrangler secret put MAIL_INBOUND_SECRET` (owner-gated, MX cutover).
   MAIL_INBOUND_SECRET?: string;
+  // Extra Mail Center mailbox domains besides the Branding one, comma-separated (CONTS-0081, e.g. Dream Crafter's).
+  MAIL_EXTRA_DOMAINS?: string;
   // Shared secret guarding POST /api/sync/so-mirror (the 2990 live SO mirror
   // receiver). The 2990 DB (pg_net) sends it as `x-sync-secret`. Set via
   // `wrangler secret put SYNC_SECRET`. Unset => the receiver 401s (fail-closed).

@@ -37,6 +37,7 @@ import { formatPhone } from "../vendor/shared/phone";
 import type { TeamMember, Invitation, Role, Department, Position } from "../types";
 import { MemberOrgPerformance } from "./team/MemberOrgPerformance";
 import { TeamDirectory } from "./team/TeamDirectory";
+import { useMemberSignIn } from "./team/useMemberSignIn";
 import { TeamOrgChartV2 } from "./team/TeamOrgChartV2";
 import { TeamDepartmentsV2 } from "./team/TeamDepartmentsV2";
 import { TeamMailboxesV2 } from "./team/TeamMailboxesV2";
@@ -678,6 +679,7 @@ function MembersTab({
   const { user: me, can } = useAuth();
   const toast = useToast();
   const dialog = useDialog();
+  const { resendInvite: resendInviteForUser, sendReset, resetTwoStep } = useMemberSignIn(() => reload());
 
   // NOTE: unbounded fetch — pulls ALL users in one request; the grid below is
   // DOM-windowed, but fetch pagination is a separate follow-up.
@@ -829,33 +831,6 @@ function MembersTab({
   // /:id/reset-password). The old copy promised a logout that the old handler
   // really did perform; both are gone. The link is never shown here — it is a
   // live credential and it belongs only in the member's mailbox.
-  async function sendReset(u: TeamMember) {
-    if (
-      !(await dialog.confirm(
-        `Send a password reset link to ${u.email}?\n\nNothing changes until they click it — their current password and any active sessions keep working. The link expires in 1 hour and can be used once.`
-      ))
-    )
-      return;
-    try {
-      const res = await api.post<{
-        ok: boolean;
-        expires_at: string;
-        email: string;
-        email_sent?: boolean;
-        email_status?: string;
-      }>(`/api/users/${u.id}/reset-password`);
-      if (res.email_sent) {
-        toast.success(`Reset link emailed to ${u.email} — expires in 1 hour`);
-      } else {
-        toast.error(
-          `Email not sent (${res.email_status || "check Settings, Email"}) — nothing was changed on the account`
-        );
-      }
-    } catch (e: any) {
-      toast.error(e?.message || "Failed to send reset");
-    }
-  }
-
   // Admin set / clear a member's POS PIN (backend /api/pos/admin-*-pin/:userId,
   // users.manage-gated). The admin TYPES the 6-digit PIN — a login credential is
   // entered into the tool by the person, not stored or defaulted by us. The
@@ -884,26 +859,6 @@ function MembersTab({
   // Re-send the invite email to a member who hasn't joined yet, keyed by
   // user id (the member row). Reuses the existing invite token — only the
   // email is fired again.
-  async function resendInviteForUser(u: TeamMember) {
-    try {
-      const res = await api.post<{
-        ok: boolean;
-        invite_url: string;
-        email_sent?: boolean;
-        email_status?: string;
-      }>(`/api/users/${u.id}/resend-invite`);
-      if (res.email_sent) {
-        toast.success(`Invitation emailed to ${u.email}`);
-      } else {
-        toast.error(
-          `Email not sent (${res.email_status || "check Settings, Email"}) — use Copy Link on the pending invite instead`
-        );
-      }
-    } catch (e: any) {
-      toast.error(e?.message || "Failed to resend invitation");
-    }
-  }
-
   async function toggleStatus(u: TeamMember) {
     const next = u.status === "active" ? "disabled" : "active";
     const body: Record<string, unknown> = { status: next };
@@ -982,6 +937,7 @@ function MembersTab({
 
   function copyInviteLink(inv: Invitation) {
     const link = inviteLink(inv);
+    if (!link) return;
     navigator.clipboard.writeText(link).then(
       () => toast.success("Invite link copied to clipboard"),
       () => toast.error("Couldn't access clipboard")
@@ -1854,16 +1810,16 @@ function MembersTab({
                     className={resendingId === inv.id ? "animate-spin" : undefined}
                   />
                 </button>
-                <button
+                {inviteLink(inv) && <button
                   onClick={(e) => {
                     e.stopPropagation();
                     copyInviteLink(inv);
                   }}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft/50 hover:text-accent"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 max-sm:h-11 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft/50 hover:text-accent"
                 >
                   <Copy size={12} />
                   Copy Link
-                </button>
+                </button>}
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
@@ -1900,6 +1856,7 @@ function MembersTab({
           onEdit={() => setEditing(viewing)}
           onSendReset={() => sendReset(viewing)}
           onSetPin={() => setPosPin(viewing)}
+          onResetTwoStep={viewing.totp_enabled ? () => resetTwoStep(viewing) : null}
           onResendInvite={() => resendInviteForUser(viewing)}
           onToggleStatus={async () => {
             await toggleStatus(viewing);
@@ -2547,6 +2504,7 @@ function MemberDetail({
   onEdit,
   onSendReset,
   onSetPin,
+  onResetTwoStep,
   onResendInvite,
   onToggleStatus,
   onRemove,
@@ -2563,6 +2521,8 @@ function MemberDetail({
   onEdit: () => void;
   onSendReset: () => void;
   onSetPin?: () => void;
+  /** null when this member has no two-step sign-in to reset. */
+  onResetTwoStep: (() => void) | null;
   onResendInvite: () => void;
   onToggleStatus: () => void | Promise<void>;
   onRemove: () => void | Promise<void>;
@@ -2647,7 +2607,7 @@ function MemberDetail({
       </button>
 
       {/* Tab strip — Overview / Org & Performance. Brands & Commission stays a side-drawer. */}
-      <div className="mb-4 flex items-center gap-1 border-b border-border" role="tablist">
+      <div className="mb-4 flex items-center gap-1 w-fit max-w-full rounded-lg border border-border bg-surface px-1" role="tablist">
         <button
           type="button"
           role="tab"
@@ -2776,6 +2736,11 @@ function MemberDetail({
               {canManage && onSetPin && (
                 <button type="button" onClick={onSetPin} className={actionCls}>
                   <KeyRound size={13} /> Set POS PIN
+                </button>
+              )}
+              {canManage && onResetTwoStep && (
+                <button type="button" onClick={onResetTwoStep} className={actionCls}>
+                  <KeyRound size={13} /> Reset two-step sign-in
                 </button>
               )}
               {canManage && user.status === "invited" && (

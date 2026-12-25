@@ -19,7 +19,9 @@ export type EventType = string;
 /** Every person of the company. `offered` (the project page's rule, routes/renovationProject.ts GET /people) is true
     only for people linked to an active user account; position and department come from that account. Older servers
     send neither, and then every person is offered. */
-export interface BetaBoardPerson { id: number; name: string; roles: string[]; position?: string | null; department?: string | null; offered?: boolean }
+export interface BetaBoardPerson { id: number; name: string; roles: string[]; position?: string | null; department?: string | null; offered?: boolean;
+  /** The person of the account this one reports to (System > Users > Reports to); absent on an older server. */
+  managerPersonId?: number | null }
 export interface BetaBoardRef { id: number; name: string }
 
 export interface BetaBoardAppointment {
@@ -27,6 +29,8 @@ export interface BetaBoardAppointment {
   onDate: string;
   atTime: string | null;
   personId: number | null;
+  /** Everyone going, first pick first (migration 0362); absent from an older server, which sends personId alone. */
+  personIds?: number[];
   withText: string | null;
   /** Who goes, typed in when not picked from the list (migration 0349); absent from an older server. */
   whoText?: string | null;
@@ -58,6 +62,8 @@ export interface BetaBoardProject {
   /** The project's sales order numbers, for the list's search. */
   soDocNos?: string[];
   handoverOn: string | null;
+  /** The day it was handed over; absent from an older server. */
+  handedOverOn?: string | null;
   lead: BetaBoardRef | null;
   /** The first of people3d / people2d. */
   person3d: BetaBoardRef | null;
@@ -72,11 +78,16 @@ export interface BetaBoardProject {
   poDoneOn: string | null;
   files: Array<{ id: number; kind: DesignKind; version: number; submittedOn: string }>;
   notes: Array<{ id: number; kind: DesignKind; notedOn: string; closedOn: string | null; days: number | null }>;
-  reviews: Array<{ fileId: number; sentOn: string | null; approvedOn: string | null }>;
+  reviews: Array<{ fileId: number; sentOn: string | null; resentOn?: string | null; approvedOn: string | null }>;
   appointments: BetaBoardAppointment[];
   payment: BetaBoardPayment;
   /** The newest calendar booking of each work of the list; absent from an older server. */
   works?: Array<{ type: string; onDate: string; atTime: string | null; done?: boolean }>;
+  secondPaymentReceived?: boolean;
+  secondPaymentWaitingFinance?: boolean;
+  skipped?: Partial<Record<DesignKind, string | null>>;
+  pendingAmendmentRequests?: Partial<Record<DesignKind, number>>;
+  remarkCounts?: Partial<Record<DesignKind, number>>;
   /** Sales order lines, and how many still miss a required variant; absent from an older server. */
   variants?: { lines: number; missing: number; pending?: Array<{
     itemCode: string; missing: string[]; id?: string; docNo?: string | null; description?: string | null; category?: string; variants?: Record<string, unknown>;
@@ -91,6 +102,7 @@ export interface BetaBoardEvent {
   type: string;
   note: string | null;
   personId: number | null;
+  personIds?: number[];
   whoText?: string | null;
   done: boolean;
 }
@@ -99,6 +111,7 @@ export interface BetaBoard {
   today: string;
   mePersonId: number | null;
   settings: { design3dDays: number; design2dDays: number; amendmentDays: number };
+  canOverrideDesign?: boolean;
   people: BetaBoardPerson[];
   projects: BetaBoardProject[];
   events: BetaBoardEvent[];
@@ -117,7 +130,8 @@ export interface DesignPatch {
   person2dIds?: number[];
 }
 
-export interface AppointmentBody { onDate: string; atTime: string | null; personId: number | null; withText: string | null; whoText?: string | null }
+/** personIds: everyone going, each with it on their own calendar; whoText: a typed name for someone not on the list. */
+export interface AppointmentBody { onDate: string; atTime: string | null; personIds: number[]; withText: string | null; whoText?: string | null }
 
 export interface EventBody {
   projectId: number | null;
@@ -125,7 +139,7 @@ export interface EventBody {
   atTime: string | null;
   type: EventType;
   note: string | null;
-  personId: number | null;
+  personIds: number[];
   whoText?: string | null;
 }
 
@@ -216,7 +230,7 @@ export const boardApi = {
     return api.get<BetaBoard>(qs ? `${B}/board?${qs}` : `${B}/board`);
   },
   saveDesign: (projectId: number, b: DesignPatch): Ok => api.put<{ ok: true }>(`${B}/projects/${projectId}/design`, b),
-  saveNoteDays: (noteId: number, days: number): Ok => api.put<{ ok: true }>(`${B}/design-notes/${noteId}/days`, { days }),
+  saveNoteDays: (noteId: number, days: number, reason: string): Ok => api.put<{ ok: true }>(`${B}/design-notes/${noteId}/days`, { days, reason }),
   saveAppointment: (projectId: number, kind: AppointmentKind, b: AppointmentBody): Ok =>
     api.put<{ ok: true }>(`${B}/projects/${projectId}/appointments/${kind}`, b),
   appointmentDone: (projectId: number, kind: AppointmentKind): Ok =>
@@ -242,12 +256,12 @@ export interface AmendmentInput {
   defaultDays: number;
 }
 
-/** "+ Amendment": the existing design note, then the round's length when it is not the default. */
-export async function addAmendment(projectId: number, a: AmendmentInput): Promise<void> {
-  const { id } = await simpleApi.addDesignNote(projectId, {
-    kind: a.kind, notedOn: a.startOn, requestedByPersonId: null, requestedByText: null, note: a.note,
+export type AmendmentResult = { status: "opened"; noteId: number } | { status: "requested"; requestId: number };
+
+export function addAmendment(projectId: number, a: AmendmentInput): Promise<AmendmentResult> {
+  return api.post<AmendmentResult>(`${B}/projects/${projectId}/amendments`, {
+    kind: a.kind, notedOn: a.startOn, note: a.note, ...(a.days !== a.defaultDays ? { days: a.days } : {}),
   });
-  if (a.days !== a.defaultDays) await boardApi.saveNoteDays(id, a.days);
 }
 
 export interface AssignInput {

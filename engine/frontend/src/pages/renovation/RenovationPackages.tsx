@@ -2,6 +2,7 @@
    company. Search, kind chips, status filter, the engine table (columns saved per user). New package opens the 5-step
    setup; Save from a sales order opens a sales order to save from. No cost and no margin anywhere in this module. */
 
+import { isBoolean, isString, oneOf, useListMemory } from '../../hooks/useListMemory';
 import { useMemo, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileDown, Plus } from 'lucide-react';
@@ -14,13 +15,13 @@ import { StatCard } from '../../components/StatCard';
 import { ModalOverlay } from '../../components/scm-v2/DocumentRelationshipMapModal';
 import { useAuth } from '../../auth/AuthContext';
 import { refusalOf } from '../../lib/renovation/api';
-import { STATUS_LABEL, usePackages, type PackageKind, type PackageRow, type PackageStatus } from '../../lib/renovation/renovationPackagesApi';
+import { KIND_LABEL, kindHasAreas, STATUS_LABEL, usePackages, type PackageKind, type PackageRow, type PackageStatus } from '../../lib/renovation/renovationPackagesApi';
 import { fmtDate, inputCls, rm } from './shared';
 import { KindPill, PackageStatusPill, SlaPill } from './renovationPackageParts';
 import { cn } from '../../lib/utils';
 
 const COLUMNS: Column<PackageRow>[] = [
-  { key: 'kind', label: 'Type', width: '110px', getValue: (r) => (r.kind === 'KIT' ? 'Kit' : 'Package'), render: (r) => <KindPill kind={r.kind} /> },
+  { key: 'kind', label: 'Type', width: '110px', getValue: (pkg) => KIND_LABEL[pkg.kind], render: (pkg) => <KindPill kind={pkg.kind} /> },
   { key: 'code', label: 'Code', alwaysVisible: true, getValue: (r) => r.code, disableFilter: true, render: (r) => <span className="font-mono font-semibold text-primary">{r.code}</span> },
   { key: 'name', label: 'Name', getValue: (r) => r.name, render: (r) => <span className="font-semibold">{r.name}</span> },
   { key: 'building', label: 'Building', getValue: (r) => r.building || 'Any', render: (r) => <span className="text-ink-secondary">{r.building || 'Any'}</span> },
@@ -35,7 +36,7 @@ const COLUMNS: Column<PackageRow>[] = [
     render: (r) => <span className="whitespace-nowrap text-ink-secondary">{fmtDate(r.updatedAt)}</span> },
 ];
 
-const KIND_FILTERS: Array<{ value: '' | PackageKind; label: string }> = [{ value: '', label: 'All' }, { value: 'PACKAGE', label: 'Package' }, { value: 'KIT', label: 'Kit' }];
+const KIND_FILTERS: Array<{ value: '' | PackageKind; label: string }> = [{ value: '', label: 'All' }, { value: 'PACKAGE', label: 'Package' }, { value: 'KIT', label: 'Kit' }, { value: 'PACKAGE_KIT', label: 'Package and Kit' }];
 
 /** "Save from a sales order": the sales order number to open; the Save as package button waits on its page. */
 function SaveFromSoDialog({ open, onClose }: { open: boolean; onClose: () => void }): ReactElement {
@@ -59,10 +60,10 @@ export function RenovationPackages(): ReactElement {
   const navigate = useNavigate();
   const { can } = useAuth();
   const list = usePackages();
-  const [q, setQ] = useState('');
-  const [kind, setKind] = useState<'' | PackageKind>('');
-  const [status, setStatus] = useState<'' | PackageStatus>('ACTIVE');
-  const [fromSo, setFromSo] = useState(false);
+  const [q, setQ] = useListMemory('packages', 'q', '', isString);
+  const [kind, setKind] = useListMemory<'' | PackageKind>('packages', 'kind', '', oneOf('', 'PACKAGE', 'KIT', 'PACKAGE_KIT'));
+  const [status, setStatus] = useListMemory<'' | PackageStatus>('packages', 'status', 'ACTIVE', oneOf('', 'DRAFT', 'ACTIVE', 'INACTIVE'));
+  const [fromSo, setFromSo] = useListMemory('packages', 'fromSo', false, isBoolean);
   const all = useMemo(() => list.data?.packages ?? [], [list.data]);
   const rows = useMemo(() => {
     const words = q.trim().toLowerCase();
@@ -82,11 +83,11 @@ export function RenovationPackages(): ReactElement {
         primaryAction={canEdit ? <Button variant="primary" icon={<Plus size={14} />} onClick={() => navigate('/scm/renovation/packages/new')}>New package</Button> : undefined}
         actions={canEdit ? <Button variant="secondary" icon={<FileDown size={14} />} onClick={() => setFromSo(true)}>Save from a sales order</Button> : undefined}
       />
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard pending={pending} {...failed} label="Active packages" value={String(active.filter((r) => r.kind === 'PACKAGE').length)} subtitle="Offered in the SO search" rail="bg-primary" active />
-        <StatCard pending={pending} {...failed} label="Active kits" value={String(active.filter((r) => r.kind === 'KIT').length)} subtitle="Kits of a few items" rail="bg-accent" />
-        <StatCard pending={pending} {...failed} label="Used" value={String(all.reduce((s, r) => s + r.used, 0))} subtitle="Variation orders that took one" rail="bg-synced" />
-        <StatCard pending={pending} {...failed} label="No SLA yet" value={String(active.filter((r) => !r.slaSet).length)} subtitle="Active ones without SLA days" tone="error" rail="bg-err" />
+      <div className="mb-3 flex flex-wrap gap-2">
+        <StatCard compact pending={pending} {...failed} label="Active packages" value={String(active.filter((r) => kindHasAreas(r.kind)).length)} subtitle="Offered in the SO search" active />
+        <StatCard compact pending={pending} {...failed} label="Active kits" value={String(active.filter((r) => r.kind === 'KIT').length)} subtitle="Kits of a few items" />
+        <StatCard compact pending={pending} {...failed} label="Used" value={String(all.reduce((s, r) => s + r.used, 0))} subtitle="Variation orders that took one" />
+        <StatCard compact pending={pending} {...failed} label="No SLA yet" value={String(active.filter((r) => !r.slaSet).length)} subtitle="Active ones without SLA days" tone="error" />
       </div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <FilterPills options={KIND_FILTERS.map((f) => ({ ...f, count: pending ? undefined : all.filter((r) => !f.value || r.kind === f.value).length }))} value={kind} onChange={setKind} />

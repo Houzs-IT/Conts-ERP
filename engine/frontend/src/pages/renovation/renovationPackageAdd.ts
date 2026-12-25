@@ -3,30 +3,34 @@
    The blank line the search was typed on gives way. Change picks (replace) first takes out every line of that package. */
 
 import type { DocLine, DocSection } from '../../lib/renovation/api';
+import type { PackageKind } from '../../lib/renovation/renovationPackagesApi';
 import type { PackageAdd } from './renovationPackagePick';
 
 const typedLine = (l: DocLine): boolean => Boolean(l.itemCode || l.description.trim() || l.fromPackageId);
 
 export function withPackageAdd(
-  adds: DocSection[], a: PackageAdd, kind: 'PACKAGE' | 'KIT', at: { sectionIndex: number | null; lineIndex: number | null }, replace: boolean,
+  adds: DocSection[], a: PackageAdd, kind: PackageKind, at: { sectionIndex: number | null; lineIndex: number | null }, replace: boolean,
 ): DocSection[] {
+  const noRoomSections = kind === 'KIT' ? a.sections : kind === 'PACKAGE_KIT' ? a.sections.filter((s) => !s.heading.trim()) : [];
+  const roomSections = kind === 'PACKAGE' ? a.sections : kind === 'PACKAGE_KIT' ? a.sections.filter((s) => s.heading.trim()) : [];
   let cur = adds.map((s, i) => ({
     ...s,
     lines: s.lines.filter((l, j) => !(replace && l.fromPackageId === a.packageId) && !(i === at.sectionIndex && j === at.lineIndex && !typedLine(l))),
   }));
   let target = at.sectionIndex;
-  if (target === null && kind === 'KIT') {
+  if (target === null && noRoomSections.length > 0) {
     for (let i = cur.length - 1; i >= 0; i--) if (cur[i].heading.trim() && cur[i].lines.some(typedLine)) { target = i; break; }
   }
-  if (kind === 'KIT' && target !== null && target < cur.length) {
-    // Picked on a line: the kit's lines go where that line is (in place of a blank one, else right after it), in the
-    // kit's own order; otherwise at the end of the area.
+  if (noRoomSections.length > 0 && target !== null && target < cur.length) {
+    // Picked on a line: the no-room lines go where that line is (in place of a blank one, else right after it), in the
+    // package's own order; otherwise at the end of the area.
     const before = adds[target]?.lines ?? [];
     const onLine = !replace && target === at.sectionIndex && at.lineIndex !== null && at.lineIndex < before.length;
     const pos = onLine ? at.lineIndex! + (typedLine(before[at.lineIndex!]) ? 1 : 0) : Infinity;
-    const kit = a.sections.flatMap((x) => x.lines);
-    cur = cur.map((s, i) => (i === target ? { ...s, lines: [...s.lines.slice(0, pos), ...kit, ...s.lines.slice(pos)] } : s));
-    return cur.filter((s) => s.lines.length > 0);
+    const kitLines = noRoomSections.flatMap((x) => x.lines);
+    cur = cur.map((s, i) => (i === target ? { ...s, lines: [...s.lines.slice(0, pos), ...kitLines, ...s.lines.slice(pos)] } : s));
+    if (roomSections.length === 0) return cur.filter((s) => s.lines.length > 0);
+    return [...cur.filter((s) => s.lines.some(typedLine)), ...roomSections];
   }
   return [...cur.filter((s) => s.lines.some(typedLine)), ...a.sections];
 }

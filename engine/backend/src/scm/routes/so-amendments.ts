@@ -26,9 +26,12 @@ import {
 } from '../shared';
 import { applySoAmendment, reviseBoundPo, ReceivedFloorError } from '../lib/so-revision';
 import { chunkIn } from '../lib/paginate-all';
+import { projectTextBySoDocNo } from '../lib/so-ref-search';
 import { renovationAmendmentChanges } from '../../services/renovation/renovationVoChangeRead';
 import { voListDetails, type VoListDetail } from '../../services/renovation/renovationVoListRead';
-import { raisePoFollowUps } from '../lib/amendment-po-followup';
+import { raisePoFollowUps, type PoFollowUpResult } from '../lib/amendment-po-followup';
+import { poAmendmentAppliesOnRaise } from '../lib/renovation-vo-rule';
+import { approvePoAmendmentHandler } from './po-amendments';
 import { DESK, judgeLaneHandover, judgeLaneMove } from '../lib/amendment-lane-handover';
 import { countCancelRequestsAwaitingSigner } from '../lib/cancel-pending-count';
 import { approveKeysFor } from '../shared/document-cancel';
@@ -302,8 +305,10 @@ soAmendments.get('/', async (c) => {
   const sb = c.get('supabase');
   // scopeToCompany: isolate the list to the active company (mig 0080 company_id);
   // no-op pre-activation so single-company Houzs is unchanged.
-  const { data, error } = await scopeToCompany(sb.from('so_amendments')
-    .select('id, so_doc_no, amendment_no, status, lane, reason, lane_flag_note, requested_by, resolution, created_at, updated_at'), c)
+  const soDocNoFilter = c.req.query('soDocNo')?.trim();
+  const amendmentQuery = scopeToCompany(sb.from('so_amendments')
+    .select('id, so_doc_no, amendment_no, status, lane, reason, lane_flag_note, requested_by, resolution, created_at, updated_at'), c);
+  const { data, error } = await (soDocNoFilter ? amendmentQuery.eq('so_doc_no', soDocNoFilter) : amendmentQuery)
     .order('created_at', { ascending: false })
     .limit(500);
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
@@ -390,6 +395,13 @@ soAmendments.get('/', async (c) => {
       refBySo.set(so.doc_no, so);
     }
   }
+  /* The order's project, for the list search (owner, 24 Nov 2026). Search help only, so a failed read leaves it blank. */
+  let projectBySo = new Map<string, string>();
+  try {
+    projectBySo = await projectTextBySoDocNo(sb, c, allDocNos);
+  } catch (e) {
+    console.warn('[so-amendments] project names skipped', e instanceof Error ? e.message : e);
+  }
   /* What each renovation VO changed (owner, 6 Nov 2026). Never blocks the queue: a row with no `vo` shows dashes. */
   let voById = new Map<string, VoListDetail>();
   try {
@@ -405,6 +417,7 @@ soAmendments.get('/', async (c) => {
       bound_pos: r.so_doc_no ? (boundBySo.get(r.so_doc_no) ?? []) : [],
       so_ref: so?.ref ?? null,
       so_customer_so_no: so?.customer_so_no ?? null,
+      so_project: r.so_doc_no ? (projectBySo.get(r.so_doc_no) ?? null) : null,
     };
   });
   return c.json({ amendments });
@@ -1026,6 +1039,7 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
      the apply is reviseBoundPo scoped to that one PO. DELIVERY lane and legacy
      rows never reach this: DELIVERY never touches a PO, legacy uses approve-po. */
   let poFollowUps: Awaited<ReturnType<typeof raisePoFollowUps>> = { followUps: [], warnings: [] };
+  let unconfirmedFollowUps: PoFollowUpResult['followUps'] = [];
   if (lane === 'LINES') {
     poFollowUps = await raisePoFollowUps(sb, c, {
       soAmendmentId: amendment.id,
@@ -1034,6 +1048,23 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
       reason: amendment.reason ?? null,
       requesterStaffId: await gateActorStaffId(sb, c.get('houzsUser')?.id, user.id),
     });
+    const appliedFollowUpIds = new Set<string>();
+    if (poAmendmentAppliesOnRaise()) {
+      for (const followUp of poFollowUps.followUps) {
+        const applied = await approvePoAmendmentHandler(c, sb, { id: followUp.amendmentId, onRaise: true });
+        if (applied.ok) {
+          appliedFollowUpIds.add(followUp.amendmentId);
+          continue;
+        }
+        // A 5xx may fail after partial PO writes; returning it rolls back the whole SO transaction.
+        if (applied.status >= 500) return applied;
+        const failure = await applied.json().catch(() => ({})) as { reason?: string; message?: string; error?: string };
+        poFollowUps.warnings.push(
+          `${followUp.amendmentNo} (${followUp.poNumber}) could not be applied automatically: ${failure.reason ?? failure.message ?? failure.error ?? 'unknown reason'}; open it in PO amendments`,
+        );
+      }
+    }
+    unconfirmedFollowUps = poFollowUps.followUps.filter((f) => !appliedFollowUpIds.has(f.amendmentId));
     await recordSoAudit(sb, {
       docNo: amendment.so_doc_no,
       action: 'AMENDMENT_PO_FOLLOWUP_RAISED',
@@ -1044,7 +1075,7 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
         ...(poFollowUps.warnings.length ? [{ field: 'needs_attention', to: poFollowUps.warnings.join(' | ') }] : []),
       ],
       note: poFollowUps.followUps.length
-        ? `Follow-up PO amendment(s) raised for purchasing to confirm: ${poFollowUps.followUps.map((f) => `${f.amendmentNo} (${f.poNumber})`).join('; ')}`
+        ? `Follow-up PO amendment(s) raised: ${poFollowUps.followUps.map((f) => `${f.amendmentNo} (${f.poNumber})${appliedFollowUpIds.has(f.amendmentId) ? ' applied' : ' for purchasing to confirm'}`).join('; ')}`
         : 'No PO follow-up needed for this amendment.',
     });
   }
@@ -1081,7 +1112,7 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
     const audience = await resolvedAmendmentAudience(sb, c, amendment);
     const actorUserId = c.get('houzsUser')?.id ?? null;
     const actorLabel = c.get('houzsUser')?.name ?? actorName(user);
-    const followUps = poFollowUps.followUps.map((f) => ({
+    const followUps = unconfirmedFollowUps.map((f) => ({
       amendmentNo: f.amendmentNo,
       poNumber: f.poNumber,
     }));

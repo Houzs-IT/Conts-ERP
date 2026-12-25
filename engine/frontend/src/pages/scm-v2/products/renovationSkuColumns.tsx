@@ -1,6 +1,7 @@
 /* Columns and small cells of the renovation SKU Master: photo, code, name,
    group, sub-category, unit, main supplier (the default PO party) and status.
    Photos are optional (owner, 20 Oct 2026): a SKU with none shows a blank thumb. */
+import { skuBrandingLabel } from '../../../vendor/scm/lib/mfg-products-queries';
 import { costMarker } from '../costMarker';
 import { ImageOff } from 'lucide-react';
 import type { Column } from '../../../components/DataTable';
@@ -53,7 +54,8 @@ export function renovationSkuColumns(opts: {
     { key: 'name', label: 'Description', exportLabel: 'name', width: '260px', getValue: (r) => r.name, render: (r) => <span className="text-[13px]">{r.name}</span> },
     { key: 'group', label: 'Group', exportLabel: 'category', exportValue: (r) => r.category, width: '120px', getValue: (r) => groupLabel(r), render: (r) => groupLabel(r) },
     { key: 'sub', label: 'Sub-category', exportLabel: 'sub_category', exportValue: (r) => r.sub_category ?? '', width: '170px', getValue: (r) => subLabel(r.sub_category), render: (r) => subLabel(r.sub_category) || <span className="text-ink-muted">—</span> },
-    { key: 'uom', label: 'Unit', exportLabel: 'uom', exportValue: (r) => r.uom ?? 'UNIT', width: '90px', getValue: (r) => uomPrint(r.uom ?? 'UNIT'), render: (r) => uomPrint(r.uom ?? 'UNIT') },
+    { key: 'company', label: 'Branding', exportLabel: 'branding', exportValue: (r) => skuBrandingLabel(r.companySide), width: '130px', getValue: (r) => skuBrandingLabel(r.companySide), render: (r) => skuBrandingLabel(r.companySide) },
+    { key: 'uom', label: 'UOM', exportLabel: 'uom', exportValue: (r) => r.uom ?? 'UNIT', width: '90px', getValue: (r) => uomPrint(r.uom ?? 'UNIT'), render: (r) => uomPrint(r.uom ?? 'UNIT') },
     {
       key: 'main',
       label: 'Main supplier',

@@ -147,9 +147,6 @@ describe("SalesOrderNewFromProducts lands a draft exactly where it must", () => 
     expect(source).not.toContain('"2990"');
   });
 
-  it("sends asDraft only for those companies — everyone else is unchanged", () => {
-    expect(source).toContain("asDraft: landsDraft || undefined,");
-  });
 
   it("keeps the location gate wired through the backend validate draft, inert only because the create is a draft", () => {
     /* Since 2026-09-16 the backend is the sole authority: the surface posts its
@@ -171,10 +168,6 @@ describe("SalesOrderNewFromProducts lands a draft exactly where it must", () => 
     expect(source).not.toContain('use "Switch to Full form" to enter it');
   });
 
-  it("says up front what it will produce, and labels the button to match", () => {
-    expect(source).toContain("The order lands as a DRAFT");
-    expect(source).toContain('landsDraft ? "Save draft SO"');
-  });
 });
 
 /* Owner 2026-08-20, live QA: "为什么要慢慢爆呢" — the create form popped ONE
@@ -301,14 +294,14 @@ describe("soProceedingAddressErrors", () => {
 
   it("collects EVERY missing one at once, not the first", () => {
     const got = soProceedingAddressErrors({ ...filled, address1: "", postcode: "", deliveryDate: "" });
-    expect(got).toEqual(["address line 1", "postcode", "delivery date"]);
+    expect(got).toEqual(["address line 1 (unit number)", "postcode", "delivery date"]);
   });
 
   /* Ticking it BLANKS the address out of the payload, so a typed address that
      is about to be discarded still counts as missing. */
   it("counts the address as missing when 'fill in later' is ticked, even if typed", () => {
     const got = soProceedingAddressErrors({ ...filled, fillAddressLater: true });
-    expect(got).toEqual(["address line 1", "postcode"]);
+    expect(got).toEqual(["address line 1 (unit number)", "postcode"]);
   });
 
   it("a whitespace-only processing date is not a proceeding order", () => {

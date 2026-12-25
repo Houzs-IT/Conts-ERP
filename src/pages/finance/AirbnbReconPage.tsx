@@ -30,7 +30,7 @@ import { useUrlState, MonthStepper, shiftMonth } from './listKit';
  *  statement, the company income with its type), or keeps it as it is; lines that only record company income can be
  *  confirmed together. A confirmation is undone while the statements it touched are open. */
 
-type Rule = 'R1' | 'R2' | 'R3' | 'R4' | 'R5' | 'R6' | 'R7' | 'R8' | 'R9' | 'R10' | 'R11' | 'R12' | 'R13' | 'R99';
+type Rule = 'R1' | 'R2' | 'R3' | 'R4' | 'R5' | 'R6' | 'R7' | 'R8' | 'R9' | 'R10' | 'R11' | 'R12' | 'R13' | 'R14' | 'R15' | 'R99';
 type IncomeKind = 'additional_charge' | 'recovered' | 'cancelled_paid' | 'aircover';
 interface Stay { id: string; unit: string; guest: string | null; checkIn: string; checkOut: string; state: string; net: number }
 interface Choice { typeId: string | null; subTypeId: string | null }
@@ -51,8 +51,8 @@ interface Line {
   newAmount: number | null; suggestion: string; income: Income[]; needsConfirm: boolean;
   guest: string | null; listing: string | null; startDate: string | null; endDate: string | null; nights: number | null;
   stays: Stay[]; found: boolean; cancelled: boolean; systemNet: number | null;
-  payments: { id: string; date: string; amount: number; inMonth: boolean }[];
-  reservation: number; adjustment: number; extra: number; aircover: number; difference: number | null;
+  payments: { id: string; date: string; amount: number; inMonth: boolean; recorded?: boolean }[];
+  reservation: number; adjustment: number; extra: number; aircover: number; cancellationFee: number; difference: number | null;
   decision?: Decision | null; preview?: Preview | null; previewSet?: Preview | null; bulk?: boolean;
   /** Months of this line's stays whose income is locked for their unit (Owner statement close). */
   lockedMonths?: string[];
@@ -66,9 +66,9 @@ interface Payload {
   months?: { month: string; lines: number }[];
   files?: { id: string; fileName: string; lines: number; added: number; duplicates: number; uploadedAt: string; uploadedBy: string | null }[];
   lines?: Line[]; summary?: RuleTotal[];
-  totals?: { bank: number; money: number; reservations: number; adjustments: number; resolutions: number; income: Record<IncomeKind, number>; needsConfirm: number };
+  totals?: { bank: number; money: number; reservations: number; adjustments: number; resolutions: number; cancellationFees: number; income: Record<IncomeKind, number>; needsConfirm: number };
   recordedIncome?: Recorded[];
-  payouts?: { id: string; date: string; arrivingBy: string | null; details: string | null; referenceCode: string | null; paidOut: number }[];
+  payouts?: { id: string; date: string; arrivingBy: string | null; details: string | null; referenceCode: string | null; paidOut: number; journal?: { jeNo: string } | null }[];
   loose?: { id: string; date: string; type: string; details: string | null; amount: number }[];
 }
 interface UploadAnswer { files: { name: string; lines: number; added: number; duplicates: number }[]; added: number; duplicates: number; months: { month: string; lines: number }[] }
@@ -79,11 +79,11 @@ interface IncomeRow extends Income { rowKey: string; code: string; rule: Rule; u
 /** Equal is good, waiting is neutral, a change to make is a warning, a reservation not found or not understood is critical. */
 const RULE_TONE: Record<Rule, AnyTone> = {
   R1: 'success', R2: 'gold', R3: 'neutral', R4: 'gold', R5: 'info', R6: 'neutral', R7: 'warning', R8: 'warning',
-  R9: 'critical', R10: 'gold', R11: 'critical', R12: 'neutral', R13: 'gold', R99: 'critical',
+  R9: 'critical', R10: 'gold', R11: 'critical', R12: 'neutral', R13: 'gold', R14: 'warning', R15: 'neutral', R99: 'critical',
 };
 /** "To confirm" opens on what needs a decision: not found or not understood, then amounts to change, then company
  *  income only, then confirm-only lines. */
-const RULE_FIRST: Rule[] = ['R99', 'R9', 'R11', 'R4', 'R10', 'R8', 'R7', 'R2', 'R3', 'R5', 'R13', 'R6', 'R1', 'R12'];
+const RULE_FIRST: Rule[] = ['R99', 'R9', 'R11', 'R4', 'R10', 'R8', 'R14', 'R7', 'R2', 'R3', 'R15', 'R5', 'R13', 'R6', 'R1', 'R12'];
 const KIND_TONE: Record<IncomeKind, AnyTone> = { additional_charge: 'info', recovered: 'gold', cancelled_paid: 'warning', aircover: 'neutral' };
 const ACTION: Record<Line['action'], string> = { none: 'Nothing to change', set_amount: 'Set the amount', cancel: 'Mark cancelled', check: 'Look by hand', wait: 'Wait for a later file' };
 /** What the rules give each system type (migration 0259), shown where finance keeps the types. */
@@ -95,7 +95,9 @@ const SYSTEM_TEXT: Record<string, string> = {
 };
 const money = (sen: number | null | undefined) => (sen == null ? '–' : rm(sen));
 const signed = (sen: number) => (sen < 0 ? `−${rm(-sen)}` : rm(sen));
-const paymentsText = (l: Line) => l.payments.map(p => `${dateShort(p.date)} ${rm(p.amount)}${p.inMonth ? '' : ` (${monthLabel(p.date)})`}`).join('; ');
+const paymentsText = (l: Line) => l.payments.map(p => (p.recorded
+  ? `${rm(p.amount)} (already in the system)`
+  : `${dateShort(p.date)} ${rm(p.amount)}${p.inMonth ? '' : ` (${monthLabel(p.date)})`}`)).join('; ');
 const unitsOf = (l: Line) => [...new Set(l.stays.map(s => s.unit))].join(', ');
 const monthsText = (months: string[]) => months.map(m => monthLabel(m)).join(' and ');
 
@@ -249,7 +251,7 @@ export default function AirbnbReconPage() {
                     ? (incomeTotal ? `${rm(recordedTotal)} recorded · ${rm(incomeTotal - recordedTotal)} to confirm` : 'None this month')
                     : (Object.keys(t.income) as IncomeKind[]).filter(k => t.income[k]).map(k => `${data.incomeKinds?.[k] ?? k} ${rm(t.income[k])}`).join(' · ') || 'None this month'} />
               </StatRow>
-              <ByRule summary={data.summary ?? []} active={ruleFilter} onRule={r => url.set({ rule: r === ruleFilter ? null : r, view: view === 'income' || view === 'bank' ? 'all' : view === 'confirm' ? null : view })} />
+              <ByRule summary={data.summary ?? []} fees={t.cancellationFees} active={ruleFilter} onRule={r => url.set({ rule: r === ruleFilter ? null : r, view: view === 'income' || view === 'bank' ? 'all' : view === 'confirm' ? null : view })} />
               <Tabs<View> label="Which lines" value={view} onChange={v => url.set({ view: v === 'confirm' ? null : v })} className="self-start"
                 options={[
                   { value: 'confirm', label: `To confirm (${count(open.length)})` },
@@ -263,7 +265,7 @@ export default function AirbnbReconPage() {
               )}
               {view === 'income' ? <IncomeTable rows={income} kinds={data.incomeKinds} typeName={typeName} ready={!!data.confirmReady} ruleText={ruleText} month={month}
                   onTypes={data.confirmReady ? () => setTypesOpen(true) : undefined} />
-                : view === 'bank' ? <BankTable payouts={data.payouts ?? []} loose={data.loose ?? []} month={month} />
+                : view === 'bank' ? <BankTable payouts={data.payouts ?? []} loose={data.loose ?? []} month={month} onPosted={reload} />
                 : <BookingTable key={view} rows={shownLines} ruleText={ruleText} month={month} view={view} typeName={typeName}
                     onOpen={mayConfirm && view === 'confirm' ? l => { if (l.preview) setConfirming(l); } : undefined}
                     onUndo={mayConfirm ? undo : undefined}
@@ -307,7 +309,7 @@ function Files({ files }: { files: NonNullable<Payload['files']> }) {
   );
 }
 
-function ByRule({ summary, active, onRule }: { summary: RuleTotal[]; active: string; onRule: (r: Rule) => void }) {
+function ByRule({ summary, fees, active, onRule }: { summary: RuleTotal[]; fees: number; active: string; onRule: (r: Rule) => void }) {
   const total = summary.reduce((a, s) => ({ count: a.count + s.count, system: a.system + s.system, airbnb: a.airbnb + s.airbnb, difference: a.difference + s.difference }), { count: 0, system: 0, airbnb: 0, difference: 0 });
   const cell = 'py-1.5 px-2 text-right tabular-nums whitespace-nowrap';
   return (
@@ -343,6 +345,7 @@ function ByRule({ summary, active, onRule }: { summary: RuleTotal[]; active: str
           </tbody>
         </table>
       </div>
+      {fees < 0 && <p className="m-0 mt-2 text-meta text-muted-ink">Host cancellation fees: {rm(-fees)}, after anything Airbnb refunded. The company pays them, not the owners.</p>}
     </SectionCard>
   );
 }
@@ -417,6 +420,10 @@ function BookingTable({ rows, ruleText, month, view, filter, typeName, onOpen, o
     },
     { key: 'adjustment', label: 'Taken back (RM)', type: 'money', align: 'right', width: 110, value: l => l.adjustment || null },
     { key: 'extra', label: 'Extra and AirCover (RM)', type: 'money', align: 'right', width: 120, value: l => l.extra + l.aircover || null },
+    {
+      key: 'cancellationFee', label: 'Cancellation fee (RM)', type: 'money', align: 'right', width: 120, value: l => l.cancellationFee || null,
+      title: 'Host cancellation fees Airbnb charged, less any it refunded: the company pays them, not the owner',
+    },
     { key: 'action', label: 'To do', value: l => ACTION[l.action], width: 140, hidden: true },
     ...(onOpen && view === 'confirm' ? [{
       key: 'open', label: '', width: 110, sortable: false, noExport: true, hideable: false,
@@ -766,20 +773,35 @@ function TypeForm({ value, onClose, onSaved }: {
   );
 }
 
-function BankTable({ payouts, loose, month }: { payouts: NonNullable<Payload['payouts']>; loose: NonNullable<Payload['loose']>; month: string }) {
+function BankTable({ payouts, loose, month, onPosted }: { payouts: NonNullable<Payload['payouts']>; loose: NonNullable<Payload['loose']>; month: string; onPosted: () => void }) {
+  const [open, setOpen] = useState<NonNullable<Payload['payouts']>[number] | null>(null);
+  /* Whether each transfer's journal entry is made yet (finance, 21 Dec 2026: "display a status if the journal entry is
+     created for that payout"), and a switch to see only the ones still to do. */
+  const [toDoOnly, setToDoOnly] = useState(false);
   const total = payouts.reduce((n, p) => n + p.paidOut, 0);
+  const made = payouts.filter(p => p.journal).length;
+  const toDo = payouts.length - made;
+  const shown = toDoOnly ? payouts.filter(p => !p.journal) : payouts;
   const columns: Column<NonNullable<Payload['payouts']>[number]>[] = [
     { key: 'date', label: 'Date', type: 'date', value: p => p.date, phone: 'title', width: 110 },
     { key: 'arrivingBy', label: 'Arriving by', type: 'date', value: p => p.arrivingBy, width: 110 },
     { key: 'details', label: 'Details', value: p => p.details, width: 260 },
     { key: 'reference', label: 'Reference', value: p => p.referenceCode, width: 160 },
+    { key: 'journal', label: 'Journal entry', value: p => p.journal?.jeNo ?? 'Not created', width: 140,
+      render: p => p.journal ? <StatusBadge tone="success" label={p.journal.jeNo} size="sm" /> : <StatusBadge tone="neutral" outline label="Not created" size="sm" /> },
     { key: 'paidOut', label: 'Paid out (RM)', type: 'money', align: 'right', value: p => p.paidOut, phone: 'right', width: 120 },
   ];
   return (
     <div className="flex flex-col gap-3">
-      <DataTable id="airbnb-recon.bank" urlPrefix="p" columns={columns} rows={payouts} rowKey={p => p.id} exportName={`airbnb-bank-transfers-${month}`}
-        above={<div className="px-4 py-2 text-meta text-muted-ink">{plural(payouts.length, 'transfer')}, total <span className="font-semibold text-ink tabular-nums">{rm(total)}</span>.</div>}
-        noun={['transfer', 'transfers']} empty={{ title: 'No bank transfers this month.' }} />
+      <DataTable id="airbnb-recon.bank" urlPrefix="p" columns={columns} rows={shown} rowKey={p => p.id} exportName={`airbnb-bank-transfers-${month}`}
+        above={<div className="px-4 py-2 text-meta text-muted-ink flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span>{plural(payouts.length, 'transfer')}, total <span className="font-semibold text-ink tabular-nums">{rm(total)}</span>.
+            {payouts.length > 0 && <> Journal entry made for <span className="font-semibold text-ink tabular-nums">{count(made)}</span>, <span className="font-semibold text-ink tabular-nums">{count(toDo)}</span> still to do.</>}</span>
+          {(toDo > 0 || toDoOnly) && <Button size="sm" variant={toDoOnly ? 'primary' : 'secondary'} onClick={() => setToDoOnly(v => !v)}>
+            {toDoOnly ? 'Show every transfer' : 'Show only the ones still to do'}</Button>}
+        </div>}
+        noun={['transfer', 'transfers']} empty={{ title: 'No bank transfers this month.' }} onRowClick={setOpen} />
+      {open && <PayoutJournal payout={open} onClose={() => setOpen(null)} onPosted={onPosted} />}
       {loose.length > 0 && (
         <SectionCard title="Lines with no confirmation code">
           <ul className="m-0 pl-4 text-copy">
@@ -788,5 +810,94 @@ function BankTable({ payouts, loose, month }: { payouts: NonNullable<Payload['pa
         </SectionCard>
       )}
     </div>
+  );
+}
+
+interface JournalPlan {
+  payoutId: string; date: string; paidOut: number; docNo: string; mayPost: boolean;
+  journal: { jeNo: string; totalSen: number; postedAt: string } | null;
+  ready: boolean; reason: string | null;
+  lines: { accountCode: string; debitSen: number; creditSen: number; notes: string; key: string; unit: string | null }[];
+}
+
+/** One bank transfer's journal entry (finance, 18 Dec 2026: the button in the payout's popup): the lines it posts, each
+ *  booking's with its unit, and the button, once every line in the transfer is settled; the entry's number once it is
+ *  made. The system makes it by itself at the next confirm or upload in the month (finance, 21 Dec 2026), so the button
+ *  is for one that has to go at once. */
+function PayoutJournal({ payout, onClose, onPosted }: { payout: NonNullable<Payload['payouts']>[number]; onClose: () => void; onPosted: () => void }) {
+  const toast = useToast();
+  const { data, loading, error, reload } = useApi<JournalPlan>(`/airbnb-recon/journal?payoutId=${encodeURIComponent(payout.id)}`);
+  const [busy, setBusy] = useState(false);
+  const debit = (data?.lines ?? []).reduce((n, l) => n + l.debitSen, 0);
+  const credit = (data?.lines ?? []).reduce((n, l) => n + l.creditSen, 0);
+
+  async function post() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const out = await api.post<{ jeNo: string }>('/airbnb-recon/journal', { payoutId: payout.id });
+      toast({ tone: 'success', title: `Journal entry ${out.jeNo} made.` });
+      reload();
+      onPosted();
+    } catch (err) {
+      notifyFailure(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const posted = data?.journal ?? null;
+  return (
+    <Modal title={`Airbnb payout ${date(payout.date)}`} sub={`${rm(payout.paidOut)}${payout.referenceCode ? ` · ${payout.referenceCode}` : ''}`} width={760} onClose={onClose} busy={busy}
+      footer={<>
+        <Button size="sm" variant="secondary" type="button" onClick={onClose} disabled={busy} disabledReason="Working on it.">Close</Button>
+        {data && !posted && data.mayPost && (
+          <Button size="sm" variant="primary" onClick={post} loading={busy} disabled={!data.ready}
+            disabledReason={data.reason ?? 'Not ready yet.'}>Create journal entry</Button>
+        )}
+      </>}>
+      {loading && !data ? <TableSkeleton rows={4} />
+        : error && !data ? <p className="m-0 text-copy text-muted-ink">{error}</p>
+        : data && <>
+          {posted
+            ? <p className="m-0 text-copy">In the books as <span className="font-semibold">{posted.jeNo}</span>, made {dateTime(posted.postedAt)}.</p>
+            : !data.ready
+              ? <p className="m-0 text-copy text-muted-ink">No journal entry yet. {data.reason}</p>
+              : <p className="m-0 text-copy text-muted-ink">The journal entry this transfer makes, dated {date(data.date)}. The system makes it at the next confirm or upload in this month, or create it now.</p>}
+          {data.ready && !posted && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-copy border-collapse">
+                <thead>
+                  <tr className="text-meta text-muted-ink text-left [border-bottom:1px_solid_var(--color-line-soft)]">
+                    <th className="py-2 pr-3 font-medium">Account</th>
+                    <th className="py-2 pr-3 font-medium">Unit</th>
+                    <th className="py-2 pr-3 font-medium">Description</th>
+                    <th className="py-2 pr-3 font-medium text-right">Debit</th>
+                    <th className="py-2 font-medium text-right">Credit</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.lines.map((l, n) => (
+                    <tr key={n} className="[border-bottom:1px_solid_var(--color-line-soft)] align-top">
+                      <td className="py-2 pr-3 font-semibold whitespace-nowrap">{l.accountCode}</td>
+                      <td className="py-2 pr-3 whitespace-nowrap">{l.unit ?? ''}</td>
+                      <td className="py-2 pr-3">{l.notes}</td>
+                      <td className="py-2 pr-3 text-right tabular-nums whitespace-nowrap">{l.debitSen ? rm(l.debitSen) : ''}</td>
+                      <td className="py-2 text-right tabular-nums whitespace-nowrap">{l.creditSen ? rm(l.creditSen) : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="font-semibold">
+                    <td className="py-2 pr-3" colSpan={3}>Total</td>
+                    <td className="py-2 pr-3 text-right tabular-nums whitespace-nowrap">{rm(debit)}</td>
+                    <td className="py-2 text-right tabular-nums whitespace-nowrap">{rm(credit)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </>}
+    </Modal>
   );
 }

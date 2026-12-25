@@ -48,6 +48,7 @@ import { recomputePcoReceived } from './purchase-consignment-receives';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY,
   isCrossCompanySource, crossCompanyConversionBlocked } from '../lib/companyScope';
+import { PURCHASE_CONSIGNMENT_RETURN_DOC, resolveDocId } from '../lib/doc-ref';
 import { unlinkedEditRefusal } from '../lib/unlinked-line-edit-guard';
 
 export const purchaseConsignmentReturns = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -204,8 +205,8 @@ async function resyncPcReturnInventory(sb: any, returnId: string, performedBy: s
      Best-effort. */
   if (res.ok) await reconcileUncostedAfterIn(sb, writes, performedBy);
   try {
-    const { recomputeSoStockAllocation } = await import('../lib/so-stock-allocation');
-    await recomputeSoStockAllocation(sb);
+    const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
+    await queueAllocationRecompute(sb, 'purchase-consignment-returns');
   } catch { /* best-effort */ }
   return res.ok ? [] : [res.reason ?? 'PC return inventory resync failed'];
 }
@@ -373,7 +374,10 @@ purchaseConsignmentReturns.get('/returnable-receive-lines', async (c) => {
 });
 
 purchaseConsignmentReturns.get('/:id', async (c) => {
-  const sb = c.get('supabase'); const id = c.req.param('id');
+  const sb = c.get('supabase');
+  const resolved = await resolveDocId(PURCHASE_CONSIGNMENT_RETURN_DOC, c.req.param('id'), (q) => scopeToCompany(q, c), sb);
+  if (!resolved.ok) return c.json(resolved.body, resolved.status);
+  const id = resolved.id;
   const [h, i] = await Promise.all([
     scopeToCompany(sb.from('purchase_consignment_returns')
       .select(`${HEADER}, supplier:suppliers(id, code, name, contact_person, phone, email, address), purchase_consignment_order:purchase_consignment_orders(id, pc_number), pc_receive:purchase_consignment_receives(id, receive_number)`)

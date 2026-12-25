@@ -12,10 +12,12 @@ import { useFabricLibrary } from "../lib/queries";
 import type { FabricColourRow } from "../lib/fabric-queries";
 import { sortByNumeric } from "../lib/sort-options";
 import { FabricColourCombobox, VariantSelect } from "./SoLineCard";
+import { CurtainExtraFabrics } from "./CurtainExtraFabrics";
+import { extraFabricCodesOf } from "../lib/variant-editor-groups";
 import styles from "./SoLineCard.module.css";
 
 /** The variant categories that have pickers on the SO line (SoLineCard hasVariants). */
-export const PICKER_CATEGORIES = ["sofa", "bedframe", "fabric_accessory"] as const;
+export const PICKER_CATEGORIES = ["sofa", "bedframe", "fabric_accessory", "curtain"] as const;
 export const hasVariantPickers = (category: string | null | undefined): boolean =>
   (PICKER_CATEGORIES as readonly string[]).includes(String(category ?? "").toLowerCase());
 
@@ -59,6 +61,16 @@ export function RenovationVariantPicker({ category, itemCode, variants, onPatch 
     <div className={styles.variants}>
       <div className={styles.variantsGrid}>
         {fabric}
+        {cat === "curtain" && (
+          <CurtainExtraFabrics
+            codes={extraFabricCodesOf(variants)}
+            onChangeCodes={(codes) => patch({ extraFabricCodes: codes })}
+            renderPicker={(code, onPick, label) => (
+              <FabricColourCombobox label={label} value={code} pool={allowOpts?.fabrics ?? null} inactiveCodes={NO_INACTIVE}
+                itemCode={itemCode || null} onSelect={(colour) => onPick(colour.colourId)} />
+            )}
+          />
+        )}
         {cat === "bedframe" && (
           <>
             <VariantSelect label="Gaps" value={v("gap")}

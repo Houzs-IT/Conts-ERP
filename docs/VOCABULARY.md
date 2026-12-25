@@ -113,12 +113,12 @@ one place they live.
 | Line on the report | Use exactly | Do not use | What it means |
 |---|---|---|---|
 | Heading | **Gross Income** | gross booking value, revenue, earnings (on owner screens) | What the unit's stays earned this month. |
-| Its line | **Hospitality Income** ("29 nights, 96.67%") | room revenue, accommodation revenue | Host payouts for nights in this month. **Monthly Rent** for a long-term let. |
+| Its line | **Hospitality Income** ("29 nights, 96.67%") | room revenue, accommodation revenue | Host payouts for nights in this month. **Monthly Rent** for a long-term let, and for a managed unit whose rent we collect; **Operator Share of the Rent** when its owner collects it. |
 | Heading | **Expense Deduction** | costs, charges, expenses (on the statement) | What is taken off before the operator's share. |
 | Lines | **Basic Cleaning Fee, Deep Cleaning Fee, Electricity Usage, Water Usage, Wi-Fi Subscription Fee, IndahWater Usage, Additional Deduction, Miscellaneous Charges** | housekeeping, cleaning (alone), internet, utilities, sewerage, maintenance (as a line) | One fixed name per kind. Repairs go under Additional Deduction with their own detail line. |
 | Sum | **Total Deduction** | total deductions, total costs | |
 | Subtotal | **Net Income Before Deduct Management Fees** (short form **Net Income**) | net (alone) | Gross Income less Total Deduction. |
-| Operator | **15% To Operator** | management fee, management share, company share, commission | The operator's share (decision 8). |
+| Operator | **15% To Operator** | management fee, management share, company share, commission | The operator's share (decision 8). On a rent: **5% To Operator (of the rent)**. |
 | Subtotal | **Payout Before O2 Adjustment** | | Only when there are owner adjustments (decision 9). |
 | Owner's own items | **Owner Adjustments** (each with its own text, e.g. "Maintenance Fee Sept 26") | O2, owner credit, owner charge | Credits and charges after the operator's share. |
 | Fixed-rent contracts | **Fixed Rent, Minimum Guarantee Top-up, Fixed Rent Top-up** | guarantee pool, top up | |

@@ -10,9 +10,10 @@ type Db = any;
 
 export type FixedKey = 'rental_general' | 'dreamcrafter' | 'theconts' | 'company';
 export type SubDepartment = {
-  id: string; department: Department; name: string; fixedKey: FixedKey | null; staffDepartmentId: string | null; active: boolean; sort: number;
+  id: string; department: Department; name: string; fixedKey: FixedKey | null; staffDepartmentId: string | null; active: boolean; sort: number; renoReview: boolean;
 };
 export type RenoKind = 'RENOVATION' | 'INHOUSE_RENOVATION';
+export const UNDEFINED_COLUMN = '42703';
 
 /** The built-in row each department's lines without a sub-department read as. */
 const DEFAULT_KEY: Record<Department, FixedKey> = { rental: 'rental_general', supply: 'dreamcrafter', shared: 'company' };
@@ -21,15 +22,26 @@ export const RENO_KIND_OF: Partial<Record<FixedKey, RenoKind>> = { dreamcrafter:
 
 /** The company's list, retired rows included: by department (Rental, Renovation, Company), then order, then name. */
 export async function loadSubDepartments(sb: Db, companyId: number): Promise<{ ok: true; list: SubDepartment[] } | { ok: false; error: string }> {
-  const { data, error } = await sb.from('acc_sub_departments').select('id, department, name, fixed_key, staff_department_id, active, sort').eq('company_id', companyId);
+  const cols = 'id, department, name, fixed_key, staff_department_id, active, sort';
+  let { data, error } = await sb.from('acc_sub_departments').select(`${cols}, reno_review`).eq('company_id', companyId);
+  /* Before migration 0379 runs the column is missing (42703): read the list without it, so nothing waits for review yet. */
+  if (error?.code === UNDEFINED_COLUMN) ({ data, error } = await sb.from('acc_sub_departments').select(cols).eq('company_id', companyId));
   if (error) return { ok: false, error: error.message };
   const list = ((data ?? []) as Array<Record<string, any>>).filter((r) => isDepartment(r.department)).map((r): SubDepartment => ({
     id: String(r.id), department: r.department as Department, name: String(r.name), fixedKey: (r.fixed_key ?? null) as FixedKey | null,
-    staffDepartmentId: r.staff_department_id != null ? String(r.staff_department_id) : null, active: r.active !== false, sort: Number(r.sort ?? 0),
+    staffDepartmentId: r.staff_department_id != null ? String(r.staff_department_id) : null, active: r.active !== false, sort: Number(r.sort ?? 0), renoReview: r.reno_review === true,
   }));
   const order = (d: Department) => DEPARTMENTS.indexOf(d);
   list.sort((a, b) => order(a.department) - order(b.department) || a.sort - b.sort || a.name.localeCompare(b.name));
   return { ok: true, list };
+}
+
+/** Does any line sit on a sub-department flagged for Reno review? A list that cannot be read counts as none. */
+export async function needsRenoReview(sb: Db, companyId: number, lines: Array<{ sub_department_id?: string | null }>): Promise<boolean> {
+  const loaded = await loadSubDepartments(sb, companyId);
+  if (!loaded.ok) return false;
+  const flagged = new Set(loaded.list.filter((s) => s.renoReview).map((s) => s.id));
+  return lines.some((l) => l.sub_department_id != null && flagged.has(l.sub_department_id));
 }
 
 /** Is it the row a line naming no sub-department reads as (Rental (general), Renovation (Dream Crafter), Company)? */
@@ -41,6 +53,24 @@ export function defaultSubDepartment(list: readonly SubDepartment[], department:
   if (!s) throw new Error(`No built-in sub-department for ${department}: migration 0207 not applied?`);
   return s;
 }
+
+/** A Rental team by its name: an active one before a retired one, then the list's order. The Profit and loss page's
+    Cleaning and Maintenance views find theirs the same way (engine/frontend/src/conts/profitAndLoss.ts teamOf). */
+const rentalTeam = (list: readonly SubDepartment[], name: RegExp): SubDepartment | null =>
+  list.filter((s) => s.department === 'rental' && !s.fixedKey && name.test(s.name)).sort((a, b) => Number(b.active) - Number(a.active) || a.sort - b.sort)[0] ?? null;
+/** The ledger's Cleaning sub-department: cleaning billed to an outside client books its income to it (scm/lib/post-si-revenue). */
+export const cleaningTeam = (list: readonly SubDepartment[]): SubDepartment | null => rentalTeam(list, /\bclean/i);
+/** The ledger's Maintenance sub-department. */
+export const maintenanceTeam = (list: readonly SubDepartment[]): SubDepartment | null => rentalTeam(list, /\bmainten/i);
+
+/** The product group of cleaning billed to an outside client (conts/cleaning-billing). */
+export const CLEANING_GROUP = 'CLEANING';
+
+/** The department a product group's sales belong to: the invoice's income, its customer line and the payments on it.
+    Cleaning is Rental's (owner, 19 Dec 2026), as AutoCount's cleaning invoices are; every other group names none and
+    reads as Supply chain. */
+export const salesDepartment = (group: string | null | undefined): Department | null =>
+  (String(group ?? '').trim().toUpperCase() === CLEANING_GROUP ? 'rental' : null);
 
 type LineSub = { ok: true; department: Department; subDepartmentId: string | null }
   | { ok: false; error: 'sub_department_invalid' | 'sub_department_mismatch'; message: string };

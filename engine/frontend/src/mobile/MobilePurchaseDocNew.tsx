@@ -46,6 +46,7 @@ import { useNotify } from "../vendor/scm/components/NotifyDialog";
 import { MoneyInput } from "../vendor/scm/components/MoneyInput";
 import { DateField } from "../vendor/scm/components/DateField";
 import { useIdempotencyKey } from "../lib/idempotency";
+import { ProjectPicker } from "../conts/Pickers";
 import { MobileSkuPicker, type PickedSku } from "./MobileSkuPicker";
 import {
   PURCHASE_DOC_CONFIG,
@@ -73,12 +74,14 @@ function errorText(err: unknown): string {
 }
 
 function PurchaseLine({
-  line, onQty, onPrice, onRemark, onRemove,
+  line, onQty, onPrice, onRemark, onProject, onRemove,
 }: {
   line: PurchaseLineDraft;
   onQty: (qty: number) => void;
   onPrice: (sen: number | null) => void;
   onRemark: (remark: string) => void;
+  /** Null on a document whose lines have no project (a GRN or PI). */
+  onProject: ((projectId: number | null) => void) | null;
   onRemove: () => void;
 }) {
   const id = lineIdentity({ code: line.itemCode, description: line.name });
@@ -119,6 +122,9 @@ function PurchaseLine({
         placeholder="Line remark (optional)"
         aria-label={`Remark ${line.itemCode}`}
       />
+      {onProject && (
+        <ProjectPicker list="purchaseOrders" ariaLabel={`Project ${line.itemCode}`} value={line.projectId} onChange={onProject} inputClass="cal-sel" placeholder="Project: same as the PO" />
+      )}
     </div>
   );
 }
@@ -160,6 +166,7 @@ export function MobilePurchaseDocNew({
     secondDate: "",
     warehouseId: "",
     reference: "",
+    projectId: null,
     notes: "",
   }));
   const [lines, setLines] = useState<PurchaseLineDraft[]>([]);
@@ -192,7 +199,7 @@ export function MobilePurchaseDocNew({
       /* unitPriceSen starts BLANK on purpose — see PurchaseLineDraft for both
          reasons (never the catalog selling price; never a "0.00" that drops the
          buyer's keystrokes). */
-      { key: newKey(), itemCode: sku.itemCode, name: sku.name, itemGroup: sku.itemGroup, qty: 1, unitPriceSen: null, remark: "" },
+      { key: newKey(), itemCode: sku.itemCode, name: sku.name, itemGroup: sku.itemGroup, qty: 1, unitPriceSen: null, remark: "", projectId: null },
     ]);
   };
 
@@ -336,8 +343,12 @@ export function MobilePurchaseDocNew({
           <input className="cal-sel" value={header.reference} onChange={(e) => set({ reference: e.target.value })} aria-label={cfg.referenceLabel} placeholder="Optional" />
         ))}
 
-        {field("column", "Notes", (
-          <input className="cal-sel" value={header.notes} onChange={(e) => set({ notes: e.target.value })} aria-label="Notes" placeholder="Optional" />
+        {kind === "po" && field("column", "Project", (
+          <ProjectPicker list="purchaseOrders" value={header.projectId} onChange={(projectId) => set({ projectId })} inputClass="cal-sel" placeholder="For every line, unless it names its own" />
+        ))}
+
+        {field("column", "Remarks", (
+          <input className="cal-sel" value={header.notes} onChange={(e) => set({ notes: e.target.value })} aria-label="Remarks" placeholder="Optional" />
         ))}
 
         <div className="sc-sl"><span className="t">Items</span><span className="ln" /></div>
@@ -348,6 +359,7 @@ export function MobilePurchaseDocNew({
             onQty={(qty) => setLine(l.key, { qty: Math.max(1, qty) })}
             onPrice={(sen) => setLine(l.key, { unitPriceSen: sen })}
             onRemark={(remark) => setLine(l.key, { remark })}
+            onProject={kind === "po" ? (projectId) => setLine(l.key, { projectId }) : null}
             onRemove={() => setLines((prev) => prev.filter((x) => x.key !== l.key))}
           />
         ))}

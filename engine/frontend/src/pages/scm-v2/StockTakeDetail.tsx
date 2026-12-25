@@ -30,6 +30,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useDocNumberInAddress } from '../../lib/docRef';
 import { History, Save, X, Trash2, Send, Ban, AlertTriangle, Search, Wand2, Undo2, ChevronRight, ChevronDown, EyeOff, Rows3, List, Printer, Pencil, Plus, Camera, Download } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { SkeletonDetailPage } from '../../vendor/scm/components/Skeleton';
@@ -48,6 +49,7 @@ import {
   useAddStockTakeLine,
   useStockTakeBucketOptions,
   useStockTakeRacks,
+  STOCK_TAKE_REF,
   stockTakeAssignees,
   type StockTakeStatus,
   type StockTakeLine,
@@ -139,7 +141,7 @@ const varianceOf = (d: LineDraft): number | null => {
 };
 
 export const StockTakeDetail = () => {
-  const { id }   = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   const navigate = useNavigate();
 
   /* History drawer. Stable close handler so the memoized panel does not
@@ -147,7 +149,9 @@ export const StockTakeDetail = () => {
   const [historyOpen, setHistoryOpen] = useState(false);
   const closeHistory = useCallback(() => setHistoryOpen(false), []);
 
-  const detail = useStockTakeDetail(id ?? null);
+  const detail = useStockTakeDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.take.id;
+  useDocNumberInAddress(STOCK_TAKE_REF, docRef, detail.data);
   const update = useUpdateStockTakeLines();
   const post    = usePostStockTake();
   const cancel  = useCancelStockTake();

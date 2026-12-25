@@ -7,7 +7,7 @@
 // is verbatim.
 
 import { useMemo } from 'react';
-import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { poListParams, type PoListFilterParams } from './po-list-export';
 import type { PoListLine } from './po-line-export-columns';
@@ -16,6 +16,7 @@ import { writeFailed, writeFailedAs } from './mutation-error';
 import { idempotentInit } from '../../../lib/idempotency';
 import { invalidateSoLists } from './sales-order-queries';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
+import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 import type { OriginAssignment } from './flow-queries';
 import type { OutstandingScope } from '../../../lib/outstandingEmptyReason';
 
@@ -164,6 +165,8 @@ export type PoHeaderRow = PoHoldFields & {
   status: PoStatus;
   po_date: string;
   expected_at: string | null;
+  /** CONTS-0138 — the delivery date is not known yet (expected_at is then null). */
+  expected_asap?: boolean;
   /** Mig 0026 — supplier-revised header delivery dates. */
   supplier_delivery_date_2?: string | null;
   supplier_delivery_date_3?: string | null;
@@ -299,6 +302,9 @@ export type PoItemRow = {
       PDF's "For SO" provenance column (relabelled from "Transferred SO",
       owner 2026-08-07). Null for manual / MRP lines. */
   so_doc_no?: string | null;
+  so_project?: string | null;
+  /** Conts — the project chosen on the line itself; null follows the PO's (conts/poProject.ts). */
+  project_id?: number | null;
   /** SO→PO drift (Commander 2026-06-16) — set by GET /:id when this line's
       source SO line was edited AFTER the PO was raised, so the PO snapshot no
       longer matches the live SO (e.g. customer changed the fabric). The
@@ -406,15 +412,24 @@ export function invalidateSupplierLists(qc: ReturnType<typeof useQueryClient>) {
   ]);
 }
 
+export interface SupplierDetail { supplier: SupplierRow; bindings: BindingRow[] }
+
+const supplierDetailQuery = (id: string | null) => ({
+  queryKey: ['supplier-detail', id],
+  queryFn: () => authedFetch<SupplierDetail>(`/suppliers/${id}`),
+  staleTime: 30_000,
+  retry: retryUnlessClientError,
+  retryDelay: 800,
+});
+
 export function useSupplierDetail(id: string | null) {
-  return useQuery({
-    queryKey: ['supplier-detail', id],
-    queryFn: () => authedFetch<{ supplier: SupplierRow; bindings: BindingRow[] }>(`/suppliers/${id}`),
-    enabled: Boolean(id),
-    staleTime: 30_000,
-    retry: retryUnlessClientError,
-    retryDelay: 800,
-  });
+  return useQuery({ ...supplierDetailQuery(id), enabled: Boolean(id) });
+}
+
+/** Loads a supplier's detail into the same cache useSupplierDetail reads, for a handler that must decide before switching. */
+export function useFetchSupplierDetail(): (id: string) => Promise<SupplierDetail> {
+  const qc = useQueryClient();
+  return (id) => qc.fetchQuery(supplierDetailQuery(id));
 }
 
 export type SupplierScorecard = {
@@ -609,6 +624,42 @@ export function useDeleteBinding() {
   });
 }
 
+const BULK_DELETE_CONCURRENCY = 5;
+
+export type BulkDeleteBindingsResult = { deletedIds: string[]; failures: { id: string; message: string }[] };
+
+export async function deleteBindingsInBatches(
+  bindingIds: string[],
+  deleteOne: (bindingId: string) => Promise<unknown>,
+): Promise<BulkDeleteBindingsResult> {
+  const deletedIds: string[] = [];
+  const failures: { id: string; message: string }[] = [];
+  for (let start = 0; start < bindingIds.length; start += BULK_DELETE_CONCURRENCY) {
+    const batch = bindingIds.slice(start, start + BULK_DELETE_CONCURRENCY);
+    const outcomes = await Promise.allSettled(batch.map((bindingId) => deleteOne(bindingId)));
+    outcomes.forEach((outcome, index) => {
+      const bindingId = batch[index] ?? '';
+      if (outcome.status === 'fulfilled') deletedIds.push(bindingId);
+      else failures.push({ id: bindingId, message: outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason) });
+    });
+  }
+  return { deletedIds, failures };
+}
+
+export function useDeleteBindings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ supplierId, bindingIds }: { supplierId: string; bindingIds: string[] }) =>
+      deleteBindingsInBatches(bindingIds, (bindingId) =>
+        authedFetch<void>(`/suppliers/${supplierId}/bindings/${bindingId}`, { method: 'DELETE' })),
+    onSettled: (_, __, vars) => {
+      void qc.invalidateQueries({ queryKey: ['supplier-detail', vars.supplierId] });
+      void qc.invalidateQueries({ queryKey: ['suppliers-for-material'] });
+    },
+    onError: writeFailed,
+  });
+}
+
 // ── B1 — effective-dated supplier price timeline on a binding ────────────────
 export type BindingPriceChange = {
   id: string;
@@ -687,6 +738,22 @@ export function useSuppliersForMaterial(kind: MaterialKind | null, code: string 
     retry: retryUnlessClientError,
     retryDelay: 800,
   });
+}
+
+export function useSupplierIdsForMaterials(kind: MaterialKind, codes: readonly string[]): ReadonlyArray<readonly string[]> | null {
+  const results = useQueries({
+    queries: codes.map((code) => ({
+      queryKey: ['suppliers-for-material', kind, code],
+      queryFn: () => authedFetch<{ bindings: (BindingRow & { supplier: { id: string; code: string; name: string; status: SupplierStatus } })[] }>(
+        `/suppliers/material/${kind}/${encodeURIComponent(code)}`,
+      ),
+      staleTime: 30_000,
+      retry: retryUnlessClientError,
+      retryDelay: 800,
+    })),
+  });
+  if (results.some((result) => !result.data)) return null;
+  return results.map((result) => (result.data?.bindings ?? []).map((binding) => binding.supplier.id));
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -839,15 +906,19 @@ export function useEnrichedPoListRows<T extends EnrichableMrpRow>(
   );
 }
 
-export function usePurchaseOrderDetail(id: string | null) {
-  return useQuery({
-    queryKey: ['mfg-purchase-order-detail', id],
-    queryFn: () => authedFetch<{ purchaseOrder: PoHeaderRow; items: PoItemRow[] }>(`/mfg-purchase-orders/${id}`),
-    enabled: Boolean(id),
-    staleTime: 30_000,
-    retry: retryUnlessClientError,
-    retryDelay: 800,
-  });
+export type PurchaseOrderDetail = { purchaseOrder: PoHeaderRow; items: PoItemRow[] };
+
+export const PURCHASE_ORDER_REF: DocRefSpec<PurchaseOrderDetail> = {
+  detailKey: (recordId) => ['mfg-purchase-order-detail', recordId],
+  refKey: (docNumber) => ['mfg-purchase-order-ref', docNumber],
+  fetchDetail: (ref) => authedFetch<PurchaseOrderDetail>(`/mfg-purchase-orders/${encodeURIComponent(ref)}`),
+  recordIdOf: (detail) => detail.purchaseOrder.id,
+  docNumberOf: (detail) => detail.purchaseOrder.po_number,
+  pagePath: (ref) => `/scm/purchase-orders/${encodeURIComponent(ref)}`,
+};
+
+export function usePurchaseOrderDetail(ref: string | null) {
+  return useDocByRef(PURCHASE_ORDER_REF, ref);
 }
 
 /* Plain (non-hook) fetch of a PO's full detail, for loops like batch print —
@@ -890,7 +961,10 @@ export type NewPoItem = {
   /* Commander 2026-05-29 (BUG 1) — source SO line id for lines added via the
      "From SO" picker. The generic create handler increments this SO line's
      po_qty_picked so it drops from the picker. NULL for manual PO lines. */
-  soItemId?: string | null;
+  soItemId?: string | null;  /* Conts — production order raw material this line buys (Transfer from Production Order). */
+  productionMaterialId?: string | null;
+  /* Conts — the project this line is for when it is not the PO's (conts/poProject.ts). */
+  projectId?: number | null;
 };
 
 /** PR — Phase 1: outstanding SO items for the "From SO" picker.
@@ -918,6 +992,8 @@ export type OutstandingSoItem = {
   processingDate:   string | null;
   salesLocation:    string | null;
   lineDeliveryDate: string | null;
+  /** The SO line's remark; the New PO form copies it into the PO line's notes. Optional: older API builds omit it. */
+  remark?:          string | null;
   /* Commander 2026-05-28 — the SKU's MAIN supplier (null when unbound, i.e.
      the line can't be converted to a PO until it's assigned a supplier). */
   mainSupplierCode: string | null;
@@ -929,6 +1005,8 @@ export type OutstandingSoItem = {
   projectId?:   number | null;
   projectCode?: string | null;
   projectName?: string | null;
+  /** From the same stock plan that set remainingQty; null when that plan failed. */
+  lineStock?: { stock: 'stock' | 'po' | 'shortage' | null; incomingPo: string | null; eta: string | null } | null;
 };
 
 export function useOutstandingSoItems() {
@@ -955,6 +1033,10 @@ export type OutstandingSoPageFilters = {
   cols?: Record<string, string[]>;
   /** A sort the server applies over every matching line (PICKER_SORT_COLS); null for the list order. */
   sort?: { key: string; dir: 'asc' | 'desc' } | null;
+  supplier?: string;
+  projectIds?: number[];
+  noProject?: boolean;
+  debtor?: string;
 };
 
 export type OutstandingSoPage = {
@@ -969,9 +1051,7 @@ export type OutstandingSoPage = {
 
 export const OUTSTANDING_SO_PAGE_SIZE = 100;
 
-export function outstandingSoPageUrl(f: Partial<OutstandingSoPageFilters> & { docNo?: string }, cursor: string | null, limit = OUTSTANDING_SO_PAGE_SIZE): string {
-  const p = new URLSearchParams({ limit: String(limit) });
-  if (cursor) p.set('cursor', cursor);
+function setOutstandingSoFilterParams(p: URLSearchParams, f: Partial<OutstandingSoPageFilters> & { docNo?: string }): void {
   if (f.q?.trim()) p.set('q', f.q.trim());
   if (f.category && f.category !== 'all') p.set('category', f.category);
   if (f.dateFrom || f.dateTo) p.set('dateField', f.dateField ?? 'soDate');
@@ -981,7 +1061,95 @@ export function outstandingSoPageUrl(f: Partial<OutstandingSoPageFilters> & { do
   const cols = Object.fromEntries(Object.entries(f.cols ?? {}).filter(([, v]) => v.length > 0));
   if (Object.keys(cols).length > 0) p.set('cols', JSON.stringify(cols));
   if (f.sort) p.set('sort', `${f.sort.key}:${f.sort.dir}`);
+  if (f.supplier) p.set('supplier', f.supplier);
+  if (f.projectIds?.length) p.set('projectIds', f.projectIds.join(','));
+  if (f.noProject) p.set('noProject', '1');
+  if (f.debtor) p.set('debtor', f.debtor);
+}
+
+export function outstandingSoPageUrl(f: Partial<OutstandingSoPageFilters> & { docNo?: string }, cursor: string | null, limit = OUTSTANDING_SO_PAGE_SIZE): string {
+  const p = new URLSearchParams({ limit: String(limit) });
+  if (cursor) p.set('cursor', cursor);
+  setOutstandingSoFilterParams(p, f);
   return `/mfg-purchase-orders/outstanding-so-items?${p.toString()}`;
+}
+
+export type PickerTopFilters = Pick<OutstandingSoPageFilters, 'q' | 'category' | 'dateField' | 'dateFrom' | 'dateTo'> & { supplier: string };
+
+// project and customer are funnel texts: together they read exactly this group's lines.
+export type PickerGroup = {
+  project: string; customer: string; projectIds: number[]; noProject: boolean;
+  heading: string; matching: number; total: number;
+};
+
+// Funnel texts for a blank customer, which are not the stored name.
+const BLANK_CUSTOMER_TEXTS = new Set(['(none)', '—']);
+
+export type PickerGroups = {
+  groups: PickerGroup[];
+  suppliers: Array<[string, string, number]>;
+  categories: Array<[string, number]>;
+};
+
+export function pickerGroupsUrl(f: PickerTopFilters): string {
+  const p = new URLSearchParams({ groups: '1' });
+  setOutstandingSoFilterParams(p, f);
+  return `/mfg-purchase-orders/outstanding-so-items?${p.toString()}`;
+}
+
+export function usePickerGroups(filters: PickerTopFilters) {
+  return useQuery({
+    queryKey: ['mfg-purchase-orders', 'outstanding-so-items', 'groups', filters],
+    queryFn: ({ signal }) => authedFetch<PickerGroups>(pickerGroupsUrl(filters), { signal }),
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
+export const pickerGroupLinesKey = (filters: PickerTopFilters, g: PickerGroup) =>
+  ['mfg-purchase-orders', 'outstanding-so-items', 'group', filters, g.project, g.customer] as const;
+
+const GROUP_LINES_CHUNK = 200;
+const GROUP_LINES_MAX_PAGES = 50;
+
+// Each project read walks the whole open-line list on the server, so cap how many run at once.
+const GROUP_READS_AT_ONCE = 3;
+let groupReadsRunning = 0;
+const groupReadQueue: Array<() => void> = [];
+async function withGroupReadSlot<T>(read: () => Promise<T>): Promise<T> {
+  if (groupReadsRunning >= GROUP_READS_AT_ONCE) await new Promise<void>((resolve) => { groupReadQueue.push(resolve); });
+  groupReadsRunning += 1;
+  try {
+    return await read();
+  } finally {
+    groupReadsRunning -= 1;
+    groupReadQueue.shift()?.();
+  }
+}
+
+// Cursor, not offset: a line converted mid-read cannot shift the rest and drop one.
+export function fetchPickerGroupLines(filters: PickerTopFilters, g: PickerGroup, signal?: AbortSignal): Promise<OutstandingSoItem[]> {
+  return withGroupReadSlot(() => readPickerGroupLines(filters, g, signal));
+}
+
+async function readPickerGroupLines(filters: PickerTopFilters, g: PickerGroup, signal?: AbortSignal): Promise<OutstandingSoItem[]> {
+  const scoped = {
+    ...filters,
+    cols: { project: [g.project], debtorName: [g.customer] },
+    projectIds: g.projectIds,
+    noProject: g.noProject,
+    debtor: BLANK_CUSTOMER_TEXTS.has(g.customer) ? undefined : g.customer,
+  };
+  const byId = new Map<string, OutstandingSoItem>();
+  let cursor: string | null = null;
+  for (let n = 0; n < GROUP_LINES_MAX_PAGES; n++) {
+    const page: OutstandingSoPage = await authedFetch<OutstandingSoPage>(outstandingSoPageUrl(scoped, cursor, GROUP_LINES_CHUNK), { signal });
+    for (const r of page.items) if (!byId.has(r.soItemId)) byId.set(r.soItemId, r);
+    if (!page.nextCursor) return [...byId.values()];
+    cursor = page.nextCursor;
+  }
+  throw new Error(`${g.heading} has more lines than one screen can load. Narrow the search or the filters, then try again.`);
 }
 
 /** One page at a time of the outstanding SO lines; the next page loads when the screen asks for it. */
@@ -1045,7 +1213,7 @@ export type OutstandingPoItem = {
  * empty `items` and dropping it is how "your PO is a draft" became "every line
  * has been received" — see `lib/outstandingEmptyReason.ts`.
  */
-export function useOutstandingPoItems(poIds: string[]) {
+export function useOutstandingPoItems(poIds: string[], opts: { enabled?: boolean } = {}) {
   const scopeParam = [...poIds].sort().join(',');
   return useQuery({
     // The scope is part of the identity of this read now that the SERVER applies
@@ -1057,7 +1225,37 @@ export function useOutstandingPoItems(poIds: string[]) {
         ? `/grns/outstanding-po-items?poId=${encodeURIComponent(scopeParam)}`
         : `/grns/outstanding-po-items`,
     ),
+    enabled: opts.enabled ?? true,
     staleTime: 30_000,
+  });
+}
+
+/** One page of the GRN-from-PO picker (backend lib/doc-batch-page.ts): whole POs, newest number first, only lines
+    with something left to receive, searched on the server (audit 20 Nov 2026). */
+export type OutstandingPoPage = { items: OutstandingPoItem[]; nextCursor: string | null; pageSize: number };
+
+export const OUTSTANDING_PO_PAGE_SIZE = 100;
+
+export function outstandingPoPageUrl(q: string, cursor: string | null, supplierId: string | null, limit = OUTSTANDING_PO_PAGE_SIZE): string {
+  const p = new URLSearchParams({ limit: String(limit) });
+  if (cursor) p.set('cursor', cursor);
+  if (q.trim()) p.set('q', q.trim());
+  if (supplierId) p.set('supplierId', supplierId);
+  return `/grns/outstanding-po-items?${p.toString()}`;
+}
+
+export function useOutstandingPoItemsPaged(q: string, opts: { supplierId?: string | null; enabled?: boolean } = {}) {
+  const supplierId = opts.supplierId ?? null;
+  return useInfiniteQuery({
+    queryKey: ['grns', 'outstanding-po-items', 'paged', q, supplierId],
+    enabled: opts.enabled ?? true,
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => authedFetch<OutstandingPoPage>(outstandingPoPageUrl(q, pageParam, supplierId), { signal }),
+    getNextPageParam: (last) => last.nextCursor,
+    placeholderData: (prev) => prev,
+    staleTime: 30_000,
+    /* A failed page is shown with a Try again button, not silently re-sent. */
+    retry: false,
   });
 }
 
@@ -1121,13 +1319,42 @@ export type OutstandingGrnItem = {
     response without the field (a Worker older than the field) reads as false. */
 export type OutstandingGrnItems = { items: OutstandingGrnItem[]; truncated: boolean };
 
-export function useOutstandingGrnItems() {
+export function useOutstandingGrnItems(opts: { grnIds?: readonly string[]; enabled?: boolean } = {}) {
+  const ids = [...(opts.grnIds ?? [])].sort().join(',');
   return useQuery({
-    queryKey: ['purchase-invoices', 'outstanding-grn-items'],
+    /* The note scope is part of the read's identity: the server applies it (?grnIds=). */
+    queryKey: ['purchase-invoices', 'outstanding-grn-items', ids],
     queryFn: () => authedFetch<{ items: OutstandingGrnItem[]; truncated?: boolean }>(
-      `/purchase-invoices/outstanding-grn-items`,
+      ids ? `/purchase-invoices/outstanding-grn-items?grnIds=${encodeURIComponent(ids)}` : `/purchase-invoices/outstanding-grn-items`,
     ).then((r): OutstandingGrnItems => ({ items: r.items, truncated: r.truncated === true })),
+    enabled: opts.enabled ?? true,
     staleTime: 30_000,
+  });
+}
+
+/** One page of the PI-from-GRN picker (backend lib/doc-batch-page.ts): whole notes, newest number first, only lines
+    with something left to bill, searched on the server (audit 20 Nov 2026). */
+export type OutstandingGrnPage = { items: OutstandingGrnItem[]; nextCursor: string | null; pageSize: number };
+
+export const OUTSTANDING_GRN_PAGE_SIZE = 100;
+
+export function outstandingGrnPageUrl(q: string, cursor: string | null, limit = OUTSTANDING_GRN_PAGE_SIZE): string {
+  const p = new URLSearchParams({ limit: String(limit) });
+  if (cursor) p.set('cursor', cursor);
+  if (q.trim()) p.set('q', q.trim());
+  return `/purchase-invoices/outstanding-grn-items?${p.toString()}`;
+}
+
+export function useOutstandingGrnItemsPaged(q: string, opts: { enabled?: boolean } = {}) {
+  return useInfiniteQuery({
+    queryKey: ['purchase-invoices', 'outstanding-grn-items', 'paged', q],
+    enabled: opts.enabled ?? true,
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => authedFetch<OutstandingGrnPage>(outstandingGrnPageUrl(q, pageParam), { signal }),
+    getNextPageParam: (last) => last.nextCursor,
+    placeholderData: (prev) => prev,
+    staleTime: 30_000,
+    retry: false,
   });
 }
 
@@ -1303,6 +1530,8 @@ export function useCreatePurchaseOrder() {
           after the operator confirms to raise a PO beyond what the SO still needs.
           Mirrors confirmShortStock. Only the New-PO-from-SO flow sends it. */
       confirmOverConvert?: boolean;
+      /** The project the PO is for, when its lines bring none (conts/poProject.ts). */
+      projectId?: number;
     }) =>
       authedFetch<{ id: string; poNumber: string }>(`/mfg-purchase-orders`,
         idempotentInit(idempotencyKey, {
@@ -1336,6 +1565,9 @@ export function useUpdatePurchaseOrderHeader() {
   });
 }
 
+/* Conts — what each line of the PO is for is read apart from its lines (conts/poProject.ts). */
+const PO_PROJECT_KEY = 'po-project';
+
 export function useAddPurchaseOrderItem() {
   const qc = useQueryClient();
   return useMutation({
@@ -1345,6 +1577,7 @@ export function useAddPurchaseOrderItem() {
       }),
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: ['mfg-purchase-order-detail', vars.poId] });
+      void qc.invalidateQueries({ queryKey: [PO_PROJECT_KEY, vars.poId] });
       /* #2/#3 — adding a line can change the header expected_at; refresh list. */
       qc.invalidateQueries({ queryKey: ['mfg-purchase-orders'] });
     },
@@ -1360,6 +1593,7 @@ export function useUpdatePurchaseOrderItem() {
       }),
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: ['mfg-purchase-order-detail', vars.poId] });
+      void qc.invalidateQueries({ queryKey: [PO_PROJECT_KEY, vars.poId] });
       /* #2/#3 — a per-line delivery-date edit now recomputes the header
          expected_at server-side, so refresh the list (it reads expected_at). */
       qc.invalidateQueries({ queryKey: ['mfg-purchase-orders'] });
@@ -1374,6 +1608,7 @@ export function useDeletePurchaseOrderItem() {
       authedFetch<void>(`/mfg-purchase-orders/${poId}/items/${itemId}`, { method: 'DELETE' }),
     onSuccess: (_, vars) => {
       qc.invalidateQueries({ queryKey: ['mfg-purchase-order-detail', vars.poId] });
+      void qc.invalidateQueries({ queryKey: [PO_PROJECT_KEY, vars.poId] });
       /* Commander 2026-05-29 (BUG 1) — deleting a PO line releases the source
          SO line's po_qty_picked back. Refresh the PO list (new total) AND the
          From-SO picker (the released line should reappear). The prefix key

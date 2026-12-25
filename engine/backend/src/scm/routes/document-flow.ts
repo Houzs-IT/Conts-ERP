@@ -90,6 +90,20 @@ const uniq = (xs: Array<string | null | undefined>) =>
    coverage from the grn_items line link instead, per (PO, GRN); the header FK is
    only a fallback for a GRN that received nothing on record. Same union the
    multi-GRN PI resolver already uses. Pure so the mapping is unit-testable. */
+// Accepted, not received: purchase_order_items.received_qty counts qty_accepted, so coverage must agree with it.
+export const GRN_LINE_LINK_COLUMNS = 'id, grn_id, purchase_order_item_id, qty:qty_accepted';
+
+async function readGrnLinesForPoItems(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  sb: any,
+  poItemIds: string[],
+): Promise<Array<{ id: string; grn_id: string; purchase_order_item_id: string | null; qty: number }>> {
+  if (poItemIds.length === 0) return [];
+  const { data, error } = await sb.from('grn_items').select(GRN_LINE_LINK_COLUMNS).in('purchase_order_item_id', poItemIds);
+  if (error) console.error('[document-flow] grn_items read failed:', (error as { message?: unknown }).message ?? error);
+  return data ?? [];
+}
+
 export function derivePoGrnCoverage(
   poItemQty: ReadonlyMap<string, { poId: string; qty: number }>,
   grnLines: ReadonlyArray<{ grn_id: string; purchase_order_item_id: string | null; qty: number }>,
@@ -614,9 +628,7 @@ documentFlow.get('/:type/:id', async (c) => {
       /* GRNs reached by this PO's LINES (a supplier multi-receive headers one PO
          but receives many) ∪ the header FK, so a cross-PO receipt shows and a
          receipt-less header GRN still does. Mirrors the main builder's section 6. */
-      const grnLines = poItemIds.length
-        ? (await sb.from('grn_items').select('grn_id, purchase_order_item_id, qty').in('purchase_order_item_id', poItemIds)).data ?? []
-        : [];
+      const grnLines = await readGrnLinesForPoItems(sb, poItemIds);
       const grnById = new Map<string, any>();
       const { data: grnHdrs } = await scopeToCompany(sb.from('grns').select('id, grn_number, status, purchase_order_id').eq('purchase_order_id', expandPoId), c);
       for (const g of (grnHdrs ?? []) as any[]) grnById.set(g.id, g);
@@ -971,9 +983,7 @@ documentFlow.get('/:type/:id', async (c) => {
   const poItemQtyAll = new Map<string, { poId: string; qty: number }>();
   for (const r of (allPoItemRows as any[])) poItemQtyAll.set(r.id, { poId: r.purchase_order_id, qty: Number(r.qty ?? 0) });
   const allPoItemIds = [...poItemQtyAll.keys()];
-  const grnLineLinks = allPoItemIds.length
-    ? (await sb.from('grn_items').select('id, grn_id, purchase_order_item_id, qty').in('purchase_order_item_id', allPoItemIds)).data ?? []
-    : [];
+  const grnLineLinks = await readGrnLinesForPoItems(sb, allPoItemIds);
   const grnByHeader = poIds.length
     ? (await sb.from('grns').select('id, grn_number, status, purchase_order_id').in('purchase_order_id', poIds)).data ?? []
     : [];

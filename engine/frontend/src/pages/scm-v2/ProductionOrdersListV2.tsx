@@ -82,6 +82,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "../../lib/utils";
 import { convertToLink, transferToLabel, transferFromLabel } from "../../lib/convertScope";
 import { isCancelledDocStatus } from "../../lib/scm";
+import { PROJECT_GROUP, PROJECT_GROUP_KEY, projectCustomerHeading } from "../../lib/projectCustomerHeading";
 import { OVERDUE_CLASS, isPastDue } from "../../lib/tableHighlight";
 import { ResizableDetailDrawer } from "../../components/ResizableDetailDrawer";
 import { useHoldAction } from "./use-hold-action";
@@ -90,6 +91,7 @@ import { StatusWithHold, rowIsHeld } from "../../vendor/scm/components/HoldChip"
 import { PrintPreviewBatchModal, usePrintPreview } from "../../components/scm-v2/PrintPreviewModal";
 import { ProgressBar } from "./renovationProductionParts";
 import type { PdfAction } from "../../vendor/scm/lib/pdf-common";
+import { useStaffLookup } from "../../hooks/useStaffLookup";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -113,11 +115,6 @@ type StatusTab =
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 const fmtRm = (centi: number): string => fmtSen(centi);
-
-const supplierNameOf = (r: PoHeaderRow): string =>
-  r.supplier?.name || r.supplier_id || "—";
-
-const supplierCodeOf = (r: PoHeaderRow): string => r.supplier?.code || "—";
 
 /* Items summary for the list column + Excel export (owner 2026-08-05) — the
    list embed already carries (item_code, qty) per line; render the same
@@ -259,7 +256,7 @@ function SplitDropdown({
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="inline-flex h-9 items-center rounded-md border border-primary/60 bg-primary/10 px-2.5 text-primary hover:bg-primary/20"
+        className="inline-flex h-9 items-center rounded-md rounded-l-none border-l border-white/25 bg-primary px-2.5 text-white hover:bg-primary/90"
       >
         <ChevronDown size={14} />
       </button>
@@ -319,7 +316,7 @@ function ViewToggle({
         onClick={() => onChange(which)}
         aria-pressed={active}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-colors",
+          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-colors",
           active
             ? "bg-primary text-white shadow-sm"
             : "text-ink-secondary hover:bg-primary-soft hover:text-primary"
@@ -356,7 +353,9 @@ function CardsGrid({ rows, onOpen }: { rows: PoHeaderRow[]; onOpen: (r: PoHeader
     <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
       {rows.map((r) => {
         const st = statusFor(r.status);
-        const supplier = supplierNameOf(r);
+        /* Click sweep G20: the card read like a PO (SUPPLIER INHOUSE, RM 0.00); a production order is about the project and the work. */
+        const project = (r as { project_label?: string | null }).project_label || "No project";
+        const progress = extraOf(r).progress;
         return (
           <button
             key={r.id}
@@ -371,7 +370,7 @@ function CardsGrid({ rows, onOpen }: { rows: PoHeaderRow[]; onOpen: (r: PoHeader
               <StatusWithHold tone={st.tone} label={st.label} row={r} />
             </div>
             <div className="mt-2 truncate text-[15px] font-semibold text-ink">
-              {supplier}
+              {project}
             </div>
             <div className="mt-1 flex items-center gap-2">
               <span className="text-[11.5px] text-ink-muted">{fmtDate(r.po_date)}</span>
@@ -382,17 +381,16 @@ function CardsGrid({ rows, onOpen }: { rows: PoHeaderRow[]; onOpen: (r: PoHeader
               )}
             </div>
             <div className="mt-3.5 flex items-end justify-between border-t border-border-subtle pt-3">
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
-                  Supplier
+                  Progress
                 </div>
-                <div className="mt-0.5 truncate font-mono text-[12px] font-semibold text-ink-secondary">
-                  {supplierCodeOf(r)}
-                </div>
+                {progress?.label ? (
+                  <div className="mt-1"><div className="mb-1 truncate text-[12px] font-semibold text-ink-secondary">{progress.label}</div><ProgressBar pct={progress.pct} overdue={progress.overdue} /></div>
+                ) : (
+                  <div className="mt-0.5 text-[12px] text-ink-muted">—</div>
+                )}
               </div>
-              <span className="font-money text-[15px] font-bold text-ink">
-                {fmtRm(totalOf(r))}
-              </span>
             </div>
           </button>
         );
@@ -449,7 +447,7 @@ function DetailDrawer({
                 <XIcon size={18} />
               </button>
               <div className="min-w-0 flex-1">
-                <div className="font-mono text-[14px] font-bold tracking-wide">
+                <div className="truncate whitespace-nowrap font-mono text-[14px] font-bold tracking-wide">
                   {row.po_number}
                 </div>
                 <div className="mt-0.5 text-[11px] text-sidebar-ink-muted">Production Order</div>
@@ -459,7 +457,7 @@ function DetailDrawer({
                 onClick={onOpenFull}
                 className="inline-flex items-center gap-1.5 rounded-md border border-accent-bright/40 px-2.5 py-1.5 text-[11.5px] font-semibold text-accent-bright hover:bg-accent-bright/10"
               >
-                Open full page <ExternalLink size={12} />
+                <span className="hidden sm:inline">Open full page</span> <ExternalLink size={12} aria-label="Open full page" />
               </button>
               <Badge tone={PROGRESS_TONE[word] ?? "neutral"} variant="solid" size="xs">
                 {word}
@@ -713,11 +711,18 @@ function PoLinesExpansion({ id }: { id: string }) {
 
 // ─── Main page ──────────────────────────────────────────────────────────────
 
+/* The list's own fields from the server (routes/production-orders.ts), read the way the Project column reads them. */
+const projectHeadingOf = (r: PoGridRow): string => {
+  const { project_label, customer_name } = r as { project_label?: string | null; customer_name?: string | null };
+  return projectCustomerHeading(project_label, customer_name);
+};
+
 export function ProductionOrdersListV2() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const queryClient = useQueryClient();
   const notify = useNotify();
+  const { actorNameOf } = useStaffLookup();
   const askChoice = useChoice();
   const warehousesQ = useWarehouses({ includeInactive: true });
 
@@ -1147,7 +1152,15 @@ export function ProductionOrdersListV2() {
       disableSort: true,
       getValue: (r) => (extraOf(r).assigned_to ?? []).join(", "),
       render: (r) => <span className="text-[12.5px] text-ink-secondary">{(extraOf(r).assigned_to ?? []).join(", ") || "Nobody yet"}</span>,
-    },    lineCols.item_code!,
+    },    {
+      key: "created_by",
+      label: "Created By",
+      width: "132px",
+      disableSort: true,
+      getValue: (r) => actorNameOf(r.created_by, ""),
+      render: (r) => <span className="text-[12.5px] text-ink-secondary">{actorNameOf(r.created_by)}</span>,
+    },
+    lineCols.item_code!,
     lineCols.item_description!,
     lineCols.item_description_2!,
     lineCols.location!,
@@ -1179,6 +1192,16 @@ export function ProductionOrdersListV2() {
       width: "200px",
       getValue: (r) => (r as { project_label?: string | null }).project_label ?? "",
       render: (r) => <span className="text-[12.5px] text-ink-secondary">{(r as { project_label?: string | null }).project_label ?? "—"}</span>,
+    },
+    {
+      /* Hidden: the table groups on it, one heading per project (owner, 24 Nov 2026). */
+      key: PROJECT_GROUP_KEY,
+      label: "Project - customer",
+      defaultHidden: true,
+      disableSort: true,
+      neverSort: true,
+      getValue: projectHeadingOf,
+      render: projectHeadingOf,
     },
     {
       /* As an SO line's Stock (owner, 6 Nov 2026): are this order's raw materials here? */
@@ -1328,17 +1351,17 @@ export function ProductionOrdersListV2() {
               Production orders
             </h1>
             <div className="mt-0.5 text-[12.5px] text-ink-muted">
-              {total} Production Order{total === 1 ? "" : "s"} · {fmtRm(money.committed)} committed
+              {total} Production Order{total === 1 ? "" : "s"}
             </div>
           </div>
         </div>
 
         {/* Desktop chrome */}
-        <div className="hidden md:block">
+        <div className="hidden md:contents">
           <PageHeader
             eyebrow="Production"
             title="Production orders"
-            description="Works done by our own team. Click any row for the quick view; open the full page to edit."
+            description="Works done by our own team. Click any row for the quick view; double-click to open the full page and edit."
             primaryAction={
               <div className="flex items-stretch gap-2">
                 <Button
@@ -1367,25 +1390,25 @@ export function ProductionOrdersListV2() {
         </div>
 
         {/* Stat strip */}
-        <div className="mb-5 hidden grid-cols-2 gap-3 md:grid lg:grid-cols-5">
-          <StatCard pending={statsPending} {...statsFail} label="Pending" value={counts.pending.toLocaleString("en-MY")} subtitle="Not started yet" tone="warning" rail="bg-accent-bright" />
-          <StatCard pending={statsPending} {...statsFail} label="In Progress" value={counts.in_progress.toLocaleString("en-MY")} subtitle="Started, not finished" rail="bg-accent" />
-          <StatCard pending={statsPending} {...statsFail} label="Overdue" value={counts.overdue.toLocaleString("en-MY")} subtitle="Past plan finish" tone={counts.overdue > 0 ? "error" : undefined} rail="bg-err" />
-          <StatCard pending={statsPending} {...statsFail} label="On Hold" value={(counts.on_hold ?? 0).toLocaleString("en-MY")} subtitle="Stopped for now" rail="bg-ink-muted" />
-          <StatCard pending={statsPending} {...statsFail} label="Completed" value={counts.completed.toLocaleString("en-MY")} subtitle="Sent for GR and DO" tone="success" rail="bg-synced" />
+        <div className="mb-3 hidden flex-wrap gap-2 md:flex">
+          <StatCard compact pending={statsPending} {...statsFail} label="Pending" value={counts.pending.toLocaleString("en-MY")} subtitle="Not started yet" tone="warning" />
+          <StatCard compact pending={statsPending} {...statsFail} label="In Progress" value={counts.in_progress.toLocaleString("en-MY")} subtitle="Started, not finished" />
+          <StatCard compact pending={statsPending} {...statsFail} label="Overdue" value={counts.overdue.toLocaleString("en-MY")} subtitle="Past plan finish" tone={counts.overdue > 0 ? "error" : undefined} />
+          <StatCard compact pending={statsPending} {...statsFail} label="On Hold" value={(counts.on_hold ?? 0).toLocaleString("en-MY")} subtitle="Stopped for now" />
+          <StatCard compact pending={statsPending} {...statsFail} label="Completed" value={counts.completed.toLocaleString("en-MY")} subtitle="Sent for GR and DO" tone="success" />
         </div>
 
         {/* Mobile sticky search */}
-        <div className="sticky top-0 z-10 -mx-4 mb-3 bg-bg/95 px-4 py-2 backdrop-blur-sm md:hidden">
+        <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search Production Order no or notes…"
-            className="h-10 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
+            placeholder="Search order no, project, customer or notes…"
+            className="h-11 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
           />
           <SearchProgress active={searchTransition.isSearching} label={searchTransition.statusText} className="mt-1.5" />
-          <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1" />
+          <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1 px-1" />
         </div>
 
         {/* Filter row */}
@@ -1466,10 +1489,12 @@ export function ProductionOrdersListV2() {
                 error={error ? (error as Error).message ?? "Failed to load" : null}
                 columns={columns}
                 getRowKey={(r) => r.id}
+                groupBy={PROJECT_GROUP}
                 getRowClassName={(r) =>
                   isCancelledDocStatus(r.status) ? "dt-row-cancelled" : undefined
                 }
                 onRowClick={(r) => setSelected(r)}
+                onRowDoubleClick={goFullPage}
                 expandable={{
                   render: (r) => <PoLinesExpansion id={r.id} />,
                   rowKey: (r) => r.id,
@@ -1492,7 +1517,7 @@ export function ProductionOrdersListV2() {
                 search={{
                   value: search,
                   onChange: setSearch,
-                  placeholder: "Search Production Order no or notes…",
+                  placeholder: "Search order no, project, customer or notes…",
                   debounceMs: 0,
                   searching: searchTransition.isSearching,
                   countPending: isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale,
@@ -1521,7 +1546,7 @@ export function ProductionOrdersListV2() {
                     type="search"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search Production Order no or notes…"
+                    placeholder="Search order no, project, customer or notes…"
                     className="h-9 max-w-[320px] flex-1 rounded-md border border-border bg-surface px-3.5 text-[13px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
                   />
                   <SearchProgress active={searchTransition.isSearching} />

@@ -56,6 +56,31 @@ export type SupplierRecord = {
    buildVariantSummary in packages/shared). */
 const FABRIC_VARIANT_KEYS = ['fabricCode', 'colorCode', 'fabricColor'] as const;
 
+const pickedExtraFabricCodes = (variants: Record<string, unknown>): string[] =>
+  Array.isArray(variants.extraFabricCodes)
+    ? variants.extraFabricCodes.filter((code): code is string => typeof code === 'string' && code.trim() !== '').map((code) => code.trim())
+    : [];
+
+export function fabricCodesOfVariants(variants: Record<string, unknown>): string[] {
+  const keyedCodes = FABRIC_VARIANT_KEYS.map((key) => variants[key])
+    .filter((code): code is string => typeof code === 'string' && code.trim() !== '')
+    .map((code) => code.trim());
+  return [...keyedCodes, ...pickedExtraFabricCodes(variants)];
+}
+
+export function extraFabricCodesForPrint(
+  variants: Record<string, unknown>,
+  fabricExtMap: Map<string, string>,
+  fabricDescMap: Map<string, string>,
+): string[] {
+  return pickedExtraFabricCodes(variants).map((code) => {
+    const desc = fabricDescMap.get(code);
+    const cleanDesc = desc && desc.toLowerCase().startsWith(code.toLowerCase()) ? desc.slice(code.length).trim() : desc;
+    const ext = fabricExtMap.get(code);
+    return `${code}${cleanDesc ? ` ${cleanDesc}` : ''}${ext && ext !== code ? ` (${ext})` : ''}`;
+  });
+}
+
 /* ── Shared fabric catalog cache (PERF, owner "Print PDF very slow" 2026-07-15) ─
    Every customer/supplier PDF resolves fabric codes through the two loaders
    below. The /fabric-tracking endpoint takes only `category` / a single-term
@@ -204,10 +229,7 @@ export function collectFabricCodes(items: SupplierDocLine[]): string[] {
   for (const it of items) {
     const v = it.variants;
     if (!v || typeof v !== 'object') continue;
-    for (const key of FABRIC_VARIANT_KEYS) {
-      const raw = v[key];
-      if (typeof raw === 'string' && raw.trim()) codes.add(raw.trim());
-    }
+    for (const code of fabricCodesOfVariants(v)) codes.add(code);
   }
   return [...codes];
 }
@@ -316,6 +338,8 @@ export function docVariantLine(
       }
     }
   }
+  const printedExtraFabrics = extraFabricCodesForPrint(v, fabricExtMap, fabricDescMap);
+  if (printedExtraFabrics.length > 0) mapped = { ...mapped, extraFabricCodes: printedExtraFabrics };
   return buildVariantSummary(item.item_group ?? null, mapped, opts);
 }
 
@@ -328,10 +352,7 @@ export async function loadCustomerFabricMaps(
   for (const it of items) {
     const v = it.variants;
     if (!v || typeof v !== 'object') continue;
-    for (const k of FABRIC_VARIANT_KEYS) {
-      const r = v[k];
-      if (typeof r === 'string' && r.trim()) set.add(r.trim());
-    }
+    for (const code of fabricCodesOfVariants(v)) set.add(code);
   }
   const codes = [...set];
   const [ext, desc] = await Promise.all([loadFabricSupplierMap(codes), loadFabricDescriptionMap(codes)]);

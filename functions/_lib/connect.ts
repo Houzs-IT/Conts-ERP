@@ -9,8 +9,9 @@
  */
 import { type Env, all, one, inDemo } from './db';
 import { usedBySql } from './credentials';
+import { phoneDigits } from '../../src/lib/phone';
 import {
-  CONNECT_COMPANY_SLUG, CONNECT_DEFAULT_URL, buildConnectAttributes,
+  CONNECT_COMPANY_SLUG, CONNECT_DEFAULT_URL, buildConnectAttributes, pushAttributes,
   type AssembledContact, type ConnectResult,
 } from './connectFields';
 
@@ -25,7 +26,7 @@ export const isConnectConfigured = (env: Env) => !!env.CONNECT_WEBHOOK_KEY && !i
 
 /**
  * POST the contact to Connect's inbound webhook. Always sends companySlug "the-conts". Passing an
- * explicit `automation` fires that automation (sends the template now); omitting it would fire ALL
+ * explicit `automation` (phone goes with its country code: some guests are stored as 018...) fires that automation (sends the template now); omitting it would fire ALL
  * enabled webhook automations, so callers that send a template always name one. Returns
  * {ok,status,body,triggered}; never throws.
  */
@@ -35,7 +36,7 @@ export async function postConnectContact(env: Env, p: { phone: string; name?: st
     const res = await fetch(connectServer(env) + '/api/webhooks/erp', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-connect-key': String(env.CONNECT_WEBHOOK_KEY ?? '') },
-      body: JSON.stringify({ companySlug: CONNECT_COMPANY_SLUG, phone: p.phone, name: p.name ?? undefined, automation: p.automation || undefined, attributes: p.attributes }),
+      body: JSON.stringify({ companySlug: CONNECT_COMPANY_SLUG, phone: phoneDigits(p.phone), name: p.name ?? undefined, automation: p.automation || undefined, attributes: pushAttributes(p.attributes) }),
     });
     const text = (await res.text().catch(() => '')).slice(0, 2000);
     let body: unknown = null;
@@ -56,9 +57,9 @@ export async function postConnectContact(env: Env, p: { phone: string; name?: st
  * reservation is gone.
  */
 export async function assembleConnectContact(env: Env, reservationId: string, opts: { mask?: boolean } = {}): Promise<AssembledContact | null> {
-  const r = await one<{ name: string | null; phone: string | null; unit_no: string | null; check_in: string | null; check_out: string | null; unit_id: string }>(env, `
+  const r = await one<{ name: string | null; phone: string | null; unit_no: string | null; check_in: string | null; check_out: string | null; unit_id: string; building: string | null }>(env, `
     SELECT g.full_name AS name, g.phone AS phone,
-           trim(coalesce(p.name, '') || ' ' || u.unit_number) AS unit_no,
+           coalesce(nullif(btrim(u.unit_code), ''), u.unit_number) AS unit_no, p.name AS building,
            r.check_in, r.check_out, r.unit_id
     FROM reservations r
     JOIN units u ON u.id = r.unit_id

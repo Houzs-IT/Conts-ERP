@@ -6,6 +6,7 @@
 import { pendingVariants } from "./variantPending";
 import type { BillingView } from "../../scm/lib/renovation-billing";
 import { isMissingRelation, type Db, type ProjectRow } from "./load";
+import { countStepMoney } from "./beta";
 import { PROJECT_SO_SQL, projectPayments, type ProjectSoRow } from "./projectPayments";
 import type { StageAppointment, StageFile, StageInputs, StageLine, StageNote, StageReview, StageWork } from "./stageRules";
 import { listWorkTypes, type WorkType } from "./workTypes";
@@ -38,6 +39,7 @@ function list<T>(x: unknown): T[] {
 
 interface DesignRow {
   project_id: number; measured_on: string | null; appointments: unknown; works: unknown; files: unknown; notes: unknown; reviews: unknown;
+  skipped_3d_on: string | null; skipped_2d_on: string | null;
 }
 interface LineRow {
   project_id: number; id: string; item_code: string | null; item_group: string | null; variants: Record<string, unknown> | null;
@@ -60,8 +62,9 @@ const DESIGN_SQL = `
                    'closedOn', (n.closed_at AT TIME ZONE '${MYT}')::date::text)), '[]'::json)
             FROM project_design_notes n WHERE n.project_id = p.id) AS notes,
          (SELECT coalesce(json_agg(json_build_object('fileId', r.file_id::int, 'approvedOn', r.approved_on::text)), '[]'::json)
-            FROM project_design_file_reviews r WHERE r.project_id = p.id) AS reviews
-    FROM projects p WHERE p.id IN ${IN_PROJECTS}`;
+            FROM project_design_file_reviews r WHERE r.project_id = p.id) AS reviews,
+         bd.skipped_3d_on::text AS skipped_3d_on, bd.skipped_2d_on::text AS skipped_2d_on
+    FROM projects p LEFT JOIN project_beta_design bd ON bd.project_id = p.id WHERE p.id IN ${IN_PROJECTS}`;
 
 /** Every live line of the projects' live sales orders, with its catalog category and what was delivered (the project SO
     tab's reading: delivery orders not draft or cancelled, less delivery returns). */
@@ -80,7 +83,15 @@ const LINES_SQL = `
     JOIN projects p ON p.id = so.project_id AND p.company_id = so.company_id
     LEFT JOIN LATERAL (SELECT mp.category_group, mp.category::text AS prod_category, mp.sub_category FROM scm.mfg_products mp WHERE mp.code = i.item_code AND mp.company_id = so.company_id
                         ORDER BY (mp.status::text = 'ACTIVE') DESC LIMIT 1) prod ON true
-   WHERE so.project_id IN ${IN_PROJECTS} AND so.status::text <> 'CANCELLED' AND NOT coalesce(i.cancelled, false)`;
+   WHERE so.project_id IN ${IN_PROJECTS} AND so.status::text <> 'CANCELLED' AND NOT coalesce(i.cancelled, false)
+     /* A line the customer buys (supplier CUSTOMER: the line's plan, else the contract line, else the SKU's main supplier)
+        never gets a delivery order, so it would hold its category open for good (owner, 24 Nov 2026). */
+     AND coalesce(
+           (SELECT s.code FROM scm.reno_beta_line_plans lp JOIN scm.suppliers s ON s.id = lp.supplier_id WHERE lp.so_item_id = i.id),
+           (SELECT s.code FROM scm.reno_doc_lines dl JOIN scm.suppliers s ON s.id = dl.supplier_id WHERE dl.so_item_id = i.id LIMIT 1),
+           (SELECT s.code FROM scm.supplier_material_bindings b JOIN scm.suppliers s ON s.id = b.supplier_id
+             WHERE b.material_kind = 'mfg_product' AND b.item_code = i.item_code AND b.company_id = so.company_id AND b.is_main_supplier LIMIT 1)
+         ) IS DISTINCT FROM 'CUSTOMER'`;
 
 /** Variation orders per project: the renovation contract's own (not cancelled) and the sales order amendments that are
     not one of them (not rejected), on any live sales order of the project, the same set the project's VO tab lists. */
@@ -102,7 +113,11 @@ async function companyPayments(db: Db, companyId: number, pids: readonly number[
     if (pre === null && sos.some((s) => s.kind === "RENOVATION")) return { sos: [], pay };
     for (const [id, p] of await projectPayments(db, companyId, sos, pre ?? undefined)) {
       if (p.state !== "ok") continue;
-      pay.set(id, { contractSen: p.contractSen, receivedSen: p.receivedSen, paidInstalments: p.instalments.filter((x) => x.status === "paid" && x.amountSen > 0).length });
+      const money = countStepMoney(p.instalments);
+      pay.set(id, {
+        contractSen: p.contractSen, receivedSen: p.receivedSen, waitingSen: p.waitingSen ?? 0,
+        paidInstalments: money.received, recordedInstalments: money.recorded,
+      });
     }
     return { sos, pay };
   } catch (e) {
@@ -165,6 +180,7 @@ export async function loadStageInputs(db: Db, projects: readonly ProjectRow[], p
       files: list<StageFile>(d?.files).map((f) => ({ ...f, id: Number(f.id), version: Number(f.version) })),
       notes: list<StageNote>(d?.notes).map((n) => ({ ...n, id: Number(n.id) })),
       reviews: list<StageReview>(d?.reviews).map((r) => ({ ...r, fileId: Number(r.fileId) })),
+      skipped: d ? { "3d": d.skipped_3d_on, "2d": d.skipped_2d_on } : undefined,
       variants: { lines: mine.length, missing },
       voCount: voBy.get(p.id) ?? 0,
       categories,

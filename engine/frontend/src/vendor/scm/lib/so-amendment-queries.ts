@@ -88,6 +88,8 @@ export type AmendmentRow = {
      from a pre-upgrade backend, so read it defensively. */
   so_ref?: string | null;
   so_customer_so_no?: string | null;
+  /** "<code> <name>" of the order's project, for the list search; null when it has none. */
+  so_project?: string | null;
 };
 
 export type AmendmentLine = {
@@ -150,6 +152,8 @@ export type CreateAmendmentLine = {
   newItemCode?: string;
   newVariants?: unknown;
   newQty?: number;
+  /* Mig 0419 — a size (20.5 FT) for a SKU sold by length or area; newUnitPriceSen is then the rate per unit. */
+  newMeasure?: number;
   newUnitPriceSen?: number;
   /* HC-0095 — sent with a TYPED 0 only; the apply ignores a 0 without it. */
   zeroPriceIntended?: true;
@@ -210,6 +214,16 @@ const invalidateAmendmentSideEffects = (
 export const useAmendments = () => useQuery({
   queryKey: ['amendments'],
   queryFn: () => authedFetch<{ amendments: AmendmentRow[] }>(`/so-amendments`),
+  staleTime: 30_000,
+  retry: retryUnlessClientError,
+  retryDelay: 800,
+});
+
+export const useSoAmendmentsForOrder = (docNo: string | undefined) => useQuery({
+  queryKey: ['amendments', 'by-so', docNo],
+  queryFn: () => authedFetch<{ amendments: AmendmentRow[] }>(`/so-amendments?soDocNo=${encodeURIComponent(docNo ?? '')}`),
+  select: (response): AmendmentRow[] => [...response.amendments].sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? '')),
+  enabled: Boolean(docNo),
   staleTime: 30_000,
   retry: retryUnlessClientError,
   retryDelay: 800,
@@ -282,7 +296,7 @@ export const useAmendmentLanePreview = (args: AmendmentLanePreviewArgs | null) =
       lines: args!.lines.map(({ oldSnapshot: _snap, ...l }) => ({
         salesOrderItemId: l.salesOrderItemId ?? null, changeType: l.changeType,
         newItemCode: l.newItemCode ?? null, newVariants: l.newVariants ?? null,
-        newQty: l.newQty ?? null, newUnitPriceSen: l.newUnitPriceSen ?? null,
+        newQty: l.newQty ?? null, newMeasure: l.newMeasure ?? null, newUnitPriceSen: l.newUnitPriceSen ?? null,
         newRemark: l.newRemark ?? null, newDiscountSen: l.newDiscountSen ?? null,
       })),
       headerChanges: args!.headerChanges ?? null,

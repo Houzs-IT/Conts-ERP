@@ -1,8 +1,5 @@
-/* The "Sales Order Amendment" sidebar badge counts cancellation requests too
-   since owner 2026-09-24, because the queue under it lists them. The badge and
-   the approve button must never disagree about whose signature a row waits for
-   — so the count runs the approve gate's OWN rule (approvalRefusal), and this
-   file pins the four ways a row can be waiting for SOMEONE ELSE. */
+/* The count runs the approve gate's OWN rule (approvalRefusal). No document
+   takes a signature now, so a leftover open row waits for nobody. */
 
 import { describe, expect, it } from 'vitest';
 import { countCancelRequestsAwaitingSigner } from './cancel-pending-count';
@@ -25,22 +22,9 @@ const signer = (userId: number, ...keys: string[]) => ({
 });
 
 describe('countCancelRequestsAwaitingSigner', () => {
-  it('counts a request waiting for the level this signer holds', () => {
-    expect(countCancelRequestsAwaitingSigner([row()], signer(1, L1))).toBe(1);
-    expect(countCancelRequestsAwaitingSigner([row({ status: 'L1_APPROVED', l1_by: 5 })], signer(1, L2))).toBe(1);
-  });
-
-  it('does not count the OTHER level', () => {
-    expect(countCancelRequestsAwaitingSigner([row()], signer(1, L2))).toBe(0);
-    expect(countCancelRequestsAwaitingSigner([row({ status: 'L1_APPROVED', l1_by: 5 })], signer(1, L1))).toBe(0);
-  });
-
-  it('never counts a request the signer raised themselves', () => {
-    expect(countCancelRequestsAwaitingSigner([row({ requested_by: 1 })], signer(1, L1))).toBe(0);
-  });
-
-  it('never counts a level 2 the signer already signed at level 1', () => {
-    expect(countCancelRequestsAwaitingSigner([row({ status: 'L1_APPROVED', l1_by: 1 })], signer(1, L1, L2))).toBe(0);
+  it('counts nothing on a Sales Order, which signs nothing now, even for a holder of the old keys', () => {
+    expect(countCancelRequestsAwaitingSigner([row()], signer(1, L1, L2))).toBe(0);
+    expect(countCancelRequestsAwaitingSigner([row({ status: 'L1_APPROVED', l1_by: 5 })], signer(1, L1, L2))).toBe(0);
   });
 
   it('counts nothing that is no longer waiting for a signature', () => {
@@ -50,10 +34,5 @@ describe('countCancelRequestsAwaitingSigner', () => {
 
   it('counts nothing on a document type that signs nothing', () => {
     expect(countCancelRequestsAwaitingSigner([row({ doc_type: 'PO' }), row({ doc_type: 'DO' })], signer(1, L1, L2))).toBe(0);
-  });
-
-  it('counts each waiting row once', () => {
-    const rows = [row(), row({ requested_by: 98 }), row({ status: 'L1_APPROVED', l1_by: 5 })];
-    expect(countCancelRequestsAwaitingSigner(rows, signer(1, L1))).toBe(2);
   });
 });

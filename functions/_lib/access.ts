@@ -23,6 +23,11 @@ export interface Area {
   ownGrant?: boolean;
   /** Off the Permissions chart: its pages are switched off for everyone (SWITCHED_OFF_AREAS in src/lib/navigation.ts). */
   hidden?: boolean;
+  // Its handlers ask session.manage for every write, so Edit would act as View: the chart offers no Edit box.
+  noEdit?: boolean;
+  tickAt?: 'view' | 'edit';
+  // Where the chart draws it, never what it opens: resolveFor reads its own rules only.
+  under?: string;
 }
 
 /** Which side of the business an account works on (migration 0143): The Conts is rental, Dream Crafter the supply
@@ -34,6 +39,9 @@ export const isSide = (v: unknown): v is Side => typeof v === 'string' && (SIDES
 /** A department on one side puts everyone in it on that side; in a department on both sides the person's own
  *  "Works on" choice (users.side) decides. SQL for one row of users `u` joined to its department `d`. */
 export const sideSql = (u: string, d: string) => `CASE WHEN ${d}.side IN ('conts', 'dream_crafter') THEN ${d}.side ELSE COALESCE(${u}.side, 'both') END`;
+/** The company a role is narrowed to for one person: their own pick when the department works for both companies, so a
+ *  Sales person put on The Conts gets only The Conts' part of the Sales role. A one-company department narrows nothing. */
+const narrowedSideSql = (u: string, d: string) => `CASE WHEN ${d}.side = 'both' THEN COALESCE(${u}.side, 'both') ELSE 'both' END`;
 /** sideSql over every role the person holds (migration 0349): roles on different sides give 'both'. Only once
  *  userRolesReady says the table is there. */
 export const sideWithRolesSql = (u: string, d: string): string =>
@@ -55,11 +63,13 @@ export async function userRolesReady(env: Env): Promise<boolean> {
 /** Whether a person may be put on `side` in a department on `departmentSide`: only a Both department leaves the choice. */
 export const sideFits = (departmentSide: Side, side: Side) => departmentSide === 'both' || departmentSide === side;
 
-/** The area groups each side closes. Finance and System are on neither list, so they follow the role. Each side's
+/** The area groups each side closes: for accounts without role rules (owners, field), and for a desk role narrowed to
+ *  one company by the person's own pick (narrowedSideSql). Finance and System are on neither list, so they follow the role. Projects is on
+ *  neither since 23 Nov 2026: The Conts people see The Conts brand's projects (migration 0364). Each side's
  *  groups match its sidebar sections: Dream Crafter's since 26 Oct 2026 (migration 0172), The Conts' since 30 Oct 2026
  *  (migration 0182 moved the stored rules). */
 const CLOSED_BY_SIDE: Record<Side, string[]> = {
-  conts: ['Service cases', 'Projects', 'Supply chain'],
+  conts: ['Service cases', 'Supply chain'],
   dream_crafter: ['Home', 'Reservations', 'Operations', 'HR', 'Units', 'Growth'],
   both: [],
 };
@@ -81,30 +91,42 @@ export const AREAS: Area[] = [
   { key: 'guests', label: 'Guests', group: 'Reservations', api: ['guests'] },
   { key: 'operations', label: 'Today', group: 'Operations', api: ['operations'] },
   { key: 'cleaning', label: 'Cleaning', group: 'Operations', api: ['housekeeping', 'tasks'] },
+  { key: 'cleaningPay', label: 'Cleaner pay', group: 'Operations', api: [], ownGrant: true, tickAt: 'view' },
+  { key: 'cleaningBilling', label: 'Cleaning: outside billing', group: 'Operations', api: [], ownGrant: true },
+  { key: 'cleaningPrices', label: 'Set cleaning prices', group: 'Operations', api: [], ownGrant: true, tickAt: 'edit' },
   { key: 'maintenance', label: 'Maintenance', group: 'Operations', api: ['maintenance'] },
+  // Changing the maintenance job list and its prices (migration 0459): management only, unless given (chew, 9 Dec 2026,
+  // "只有管理层"). The rest of the office reads the list through Maintenance.
+  { key: 'maintenanceJobList', label: 'Maintenance job list', group: 'Operations', api: [], managed: true, ownGrant: true, tickAt: 'edit' },
+  // On a contractor job: what we pay the contractor, the quote and who pays, and so its close (stage 4 of the task flow):
+  // management only, unless given (chew, 9 Dec 2026 "只有管理层", the money model confirmed 10 Dec 2026). The rest of the
+  // office names the contractor and the visit; the handlers check it (isContractorJob in maintenance.ts).
+  { key: 'maintenanceOutsource', label: 'Contractor jobs: price and who pays', group: 'Operations', api: [], managed: true, ownGrant: true, tickAt: 'edit' },
   // Field staff's HR record: IC, bank, salary and statutory (PLAN-hr-employees.md). Its own group so Operations staff do
   // not see pay by default. The cleaner and technician rosters themselves stay under Operations.
   { key: 'hr', label: 'Employees', group: 'HR', api: ['employees', 'attendance', 'punch-sites', 'leaves', 'payroll', 'working-hours', 'penalties', 'labor-cost'], strictRead: true },
   // The yearly unit report. Its figures are Finance's, so it stays management-only like Finance.
   { key: 'reports', label: 'Unit report: yearly and YGRR', group: 'Units', api: [], managed: true, strictRead: true },
-  { key: 'properties', label: 'Units', group: 'Units', api: ['properties', 'units', 'unit-layout-types', 'unit-bed-sizes', 'contract-types', 'inventory', 'access-credentials', 'residence-rules', 'lettings'] },
+  { key: 'properties', label: 'Units', group: 'Units', api: ['properties', 'units', 'unit-layout-types', 'unit-bed-sizes', 'contract-types', 'inventory', 'access-credentials', 'residence-rules', 'lettings'], noEdit: true },
   { key: 'scheduledChanges', label: 'Scheduled changes', group: 'Units', api: [] },
-  { key: 'agentToLet', label: 'Agent to let', group: 'Units', api: [] },
-  { key: 'unitSettings', label: 'Unit settings', group: 'Units', api: [] },
-  { key: 'owners', label: 'Owners', group: 'Units', api: ['owners'] },
-  { key: 'contracts', label: 'Contracts', group: 'Units', api: ['contracts'] },
+  { key: 'agentToLet', label: 'Agent to let', group: 'Units', api: [], noEdit: true },
+  { key: 'unitSettings', label: 'Unit settings', group: 'Units', api: [], noEdit: true },
+  // ownGrant keeps Pass key closed until it is given person by person; Full also reveals codes.
+  { key: 'passKeys', label: 'Pass key', group: 'Units', api: [], ownGrant: true },
+  { key: 'owners', label: 'Owners', group: 'Units', api: ['owners', 'banks'], noEdit: true },
+  { key: 'contracts', label: 'Contracts', group: 'Units', api: ['contracts'], noEdit: true },
   { key: 'deductions', label: 'Deductions', group: 'Units', api: [], managed: true, strictRead: true },
   // Owner statement close (chew, 11 Nov 2026): each month's owner statements locked in stages, unit by unit. The page is its
   // own area; locking each stage and unlocking are separate powers chew gives person by person ("lock 的功能我会自己
   // assign 去相关做的同事去lock"). Migrations 0302 and 0303 closed them for every department until management opens them.
-  { key: 'lockIncome', label: 'Lock income', group: 'Units', api: [], managed: true, ownGrant: true },
-  { key: 'lockDeductions', label: 'Lock deductions', group: 'Units', api: [], managed: true, ownGrant: true },
-  { key: 'lockO2', label: 'Lock O2', group: 'Units', api: [], managed: true, ownGrant: true },
-  { key: 'unlockStep', label: 'Unlock a step', group: 'Units', api: [], managed: true, ownGrant: true },
+  { key: 'lockIncome', label: 'Lock income', group: 'Units', api: [], managed: true, ownGrant: true, tickAt: 'edit' },
+  { key: 'lockDeductions', label: 'Lock deductions', group: 'Units', api: [], managed: true, ownGrant: true, tickAt: 'edit' },
+  { key: 'lockO2', label: 'Lock O2', group: 'Units', api: [], managed: true, ownGrant: true, tickAt: 'edit' },
+  { key: 'unlockStep', label: 'Unlock a step', group: 'Units', api: [], managed: true, ownGrant: true, tickAt: 'edit' },
   // Owner statement close part 3 (chew, 11 Nov 2026: "final 解锁权限我也能assign"): making a statement final and unlocking
   // a final one are powers of their own, given one by one like the locks.
-  { key: 'makeFinal', label: 'Make final', group: 'Units', api: [], managed: true, ownGrant: true },
-  { key: 'unlockFinal', label: 'Unlock final', group: 'Units', api: [], managed: true, ownGrant: true },
+  { key: 'makeFinal', label: 'Make final', group: 'Units', api: [], managed: true, ownGrant: true, tickAt: 'edit' },
+  { key: 'unlockFinal', label: 'Unlock final', group: 'Units', api: [], managed: true, ownGrant: true, tickAt: 'edit' },
   { key: 'serviceCases', label: 'Service cases', group: 'Service cases', api: [] },
   { key: 'serviceMetrics', label: 'Quality metrics', group: 'Service cases', api: [] },
   // Picker lists and SLA lead times; changing them needs Full, as it did on Service cases.
@@ -118,13 +140,48 @@ export const AREAS: Area[] = [
   // Brands, event types, crews, venues and the other lists; Full only, as it was on Projects. Calendar stays with Projects:
   // it reads the same board as the Projects list.
   { key: 'projectSettings', label: 'Project settings', group: 'Projects', api: [] },
-  { key: 'scSales', label: 'Sales order', group: 'Supply chain', api: ['sales-orders', 'so-amendments', 'delivery-orders', 'sales-returns', 'customers'] },
-  { key: 'scInvoices', label: 'Invoices and payments', group: 'Supply chain', api: ['payment-vouchers', 'purchase-invoices', 'sales-invoices', 'unbilled-deliveries', 'credit-notes', 'accounting'], managed: true, strictRead: true },
-  { key: 'scConsignment', label: 'Consignment', group: 'Supply chain', api: ['consignment-notes', 'purchase-consignment'], hidden: true },
-  { key: 'scProcurement', label: 'Procurement', group: 'Supply chain', api: ['products', 'product-models', 'categories', 'fabrics', 'suppliers', 'mrp', 'purchase-orders', 'goods-receipts', 'purchase-returns'] },
-  { key: 'scProduction', label: 'Production', group: 'Supply chain', api: [] },
-  { key: 'scTransportPlan', label: 'Transportation', group: 'Supply chain', api: ['delivery-schedule', 'delivery-zones', 'driver-leave', 'drivers', 'fleet-health', 'coverage-fleet', 'vehicles', 'threepl-companies', 'rate-cards'] },
-  { key: 'scWarehouse', label: 'Warehouse', group: 'Supply chain', api: ['loading-list', 'warehouses', 'racks', 'stock', 'stock-takes', 'stock-transfers'] },
+  // The engine's projects.design.override: skip 3D or 2D, a 4th amendment, change a stage's days. Edit or Full opens it.
+  // Given one by one, so Full on Projects never reaches it.
+  { key: 'designOverride', label: 'Design overrides', group: 'Projects', api: [], ownGrant: true, tickAt: 'edit' },
+  // Opens no page: the engine reads every person's level from the public.conts_project_pic view to fill the PIC list.
+  { key: 'projectPic', label: 'Project PIC', group: 'Projects', api: [], ownGrant: true, tickAt: 'edit' },
+  // Each salesperson's own commission (owner, 25 Nov 2026: "sales 才有这个"). Migration 0376 opens it for the Sales
+  // department only; the engine answers each person with their own share whatever the menu shows.
+  // vocab-ok: a salesperson's commission on renovation sales, not the channel's service fee
+  { key: 'myCommission', label: 'My commission', group: 'Supply chain', api: [] },
+  { key: 'scSales', label: 'Sales orders', group: 'Supply chain', api: ['sales-orders', 'customers'] },
+  { key: 'scQuotations', under: 'scSales', label: 'Quotations', group: 'Supply chain', api: [] },
+  { key: 'scPackages', under: 'scSales', label: 'Packages', group: 'Supply chain', api: [] },
+  { key: 'scVariationOrders', under: 'scSales', label: 'VO', group: 'Supply chain', api: [] },
+  { key: 'scDeliveryOrders', under: 'scSales', label: 'Delivery orders', group: 'Supply chain', api: [] },
+  { key: 'scDeliveryReturns', under: 'scSales', label: 'Delivery returns', group: 'Supply chain', api: [] },
+  { key: 'soPickSalesperson', under: 'scSales', label: 'Pick another salesperson', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'soSeeAllOrders', under: 'scSales', label: "See every salesperson's orders", group: 'Supply chain', api: [], ownGrant: true, tickAt: 'view' },
+  { key: 'renoTerms', under: 'scSales', label: 'Payment terms and letterheads', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  // Today only Full everywhere holds these engine keys; each starts unticked for everyone.
+  { key: 'soPriceOverride', under: 'scSales', label: 'Override line price', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'soRemoveProcessingDate', under: 'scSales', label: 'Remove processing date', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'renoBillOwn', under: 'scSales', label: 'Bill own renovation instalments', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'scInvoices', label: 'Invoices and payments', group: 'Supply chain', api: ['payment-vouchers', 'purchase-invoices', 'sales-invoices', 'unbilled-deliveries', 'accounting'], managed: true, strictRead: true },
+  { key: 'scConsignment', label: 'Consignment', group: 'Supply chain', api: [], hidden: true },
+  { key: 'scProcurement', label: 'Procurement', group: 'Supply chain', api: ['product-models', 'categories', 'fabrics', 'suppliers', 'purchase-orders'] },
+  // Split off Procurement and Warehouse: each is one engine page (engine/backend/src/conts/access.ts SUB_AREAS).
+  { key: 'scProducts', under: 'scProcurement', label: 'Products', group: 'Supply chain', api: [] },
+  { key: 'skuCreate', under: 'scProducts', label: 'Create SKUs', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'skuEdit', under: 'scProducts', label: 'Edit SKUs', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'productSetupEdit', under: 'scProducts', label: 'Change product setup', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'scSuppliers', under: 'scProcurement', label: 'Suppliers', group: 'Supply chain', api: [] },
+  { key: 'scGoodsReceipt', under: 'scProcurement', label: 'Goods receipt', group: 'Supply chain', api: [] },
+  { key: 'poAmendRaise', under: 'scProcurement', label: 'Raise PO amendment', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'poAmendApprove', under: 'scProcurement', label: 'Approve PO amendment', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
+  { key: 'scProduction', under: 'scProcurement', label: 'Production', group: 'Supply chain', api: [] },
+  { key: 'scHinlimStock', label: 'Hinlim stock status', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'view' },
+  { key: 'scTransportPlan', label: 'Transportation', group: 'Supply chain', api: ['delivery-zones', 'driver-leave', 'drivers', 'fleet-health', 'coverage-fleet', 'vehicles', 'threepl-companies', 'rate-cards'] },
+  { key: 'scWarehouse', label: 'Warehouse', group: 'Supply chain', api: [] },
+  { key: 'scStockAdjustments', under: 'scWarehouse', label: 'Stock adjustments', group: 'Supply chain', api: [] },
+  { key: 'scStockTransfers', under: 'scWarehouse', label: 'Transfers', group: 'Supply chain', api: [] },
+  { key: 'scStockTakes', under: 'scWarehouse', label: 'Stock take', group: 'Supply chain', api: [] },
+  { key: 'stockTakeSupervise', under: 'scStockTakes', label: 'Supervise stock takes', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
   // 'owner': the owner portal's endpoints, which finance and management also open as an owner (?ownerId=).
   { key: 'finance', label: 'Finance', group: 'Finance', api: ['finance', 'expenses', 'statements', 'payouts', 'approvals', 'owner'], managed: true, strictRead: true },
   // The company ledger in the engine (finance phase 1): no Property OS routes, sent to the engine at sign-on.
@@ -133,11 +190,14 @@ export const AREAS: Area[] = [
   // Airbnb's payments matched to the bookings (chew, 10 Nov 2026). Migration 0258 closed it for every department until
   // management opens it (chew: "到时我才给权限"), so no Finance baseline reaches it.
   { key: 'airbnbRecon', label: 'Airbnb reconciliation', group: 'Finance', api: ['airbnb-recon'], managed: true, strictRead: true },
-  { key: 'pricing', label: 'Pricing', group: 'Growth', api: ['pricing', 'rates'] },
+  // Staff claims with a line on a flagged Renovation sub-department wait here before finance. Reviewing writes, so a
+  // view level does not count (mayReviewRenoClaims). Given one by one; management always has it.
+  { key: 'renoClaimReview', label: 'Review renovation claims', group: 'Finance', api: [], managed: true, ownGrant: true, tickAt: 'edit' },
+  { key: 'pricing', label: 'Pricing', group: 'Growth', api: ['pricing', 'rates'], noEdit: true },
   { key: 'reviews', label: 'Reviews', group: 'Growth', api: ['reviews'] },
   // Messages sat under Reservations from 30 Oct to 2 Nov 2026; migration 0200 pinned its stored levels when it moved here.
   { key: 'comms', label: 'Messages', group: 'Growth', api: ['messages'] },
-  { key: 'automations', label: 'Automations', group: 'Growth', api: ['automations'] },
+  { key: 'automations', label: 'Automations', group: 'Growth', api: ['automations'], noEdit: true },
   // The shared email inbox (CONTS-0004): engine screens only, sent to the engine at sign-on like the Ledger. Its own
   // category, so no existing baseline opens it: management has it, everyone else waits until they are given it.
   { key: 'mail', label: 'Mail Center', group: 'Mail', api: [] },
@@ -146,6 +206,10 @@ export const AREAS: Area[] = [
   { key: 'integrations', label: 'Integrations', group: 'System', api: ['integrations'], managed: true },
   { key: 'settings', label: 'Settings', group: 'System', api: ['settings'], managed: true },
   { key: 'health', label: 'System health', group: 'System', api: ['system', 'audit'], managed: true },
+  // Adding and changing the meeting rooms every company shares (functions/_lib/meetingsHub.ts). Booking needs nothing:
+  // every desk person books. Given one by one, so no System baseline opens it; management always has it.
+  // vocab-ok: meeting rooms shared with Houzs and Hookka, not rental units
+  { key: 'meetingRooms', label: 'Manage meeting rooms', group: 'System', api: [], managed: true, ownGrant: true, tickAt: 'view' },
 ];
 
 const BY_KEY = new Map(AREAS.map(a => [a.key, a]));
@@ -176,7 +240,7 @@ export type RuleMap = ReadonlyMap<string, Setting>;
 export interface DepartmentRules { rules: RuleMap }
 export interface PositionRules { rules: RuleMap }
 export interface UserOverrides { rules: RuleMap }
-export interface RoleRules { department: DepartmentRules; position: PositionRules }
+export interface RoleRules { department: DepartmentRules; position: PositionRules; narrowedTo?: Side }
 /** `department` / `position`: the person's main role. `extra`: their other roles (migration 0349). */
 export interface Rules extends RoleRules { user: UserOverrides; extra?: readonly RoleRules[] }
 export interface Who { userId: string; departmentId: string | null; positionId: string | null; kind: DepartmentKind }
@@ -192,8 +256,8 @@ const levelIn = (rules: RuleMap, key: string): PermissionLevel | null => {
  * One person's level in one area. Management is Full and cannot be changed; cleaning and maintenance have no desk
  * areas. Everyone else: the area's own setting at user, then position, then department; then the category baseline at
  * position, then department; then No access. An area setting at any tier beats every baseline, so a door a department
- * closes explicitly stays closed. 'inherit' counts as not set. The side closing the other side's categories is not
- * part of this.
+ * closes explicitly stays closed. 'inherit' counts as not set. A role whose department is on one company gives nothing
+ * in the other company's categories; the person's own setting still does.
  * A person with extra roles gets the highest level any one role gives. Their own setting comes first in every role, so
  * it still decides when set; one role's No access does not close what another role opens.
  */
@@ -207,15 +271,14 @@ export function resolveFor(rules: Rules, who: Pick<Who, 'kind'>, area: Area): Re
 
 function resolveRole(rules: Rules, area: Area): Resolution {
   const group = groupKey(area.group);
-  const steps: [Origin, RuleMap, string][] = [
-    ['user', rules.user.rules, area.key],
-    ['position', rules.position.rules, area.key],
-    ['department', rules.department.rules, area.key],
-    ['position', rules.position.rules, group],
-    ['department', rules.department.rules, group],
-  ];
+  const areaSteps: [Origin, RuleMap, string][] = [['position', rules.position.rules, area.key], ['department', rules.department.rules, area.key]];
+  const groupSteps: [Origin, RuleMap, string][] = [['position', rules.position.rules, group], ['department', rules.department.rules, group]];
+  // The person's own setting still opens the other company's areas; the role's ticks there do not.
+  const isClosedToRole = !!rules.narrowedTo && closedBySide('staff', rules.narrowedTo, area.group);
   // A power given one by one takes no category baseline.
-  for (const [origin, map, key] of area.ownGrant ? steps.slice(0, 3) : steps) {
+  const roleSteps = isClosedToRole ? [] : area.ownGrant ? areaSteps : [...areaSteps, ...groupSteps];
+  const userStep: [Origin, RuleMap, string] = ['user', rules.user.rules, area.key];
+  for (const [origin, map, key] of [userStep, ...roleSteps]) {
     const level = levelIn(map, key);
     if (level) return { level, origin };
   }
@@ -236,17 +299,23 @@ export async function rulesFor(env: Env, who: Who): Promise<Rules> {
            OR (scope = 'position' AND (scope_id = ? OR scope_id IN (${extraPositions})))
            OR (scope = 'department' AND (scope_id = ? OR scope_id IN (${extraDepartments})))
        UNION ALL
-       SELECT 'role', r.position_id, p.department_id, '' FROM user_roles r JOIN positions p ON p.id = r.position_id WHERE r.user_id = ?`
+       SELECT 'role', r.position_id, p.department_id, '' FROM user_roles r JOIN positions p ON p.id = r.position_id WHERE r.user_id = ?
+       UNION ALL
+       SELECT 'side', d.id, ${narrowedSideSql('u', 'd')}, '' FROM departments d JOIN users u ON u.id = ? WHERE d.id = ? OR d.id IN (${extraDepartments})`
     : `SELECT scope, scope_id, area, level FROM access_rules
-        WHERE (scope = 'user' AND scope_id = ?) OR (scope = 'position' AND scope_id = ?) OR (scope = 'department' AND scope_id = ?)`,
+        WHERE (scope = 'user' AND scope_id = ?) OR (scope = 'position' AND scope_id = ?) OR (scope = 'department' AND scope_id = ?)
+       UNION ALL
+       SELECT 'side', d.id, ${narrowedSideSql('u', 'd')}, '' FROM departments d JOIN users u ON u.id = ? WHERE d.id = ?`,
   ...(withRoles
-    ? [who.userId, who.positionId, who.userId, who.departmentId, who.userId, who.userId]
-    : [who.userId, who.positionId, who.departmentId]));
+    ? [who.userId, who.positionId, who.userId, who.departmentId, who.userId, who.userId, who.userId, who.departmentId, who.userId]
+    : [who.userId, who.positionId, who.departmentId, who.userId, who.departmentId]));
   const user = new Map<string, Setting>();
   const byScope = { department: new Map<string, Map<string, Setting>>(), position: new Map<string, Map<string, Setting>>() };
   const roles: { positionId: string; departmentId: string }[] = [];
+  const departmentSides = new Map<string, Side>();
   for (const r of rows) {
     if (r.scope === 'role') { roles.push({ positionId: r.scope_id, departmentId: r.area }); continue; }
+    if (r.scope === 'side') { if (isSide(r.area)) departmentSides.set(r.scope_id, r.area); continue; }
     if (r.scope !== 'department' && r.scope !== 'position' && r.scope !== 'user') continue;
     // A category row holds a level; an area row a level or 'inherit', as in role_access.
     const { level } = r;
@@ -260,6 +329,7 @@ export async function rulesFor(env: Env, who: Who): Promise<Rules> {
   const roleRules = (departmentId: string | null, positionId: string | null): RoleRules => ({
     department: { rules: (departmentId && byScope.department.get(departmentId)) || new Map() },
     position: { rules: (positionId && byScope.position.get(positionId)) || new Map() },
+    narrowedTo: departmentId ? departmentSides.get(departmentId) : undefined,
   });
   return {
     ...roleRules(who.departmentId, who.positionId),
@@ -275,6 +345,7 @@ export async function rulesFor(env: Env, who: Who): Promise<Rules> {
  */
 export const ROUTE_AREAS: { method: string; path: RegExp; area: string | string[] | null; why: string }[] = [
   { method: 'GET', path: /^\/api\/units$/, area: null, why: 'The unit list feeds every unit picker (calendar, cleaning, maintenance, reservations, expenses).' },
+  { method: 'GET', path: /^\/api\/banks$/, area: null, why: 'The bank list (Owners > Banks) feeds the bank pickers of the owner page, Add owner and other accounts, and names the bank on payouts and units.' },
   { method: 'GET', path: /^\/api\/housekeeping\/(cleaners|crew)$/, area: null, why: 'Names of the cleaners for the assign pickers on the dashboard and in reservations.' },
   { method: 'GET', path: /^\/api\/reservations\/calendar$/, area: 'calendar', why: 'The reservation calendar grid is the Calendar page.' },
   { method: 'GET', path: /^\/api\/integrations$/, area: 'calendar', why: 'The calendar shows which channels each unit is connected to.' },
@@ -302,13 +373,19 @@ export const ROUTE_AREAS: { method: string; path: RegExp; area: string | string[
   // Pricing (Full to change) or Employees (edit to change), whichever the person has (functions/_lib/holidays.ts).
   ...(['GET', 'POST', 'PUT', 'DELETE'] as const).map(method => ({ method, path: /^\/api\/holidays(\/[^/]+)?$/, area: null, why: 'The public holiday list is shared by Pricing and HR; its handlers check either area.' })),
   { method: 'POST', path: /^\/api\/owner-close\/(lock|unlock)$/, area: null, why: 'Each category has its own lock power and unlocking has its own (lockIncome, lockDeductions, lockO2, unlockStep); the handlers check them.' },
+  { method: '*', path: /^\/api\/reservations\/[^/]+\/unit-move$/, area: null, why: 'Moving a reservation\'s income to the unit its guest moved to is done on the Unit report by whoever may lock income (lockIncome); the handler checks it.' },
   { method: 'GET', path: /^\/api\/owner-close\/summary$/, area: null, why: 'The lock bars on the work pages: anyone with a lock power or Unlock a step, and finance and management; the handler checks.' },
   { method: 'POST', path: /^\/api\/statements\/(finalise|unlock-final)$/, area: null, why: 'Make final and Unlock final are powers given one by one (makeFinal, unlockFinal); the handlers check them.' },
+  ...(['POST', 'PATCH', 'PUT', 'DELETE'] as const).map(method => ({ method, path: /^\/api\/maintenance\/task-types(\/.*)?$/, area: null,
+    why: 'Changing the maintenance job list is a power given one by one (maintenanceJobList); the handlers check it.' })),
   { method: 'POST', path: /^\/api\/housekeeping\/guest-left$/, area: ['operations', 'cleaning'], why: 'Today and Cleaning both mark a guest as left.' },
+  { method: 'PATCH', path: /^\/api\/reservations\/[^/]+\/details$/, area: ['reservations', 'operations', 'cleaning'],
+    why: 'Today and Cleaning change the next guest\'s check-in time; staff notes and self check-in still need Reservations (the handler checks).' },
   { method: '*', path: /^\/api\/housekeeping\/(price-raise|unit-prices)$/, area: ['cleaning', 'maintenance'], why: 'The price list and its scheduled raises sit on Cleaning and Maintenance.' },
   { method: '*', path: /^\/api\/maintenance\/skus(\/[^/]+)?$/, area: ['cleaning', 'maintenance'], why: 'The service price list on Cleaning and Maintenance edits the repair SKUs.' },
   { method: '*', path: /^\/api\/operations\/(service-prices|job-money|job-invoices|job-profit)(\/.*)?$/, area: ['cleaning', 'maintenance'], why: 'Service prices and job money are shown on both Cleaning and Maintenance.' },
   { method: 'GET', path: /^\/api\/units\/scheduled-changes$/, area: 'scheduledChanges', why: 'The Scheduled changes page.' },
+  { method: 'GET', path: /^\/api\/access-credentials(\/[^/]+)?$/, area: ['properties', 'passKeys'], why: 'The Pass key tab lists every unit\'s codes, and Full on it may reveal one.' },
   { method: '*', path: /^\/api\/lettings(\/[^/]+)?$/, area: ['properties', 'agentToLet'], why: 'Lettings show on a unit and on Agent to let.' },
   { method: '*', path: /^\/api\/properties(\/[^/]+)?$/, area: ['properties', 'unitSettings'], why: 'Buildings are added and changed from Units and from Unit settings.' },
   { method: 'GET', path: /^\/api\/(unit-layout-types|unit-bed-sizes)$/, area: ['properties', 'unitSettings'], why: 'The unit forms read the layout and bed size lists that Unit settings keeps.' },
@@ -383,12 +460,15 @@ export async function accessFor(env: Env, who: Actor, path: string, method = 'GE
   const staff = isStaff(who);
   const areas = routeAreas(method, path);
   if (!areas) return { area: null, level: 'full', chosen: false, role, staff };
-  // Closed by the account's side: treated as a chosen No access, so the handlers' own role lists give way too.
-  const openAreas = areas.filter(area => !offSide(kind, who.side ?? 'both', area));
-  if (openAreas.length === 0) return { area: areas[0], level: 'none', chosen: true, role, staff };
-  if (!staff) return { area: openAreas[0], level: kind === 'management' ? 'full' : 'none', chosen: false, role, staff };
+  if (!staff) {
+    // Closed by the account's side: treated as a chosen No access, so the handlers' own role lists give way too.
+    const openAreas = areas.filter(area => !offSide(kind, who.side ?? 'both', area));
+    if (openAreas.length === 0) return { area: areas[0], level: 'none', chosen: true, role, staff };
+    return { area: openAreas[0], level: kind === 'management' ? 'full' : 'none', chosen: false, role, staff };
+  }
+  // Desk staff: a role in a both-companies department gives only the person's own company (narrowedSideSql).
   const rules = await rulesCached(env, whoOf(who));
-  const best = highestLevelOf(openAreas.map(area => ({ area, level: resolveFor(rules, whoOf(who), area).level })));
+  const best = highestLevelOf(areas.map(area => ({ area, level: resolveFor(rules, whoOf(who), area).level })));
   return { area: best.area, level: best.level, chosen: true, role, staff };
 }
 
@@ -414,11 +494,9 @@ export function refusalFor(a: Access, method: string): string | null {
 
 /** Every area's level for one person: what their menu and screens follow. */
 export async function levelsFor(env: Env, who: Actor): Promise<Record<string, Level>> {
-  const kind = kindOf(who);
-  const side = who.side ?? 'both';
   const w = whoOf(who);
   const rules = isStaff(who) ? await rulesCached(env, w) : noRules;
-  return Object.fromEntries(AREAS.map(a => [a.key, offSide(kind, side, a) || hasNoDeskAreas(who.role) ? 'none' : resolveFor(rules, w, a).level]));
+  return Object.fromEntries(AREAS.map(a => [a.key, hasNoDeskAreas(who.role) ? 'none' : resolveFor(rules, w, a).level]));
 }
 
 /** One area's level for the person, for a handler whose action belongs to a different area than the request's path
@@ -432,20 +510,24 @@ export async function levelAt(env: Env, who: Actor, areaKey: string): Promise<Le
 export const can = (s: { levels?: Record<string, Level> }, areaKey: string, min: Level): boolean =>
   RANK[s.levels?.[areaKey] ?? 'none'] >= RANK[min];
 
-/** Every active desk account whose level in an area reaches `min`, side closing included: the people a notice for
- *  that area goes to ("people whose department or position grants it"). Read in two queries however many people. */
-export async function peopleWithAccess(env: Env, areaKey: string, min: Level): Promise<{ id: string; kind: DepartmentKind }[]> {
-  const area = BY_KEY.get(areaKey);
-  if (!area) return [];
+export const mayReviewRenoClaims = (s: { role?: string; levels?: Record<string, Level> }): boolean =>
+  s.role === 'management' || can(s, 'renoClaimReview', 'edit');
+
+interface PersonRules { id: string; email: string; role: string; kind: DepartmentKind; rules: Rules }
+
+/** Every active desk account (owners and field accounts left out) with the rules their levels come from. Read in two
+ *  queries however many people; `ids` keeps only those. */
+async function peopleRules(env: Env, ids?: string[]): Promise<PersonRules[]> {
   const withRoles = await userRolesReady(env);
   const [people, rows, extraRoles] = await Promise.all([
-    all<{ id: string; role: string; side: string | null; department_id: string | null; position_id: string | null; kind: string | null }>(env,
-      `SELECT u.id, u.role, ${withRoles ? sideWithRolesSql('u', 'd') : sideSql('u', 'd')} AS side, u.department_id, u.position_id, d.kind
+    all<{ id: string; email: string; role: string; department_side: string | null; department_id: string | null; position_id: string | null; kind: string | null }>(env,
+      `SELECT u.id, u.email, u.role, ${narrowedSideSql('u', 'd')} AS department_side, u.department_id, u.position_id, d.kind
          FROM users u LEFT JOIN departments d ON d.id = u.department_id WHERE u.is_active = 1 AND u.role <> 'owner'`),
     all<{ scope: string; scope_id: string; area: string; level: string }>(env, 'SELECT scope, scope_id, area, level FROM access_rules'),
     withRoles
-      ? all<{ user_id: string; position_id: string; department_id: string }>(env,
-        'SELECT r.user_id, r.position_id, p.department_id FROM user_roles r JOIN positions p ON p.id = r.position_id')
+      ? all<{ user_id: string; position_id: string; department_id: string; department_side: string | null }>(env,
+        `SELECT r.user_id, r.position_id, p.department_id, ${narrowedSideSql('u', 'd')} AS department_side
+           FROM user_roles r JOIN positions p ON p.id = r.position_id JOIN departments d ON d.id = p.department_id JOIN users u ON u.id = r.user_id`)
       : Promise.resolve([]),
   ]);
   const mapFor = (scope: string, id: string | null): Map<string, Setting> => {
@@ -453,17 +535,39 @@ export async function peopleWithAccess(env: Env, areaKey: string, min: Level): P
     if (id) for (const r of rows) if (r.scope === scope && r.scope_id === id && isSetting(r.level)) m.set(r.area, r.level);
     return m;
   };
-  const out: { id: string; kind: DepartmentKind }[] = [];
+  const out: PersonRules[] = [];
   for (const p of people) {
+    if (ids && !ids.includes(p.id)) continue;
     const kind = kindOf({ role: p.role, kind: isKind(p.kind) ? p.kind : null });
     if ((kind !== 'management' && kind !== 'staff') || hasNoDeskAreas(p.role)) continue;
-    if (offSide(kind, isSide(p.side) ? p.side : 'both', area)) continue;
     const extra = extraRoles.filter(r => r.user_id === p.id && r.position_id !== p.position_id)
-      .map(r => ({ department: { rules: mapFor('department', r.department_id) }, position: { rules: mapFor('position', r.position_id) } }));
-    const rules: Rules = { department: { rules: mapFor('department', p.department_id) }, position: { rules: mapFor('position', p.position_id) }, user: { rules: mapFor('user', p.id) }, extra };
-    if (RANK[resolveFor(rules, { kind }, area).level] >= RANK[min]) out.push({ id: p.id, kind });
+      .map(r => ({ department: { rules: mapFor('department', r.department_id) }, position: { rules: mapFor('position', r.position_id) }, narrowedTo: isSide(r.department_side) ? r.department_side : undefined }));
+    const rules: Rules = {
+      department: { rules: mapFor('department', p.department_id) }, position: { rules: mapFor('position', p.position_id) },
+      narrowedTo: isSide(p.department_side) ? p.department_side : undefined, user: { rules: mapFor('user', p.id) }, extra,
+    };
+    out.push({ id: p.id, email: p.email, role: p.role, kind, rules });
   }
   return out;
+}
+
+/** Every active desk account whose level in an area reaches `min`, side closing included: the people a notice for
+ *  that area goes to ("people whose department or position grants it"). `byName` leaves out those who reach it only
+ *  through the tick on the area's whole category. */
+export async function peopleWithAccess(env: Env, areaKey: string, min: Level, byName = false): Promise<{ id: string; kind: DepartmentKind }[]> {
+  const found = BY_KEY.get(areaKey);
+  if (!found) return [];
+  const area = byName ? { ...found, ownGrant: true } : found;
+  return (await peopleRules(env))
+    .filter(p => RANK[resolveFor(p.rules, { kind: p.kind }, area).level] >= RANK[min])
+    .map(p => ({ id: p.id, kind: p.kind }));
+}
+
+/** Every area's level for each active desk account (levelsFor, for many people at once). */
+export async function levelsOfPeople(env: Env, ids?: string[]): Promise<{ id: string; email: string; role: string; levels: Record<string, Level> }[]> {
+  return (await peopleRules(env, ids)).map(({ id, email, role, kind, rules }) => ({
+    id, email, role, levels: Object.fromEntries(AREAS.map(a => [a.key, resolveFor(rules, { kind }, a).level])),
+  }));
 }
 
 /** Whether the person's level in an area reaches at least `min`. */

@@ -8,6 +8,7 @@
    hold, and a crew edit on Delivery Planning wrote one DO and never the trip, so
    the two drifted and the phone (scoped by the trip for DP / Service Case legs,
    by the DO crew for orders) showed different people the same stop. */
+import { preferredTripOfStops } from './trip-stop-pick';
 import { normalizePhone } from '../shared/phone';
 import { scopeToCompanyId, scopeToCompanyIdOrOpen } from './companyScope';
 import { resolveCrewSeats } from './crew-seats';
@@ -32,12 +33,13 @@ export async function latestLiveDoIdForSo(sb: Sb, companyId: number | null, soDo
   return ((data ?? []) as Array<{ id: string }>)[0]?.id ?? null;
 }
 
-/** The trip a DO's newest stop rides, or null. */
+/** The trip a DO rides now, or null: of its stops, a trip still on before a COMPLETED one, then the newest (a
+ *  redelivery keeps the completed run's stop; review of #1768). */
 export async function tripOfDo(sb: Sb, doId: string): Promise<string | null> {
-  const { data, error } = await sb.from('trip_stops').select('trip_id').eq('do_id', doId)
-    .order('created_at', { ascending: false }).limit(1);
+  const { data, error } = await sb.from('trip_stops').select('trip_id, created_at').eq('do_id', doId)
+    .order('created_at', { ascending: false });
   if (error) throw new Error(error.message);
-  return ((data ?? []) as Array<{ trip_id: string | null }>)[0]?.trip_id ?? null;
+  return preferredTripOfStops(sb, (data ?? []) as Array<{ trip_id: string | null; created_at?: string | null }>);
 }
 
 /** Set a trip's crew. Seats passed as undefined are left as they are. */
@@ -187,11 +189,12 @@ const stopTypesOfLeg = (leg: string): string[] =>
 /** Driver / helper edit of a Service Case leg: the crew of the run carrying that
  *  leg changes. null when the leg is on no run yet (a lorry has to be picked first). */
 export async function setAssrLegCrew(sb: Sb, caseId: number, jobKind: string, p: SeatPatch): Promise<string | null> {
-  const { data, error } = await sb.from('trip_stops').select('trip_id')
+  const { data, error } = await sb.from('trip_stops').select('trip_id, created_at')
     .eq('assr_case_id', caseId).in('stop_type', stopTypesOfLeg(jobKind))
-    .order('created_at', { ascending: false }).limit(1);
+    .order('created_at', { ascending: false });
   if (error) throw new Error(error.message);
-  const tripId = ((data ?? []) as Array<{ trip_id: string | null }>)[0]?.trip_id ?? null;
+  // The leg's run now: a trip still on before a COMPLETED one, then the newest stop (review of #1768).
+  const tripId = await preferredTripOfStops(sb, (data ?? []) as Array<{ trip_id: string | null; created_at?: string | null }>);
   if (!tripId) return null;
   await setTripCrew(sb, tripId, p);
   return tripId;

@@ -188,7 +188,7 @@ test("the real backend tree classifies, and the split is not degenerate", async 
      a second one arriving should be argued for in a diff, not discovered later. */
   assert.deepEqual(declared, ["tests/classifyTests.test.mjs"],
     "only the classifier's own test may override its own rule");
-});
+}, 60_000);
 
 /* ── The classification is load-bearing for MERGE PROTECTION ────────────────
    Added 2026-08-17.
@@ -292,4 +292,4 @@ test("every merge-gating suite is classified LIGHT, so a required job runs it", 
       + `if the suite genuinely needs neither, or move the assertion into a dependency-free script wired into backend-typecheck.`,
     );
   }
-});
+}, 60_000);

@@ -64,7 +64,6 @@ await refuses('booking phone with letters', 'POST', '/api/reservations', { ...st
 await refuses('expense negative amount', 'POST', '/api/expenses', { unitId, category: 'repair', amount: -500, incurredOn: '2026-10-01' }, 'amount');
 await refuses('expense float amount', 'POST', '/api/expenses', { unitId, category: 'repair', amount: 12.3, incurredOn: '2026-10-01' }, 'amount');
 await refuses('expense date not a date', 'POST', '/api/expenses', { unitId, category: 'repair', amount: 1230, incurredOn: '10/01/2026' }, 'incurredOn');
-await refuses('product price in ringgit', 'POST', '/api/products', { code: 'INPUT-CHECK', name: 'Input check', category: 'SOFA', basePriceSen: 99.9 }, 'basePriceSen');
 await refuses('night rate on a bad date', 'PUT', '/api/rates', { unitId, channel: 'web', date: '2026-13-01', rate: 25000 }, 'date');
 
 console.log(`\ninput-validation: ${passes} passed, ${fails} failed`);

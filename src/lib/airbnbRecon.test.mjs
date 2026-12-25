@@ -240,3 +240,154 @@ test('the month: every code with a line in it, check-ins not paid yet, and the b
   assert.equal(m.payouts.length, 1);
   assert.deepEqual(m.summary.map(s => [s.rule, s.count]), [['R1', 2], ['R12', 1], ['R13', 1]]);
 });
+
+// chew, 27 Nov 2026 ("认 booking number"): D-49-03A's 58-night stay HMFA323EHS was paid in two instalments, RM 6,329.03
+// (September, held in the system from the owner workbook) and RM 6,580.77 (the October file). Only October was uploaded.
+test('R14 an earlier instalment already in the system counts: HMFA323EHS', () => {
+  const o = { start: '2026-09-03', end: '2026-10-31', nights: 58, date: '2026-10-04' };
+  const rows = [res('HMFA323EHS', 6580.77, o), resolution('HMFA323EHS', 99.99, { ...o, date: '2026-10-05' })];
+  const stays = [stay('HMFA323EHS', 6235.72, { checkIn: '2026-09-03', checkOut: '2026-10-31' })];
+  const sep = [{ id: 'wb-pay-HMFA323EHS', code: 'HMFA323EHS', amount: 632903, date: '2026-10-10' }];
+  const l = classify('HMFA323EHS', rows, stays, ctx, sep);
+  assert.equal(l.rule, 'R14');
+  assert.equal(l.action, 'set_amount');
+  assert.equal(l.newAmount, 1290980);
+  assert.equal(l.reservation, 1290980);
+  assert.deepEqual(l.payments.map(p => [p.amount, !!p.recorded, p.inMonth]), [[632903, true, false], [658077, false, true]]);
+  assert.match(l.suggestion, /RM 6,329\.03 already in the system .* RM 6,580\.77 in these files, RM 12,909\.80 in all/);
+  assert.equal(l.income.length, 1, 'the resolution payout is still company income');
+  // Once the reservation holds the whole stay, it is equal.
+  const fixed = classify('HMFA323EHS', rows, [stay('HMFA323EHS', 12909.79, { checkIn: '2026-09-03', checkOut: '2026-10-31' })], ctx, sep);
+  assert.equal(fixed.rule, 'R1');
+  // Without the recorded instalment, as before: one payment more than the system.
+  assert.equal(classify('HMFA323EHS', rows, stays, ctx).rule, 'R8');
+});
+
+test('a recorded payout that an uploaded file also carries counts once', () => {
+  const o = { start: '2026-09-14', end: '2026-10-15', nights: 31 };
+  const rows = [res('HMSAME0001', 5635.17, { ...o, date: '2026-09-20' }), res('HMSAME0001', 182.62, { ...o, date: '2026-10-15' })];
+  const rec = [{ id: 'wb-1', code: 'HMSAME0001', amount: 563517, date: '2026-10-10' }];
+  const l = classify('HMSAME0001', rows, [stay('HMSAME0001', 5817.79, { checkIn: '2026-09-14', checkOut: '2026-10-15' })], ctx, rec);
+  assert.equal(l.rule, 'R1');
+  assert.equal(l.payments.filter(p => p.recorded).length, 0);
+});
+
+test('a long stay with its earlier instalment recorded still waits for the rest', () => {
+  const o = { start: '2026-10-01', end: '2026-12-01', nights: 61, date: '2026-10-02' };
+  const rec = [{ id: 'wb-2', code: 'HMWAIT0001', amount: 300000, date: '2026-10-01' }];
+  const l = classify('HMWAIT0001', [res('HMWAIT0001', 3000, o)], [stay('HMWAIT0001', 9000, { checkIn: '2026-10-01', checkOut: '2026-12-01' })], ctx, rec);
+  assert.equal(l.rule, 'R6');
+  assert.equal(l.reservation, 300000, 'the recorded RM 3,000 is the same money as the uploaded one');
+  const l2 = classify('HMWAIT0001', [res('HMWAIT0001', 3100, o)], [stay('HMWAIT0001', 9000, { checkIn: '2026-10-01', checkOut: '2026-12-01' })], ctx, rec);
+  assert.equal(l2.rule, 'R6');
+  assert.equal(l2.reservation, 610000, 'a different instalment adds up');
+});
+
+test('a booking whose payment the system holds is not "not paid yet"', () => {
+  const m = reconcileMonth('2026-10', [], [stay('HMHELD0001', 500, { checkIn: '2026-10-05' })], '2026-11-10', [{ id: 'wb-3', code: 'HMHELD0001', amount: 50000, date: '2026-10-08' }]);
+  assert.deepEqual(m.lines.map(l => l.rule), []);
+});
+
+test('a reservation paid before these files, with only AirCover here, stays R13 though its payout is recorded: HMRJ9KPAA8', () => {
+  const o = { start: '2026-08-02', end: '2026-08-24', nights: 22, date: '2026-10-22' };
+  const l = classify('HMRJ9KPAA8', [aircover('HMRJ9KPAA8', 100, o)], [stay('HMRJ9KPAA8', 3824.43, { checkIn: '2026-08-02', checkOut: '2026-08-24' })], ctx,
+    [{ id: 'wb-4', code: 'HMRJ9KPAA8', amount: 388225, date: '2026-10-10' }]);
+  assert.equal(l.rule, 'R13');
+  assert.equal(l.action, 'none');
+});
+
+// chew, 2 Dec 2026 ("公司付"): a host cancellation fee is the company's, never the owner's. Airbnb's lines as in the
+// November 2026 files: B-61-06 (B), B-56-05 and B-32-02 paid one each, C-13-13A's was refunded.
+const nov = { month: '2026-11', today: '2026-12-02' };
+const fee = (code, amount, o) => tx('Cancellation Fee', code, amount, o);
+const feeBack = (code, amount, o) => tx('Cancellation Fee Refund', code, amount, o);
+
+test('R15 a host cancellation fee on a cancelled reservation: the company pays it, nothing to change (HMTTEMA3BH)', () => {
+  const o = { start: '2026-11-04', end: '2026-11-05', nights: 1, date: '2026-11-05' };
+  const l = classify('HMTTEMA3BH', [fee('HMTTEMA3BH', -203.84, o)], [stay('HMTTEMA3BH', 120.73, { state: 'cancelled', checkIn: '2026-11-04', checkOut: '2026-11-05' })], nov);
+  assert.equal(l.rule, 'R15');
+  assert.equal(l.action, 'none');
+  assert.equal(l.needsConfirm, false);
+  assert.equal(l.cancellationFee, -20384);
+  assert.equal(l.reservation + l.adjustment, 0, 'the fee is not money for the reservation');
+  assert.equal(l.difference, null);
+  assert.deepEqual(l.income, []);
+  assert.equal(l.suggestion, 'Cancelled in the system. Airbnb charged a host cancellation fee of RM 203.84; the company pays it, not the owner. Nothing to change.');
+  assert.equal(l.startDate, '2026-11-04', 'the stay’s dates come from the fee line');
+});
+
+test('R15 paid, refunded in full, and a fee (HM8PWM9NNT)', () => {
+  const o = { start: '2026-11-11', end: '2026-11-12', nights: 1 };
+  const rows = [res('HM8PWM9NNT', 200.74, { ...o, date: '2026-11-12' }), tx('Adjustment', 'HM8PWM9NNT', -200.74, { ...o, date: '2026-11-13' }), fee('HM8PWM9NNT', -202.76, { ...o, date: '2026-11-13' })];
+  const l = classify('HM8PWM9NNT', rows, [stay('HM8PWM9NNT', 200.74, { state: 'cancelled', checkIn: '2026-11-11', checkOut: '2026-11-12' })], nov);
+  assert.equal(l.rule, 'R15');
+  assert.equal(l.action, 'none');
+  assert.equal(l.cancellationFee, -20276);
+  assert.equal(l.adjustment, -20074);
+  assert.equal(l.suggestion, 'Cancelled in the system and fully refunded. Airbnb charged a host cancellation fee of RM 202.76; the company pays it, not the owner. Nothing to change.');
+});
+
+test('R15 a fee Airbnb refunded comes to nothing (HMM88YEHNP)', () => {
+  const o = { start: '2026-11-07', end: '2026-11-09', nights: 2, date: '2026-11-08' };
+  const l = classify('HMM88YEHNP', [fee('HMM88YEHNP', -241.2, o), feeBack('HMM88YEHNP', 241.2, o)],
+    [stay('HMM88YEHNP', 401.65, { state: 'cancelled', checkIn: '2026-11-07', checkOut: '2026-11-09' })], nov);
+  assert.equal(l.rule, 'R15');
+  assert.equal(l.cancellationFee, 0);
+  assert.equal(l.suggestion, 'Cancelled in the system. Airbnb charged a host cancellation fee of RM 241.20 and refunded it. Nothing to change.');
+});
+
+test('R15 a reservation the system still counts, with a fee and no payment, is to be marked cancelled', () => {
+  const o = { start: '2026-11-20', end: '2026-11-22', nights: 2, date: '2026-11-15' };
+  const l = classify('HMFEE00001', [fee('HMFEE00001', -150, o)], [stay('HMFEE00001', 300, { checkIn: '2026-11-20', checkOut: '2026-11-22' })], nov);
+  assert.equal(l.rule, 'R15');
+  assert.equal(l.action, 'cancel');
+  assert.equal(l.newAmount, 0);
+  assert.equal(l.needsConfirm, true);
+  assert.equal(l.suggestion, 'Airbnb charged a host cancellation fee of RM 150.00; the company pays it, not the owner. Airbnb paid nothing for the reservation in these files: the host cancelled it. Mark it cancelled (RM 0.00).');
+  const gone = classify('HMFEE00001', [fee('HMFEE00001', -150, o)], [], nov);
+  assert.equal(gone.rule, 'R15');
+  assert.equal(gone.action, 'none');
+  assert.equal(gone.suggestion, 'Not in the system. Airbnb charged a host cancellation fee of RM 150.00; the company pays it, not the owner. Nothing to change.');
+});
+
+test('a fee beside money Airbnb kept is named on that reservation’s rule; a partly refunded fee says what is left', () => {
+  const o = { start: '2026-11-03', end: '2026-11-05', nights: 2, date: '2026-11-06' };
+  const rows = [res('HMFEE00002', 300, o), fee('HMFEE00002', -241.2, o), feeBack('HMFEE00002', 100, o)];
+  const l = classify('HMFEE00002', rows, [stay('HMFEE00002', 300, { checkIn: '2026-11-03', checkOut: '2026-11-05' })], nov);
+  assert.equal(l.rule, 'R1');
+  assert.equal(l.cancellationFee, -14120);
+  assert.equal(l.suggestion, 'Equal. Nothing to do. Airbnb charged a host cancellation fee of RM 241.20 and refunded RM 100.00; the company pays the RM 141.20 left, not the owner.');
+});
+
+test('a line type the page does not know is still looked at by hand', () => {
+  const l = classify('HMODD00001', [res('HMODD00001', 300), tx('Host Remittance', 'HMODD00001', -10)], [stay('HMODD00001', 300)], ctx);
+  assert.equal(l.rule, 'R99');
+  assert.equal(l.action, 'check');
+  assert.match(l.suggestion, /Host Remittance/);
+});
+
+test('November 2026: the four fee lines are R15, their fees added up, and part of the money the transfers are made of', () => {
+  const rows = [
+    res('HM8PWM9NNT', 200.74, { start: '2026-11-11', end: '2026-11-12', nights: 1, date: '2026-11-12' }),
+    tx('Adjustment', 'HM8PWM9NNT', -200.74, { start: '2026-11-11', end: '2026-11-12', nights: 1, date: '2026-11-13' }),
+    fee('HM8PWM9NNT', -202.76, { start: '2026-11-11', end: '2026-11-12', nights: 1, date: '2026-11-13' }),
+    fee('HM9BAHNYTQ', -202.76, { start: '2026-11-11', end: '2026-11-13', nights: 2, date: '2026-11-12' }),
+    fee('HMM88YEHNP', -241.2, { start: '2026-11-07', end: '2026-11-09', nights: 2, date: '2026-11-08' }),
+    feeBack('HMM88YEHNP', 241.2, { start: '2026-11-07', end: '2026-11-09', nights: 2, date: '2026-11-08' }),
+    fee('HMTTEMA3BH', -203.84, { start: '2026-11-04', end: '2026-11-05', nights: 1, date: '2026-11-05' }),
+  ];
+  const stays = [
+    stay('HM8PWM9NNT', 200.74, { state: 'cancelled', unit: 1, checkIn: '2026-11-11', checkOut: '2026-11-12' }),
+    stay('HM9BAHNYTQ', 334.87, { state: 'cancelled', unit: 2, checkIn: '2026-11-11', checkOut: '2026-11-13' }),
+    stay('HMM88YEHNP', 401.65, { state: 'cancelled', unit: 3, checkIn: '2026-11-07', checkOut: '2026-11-09' }),
+    stay('HMTTEMA3BH', 120.73, { state: 'cancelled', unit: 4, checkIn: '2026-11-04', checkOut: '2026-11-05' }),
+  ];
+  const m = reconcileMonth('2026-11', rows, stays, '2026-12-02');
+  assert.deepEqual(m.lines.map(l => [l.code, l.rule, l.action]), [
+    ['HM8PWM9NNT', 'R15', 'none'], ['HM9BAHNYTQ', 'R15', 'none'], ['HMM88YEHNP', 'R15', 'none'], ['HMTTEMA3BH', 'R15', 'none'],
+  ]);
+  assert.equal(m.totals.cancellationFees, -60936, 'RM 609.36: the three fees Airbnb kept');
+  assert.equal(m.totals.money, -60936);
+  assert.equal(m.totals.needsConfirm, 0);
+  assert.deepEqual(m.summary.map(s => [s.rule, s.count, s.airbnb]), [['R15', 4, 0]]);
+});

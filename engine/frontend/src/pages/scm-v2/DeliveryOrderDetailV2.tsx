@@ -23,6 +23,7 @@
 // useUpdateMfgDeliveryOrderStatus (unchanged from prior V2).
 
 import { takeBack } from '../../lib/backTrail';
+import { PHONE_MORE_BUTTON, phoneMoreHeaderClass } from "../../components/scm-v2/phoneMoreActions";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { OnsiteTwinCard } from "./OnsiteTwinCard";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -68,7 +69,9 @@ import {
   useRevertMfgDeliveryOrder,
   useUpdateMfgDeliveryOrderItem,
   useSalesOrderPayments,
+  DELIVERY_ORDER_REF,
 } from "../../vendor/scm/lib/delivery-order-queries";
+import { useDocNumberInAddress } from "../../lib/docRef";
 import { useRacks } from "../../vendor/scm/lib/warehouse-queries";
 import { useWarehouses } from "../../vendor/scm/lib/inventory-queries";
 import { warehouseLabel } from "../../vendor/scm/lib/warehouse-label";
@@ -104,6 +107,7 @@ import { customerRefOf } from '../../lib/customer-ref';
 import { DocumentHistoryDrawer } from "./DocumentHistoryDrawer";
 import { isFocLine } from '../../vendor/scm/lib/foc-line';
 import { CollectedOnOrderCard } from "../../vendor/scm/components/CollectedOnOrderCard";
+import { SkuPhotoThumb } from "../../vendor/scm/components/SkuPhotoThumb";
 import { RenovationDocBlock, renoLineColumns, useRenoDocInfo } from "./RenovationDocInfo";
 import { MarkDeliveredButton } from "./renovationDoDelivered";
 import { doDeliveredDay, doStatusWords } from "./renovationDoStatus";
@@ -533,7 +537,7 @@ function DeliveryStatusCard({
             : header.customer_delivery_date
             ? `Scheduled ${fmtDate(header.customer_delivery_date)}`
             : header.expected_delivery_at
-              ? `Expected ${fmtDate(header.expected_delivery_at)}`
+              ? `Delivery date ${fmtDate(header.expected_delivery_at)}`
               : "Not yet scheduled"}
         </span>
       </div>
@@ -606,13 +610,16 @@ function DriverSubCard({ header }: { header: DoHeader }) {
 // ─── Main page ─────────────────────────────────────────────────────────────
 
 export function DeliveryOrderDetailV2() {
-  const { id } = useParams<{ id: string }>();
-  /* Renovation mode (mig 0116): project, building, unit and line rooms copied from the SO. */
-  const reno = useRenoDocInfo("do", id);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
   const navigate = useNavigate();
 
-  const detail = useMfgDeliveryOrderDetail(id ?? null);
+  const detail = useMfgDeliveryOrderDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.deliveryOrder?.id;
+  useDocNumberInAddress(DELIVERY_ORDER_REF, docRef, detail.data);
+  /* Renovation mode (mig 0116): project, building, unit and line rooms copied from the SO. */
+  const reno = useRenoDocInfo("do", id);
   const updateStatus = useUpdateMfgDeliveryOrderStatus();
   const { nameOf: salespersonNameOf } = useStaffLookup();
   const notify = useNotify();
@@ -843,10 +850,6 @@ export function DeliveryOrderDetailV2() {
       label: "Item",
       alwaysVisible: true,
       getValue: (l) => l.item_code,
-      /* Item CODE first, then the variant subtitle; description dropped (owner 2026-07-24) — the shared order-line rule
-         (vendor/shared/line-identity.ts). Converged onto the helper from this
-         page's own #647 copy: same behaviour, one source. The code still BINDS
-         via getValue above. */
       render: (l) => {
         const { primary, secondary } = orderLineIdentity({
           code: l.item_code,
@@ -854,39 +857,32 @@ export function DeliveryOrderDetailV2() {
           variant: buildVariantSummary(l.item_group ?? "others", l.variants) || (l.description2 ?? ""),
         });
         return (
-          <div className="min-w-0">
-            <div className="text-[13px] font-semibold text-ink">
-              {primary}
+          <div className="flex min-w-0 items-start gap-2">
+            <SkuPhotoThumb itemCode={l.item_code} />
+            <div className="min-w-0">
+              <div className="text-[13px] font-semibold text-ink">
+                {primary}
+              </div>
+              {secondary && (
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-ink-muted">
+                  <span className="truncate text-ink-secondary">
+                    {secondary}
+                  </span>
+                </div>
+              )}
+              {l.ac_substituted && (
+                <div className="mt-1">
+                  <Badge tone="warning" size="xs">
+                    Substituted at dispatch — not on the SO
+                  </Badge>
+                </div>
+              )}
+              {l.committed_po_batch_no && (
+                <div className="mt-1">
+                  <CommittedBatchCell poNo={l.committed_po_batch_no} />
+                </div>
+              )}
             </div>
-            {secondary && (
-              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-ink-muted">
-                <span className="truncate text-ink-secondary">
-                  {secondary}
-                </span>
-              </div>
-            )}
-            {/* SUBSTITUTED AT DISPATCH (mig 20260907T2340). The delivered code
-                is not on this document's sales order — the warehouse shipped a
-                different product. Shown because the alternative is the system
-                presenting a code that silently does not match the order, which
-                is exactly what the owner's ruling was about. The line carries no
-                so_item_id, so the order's outstanding quantity is unchanged
-                until a person decides which line this replaces. */}
-            {l.ac_substituted && (
-              <div className="mt-1">
-                <Badge tone="warning" size="xs">
-                  Substituted at dispatch — not on the SO
-                </Badge>
-              </div>
-            )}
-            {/* Committed batch (mig 0230) — the hard-from-DO anchor. Renders
-                ONLY when the line stored a commitment at DO creation; most
-                lines never commit, so absence renders nothing (no dash). */}
-            {l.committed_po_batch_no && (
-              <div className="mt-1">
-                <CommittedBatchCell poNo={l.committed_po_batch_no} />
-              </div>
-            )}
           </div>
         );
       },
@@ -978,7 +974,7 @@ export function DeliveryOrderDetailV2() {
   ];
 
   // ── Loading / error states ───────────────────────────────────────────
-  if (!id) {
+  if (!docRef) {
     return (
       <div className="p-8 text-center text-ink-muted">
         No delivery order specified.
@@ -1048,11 +1044,7 @@ export function DeliveryOrderDetailV2() {
           <span className="font-mono text-[12.5px] font-semibold text-sidebar-ink">
             {deliveryOrder.do_number}
           </span>
-          <button
-            type="button"
-            className="text-sidebar-ink-muted"
-            aria-label="More actions"
-          >
+          <button type="button" className={PHONE_MORE_BUTTON} aria-label="More actions" aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)}>
             <MoreHorizontal size={18} />
           </button>
         </div>
@@ -1075,7 +1067,7 @@ export function DeliveryOrderDetailV2() {
       </div>
 
       {/* ─── Desktop sticky header ─────────────────────────────────── */}
-      <div className="sticky top-0 z-10 -mx-4 hidden border-b border-border bg-bg/95 px-4 py-4 backdrop-blur-sm sm:-mx-6 sm:px-6 md:block">
+      <div className={phoneMoreHeaderClass(moreOpen)}>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 items-start gap-3">
             <button
@@ -1257,7 +1249,7 @@ export function DeliveryOrderDetailV2() {
                 : deliveryOrder.customer_delivery_date
                 ? `Scheduled ${fmtDate(deliveryOrder.customer_delivery_date)}`
                 : deliveryOrder.expected_delivery_at
-                  ? `Expected ${fmtDate(deliveryOrder.expected_delivery_at)}`
+                  ? `Delivery date ${fmtDate(deliveryOrder.expected_delivery_at)}`
                   : "Not scheduled"}
             </span>
             <span>· {totalQty} items</span>
@@ -1399,7 +1391,7 @@ export function DeliveryOrderDetailV2() {
               <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-3">
                 <Field label="DO date" value={fmtDate(deliveryOrder.do_date)} />
                 <Field
-                  label="Expected delivery"
+                  label="Delivery date"
                   value={fmtDate(deliveryOrder.expected_delivery_at)}
                   muted={!deliveryOrder.expected_delivery_at}
                 />
@@ -1438,7 +1430,7 @@ export function DeliveryOrderDetailV2() {
               {foldedNote && (
                 <div className="mt-4 rounded-lg border border-warning-text/25 bg-warning-bg px-4 py-3">
                   <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-warning-text">
-                    Note
+                    Remarks
                   </div>
                   <p className="mt-1.5 text-[13px] leading-relaxed text-warning-text">
                     {foldedNote}

@@ -9,13 +9,13 @@ import { rm, monthLabel, buildingName, personName } from '../../lib/format';
 import { MoneyText } from '../../components/MoneyText';
 import { StatusBadge } from '../../components/StatusBadge';
 import Icon from '../../components/Icon';
-import { Select, SearchSelect } from '../../components/Select';
+import { SearchSelect } from '../../components/Select';
 import { cx } from '../../lib/design-tokens';
-import { bankName } from '../../lib/vocabulary';
-import { BANKS } from '../units/shared';
+import { BankPicker } from './BankPicker';
 import { Eyebrow, Figure } from '../../components/Metric';
 import type { StatementState } from '../../lib/types';
 import type { RevenueModel, ContractCode } from '../../lib/revenueModel';
+import { GROSS_TERM, TERMS, operatorTermOf, type IncomeKind } from '../../lib/statementTerms';
 import { Link } from 'react-router-dom';
 
 /**
@@ -33,6 +33,8 @@ export type FeeSource = 'unit' | 'owner-default' | 'fallback';
 export interface UnitFigures {
   income: number; costs: number; operatorShare: number; guarantee: number; topUp: number; fixedRent: number;
   payoutBeforeAdjustments: number; adjustments: number; netPayout: number; nights: number; costLines: { label: string; amount: number }[];
+  /** What the income is: stays, the tenant's monthly rent, or our fee on a rent the owner collects. */
+  incomeKind: IncomeKind;
 }
 export interface UnitLine {
   unitId: string; unitLabel: string; model: FeeModel; feePct?: number; grrAmount?: number;
@@ -160,7 +162,7 @@ const DEDUCTION_LABEL: Record<string, string> = {
 interface StatementDetail {
   id: string; period: string; state: StatementState; source: string;
   totals: { grossIncome: number; operatorShare: number; deductions: number; adjustments: number; netPayout: number };
-  units: { unitId: string; label: string; ownerPct: number | null; basis: string; fixedRent: number; topUp: number; nights: number }[];
+  units: { unitId: string; label: string; ownerPct: number | null; basis: string; incomeKind: IncomeKind; fixedRent: number; topUp: number; nights: number }[];
   lines: { id: string; unitId: string | null; type: string; category: string | null; description: string; amount: number }[];
 }
 
@@ -175,8 +177,8 @@ function StatementMakeUp({ s }: { s: OwnerStatement }) {
   const order = Object.keys(DEDUCTION_LABEL);
   const rank = (k: string) => { const i = order.indexOf(k); return i < 0 ? order.length : i; };
   const deductions = [...ded.entries()].sort(([a], [b]) => rank(a) - rank(b));
-  const pcts = [...new Set(d.units.filter(u => u.basis === 'share').map(u => 100 - (u.ownerPct ?? 0)))];
-  const toOperator = pcts.length === 1 ? `${Number(pcts[0].toFixed(2))}% To Operator` : 'To Operator';
+  const share = d.units.filter(u => u.basis === 'share');
+  const kinds = [...new Set(share.map(u => u.incomeKind))];
   const fixed = d.units.filter(u => u.basis !== 'share').reduce((n, u) => n + u.fixedRent, 0);
   const after = d.lines.filter(l => l.type === 'adjustment' && !['guarantee_top_up', 'fixed_rent'].includes(l.category ?? ''));
   const topUp = d.units.reduce((n, u) => n + u.topUp, 0);
@@ -192,9 +194,9 @@ function StatementMakeUp({ s }: { s: OwnerStatement }) {
       {!hasUnits ? (
         <span className="text-meta text-muted-ink pb-1">{d.source === 'owner_workbook' ? 'Paid from the owner workbook before Property OS: the payout only, not the lines behind it.' : 'No unit figures on this statement.'}</span>
       ) : <>
-        <Row label="Gross Income (reservations)" sen={d.totals.grossIncome} />
+        <Row label={kinds.length > 1 ? TERMS.grossIncome : GROSS_TERM[kinds[0] ?? 'stays']} sen={d.totals.grossIncome} />
         {deductions.map(([k, v]) => <Row key={k} label={DEDUCTION_LABEL[k] ?? k} sen={-v} muted />)}
-        {d.totals.operatorShare !== 0 && <Row label={toOperator} sen={-d.totals.operatorShare} muted />}
+        {d.totals.operatorShare !== 0 && <Row label={operatorTermOf(share.map(u => ({ kind: u.incomeKind, pct: 100 - (u.ownerPct ?? 0) })))} sen={-d.totals.operatorShare} muted />}
         {fixed > 0 && <Row label="Fixed monthly rent" sen={fixed} />}
         {topUp > 0 && <Row label="Minimum guarantee top-up" sen={topUp} muted />}
         {after.map(l => <Row key={l.id} label={`${l.description} (after the split)`} sen={l.amount} muted />)}
@@ -280,8 +282,7 @@ export function AddOwnerModal({ onClose, onSubmit }: { onClose: () => void; onSu
       </div>
       <Field label="IC / passport number" autoComplete="off" placeholder="e.g. 900101-14-1234" help="Malaysian IC or a passport number." value={f.ic} onChange={set('ic')} />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <Select showLabel size="md" label="Bank" value={f.bankName} onChange={v => setF(s => ({ ...s, bankName: v }))} placeholder="Choose the bank"
-          options={BANKS.map(c => ({ value: c, label: bankName(c) ?? c }))} />
+        <BankPicker value={f.bankName} onChange={v => setF(s => ({ ...s, bankName: v }))} />
         <Field label="Account number" inputMode="numeric" autoComplete="off" maxLength={30} placeholder="e.g. 5140 1234 5678" value={f.bankAccount}
           onChange={set('bankAccount')} onBlur={blur('bankAccount')}
           error={touched.bankAccount && accountBad ? 'Digits only, 6 to 20 of them. Spaces and dashes are fine.' : undefined} />

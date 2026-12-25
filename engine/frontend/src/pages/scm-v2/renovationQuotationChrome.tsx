@@ -3,19 +3,20 @@
 
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Copy, FileCheck2, Pencil, Printer, Send } from 'lucide-react';
+import { Copy, FileCheck2, FileDown, Pencil, Printer, Send } from 'lucide-react';
 import { Button } from '../../components/Button';
 import { DocAttachments } from '../../components/doc-attachments/DocAttachments';
-import { useDialog } from '../../hooks/useDialog';
 import { useToast } from '../../hooks/useToast';
 import {
   contractPostingWarning, instalmentsForSave, refusalOf, renoSend, sectionsForSave, useBrands, useRenoMutation, useTerms,
   type ContractPosting, type DocHeader, type DocSection, type Instalment, type QuotationView,
 } from '../../lib/renovation/api';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
+import { useConvertAskingCustomer } from '../renovation/useCustomerForSo';
 import { HeaderForm, InstalmentEditor, totalsOfSections, TotalsCard } from '../renovation/DocParts';
 import { QuotationSoPrint } from './renovationQuotationPrint';
 import { Card, ErrorBanner, todayIso } from '../renovation/shared';
+import { SaveAsPackageDialog } from '../renovation/renovationPackagePick';
 
 /** The header a copied quotation starts with: who the customer is and where the work is are cleared (the copy is
     for someone else), the dates restart today, and the package's own wording, discount and print setup stay. */
@@ -25,7 +26,7 @@ export function copiedHeader(h: DocHeader, brandId: number | null): DocHeader {
     brandId,
     attention: '', customerName: '', customerPhone: '', customerEmail: '',
     building: '', unitNo: '', siteAddress: '', propertyType: '', layoutLabel: '',
-    bedrooms: null, bathrooms: null, builtUpSqft: null, landAreaSqft: null, landSize: '',
+    bedrooms: null, bedroomsText: '', bathrooms: null, builtUpSqft: null, landAreaSqft: null, landSize: '',
     state: '', city: '', postcode: '',
     docDate: todayIso(), lastAmended: null, validUntil: null,
   };
@@ -44,11 +45,12 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
   const { quotation, revision, revisions } = view;
   const navigate = useNavigate();
   const toast = useToast();
-  const dialog = useDialog();
   const brands = useBrands();
+  const convertAskingCustomer = useConvertAskingCustomer();
   const [, setParams] = useSearchParams();
   const [error, setError] = useState<string | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
+  const [isSavingPackage, setIsSavingPackage] = useState(false);
   const run = useRenoMutation(async (fn: () => Promise<unknown>) => fn());
   const busy = run.isPending;
   const current = canQuote && !quotation.lockedAt && revision.revNo === quotation.currentRev;
@@ -71,15 +73,12 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
   };
   const convert = async () => {
     if (!(await serviceConfirm({ title: 'Convert to the sales order?', body: `Every line of ${revision.docNo} becomes the contract of this project, and the quotation locks.`, confirmLabel: 'Convert' }))) return;
-    const r = await act((version) => renoSend<{ docNo: string; posting?: ContractPosting }>(`/quotations/${quotation.id}/convert`, 'POST', { version, soDate: todayIso() })) as { docNo: string; posting?: ContractPosting } | null;
+    const r = await act((version) => convertAskingCustomer(revision.header, (customer) => (
+      renoSend<{ docNo: string; posting?: ContractPosting }>(`/quotations/${quotation.id}/convert`, 'POST', { version, soDate: todayIso(), ...customer })))) as { docNo: string; posting?: ContractPosting } | null;
     if (!r) return;
     const warning = contractPostingWarning(r.posting);
     if (warning) toast.warning(warning);
     navigate(`/scm/renovation/contracts/${encodeURIComponent(r.docNo)}`);
-  };
-  const saveAsTemplate = async () => {
-    const name = await dialog.prompt('Name for the package template (e.g. Skyline Embassy Type A Classic)');
-    if (name) await act(() => renoSend(`/quotations/${quotation.id}/save-as-template`, 'POST', { name, revNo: revision.revNo }));
   };
   /* Copy as new (owner, 9 Nov 2026): a renovation package reused for another customer. Lines, payment terms and
      the quotation's own wording come across; the customer, the property and the project are left blank to fill in,
@@ -87,7 +86,7 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
   const copyAsNew = async () => {
     if (!(await serviceConfirm({
       title: `Copy ${revision.docNo} as a new quotation?`,
-      body: 'Every line and the payment terms are copied into a new draft. Customer, property and project are left blank for you to fill in.',
+      body: 'Every line and the payment schedule are copied into a new draft. Customer, property and project are left blank for you to fill in.',
       confirmLabel: 'Copy',
     }))) return;
     const r = await act(() => renoSend<{ id: string }>('/quotations', 'POST', {
@@ -113,7 +112,7 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
       )}
       <Button variant="secondary" icon={<Printer size={15} />} onClick={() => setPrintOpen(true)}>Print PDF</Button>
       {canQuote && <Button variant="ghost" icon={<Copy size={15} />} disabled={busy} onClick={copyAsNew}>Copy as new</Button>}
-      {current && <Button variant="ghost" icon={<Copy size={15} />} onClick={saveAsTemplate}>Save as package template</Button>}
+      {current && <Button variant="ghost" icon={<FileDown size={15} />} onClick={() => setIsSavingPackage(true)}>Save as package</Button>}
       {current && quotation.status === 'DRAFT' && <Button variant="secondary" icon={<Send size={15} />} disabled={busy} onClick={() => status('SENT')}>Mark sent</Button>}
       {current && quotation.status === 'SENT' && <Button variant="primary" icon={<FileCheck2 size={15} />} disabled={busy} onClick={() => status('ACCEPTED', `Mark ${revision.docNo} accepted by the customer?`)}>Accepted</Button>}
       {current && (quotation.status === 'DRAFT' || quotation.status === 'SENT') && <Button variant="danger" disabled={busy} onClick={() => status('REJECTED', 'Mark this quotation rejected?')}>Rejected</Button>}
@@ -122,6 +121,9 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
       {current && quotation.status === 'ACCEPTED' && <Button disabled={busy} onClick={convert}>Convert to sales order</Button>}
       {editable && <Button icon={<Pencil size={15} />} disabled={busy} onClick={onEdit}>Edit</Button>}
       {error && <div className="basis-full"><ErrorBanner error={error} onClose={() => setError(null)} /></div>}
+      <SaveAsPackageDialog docNo={revision.docNo} defaultName={`${header.building || header.customerName} ${header.unitNo}`.trim()} sections={sections}
+        open={isSavingPackage} onClose={() => setIsSavingPackage(false)}
+        onSaved={(id, code, openIt, replaced) => { setIsSavingPackage(false); toast.success(replaced ? `Lines in ${code} replaced.` : `${code} saved as a package, ready to use.`); if (openIt) navigate(`/scm/renovation/packages/${id}`); }} />
       <QuotationSoPrint open={printOpen} onClose={() => setPrintOpen(false)} docNo={revision.docNo} status={quotation.status} header={header} sections={sections}
         instalments={instalments} brand={brand} />
     </>
@@ -159,9 +161,9 @@ export function QuotationCards({ view, canQuote, editable, sections, header, onH
     <div className="grid grid-cols-1 gap-3 xl:grid-cols-[1fr_300px]">
       <div className="min-w-0 space-y-3">
         <Card title="Quotation details">
-          <HeaderForm header={header} disabled={!editable} brands={[]} brandId={brandId} partyElsewhere onChange={onHeader} />
+          <HeaderForm header={header} disabled={!editable} brands={[]} brandId={brandId} partyElsewhere discountAsLine onChange={onHeader} />
         </Card>
-        <Card title="Payment terms">
+        <Card title="Payment schedule">
           <InstalmentEditor rows={instalments} disabled={!editable} terms={(terms.data?.templates ?? []).filter((t) => t.brandId == null || t.brandId === brandId)}
             totalSen={totals.finalSen} onChange={onInstalments} />
         </Card>

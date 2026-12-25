@@ -63,7 +63,7 @@ type SoRow = {
 const dm = (d: string | null | undefined) => formatDate(d);
 const total = (r: SoRow) => r.local_total_sen ?? r.total_revenue_sen ?? 0;
 const paid = (r: SoRow) => r.paid_total_sen ?? 0;
-const balance = (r: SoRow) => r.balance_sen_live ?? r.balance_sen ?? (total(r) - paid(r));
+const balance = (r: SoRow) => r.balance_sen_live ?? (total(r) - paid(r));
 const isCancelled = (r: SoRow) => (r.status ?? "").toLowerCase() === "cancelled";
 const isDraft = (r: SoRow) => (r.status ?? "").toLowerCase() === "draft";
 const soDate = (r: SoRow) => r.so_date ?? r.created_at ?? null;
@@ -468,8 +468,8 @@ export function MobileSalesOrders({ onScan, onOpen, onNew, onNewCase }: { onScan
       try {
         await confirmSoWithFreshVersion(docNo);
         ok += 1;
-      } catch {
-        failures.push(docNo);
+      } catch (error) {
+        failures.push(`${docNo}: ${error instanceof Error ? error.message : "Something went wrong."}`);
       }
       setConfirmProgress((p) => p + 1);
     }
@@ -490,7 +490,7 @@ export function MobileSalesOrders({ onScan, onOpen, onNew, onNewCase }: { onScan
       body:
         m === 0
           ? `${ok} order${ok === 1 ? "" : "s"} confirmed.`
-          : `${ok} confirmed, ${m} failed. The failed order${m === 1 ? "" : "s"} stayed as draft${m === 1 ? "" : "s"} — try again.`,
+          : `${ok} confirmed, ${m} failed. The failed order${m === 1 ? "" : "s"} stayed as draft${m === 1 ? "" : "s"}.\n${failures.join("\n")}`,
       tone: m === 0 ? "info" : "error",
     });
   };

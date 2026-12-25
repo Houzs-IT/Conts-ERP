@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { contsPageAccess, contsPermissions, parseContsAccess, type ContsAccess } from '../src/conts/access';
-import { ACCOUNTING_OPEN_PATHS, LEDGER_KEY, PAYMENT_VOUCHER_OPEN_PATHS, ledgerPermissions, requireLedgerAccess } from '../src/conts/ledger-access';
+import { ACCOUNTING_OPEN_PATHS, LEDGER_KEY, LEDGER_REPORTS_KEY, PAYMENT_VOUCHER_OPEN_PATHS, ledgerPermissions, requireLedgerAccess } from '../src/conts/ledger-access';
 import { accessFingerprint, roleIdFor } from '../src/conts/sso';
 
 const EIGHT = ['scSales', 'scInvoices', 'scConsignment', 'scProcurement', 'scTransportPlan', 'scWarehouse', 'serviceCases', 'projects'];
@@ -88,10 +88,10 @@ describe('the sign-on levels', () => {
 
   test('ledgerPermissions grants the payment voucher keys by level', () => {
     expect(ledgerPermissions('none')).toEqual([]);
-    expect(ledgerPermissions('view')).toEqual([LEDGER_KEY]);
-    expect(ledgerPermissions('edit')).toEqual([LEDGER_KEY, 'scm.payment_voucher.create', 'scm.payment_voucher.write']);
+    expect(ledgerPermissions('view')).toEqual([LEDGER_KEY, LEDGER_REPORTS_KEY]);
+    expect(ledgerPermissions('edit')).toEqual([LEDGER_KEY, LEDGER_REPORTS_KEY, 'scm.payment_voucher.create', 'scm.payment_voucher.write']);
     expect(ledgerPermissions('full')).toEqual([
-      LEDGER_KEY, 'scm.payment_voucher.create', 'scm.payment_voucher.write',
+      LEDGER_KEY, LEDGER_REPORTS_KEY, 'scm.payment_voucher.create', 'scm.payment_voucher.write',
       'scm.payment_voucher.check', 'scm.payment_voucher.approve', 'scm.payment_voucher.post', 'scm.payment_voucher.cancel',
       'scm.project_limit.approve', 'scm.reno_estimate.change',
     ]);
@@ -159,6 +159,23 @@ describe('the engine role at sign-on', () => {
     expect(name).toBe(`Conts: staff ${await accessFingerprint(access)}`);
     expect(name).toMatch(/^Conts: staff [0-9a-f]{8}$/);
     expect(JSON.parse(env.settings.get(`conts_access:${name}`)!)).toEqual(access);
+  });
+
+  test('a new role saves its page access before sign-on, an existing role leaves the save for after it', async () => {
+    const env = fakeDb([{ ...OWNER }]);
+    const access = parseContsAccess(levels('edit'));
+    if (!access) throw new Error('levels did not parse');
+    const deferredWrites: Array<() => Promise<unknown>> = [];
+    await roleIdFor(env as never, 'operations_staff', access, (write) => deferredWrites.push(write));
+    expect(deferredWrites).toHaveLength(0);
+    expect(env.settings.size).toBe(1);
+
+    env.settings.clear();
+    await roleIdFor(env as never, 'operations_staff', access, (write) => deferredWrites.push(write));
+    expect(env.settings.size).toBe(0);
+    expect(deferredWrites).toHaveLength(1);
+    await Promise.all(deferredWrites.map((write) => write()));
+    expect(env.settings.size).toBe(1);
   });
 
   test('a role with only the ledger can still sign in', async () => {

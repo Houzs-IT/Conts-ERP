@@ -18,9 +18,12 @@ import {
 import { monthEndExclusive } from './revenue';
 import { modelOf } from './revenueModel';
 import { finalMonthsFor } from './expenses';
+import { statementPaidBy } from './ownersOwed';
+import { asTrading, isTraded } from './unitReport';
 import {
   type Stage, STAGES, LATE_STAGES, openMonthAfter, planLate, planUnlock, carriedText, companyCarriedText, companyFigure, lateLabel, lateText, monthLabel, lockable,
-  lateShares, stageName, notReadyText, type PostedLate, type FinalUnit, LOCK_FROM, finalWaiting, unlockFinalPlan, finalUnlockText,
+  lateShares, stageName, notReadyText, type PostedLate, type FinalUnit, LOCK_FROM, finalWaiting, unlockFinalPlan, finalUnlockText, carriesLate, lateFromOf,
+  COST_STAGES,
 } from './stageLocks';
 
 export interface LockRow { id: string; month: string; unit_id: string; stage: Stage; locked_by_name: string; locked_at: string }
@@ -200,6 +203,15 @@ export async function lockStage(env: Env, who: { userId: string; fullName: strin
     // statement being built now would take its owner adjustments (O2).
     const statementOf = new Map(statements.map(s => [s.owner_id, s.id]));
     const rows = stage === 'income' ? [] : computeMonth(month, inputs, settings, stage === 'o2' ? 'open' : 'dated', ownerId => statementOf.get(ownerId) ?? null);
+    // A long-term let deducts none of its costs from the owner, so its statement has none to keep: they are the company's
+    // (chew, 21 Dec 2026: "照理，它的清洁费、水电费全部都是我们公司自己承担"). Its cost lock keeps them as the Unit report
+    // shows them, the unit read as traded (ownerReportMonth.ts, unitReport.ts asTrading), so the locked month still shows
+    // them; it kept nothing before, and a locked month read 0 (migration 0524 fills the locks taken that way). The owner's
+    // statement is the same either way: it never takes a long-term let's costs (ownerStatement.ts computeUnitMonth).
+    const costStage = (COST_STAGES as readonly Stage[]).includes(stage);
+    const traded = costStage ? inputs.units.filter(u => ticked.has(u.id) && rows.some(r => r.unitId === u.id && isTraded(r.terms.model))) : [];
+    const tradingOf = new Map((traded.length ? computeMonth(month, { ...inputs, units: traded.map(asTrading), adjustments: [] }, settings, 'dated') : [])
+      .map(t => [t.unitId, t]));
     const notLockable: string[] = [], final: string[] = [], notReady: { unitId: string; reason: string }[] = [];
     const toLock: { id: string; unit_id: string; frozen: unknown }[] = [];
     for (const u of inputs.units) {
@@ -212,7 +224,7 @@ export async function lockStage(env: Env, who: { userId: string; fullName: strin
       const m = rows.find(r => r.unitId === u.id);
       const frozen = stage === 'income' ? freezeIncome(u.id, month, inputs.stays, terms)
         : stage === 'o2' ? freezeO2(m!, inputs.adjustments)
-        : stage === 'misc' ? freezeMisc(m!) : freezeCosts(m!, stage);
+        : stage === 'misc' ? freezeMisc(m!) : freezeCosts(tradingOf.get(u.id) ?? m!, stage);
       toLock.push({ id: `lock-${crypto.randomUUID()}`, unit_id: u.id, frozen });
     }
     // ON CONFLICT: a unit locked by someone else a moment ago counts as already locked.
@@ -345,6 +357,7 @@ export async function syncLate(env: Env, scope: { unitIds?: string[]; ownerIds?:
 
   // What each lock's difference is now, month by month (a few months at most: the ones still being closed).
   const settings = await statementSettings(q);
+  const lateFrom = await lateFromSetting(env);
   const due: { lockId: string; stage: Stage; ownerId: string; unitId: string; month: string; diff: number; companyDiff: number; target: string; held: boolean; text: string }[] = [];
   for (const month of [...new Set(locks.map(l => l.month))]) {
     const mine = locks.filter(l => l.month === month);
@@ -368,10 +381,12 @@ export async function syncLate(env: Env, scope: { unitIds?: string[]; ownerIds?:
       const company = lateShares(cf(s), steps.map(x => cf(x!)));
       const target = openMonthAfter(month, closed.get(unitId) ?? new Set());
       const held = termsFor(unitForMonth(unit, month), settings.defaultFeePct).model === 'management_yearly_guarantee';
+      // A month paid outside the system (October 2026, the owner workbook) carries nothing on: its posted rows are withdrawn.
+      const carries = carriesLate(month, lateFrom);
       for (const l of mine.filter(k => k.unit_id === unitId)) {
         const k = order.indexOf(l.stage);
         due.push({ lockId: l.id, stage: l.stage, ownerId: l.owner_id, unitId, month, target, held,
-          diff: owner[k] ?? 0, companyDiff: company[k] ?? 0,
+          diff: carries ? owner[k] ?? 0 : 0, companyDiff: carries ? company[k] ?? 0 : 0,
           text: lateText(l.stage, `${unit.property_name} ${unit.unit_number}`, monthLabel(month)) });
       }
     }
@@ -466,13 +481,14 @@ export type UnlockFinalResult =
  *  gone (stageLocks.ts unlockFinalPlan):
  *    not paid  the statement goes back to draft (its steps stay locked) and a pending or failed payout is cancelled; made
  *              final and sent again, it gets a fresh payout. A transfer under way refuses it.
- *    paid      the statement and its payout stay. The month is worked out again (every lock applied, today's contract)
- *              and each unit's difference in what the owner is due becomes an owner adjustment on the unit's next open
- *              month (held on a yearly guarantee, as the late update does), referenced to the statement, so unlocking
- *              again posts only what is still missing. No company row: the company views work a final month out with
- *              today's contract, so they already follow the correction (review I1; spec call 8's frozen split is not
- *              built in those views). Refused if the statement was made final before every step was locked (its month cannot
- *              be worked out again from what the locks kept).
+ *    paid      (by its payout, or by a payment voucher that pays a unit of it; or it was, and its difference has gone to a
+ *              later month since, whatever became of the voucher) the statement and its payout stay. The
+ *              month is worked out again (every lock applied, today's contract) and each unit's difference in what the
+ *              owner is due becomes an owner adjustment on the unit's next open month (held on a yearly guarantee, as the
+ *              late update does), referenced to the statement, so unlocking again posts only what is still missing. No
+ *              company row: the company views work a final month out with today's contract, so they already follow the
+ *              correction (review I1; spec call 8's frozen split is not built in those views). Refused if the statement
+ *              was made final before every step was locked (its month cannot be worked out again from what the locks kept).
  *  A month before the locks, or a statement imported from the owner workbook, cannot be unlocked here. */
 export async function unlockFinal(env: Env, who: Who, statementId: string, reason: string): Promise<UnlockFinalResult> {
   const s = await one<{ owner_id: string; period_start: string; state: string; source: string | null }>(env,
@@ -484,7 +500,10 @@ export async function unlockFinal(env: Env, who: Who, statementId: string, reaso
   }
   const latestPayout = (tx: Env, lock: boolean) => one<{ id: string; state: string }>(tx, `SELECT id, state FROM payouts
     WHERE statement_id = ? AND state <> 'cancelled' ORDER BY created_at DESC, id DESC LIMIT 1${lock ? ' FOR UPDATE' : ''}`, statementId);
-  const first = unlockFinalPlan(s.state, await latestPayout(env, false));
+  const ref = `final-unlock:${statementId}`;
+  const sentOn = async (tx: Env) => !!await one(tx, `SELECT 1 AS x FROM owner_adjustments WHERE source = 'stage_lock' AND reference = ? AND state <> 'void'
+    GROUP BY unit_id HAVING SUM(amount) <> 0 LIMIT 1`, ref);
+  const first = unlockFinalPlan(s.state, await latestPayout(env, false), await statementPaidBy(env, statementId, month), await sentOn(env));
   if (first.kind === 'refused') return { problem: first.problem, status: 409 };
   const actor = { actorId: who.userId, actorLabel: who.fullName };
 
@@ -493,9 +512,9 @@ export async function unlockFinal(env: Env, who: Who, statementId: string, reaso
       await takeLateIncomeLock(tx);
       const cur = await one<{ state: string }>(tx, 'SELECT state FROM owner_statements WHERE id = ? FOR UPDATE', statementId);
       const pay = await latestPayout(tx, true);
-      const plan = unlockFinalPlan(cur?.state ?? 'provisional', pay);
+      const plan = unlockFinalPlan(cur?.state ?? 'provisional', pay, await statementPaidBy(tx, statementId, month), await sentOn(tx));
       if (plan.kind === 'refused') return { problem: plan.problem, status: 409 as const };
-      if (plan.kind === 'paid') return { problem: 'The payout was marked paid a moment ago. Unlock the statement again to post the difference.', status: 409 as const };
+      if (plan.kind === 'paid') return { problem: 'It was marked paid a moment ago. Unlock the statement again to post the difference.', status: 409 as const };
       await run(tx, "UPDATE owner_statements SET state = 'provisional', finalised_at = NULL, sent_at = NULL WHERE id = ?", statementId);
       if (plan.cancelPayout) {
         await run(tx, "UPDATE payouts SET state = 'cancelled', failure_reason = ? WHERE id = ? AND state IN ('pending', 'failed')", `Statement unlocked: ${reason}`, plan.cancelPayout);
@@ -534,7 +553,6 @@ export async function unlockFinal(env: Env, who: Who, statementId: string, reaso
     await takeLateIncomeLock(tx);
     const cur = await one<{ state: string }>(tx, 'SELECT state FROM owner_statements WHERE id = ? FOR UPDATE', statementId);
     if (!cur || cur.state === 'provisional') return { problem: 'This statement is a draft, so there is nothing to unlock.', status: 409 as const };
-    const ref = `final-unlock:${statementId}`;
     const posted = await all<{ id: string; unit_id: string; month: string; amount: number; movable: boolean }>(tx, `
       SELECT a.id, a.unit_id, substr(a.occurred_on, 1, 7) AS month, a.amount,
              (a.state IN ('open','held') AND (a.statement_id IS NULL OR s.state = 'provisional')
@@ -571,4 +589,10 @@ export async function unlockFinal(env: Env, who: Who, statementId: string, reaso
       before: { state: cur.state }, after: { state: cur.state, reason, posted: out } });
     return { ok: true as const, outcome: 'paid' as const, posted: out };
   });
+}
+
+/** The first month whose late changes go on to a later month (settings report.lateFrom; stageLocks carriesLate). */
+export async function lateFromSetting(env: Env): Promise<string | null> {
+  const row = await one<{ value: string }>(env, `SELECT value FROM settings WHERE key = 'report.lateFrom'`);
+  return lateFromOf(row?.value);
 }

@@ -31,13 +31,18 @@ import { COST_ALERTS_BADGE_KEY } from "../conts/renoCostReviewQueries";
 /** Shared keys so every reader hits one fetch, and any writer can invalidate. */
 export const AMENDMENT_APPROVALS_KEY = ["scm", "amendment-approvals"] as const;
 export const PO_AMENDMENT_APPROVALS_KEY = ["scm", "po-amendment-approvals"] as const;
+/** Conts: how many Finance To do jobs wait on the caller (conts/financeTodoQueries.ts invalidates it). */
+export const FINANCE_TODO_COUNT_KEY = ["finance-todo-count"] as const;
 
 interface PendingCountResponse {
   count: number;
 }
 
+/** Mail Center: open threads waiting for the caller's reply (engine routes/mail-reply-guard.ts GET /waiting-count). */
+export const MAIL_WAITING_KEY = ["mail-waiting-count"] as const;
+
 /** The badge sources a nav entry can name. Mirrored by NavTab["badge"]. */
-export type ApprovalBadgeSource = "amendment-approvals" | "po-amendment-approvals" | "reno-cost-alerts";
+export type ApprovalBadgeSource = "amendment-approvals" | "po-amendment-approvals" | "reno-cost-alerts" | "finance-todo" | "mail-waiting";
 
 /**
  * One poll per source. Returns 0 while loading and 0 on any failure — a
@@ -93,7 +98,22 @@ export function useApprovalBadgeCounts(): Record<ApprovalBadgeSource, number> {
       enabled && can("scm.ledger.use"),
       300_000,
     ),
+    /* Conts: Finance's To do — the jobs waiting on the caller (backend conts/finance-todo-routes.ts). It reads the
+       whole finance backlog, so every 5 minutes; a rule switched on the rules page drops it at once. */
+    "finance-todo": usePendingCount(
+      FINANCE_TODO_COUNT_KEY,
+      "/api/scm/accounting/todo/count",
+      enabled && can("scm.ledger.use"),
+      300_000,
+    ),
+    "mail-waiting": usePendingCount(MAIL_WAITING_KEY, "/api/mail-center/waiting-count", enabled && can("mail_center.read")),
   };
+}
+
+/** Mail Center: open threads waiting for the caller's reply (Mail Center's My mailbox, the phone Profile). */
+export function useMailWaiting(): number {
+  const { user, can } = useAuth();
+  return usePendingCount(MAIL_WAITING_KEY, "/api/mail-center/waiting-count", !!user?.id && can("mail_center.read"));
 }
 
 /**

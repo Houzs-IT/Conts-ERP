@@ -11,7 +11,10 @@ import { date, monthLabel, rm, todayMyt } from '../../lib/format';
 import { cx } from '../../lib/design-tokens';
 import { typeOf, codeName, codeLabel, codeFromModel, isTenancy, optionsOfType, type ContractType, type RevenueModel, type ContractCode, type UnitPurpose } from '../../lib/revenueModel';
 import { useContractTypes } from '../../lib/useContractTypes';
-import { ExtendContractModal, GenerateAgreement } from './ContractExtras';
+import { ExtendContractModal, GenerateAgreement, TermsFromModal } from './ContractExtras';
+import { firstOpenMonth, monthBefore, monthsFrom, termsChanged } from '../../lib/contractFrom';
+import { INCOME_TERM, operatorTerm } from '../../lib/statementTerms';
+import type { RentBy } from '../../lib/managedRent';
 import { CodeBadge } from './UnitExtras';
 import { DataTable, type Column } from '../../components/DataTable';
 import { RecordHistory } from '../../components/RecordHistory';
@@ -26,11 +29,13 @@ export { ModelChip };
 
 export interface Example {
   month: string; model: RevenueModel; nights: number; occupancy: number;
+  /** A managed unit let by the month (0527): who collects the rent, the month's rent and our fee %. */
+  managed?: { rentBy: RentBy; rent: number; feePct: number };
   income: number; costs: { label: string; amount: number }[]; costsTotal: number; net: number;
   ownerPct: number | null; ownerShare: number; operatorShare: number; managementShare: number; agentShare: number;
   guarantee: number; topUp: number; rent: number; payout: number; adjustments: number; netPayout: number;
   company: { income: number; costs: number; rentToOwner: number; result: number } | null; otherPayers: number;
-  yearly?: { annual: number; due: number; yearFrom: string; yearTo: string; trueUp: boolean; sharesBefore: number | null; yearShares: number | null } | null;
+  yearly?: { annual: number; due: number; yearFrom: string; yearTo: string; trueUp: boolean; sharesBefore: number | null; yearShares: number | null; cumulative?: number; lastTotal?: number | null } | null;
 }
 interface Payload {
   month: string; unit: { id: string; label: string; ownerName: string; purpose?: UnitPurpose };
@@ -39,6 +44,8 @@ interface Payload {
   current: ContractView; history: ContractView[]; example: Example | null;
   /** The contract that applies until the current one's later start date, if any. */
   untilThen?: ContractView | null;
+  /** The owner's months whose statement is final (YYYY-MM): "From which month?" offers the month after the last. */
+  finalMonths?: string[];
 }
 
 const historyColumns = (types: readonly ContractType[]): Column<ContractView>[] => [
@@ -60,6 +67,7 @@ export default function ContractTab({ unitId, canEdit, onSaved, footer }: { unit
   const [preview, setPreview] = useState<Example | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [extending, setExtending] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [picked, setPicked] = useState(false);
 
   const current = data?.current ?? null;
@@ -79,6 +87,7 @@ export default function ContractTab({ unitId, canEdit, onSaved, footer }: { unit
   const typeUnset = !!current?.id && current.typeStored === false && mode === 'update';
   const dirty = (!!d && !!original && JSON.stringify(d) !== JSON.stringify(original)) || (typeUnset && picked);
   const options = useMemo(() => (d ? optionsOfType(types, d.contractCode, d.revenueModel) : null), [types, d]);
+  const originalOptions = useMemo(() => (original ? optionsOfType(types, original.contractCode, original.revenueModel) : null), [types, original]);
   const local: Record<string, string> = { ...(d && options ? problems(d, options) : {}), ...(typeUnset && !picked ? { contractCode: 'Choose the contract type first.' } : {}) };
   const shown = { ...local, ...fields };
 
@@ -104,15 +113,22 @@ export default function ContractTab({ unitId, canEdit, onSaved, footer }: { unit
   const offered = types.filter(t => (data?.allowedCodes ? data.allowedCodes.includes(t.code) : t.isActive) || t.code === d.contractCode);
   const example = preview ?? data?.example ?? null;
   const guess = current.contractCode ?? codeFromModel(types, current.revenueModel);
+  // A change to what the statements are worked out on asks from which month it applies (chew, 11 Dec 2026); dates and
+  // names are saved as they are. A contract that starts this month has only the one month to offer.
+  const months = current.id && d.startsOn ? monthsFrom(d.startsOn, d.endsOn || null, todayMyt()) : [];
+  const asks = mode === 'update' && !!current.id && !!options && !!original && !!originalOptions && months.length > 1
+    && termsChanged(bodyOf(d, options), bodyOf(original, originalOptions));
 
-  async function save() {
+  async function save(from?: string) {
     if (!d || !options) return;
     setSaving(true);
     try {
-      const r = await api.put<{ split: boolean }>(`/units/${encodeURIComponent(unitId)}/contract`, { ...bodyOf(d, options), mode });
+      const r = await api.put<{ split: boolean; from?: string | null }>(`/units/${encodeURIComponent(unitId)}/contract`, { ...bodyOf(d, options), mode, ...(from ? { effectiveFrom: from } : {}) });
       toast({ tone: 'success', title: mode === 'new' ? 'New contract started.' : 'Contract saved.',
-        body: `${codeName(types, d.contractCode)}: ${codeLabel(types, d.contractCode)}.${r.split ? ' This unit now has its own contract; the other units keep theirs.' : ''} Draft owner statements change when regenerated; final ones keep their figures.` });
-      setMode('update'); reseed(); reload(); onSaved();
+        body: r.from
+          ? `${codeName(types, d.contractCode)}: ${codeLabel(types, d.contractCode)} from ${date(r.from)}. ${monthLabel(monthBefore(r.from.slice(0, 7)), { long: true })} and earlier keep the old terms.`
+          : `${codeName(types, d.contractCode)}: ${codeLabel(types, d.contractCode)}.${r.split ? ' This unit now has its own contract; the other units keep theirs.' : ''} Draft owner statements change when regenerated; final ones keep their figures.` });
+      setAsking(false); setMode('update'); reseed(); reload(); onSaved();
     } catch (e) {
       if (e instanceof ApiFailure && e.fields) setFields(e.fields);
       toast({ tone: 'critical', title: 'Contract was not saved.', body: errorMessage(e, 'Try again in a moment.') });
@@ -120,8 +136,8 @@ export default function ContractTab({ unitId, canEdit, onSaved, footer }: { unit
   }
 
   const saveButton = (
-    <Button size="sm" variant="primary" loading={saving} disabled={!dirty || Object.keys(local).length > 0}
-      disabledReason={Object.values(local)[0] ?? 'Nothing has changed'} onClick={() => void save()}>{mode === 'new' ? 'Start contract' : 'Save contract'}</Button>
+    <Button size="sm" variant="primary" loading={saving && !asking} disabled={!dirty || Object.keys(local).length > 0}
+      disabledReason={Object.values(local)[0] ?? 'Nothing has changed'} onClick={() => (asks ? setAsking(true) : void save())}>{mode === 'new' ? 'Start contract' : 'Save contract'}</Button>
   );
 
   return (
@@ -133,7 +149,7 @@ export default function ContractTab({ unitId, canEdit, onSaved, footer }: { unit
             <span className="text-meta text-muted-ink">
               {current.id && current.contractCode && <><CodeBadge code={current.contractCode} types={types} size="sm" />{' '}</>}
               {current.id && current.startsOn && current.startsOn.slice(0, 10) > todayMyt() ? <>Starts {date(current.startsOn)} · {current.termsLabel}{data!.untilThen ? <>. Until then: {data!.untilThen.termsLabel}</> : ''}</>
-                : current.id ? <>In force {current.startsOn ? `from ${date(current.startsOn)}` : ''}{current.endsOn ? ` to ${date(current.endsOn)}` : ''} · {current.termsLabel}</> : <>No contract record yet: the unit's own split is used ({current.termsLabel}). Saving creates its contract.</>}
+                : current.id ? <>In force {current.startsOn ? `from ${date(current.startsOn)}` : ''}{current.endsOn ? ` to ${date(current.endsOn)}${current.notRenewed ? ', not renewed' : ''}` : ''} · {current.termsLabel}</> : <>No contract record yet: the unit's own split is used ({current.termsLabel}). Saving creates its contract.</>}
               {data!.history.length > 0 && <> · <a href="#contract-history" className="text-gold-ink">Contract history ({data!.history.length})</a></>}
             </span>
           </div>
@@ -142,7 +158,7 @@ export default function ContractTab({ unitId, canEdit, onSaved, footer }: { unit
               {dirty && <span className="text-meta text-warning">Unsaved changes</span>}
               <GenerateAgreement unitId={unitId} refreshKey={(current.id ?? 'none') + (current.startsOn ?? '')} />
               {current.id && mode === 'update' && !dirty && <Button size="sm" variant="secondary" icon={<Icon name="CalendarPlus" size="sm" />} onClick={() => setExtending(true)}>Extend / renew</Button>}
-              {current.id && mode === 'update' && <Button size="sm" variant="secondary" onClick={() => { setMode('new'); set({ startsOn: '', endsOn: '', renewsOn: '' }); }}>Start a new contract</Button>}
+              {current.id && mode === 'update' && <Button size="sm" variant="secondary" onClick={() => { setMode('new'); set({ startsOn: '', endsOn: '', renewsOn: '', notRenewed: false }); }}>Start a new contract</Button>}
               {mode === 'new' && <Button size="sm" variant="tertiary" onClick={() => { setMode('update'); setDraft(original); }}>Cancel new contract</Button>}
               {saveButton}
             </div>
@@ -165,6 +181,9 @@ export default function ContractTab({ unitId, canEdit, onSaved, footer }: { unit
       {extending && current.id && <ExtendContractModal unitId={unitId} unitLabel={data!.unit.label}
         current={{ code: current.contractCode ?? codeFromModel(types, current.revenueModel), termsLabel: current.termsLabel, startsOn: current.startsOn, endsOn: current.endsOn }}
         onClose={() => setExtending(false)} onSaved={() => { setExtending(false); reseed(); reload(); onSaved(); }} />}
+      {asking && <TermsFromModal unitLabel={data!.unit.label} termsLabel={current.termsLabel} months={months}
+        initial={firstOpenMonth(data!.finalMonths ?? [], months)} finalMonths={data!.finalMonths ?? []} endsOn={d.endsOn || null}
+        busy={saving} error={fields.effectiveFrom} onClose={() => { setAsking(false); setFields({}); }} onSave={from => void save(from)} />}
       <StatementExample example={example} month={data!.month} draft={dirty && !!preview} busy={previewing} />
 
       {data!.history.length > 0 && (
@@ -222,6 +241,13 @@ export function StatementExample({ example: x, month, draft, busy }: { example: 
             {x.operatorShare !== 0 && <Row label={`${pctText(100 - (x.ownerPct ?? 100))}% To Operator (of the rent)`} sen={-x.operatorShare} />}
             {x.adjustments !== 0 && <Row label="Owner Adjustments" sen={x.adjustments} />}
             <Row label="Net Payout to Owner" sen={x.netPayout} strong />
+          </> : x.managed ? <>
+            <Row label={x.managed.rentBy === 'company' ? INCOME_TERM.rent : `Operator share: ${pctText(x.managed.feePct)}% of the ${rm(x.managed.rent)} rent the owner collects`} sen={x.income} />
+            {x.costs.map(c => <Row key={c.label} label={c.label} sen={-c.amount} sub />)}
+            <Row label={operatorTerm(x.managed.rentBy === 'company' ? 'rent' : 'fee', x.managed.feePct)} sen={-x.operatorShare} />
+            {x.agentShare > 0 && <Row label="Agent's part of it" sen={-x.agentShare} sub />}
+            {x.adjustments !== 0 && <Row label="Owner Adjustments" sen={x.adjustments} />}
+            <Row label="Net Payout to Owner" sen={x.netPayout} strong />
           </> : <>
             <Row label={`Hospitality Income (${x.nights} ${x.nights === 1 ? 'night' : 'nights'}, ${Math.round(x.occupancy * 100)}% occupied)`} sen={x.income} />
             {x.costs.map(c => <Row key={c.label} label={c.label} sen={-c.amount} sub />)}
@@ -230,11 +256,11 @@ export function StatementExample({ example: x, month, draft, busy }: { example: 
             <Row label={x.agentShare ? 'Management' : `Management ${pctText(100 - (x.ownerPct ?? 0))}%`} sen={x.managementShare} sub />
             {x.agentShare > 0 && <Row label="Agent" sen={x.agentShare} sub />}
             {x.guarantee > 0 && !x.yearly && <Row label={x.topUp > 0 ? `Below the ${rm(x.guarantee)} minimum: company tops up` : `Above the ${rm(x.guarantee)} minimum: no top-up`} sen={x.topUp} />}
-            {x.yearly?.trueUp && x.yearly.yearShares != null && <Row label={x.topUp > 0 ? `Contract year ${x.yearly.yearFrom} to ${x.yearly.yearTo}: owner's shares ${rm(x.yearly.yearShares)}, below the ${rm(x.yearly.due)} yearly guarantee, company tops up` : `Contract year ${x.yearly.yearFrom} to ${x.yearly.yearTo}: owner's shares ${rm(x.yearly.yearShares)}, above the ${rm(x.yearly.due)} yearly guarantee`} sen={x.topUp} />}
+            {x.yearly?.yearShares != null && x.yearly.cumulative != null && <Row label={x.topUp > 0 ? `Owner received ${rm(x.yearly.yearShares)} since ${x.yearly.yearFrom}, below the ${rm(x.yearly.cumulative)} guarantee earned so far: company tops up` : `Owner received ${rm(x.yearly.yearShares)} since ${x.yearly.yearFrom}, above the ${rm(x.yearly.cumulative)} guarantee earned so far: no top-up`} sen={x.topUp} />}
             {x.adjustments !== 0 && <Row label="Owner Adjustments" sen={x.adjustments} />}
             <Row label="Net Payout to Owner" sen={x.netPayout} strong />
           </>}
-          {x.yearly && !x.yearly.trueUp && <p className="m-0 mt-2 text-meta text-muted-ink">Yearly guarantee {rm(x.yearly.due)}: checked on the {x.yearly.yearTo} statement, the last of the contract year from {x.yearly.yearFrom}.</p>}
+          {x.yearly && <p className="m-0 mt-2 text-meta text-muted-ink">Yearly guarantee {rm(x.yearly.due)} for {x.yearly.yearFrom} to {x.yearly.yearTo}, earned month by month (a part month by its days): any month the owner falls short of what is earned so far, the company tops up at once.</p>}
           {x.otherPayers > 0 && <p className="m-0 mt-2 text-meta text-muted-ink">{rm(x.otherPayers)} of costs paid by the company, a tenant or a guest are not on the statement.</p>}
         </div>
       )}

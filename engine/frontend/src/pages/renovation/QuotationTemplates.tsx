@@ -111,12 +111,12 @@ export function QuotationTemplateEditor() {
               <Field label="Letterhead"><select className={inputCls} disabled={!canEdit} value={brandId ?? ''} onChange={(e) => { setBrandId(e.target.value ? Number(e.target.value) : null); mark(); }}><option value="">— none —</option>{(brands.data?.brands ?? []).map((b) => <option key={b.brandId} value={b.brandId}>{b.name}</option>)}</select></Field>
               <Field label="Print format"><select className={inputCls} disabled={!canEdit} value={printFormat} onChange={(e) => { setPrintFormat(e.target.value as PrintFormat); mark(); }}>{PRINT_FORMAT_LIST.map((f) => <option key={f} value={f}>{PRINT_FORMATS[f].label}</option>)}</select></Field>
               <Field label="Description" className="sm:col-span-2 lg:col-span-3"><input className={inputCls} disabled={!canEdit} value={description} onChange={(e) => { setDescription(e.target.value); mark(); }} /></Field>
-              <Field label="Document discount"><MoneyInput value={docDiscountSen} disabled={!canEdit} onChange={(v) => { setDocDiscountSen(v ?? 0); mark(); }} /></Field>
+              <Field label="Total discount"><MoneyInput value={docDiscountSen} disabled={!canEdit} onChange={(v) => { setDocDiscountSen(v ?? 0); mark(); }} /></Field>
               <Field label="Discount label"><input className={inputCls} disabled={!canEdit} value={docDiscountLabel} onChange={(e) => { setDocDiscountLabel(e.target.value); mark(); }} /></Field>
             </div>
           </Card>
           <DocEditor sections={sections} disabled={!canEdit} onChange={(s) => { setSections(s); mark(); }} />
-          <Card title="Payment terms"><InstalmentEditor rows={instalments} disabled={!canEdit} terms={terms.data?.templates ?? []} totalSen={totals.finalSen} onChange={(r) => { setInstalments(r); mark(); }} /></Card>
+          <Card title="Payment schedule"><InstalmentEditor rows={instalments} disabled={!canEdit} terms={terms.data?.templates ?? []} totalSen={totals.finalSen} onChange={(r) => { setInstalments(r); mark(); }} /></Card>
         </div>
         <div className="2xl:sticky 2xl:top-4 2xl:self-start"><TotalsCard sections={sections} docDiscountSen={docDiscountSen} /></div>
       </div>

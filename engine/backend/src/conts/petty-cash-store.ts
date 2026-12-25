@@ -3,6 +3,7 @@
 // petty-cash.ts from the float's events and receipts, so the screens and the top-up agree.
 import { floatBalance, lowBalance, type FloatEvent, type ReceiptStatus } from './petty-cash';
 import { paginateAll } from '../scm/lib/paginate-all';
+import { OFFICIAL_DOC_COLS, markedFormalInvoice, type OfficialDocRow } from './formal-invoice';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in the routes it serves */
 type Db = any;
@@ -14,21 +15,28 @@ export interface FloatRow {
   account_code: string | null;
   /** Cash the keeper held when the float started on the ERP (chew 29 Oct 2026), and the day it was counted. */
   opening_sen?: number | null; opening_on?: string | null;
+  /** Finance may issue a purchase order from this float's receipts (migration 0483; finance, 11 Dec 2026). */
+  can_issue_po?: boolean | null;
 }
-export interface ReceiptRow {
+export interface ReceiptRow extends OfficialDocRow {
   id: string; receipt_no: string; submitter_user_id: string; float_id: string | null; spend_date: string; amount_sen: number;
   vendor_name: string | null; note: string | null; status: ReceiptStatus; reject_reason: string | null; checked_at: string | null;
   checked_by: string | null; topup_pv_id: string | null; payback_pv_id: string | null; replaces_id: string | null; source: string;
   created_at: string;
   /** The bank given on a Direct Claim to Me (migration 0314); null on every other receipt. */
   payee_bank_name?: string | null; payee_account_no?: string | null; payee_account_name?: string | null;
+  reno_reviewed_by?: string | null; reno_reviewed_at?: string | null;
+  /** The supplier and the PO a Claim to Me names, as a Direct pay request does (migration 0424; chew, 2 Dec 2026). */
+  supplier_id?: string | null; purchase_order_id?: string | null;
 }
 export interface ReceiptLineRow {
   id: string; receipt_id: string; department: string; unit_id: string | null; maintenance_issue_id: string | null; sub_department_id?: string | null;
   project_id: number | null; account_code: string | null; amount_sen: number; description: string | null; sort: number;
+  /** The PO the line paid for, on a claim that pays several (migration 0491); else the claim names it. */
+  purchase_order_id?: string | null;
 }
 
-export const RECEIPT_COLS = 'id, receipt_no, submitter_user_id, float_id, spend_date, amount_sen, vendor_name, note, status, reject_reason, checked_at, checked_by, topup_pv_id, payback_pv_id, replaces_id, source, created_at, payee_bank_name, payee_account_no, payee_account_name';
+export const RECEIPT_COLS = `id, receipt_no, submitter_user_id, float_id, spend_date, amount_sen, vendor_name, note, status, reject_reason, checked_at, checked_by, topup_pv_id, payback_pv_id, replaces_id, source, created_at, payee_bank_name, payee_account_no, payee_account_name, supplier_id, purchase_order_id, ${OFFICIAL_DOC_COLS}`;
 
 export async function floatsOf(sb: Db, companyId: number, opts: { activeOnly?: boolean } = {}): Promise<FloatRow[]> {
   let q = sb.from('petty_cash_floats').select('*').eq('company_id', companyId);
@@ -66,10 +74,12 @@ export async function linesOf(sb: Db, receiptIds: string[]): Promise<Map<string,
   return out;
 }
 
-export async function filesOf(sb: Db, receiptIds: string[]): Promise<Map<string, Array<{ id: string; file_name: string; mime: string }>>> {
-  const out = new Map<string, Array<{ id: string; file_name: string; mime: string }>>();
+/** A receipt's file; official_doc marks one sent later as the formal invoice (0499). */
+export type ReceiptFileRow = { id: string; file_name: string; mime: string; official_doc?: boolean | null };
+export async function filesOf(sb: Db, receiptIds: string[]): Promise<Map<string, ReceiptFileRow[]>> {
+  const out = new Map<string, ReceiptFileRow[]>();
   if (receiptIds.length === 0) return out;
-  for (const f of await inChunks<{ id: string; receipt_id: string; file_name: string; mime: string }>(receiptIds, (ids, fr, t) => sb.from('staff_receipt_files').select('id, receipt_id, file_name, mime').in('receipt_id', ids).order('id').range(fr, t))) out.set(f.receipt_id, [...(out.get(f.receipt_id) ?? []), f]);
+  for (const f of await inChunks<ReceiptFileRow & { receipt_id: string }>(receiptIds, (ids, fr, t) => sb.from('staff_receipt_files').select('id, receipt_id, file_name, mime, official_doc').in('receipt_id', ids).order('id').range(fr, t))) out.set(f.receipt_id, [...(out.get(f.receipt_id) ?? []), f]);
   return out;
 }
 
@@ -84,15 +94,22 @@ export async function departmentNames(sb: Db): Promise<Map<string, string>> {
 }
 
 /** A receipt as the screens show it. */
-export function receiptView(r: ReceiptRow, lines: ReceiptLineRow[], files: Array<{ id: string; file_name: string; mime: string }>, names: Map<string, string>) {
+export function receiptView(r: ReceiptRow, lines: ReceiptLineRow[], files: ReceiptFileRow[], names: Map<string, string>,
+  poNumbers: Map<string, string> = new Map()) {
+  const pos = [...new Set([r.purchase_order_id, ...lines.map(l => l.purchase_order_id)])].flatMap(id => (id ? poNumbers.get(id) ?? [] : [])).sort();
   return {
     id: r.id, receiptNo: r.receipt_no, submitterUserId: r.submitter_user_id, submitterName: names.get(r.submitter_user_id) ?? '',
     floatId: r.float_id, spendDate: String(r.spend_date).slice(0, 10), amountSen: Number(r.amount_sen), vendorName: r.vendor_name,
     note: r.note, status: r.status, rejectReason: r.reject_reason, checkedAt: r.checked_at, checkedBy: r.checked_by,
-    topUpPvId: r.topup_pv_id, paybackPvId: r.payback_pv_id, replacesId: r.replaces_id, source: r.source,
+    topUpPvId: r.topup_pv_id, paybackPvId: r.payback_pv_id, replacesId: r.replaces_id, source: r.source, renoReviewedBy: r.reno_reviewed_by ?? null, renoReviewedAt: r.reno_reviewed_at ?? null,
+    bank: r.payee_bank_name ? { bankName: r.payee_bank_name, accountNo: r.payee_account_no ?? '', accountName: r.payee_account_name ?? '' } : null,
+    supplierId: r.supplier_id ?? null, purchaseOrderId: r.purchase_order_id ?? null,
+    poNumber: (pos.length > 3 ? `${pos.slice(0, 2).join(', ')} and ${pos.length - 2} more` : pos.join(', ')) || null,
     lines: lines.map(l => ({ id: l.id, department: l.department, unitId: l.unit_id, maintenanceIssueId: l.maintenance_issue_id,
       projectId: l.project_id, accountCode: l.account_code, amountSen: Number(l.amount_sen), description: l.description, subDepartmentId: l.sub_department_id ?? null })),
-    files: files.map(f => ({ id: f.id, fileName: f.file_name, mime: f.mime })),
+    files: files.map(f => ({ id: f.id, fileName: f.file_name, mime: f.mime, officialDoc: f.official_doc === true })),
+    /* A formal invoice finance marked as owed, the person sent, or finance accepted (chew, 18 Dec 2026; formal-invoice.ts). */
+    formalInvoice: markedFormalInvoice(r),
   };
 }
 
@@ -102,6 +119,19 @@ export function monthRange(month: string | undefined): { from: string; to: strin
   const [y, m] = month.split('-').map(Number);
   const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
   return { from: `${month}-01`, to: `${next}-01` };
+}
+
+/** The number of each PO some claims or requests name, by its id: finance sees which PO each is for (chew, 2 Dec 2026). */
+export async function poNumbersOf(sb: Db, poIds: Array<string | null | undefined>): Promise<Map<string, string>> {
+  const ids = [...new Set(poIds.filter((x): x is string => !!x))];
+  const rows = await inChunks<{ id: string; po_number: string }>(ids, (part, f, t) => sb.from('purchase_orders').select('id, po_number').in('id', part).order('id').range(f, t));
+  return new Map(rows.map(p => [String(p.id), String(p.po_number)]));
+}
+
+/** Claims' lines, and the numbers of the POs the claims name, themselves or on a line. */
+export async function linesAndPos(sb: Db, receipts: ReceiptRow[]): Promise<{ lines: Map<string, ReceiptLineRow[]>; pos: Map<string, string> }> {
+  const lines = await linesOf(sb, receipts.map(r => r.id));
+  return { lines, pos: await poNumbersOf(sb, [...receipts, ...[...lines.values()].flat()].map(x => x.purchase_order_id)) };
 }
 
 /** Every row for a long list of ids: the ids in chunks (a URL has a length limit), each chunk paged past 1,000 rows. */

@@ -30,7 +30,8 @@ import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import {
   useCreateDeliveryReturn, useMfgDeliveryOrderDetail,
 } from '../../vendor/scm/lib/delivery-return-queries';
-import { useIdempotencyKey } from '../../lib/idempotency';
+import { contentKeyFor, settleOutcome, unansweredSaveQuestion, useContentBoundIdempotencyKey } from '../../lib/idempotency';
+import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { readScmHandoff, removeScmHandoff } from '../../lib/scmHandoffStorage';
 import { usePickableStaff } from '../../vendor/scm/lib/admin-queries';
 import { sortByText, sortByNumeric } from '../../vendor/scm/lib/sort-options';
@@ -48,6 +49,7 @@ import styles from './SalesOrderDetail.module.css';
 import { PageHeader } from '../../components/Layout';
 import { fmtMoneySen } from '@2990s/shared';
 import { afterCreatePath, sourceDocPath } from '../../lib/returnToSource';
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -61,14 +63,13 @@ export const DeliveryReturnNew = () => {
   const [searchParams] = useSearchParams();
   const fromDo = searchParams.get('fromDo');
   const fromPicks = searchParams.get('fromPicks') === '1';
+  const fromList = searchParams.get('fromList') === '1';
 
   const create = useCreateDeliveryReturn();
-  /* One key for the one return this page is open to raise (lib/idempotency.ts).
-     Route-level form, navigates to the return detail on success, so the MOUNT is
-     exactly one return. Load-bearing: the create increases stock inline (see
-     useCreateDeliveryReturn), so a re-press after a stalled submit books the
-     goods back IN twice unless it replays. */
-  const idemKey = useIdempotencyKey();
+  /* One key per delivery return CONTENT (lib/idempotency.ts createContentBoundKey): the same form re-pressed after a stall
+     replays the first answer instead of raising a second document; a save the server refused releases the key, so
+     the corrected form is a new request instead of a replay of the refusal (audit 20 Nov 2026, items 19-24). */
+  const idemKeys = useContentBoundIdempotencyKey();
   const loc = useLocalities();
 
   // Prefill source — the DO this return is being issued from (if any).
@@ -259,9 +260,8 @@ export const DeliveryReturnNew = () => {
       return;
     }
 
-    create.mutate(
-      {
-        idempotencyKey: idemKey,
+    void (async () => {
+    const payload = {
         doDocNo: doDocNo || undefined,
         deliveryOrderId: fromDo || undefined,
         debtorName,
@@ -301,14 +301,20 @@ export const DeliveryReturnNew = () => {
           variants: l.variants,
           doItemId: l.doItemId,
         })),
-      },
-      {
+    };
+    const key = await contentKeyFor(idemKeys, payload, () => serviceConfirm(unansweredSaveQuestion('delivery return', 'Sales > Delivery Returns')));
+    if (!key) return;
+    create.mutate(
+      { ...payload, idempotencyKey: key },
+      settleOutcome(idemKeys, {
         onSuccess: (res: { id: string; returnNumber: string }) => {
-          navigate(afterCreatePath(`/scm/delivery-returns/${res.id}`, sourceDocPath.deliveryOrder(fromDo)));
+          /* Click sweep G18: Transfer from Delivery Order on the returns list opens the new return, not the DO. */
+          navigate(afterCreatePath(`/scm/delivery-returns/${res.id}`, fromList ? null : sourceDocPath.deliveryOrder(fromDo)));
         },
         onError: (err) => notify({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
-      },
+      }),
     );
+    })();
   };
 
   const loadingPrefill = Boolean(fromDo) && !prefilled && doDetail.isLoading;
@@ -383,7 +389,7 @@ export const DeliveryReturnNew = () => {
               <span className={styles.selectWrap}>
                 <select className={styles.fieldSelect} value={salespersonId} onChange={(e) => setSalespersonId(e.target.value)}>
                   <option value="">— Pick staff —</option>
-                  {sortByText(staffList).map((s) => <option key={s.id} value={s.id}>{s.name} ({s.staffCode})</option>)}
+                  {sortByText(staffList).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                   {salespersonId && !staffList.some((s) => s.id === salespersonId) && <option value={salespersonId}>(former staff)</option>}
                 </select>
                 <ChevronDown size={14} strokeWidth={1.75} className={styles.selectChevron} />
@@ -470,12 +476,12 @@ export const DeliveryReturnNew = () => {
         <div className={styles.cardBody}>
           <div className={styles.formGrid4}>
             <label className={styles.field} style={{ gridColumn: 'span 4' }}>
-              <span className={styles.fieldLabel}>Address Line 1</span>
-              <input className={styles.fieldInput} value={address1} onChange={(e) => setAddress1(e.target.value)} placeholder="Unit, street, area" />
+              <span className={styles.fieldLabel}>{ADDRESS_LINE_1_LABEL}</span>
+              <input className={styles.fieldInput} value={address1} onChange={(e) => setAddress1(e.target.value)} placeholder={ADDRESS_LINE_1_PLACEHOLDER} />
             </label>
             <label className={styles.field} style={{ gridColumn: 'span 4' }}>
-              <span className={styles.fieldLabel}>Address Line 2</span>
-              <input className={styles.fieldInput} value={address2} onChange={(e) => setAddress2(e.target.value)} placeholder="Apt, floor, building (optional)" />
+              <span className={styles.fieldLabel}>{ADDRESS_LINE_2_LABEL}</span>
+              <input className={styles.fieldInput} value={address2} onChange={(e) => setAddress2(e.target.value)} placeholder={ADDRESS_LINE_2_PLACEHOLDER} />
             </label>
             {/* Owner spec 2026-07-23 — StatePicker (MY-default, click Others for CN/SG, Search). Same shared component as Warehouse / Supplier / Venue / MobileNewSO / SalesOrderNew. No `(legacy)` sneak-through, no free-text fallback. */}
             <label className={styles.field}>

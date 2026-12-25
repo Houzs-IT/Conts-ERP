@@ -10,6 +10,7 @@
 //       (vendored suppliers-queries slice).
 
 import { takeBack } from '../../lib/backTrail';
+import { PHONE_MORE_BUTTON, phoneMoreHeaderClass } from "../../components/scm-v2/phoneMoreActions";
 import { lazy, useMemo, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { RenovationDocTrail } from "./RenovationDocTrail";
@@ -17,6 +18,9 @@ import { PoPaymentScheduleCard } from "../renovation/PoPaymentScheduleCard";
 import { LazySlot } from "../../components/LazySlot";
 import { ProductionOrderChips, useProductionOrderLinks } from "./ProductionOrderChips";
 import { PoApprovedDrawings } from "../renovation-beta/BetaApprovedDrawings";
+import { AmendmentHistorySection } from "./amendment-history-section";
+import { poAmendmentHistoryRowOf } from "../../vendor/scm/lib/amendment-history-rows";
+import { usePoAmendmentsForOrder } from "../../vendor/scm/lib/po-amendment-queries";
 import { scmListReturnTo } from "../../lib/scmListReturn";
 import { buildVariantSummary, fmtDate, fmtMoneySen, orderLineIdentity, fmtQty } from "@2990s/shared";
 import { formatPhone } from "@2990s/shared/phone";
@@ -55,7 +59,9 @@ import {
   DetailAside,
   Section,
 } from "../../components/DetailLayout";
+import { useDocNumberInAddress } from "../../lib/docRef";
 import {
+  PURCHASE_ORDER_REF,
   usePurchaseOrderDetail,
   useReopenPurchaseOrder,
   useConfirmPurchaseOrder,
@@ -101,8 +107,10 @@ import { HoldChip } from "../../vendor/scm/components/HoldChip";
 
 import { DocumentHistoryDrawer } from "./DocumentHistoryDrawer";
 import { FocAmount } from "../../vendor/scm/components/FocAmount";
+import { SkuPhotoThumb } from "../../vendor/scm/components/SkuPhotoThumb";
 import { ADD_LINE_LABEL, addLineHref } from "../../vendor/scm/lib/add-line-handoff";
-import { RenovationDocBlock, renoLineColumns, useRenoDocInfo } from "./RenovationDocInfo";
+import { renoLineColumns, useRenoDocInfo } from "./RenovationDocInfo";
+import { PoProjectSection } from "../../conts/PoProjectSection";
 import { DocAttachments, LineFilesButton } from "../../components/doc-attachments/DocAttachments";
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -431,13 +439,18 @@ export function PurchaseOrderDetailV2() {
 }
 
 function PurchaseOrderDetailV2ReadOnly() {
-  const { id } = useParams<{ id: string }>();
-  /* Renovation mode (mig 0116): the project and each line's room / category copied from the SO. */
-  const reno = useRenoDocInfo("po", id);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const { id: docRef } = useParams<{ id: string }>();
   const [params] = useSearchParams();
   const navigate = useNavigate();
 
-  const detail = usePurchaseOrderDetail(id ?? null);
+  const detail = usePurchaseOrderDetail(docRef ?? null);
+  const id = detail.data?.purchaseOrder.id;
+  const poAmendmentsQ = usePoAmendmentsForOrder(id);
+  useDocNumberInAddress(PURCHASE_ORDER_REF, docRef, detail.data);
+  /* Renovation mode (mig 0116): the project and each line's room / category copied from the SO. */
+  const [projectSaves, setProjectSaves] = useState(0);
+  const reno = useRenoDocInfo("po", id, projectSaves);
   const confirmPo = useConfirmPurchaseOrder();
   const { cancelPo, isPending: cancelling } = usePoCancelAction();
   const reopenPo = useReopenPurchaseOrder();
@@ -449,7 +462,7 @@ function PurchaseOrderDetailV2ReadOnly() {
      their deletion); only `po-items/...` keys grow a delete control. UI gate =
      the same cohort that may operate POs; the server's area guard is the
      boundary either way. */
-  const mayEditPoPhotos = canOperatePurchaseOrders(can, pageAccess);
+  const mayEditPo = canOperatePurchaseOrders(can, pageAccess);
   const uploadLinePhoto = async (itemId: string, file: File) => {
     if (!purchaseOrder?.id) return;
     try {
@@ -570,11 +583,11 @@ function PurchaseOrderDetailV2ReadOnly() {
   // browser history happens to point). The list restores its own sticky
   // filters, so the prior filtered view comes back — no context lost.
   const goBack = () => navigate(takeBack(`${window.location.pathname}${window.location.search}`) ?? scmListReturnTo("/scm/purchase-orders"));
-  const goEdit = () => id && navigate(`/scm/purchase-orders/${id}?edit=1`);
+  const goEdit = () => docRef && navigate(`${PURCHASE_ORDER_REF.pagePath(docRef)}?edit=1`);
   /* "Add line" from the page you START on — the affordance lived only
      inside the editor, under a different name per document, so it read as
      missing (docs/bugs/0853). */
-  const goAddLine = () => id && navigate(addLineHref(`/scm/purchase-orders/${id}`));
+  const goAddLine = () => docRef && navigate(addLineHref(PURCHASE_ORDER_REF.pagePath(docRef)));
   // Render + download the PO PDF via the shared jspdf generator (client-side),
   // mirroring the V1 PurchaseOrderDetail handler. The old `?print=1` navigation
   // was dead — nothing consumed that param — so the button did nothing.
@@ -747,20 +760,6 @@ function PurchaseOrderDetailV2ReadOnly() {
       label: "Item",
       alwaysVisible: true,
       getValue: (l) => l.item_code,
-      /* Item CODE first, then the variant subtitle; description dropped (owner 2026-07-24) — the shared order-line rule
-         (vendor/shared/line-identity.ts). JUDGEMENT CALL, stated rather than
-         silently taken: this is PURCHASE vocabulary (item_code), and every
-         owner precedent for the rule is sales-side, so it is not covered by the
-         letter of any report. It is swept because the SHAPE is identical, not
-         the vocabulary — this render was byte-for-byte the pre-#647
-         SalesOrderDetailV2 line-item cell (bold description, then the code and
-         `· description2` sharing one muted line), i.e. the exact thing the owner
-         reported. The operator already reads the description on the bold line;
-         the code beneath it is the same identity twice. The V1 purchase detail
-         tables are deliberately NOT swept — there the code is the BOLD PRIMARY
-         line and dropping it would leave the row identified only by a variant
-         summary. The code still BINDS: getValue above keeps it the sort /
-         search / export value. */
       render: (l) => {
         const { primary, secondary } = orderLineIdentity({
           code: l.item_code,
@@ -768,46 +767,61 @@ function PurchaseOrderDetailV2ReadOnly() {
           variant: buildVariantSummary(l.item_group ?? "others", l.variants) || (l.description2 ?? ""),
         });
         const remark = (l.notes ?? "").trim();
+        const skuName = (l.description || l.material_name || "").trim();
+        const showSkuName = skuName !== "" && skuName.toUpperCase() !== primary.toUpperCase() && skuName !== secondary;
+        return (
+          <div className="flex min-w-0 items-start gap-2">
+            <SkuPhotoThumb itemCode={l.item_code} />
+            <div className="min-w-0">
+              <div className="truncate text-[13px] font-semibold text-ink">
+                {primary}
+              </div>
+              {showSkuName && (
+                <div className="mt-0.5 truncate text-[12px] text-ink-secondary" title={skuName}>
+                  {skuName}
+                </div>
+              )}
+              {secondary && (
+                <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-ink-muted">
+                  <span className="truncate text-ink-secondary">{secondary}</span>
+                </div>
+              )}
+              {remark && (
+                <div className="mt-1 whitespace-pre-wrap break-words text-[11.5px] italic leading-snug text-ink-secondary">
+                  {remark}
+                </div>
+              )}
+              {showDrift && l.so_drift && (
+                <div className="mt-1 grid gap-0.5 rounded border border-err/30 bg-err/5 px-2 py-1 text-[11px] font-semibold text-err">
+                  {l.so_drift.itemChanged && (
+                    <span>⚠ SO now orders {l.so_drift.itemSo} (this PO still has {l.so_drift.itemPo}) — cancel &amp; re-raise is safer.</span>
+                  )}
+                  {!l.so_drift.itemChanged && l.so_drift.specSo !== l.so_drift.specPo && (
+                    <span>⚠ SO spec now: {l.so_drift.specSo || "—"} (this PO still: {l.so_drift.specPo || "—"})</span>
+                  )}
+                  {l.so_drift.warehouseChanged && (
+                    <span>⚠ SO warehouse moved — this PO still points at the old one.</span>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      key: "salesOrder",
+      label: "Sales Order",
+      width: "180px",
+      getValue: (l) => [l.so_doc_no, l.so_project].filter(Boolean).join(" "),
+      render: (l) => {
+        if (!l.so_doc_no) return null;
         return (
           <div className="min-w-0">
-            <div className="truncate text-[13px] font-semibold text-ink">
-              {primary}
-            </div>
-            {secondary && (
-              <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-ink-muted">
-                <span className="truncate text-ink-secondary">{secondary}</span>
-              </div>
-            )}
-            {/* The line's REMARK (purchase_order_items.notes) — the SO line's
-                twin, rendered the same way (SalesOrderDetailV2's Item cell).
-                Owner 2026-09-04: 「SO line 和 PO line 的 remarks」. This is not
-                a duplicate of the identity above: it is free text that appears
-                nowhere else on the row, and on the 923 of 1,117 migrated
-                company-1 PO lines that carry it (measured 2026-09-04), it is
-                AutoCount's own Description 2 — the customer's spec text in the
-                salesperson's own words. Nothing on
-                this page rendered it before, so the migration's copy was
-                invisible. It WRAPS rather than truncating: half an instruction
-                is worse than none. */}
-            {remark && (
-              <div className="mt-1 whitespace-pre-wrap break-words text-[11.5px] italic leading-snug text-ink-secondary">
-                {remark}
-              </div>
-            )}
-            {/* SO-drift redline — what the source SO now requests vs what this
-                PO still holds. The same note the editor shows, so the reader
-                sees the pending change without opening the SO. */}
-            {showDrift && l.so_drift && (
-              <div className="mt-1 grid gap-0.5 rounded border border-err/30 bg-err/5 px-2 py-1 text-[11px] font-semibold text-err">
-                {l.so_drift.itemChanged && (
-                  <span>⚠ SO now orders {l.so_drift.itemSo} (this PO still has {l.so_drift.itemPo}) — cancel &amp; re-raise is safer.</span>
-                )}
-                {!l.so_drift.itemChanged && l.so_drift.specSo !== l.so_drift.specPo && (
-                  <span>⚠ SO spec now: {l.so_drift.specSo || "—"} (this PO still: {l.so_drift.specPo || "—"})</span>
-                )}
-                {l.so_drift.warehouseChanged && (
-                  <span>⚠ SO warehouse moved — this PO still points at the old one.</span>
-                )}
+            <div className="truncate font-mono text-[12px] font-semibold text-ink">{l.so_doc_no}</div>
+            {l.so_project && (
+              <div className="mt-0.5 truncate text-[12px] text-ink-secondary" title={l.so_project}>
+                {l.so_project}
               </div>
             )}
           </div>
@@ -876,7 +890,7 @@ function PurchaseOrderDetailV2ReadOnly() {
             itemId={l.id}
             photoKeys={l.photo_urls ?? []}
             edit={
-              mayEditPoPhotos && purchaseOrder?.status !== "CANCELLED"
+              mayEditPo && purchaseOrder?.status !== "CANCELLED"
                 ? {
                     onUpload: (file) => uploadLinePhoto(l.id, file),
                     onDelete: (key) => deleteLinePhoto(l.id, key),
@@ -941,8 +955,8 @@ function PurchaseOrderDetailV2ReadOnly() {
     },
     {
       key: "eta",
-      label: "ETA",
-      width: "96px",
+      label: "Delivery date",
+      width: "132px",
       align: "right",
       getValue: (l) => l.delivery_date ?? "",
       render: (l) => (
@@ -1084,7 +1098,7 @@ function PurchaseOrderDetailV2ReadOnly() {
   ];
 
   // ── Loading / error states ───────────────────────────────────────────
-  if (!id) {
+  if (!docRef) {
     return <div className="p-8 text-center text-ink-muted">No purchase order specified.</div>;
   }
   if (detail.isPending) {
@@ -1152,11 +1166,7 @@ function PurchaseOrderDetailV2ReadOnly() {
           <span className="font-mono text-[12.5px] font-semibold text-sidebar-ink">
             {purchaseOrder.po_number}
           </span>
-          <button
-            type="button"
-            className="text-sidebar-ink-muted"
-            aria-label="More actions"
-          >
+          <button type="button" className={PHONE_MORE_BUTTON} aria-label="More actions" aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)}>
             <MoreHorizontal size={18} />
           </button>
         </div>
@@ -1178,7 +1188,7 @@ function PurchaseOrderDetailV2ReadOnly() {
       </div>
 
       {/* Desktop sticky header */}
-      <div className="sticky top-0 z-10 -mx-4 hidden border-b border-border bg-bg/95 px-4 py-4 backdrop-blur-sm sm:-mx-6 sm:px-6 md:block">
+      <div className={phoneMoreHeaderClass(moreOpen)}>
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
             <button
@@ -1211,10 +1221,10 @@ function PurchaseOrderDetailV2ReadOnly() {
                 </span>
                 <Divider />
                 <span>PO date {fmtDate(purchaseOrder.po_date)}</span>
-                {purchaseOrder.expected_at && (
+                {(purchaseOrder.expected_asap || purchaseOrder.expected_at) && (
                   <>
                     <Divider />
-                    <span>Expected {fmtDate(purchaseOrder.expected_at)}</span>
+                    <span>Delivery date {purchaseOrder.expected_asap ? "ASAP" : fmtDate(purchaseOrder.expected_at)}</span>
                   </>
                 )}
                 <Divider />
@@ -1385,24 +1395,33 @@ function PurchaseOrderDetailV2ReadOnly() {
               </div>
             </Section>
 
-            {reno && (
-              <Section title="Project">
-                <RenovationDocBlock data={reno} kind="po" />
-              </Section>
-            )}
+            <PoProjectSection
+              key={purchaseOrder.id}
+              poId={purchaseOrder.id}
+              reno={reno}
+              nameOfLine={(itemId) => {
+                const line = items.find((l) => l.id === itemId);
+                return [line?.description || line?.material_name || line?.item_code, line?.notes?.trim()].filter(Boolean).join(": ");
+              }}
+              currency={purchaseOrder.currency}
+              mayChange={mayEditPo && !isCancelled}
+              onSaved={() => setProjectSaves((n) => n + 1)}
+            />
 
             {/* PO info */}
             <Section title="PO info">
               <div className="grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-4">
                 <Field label="PO date" value={fmtDate(purchaseOrder.po_date)} />
                 <Field
-                  label="Expected"
+                  label="Delivery date"
                   value={
-                    purchaseOrder.expected_at
-                      ? fmtDate(purchaseOrder.expected_at)
-                      : "Not set"
+                    purchaseOrder.expected_asap
+                      ? "ASAP"
+                      : purchaseOrder.expected_at
+                        ? fmtDate(purchaseOrder.expected_at)
+                        : "Not set"
                   }
-                  muted={!purchaseOrder.expected_at}
+                  muted={!purchaseOrder.expected_asap && !purchaseOrder.expected_at}
                 />
                 <Field label="Currency" value={purchaseOrder.currency} />
                 <Field
@@ -1433,7 +1452,7 @@ function PurchaseOrderDetailV2ReadOnly() {
               {purchaseOrder.notes && (
                 <div className="mt-4 rounded-lg border border-warning-text/25 bg-warning-bg px-4 py-3">
                   <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-warning-text">
-                    Note
+                    Remarks
                   </div>
                   <p className="mt-1.5 text-[13px] leading-relaxed text-warning-text">
                     {purchaseOrder.notes}
@@ -1486,6 +1505,12 @@ function PurchaseOrderDetailV2ReadOnly() {
                 emptyLabel="No line items"
               />
             </Section>
+            <AmendmentHistorySection
+              rows={(poAmendmentsQ.data ?? []).map(poAmendmentHistoryRowOf)}
+              isLoading={poAmendmentsQ.isLoading}
+              error={poAmendmentsQ.error}
+              contextHeading="From SO amendment"
+            />
             <PoApprovedDrawings poId={purchaseOrder.id} />
             <DocAttachments docType="purchase_order" docId={purchaseOrder.id} canEdit={!isCancelled} />
             {/* Renovation PO payment schedule (Conts, 2026-10-09): Mobilise / Completion / Retention. */}
@@ -1499,9 +1524,9 @@ function PurchaseOrderDetailV2ReadOnly() {
               <AsideCard title="Key dates">
                 <KeyDateRow k="PO date" v={fmtDate(purchaseOrder.po_date)} />
                 <KeyDateRow
-                  k="Expected"
-                  v={purchaseOrder.expected_at ? fmtDate(purchaseOrder.expected_at) : "Not set"}
-                  muted={!purchaseOrder.expected_at}
+                  k="Delivery date"
+                  v={purchaseOrder.expected_asap ? "ASAP" : purchaseOrder.expected_at ? fmtDate(purchaseOrder.expected_at) : "Not set"}
+                  muted={!purchaseOrder.expected_asap && !purchaseOrder.expected_at}
                 />
                 {/* Owner 2026-08-06 — supplier-revised dates, mirrored from the
                     PO info card so the aside tells the same story. */}
@@ -1689,8 +1714,8 @@ function PurchaseOrderDetailV2ReadOnly() {
           { label: "Supplier", value: supplierNameOf(purchaseOrder) },
           { label: "PO date", value: fmtDate(purchaseOrder.po_date) },
           {
-            label: "Expected",
-            value: purchaseOrder.expected_at ? fmtDate(purchaseOrder.expected_at) : "Not set",
+            label: "Delivery date",
+            value: purchaseOrder.expected_asap ? "ASAP" : purchaseOrder.expected_at ? fmtDate(purchaseOrder.expected_at) : "Not set",
           },
           { label: "Items", value: `${items.length} line${items.length === 1 ? "" : "s"}` },
           {

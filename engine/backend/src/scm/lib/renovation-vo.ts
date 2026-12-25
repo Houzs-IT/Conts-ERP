@@ -22,11 +22,13 @@
 
 import { fillSlaDates } from './renovation-sla';
 import { auditSo, refuse, todayKl, type RenoDb } from './renovation-db';
+import { UUID_RE } from './doc-ref';
 import { insertSections, readSections, toMoneyLine, type DocLineOut } from './renovation-doc-lines';
 import { insertSoItems, mirrorRowsFor, readContractHead, recomputeSoHeader, RENO_LIVE_STATUSES } from './renovation-so';
 import type { RenoActor } from './renovation-quotation';
-import type { NormLine, NormSection } from './renovation-validate';
-import { lineAmounts, lineCostSen, soMirrorRow } from '../shared/renovation-money';
+import { RESERVED_ITEM_CODES, type NormLine, type NormSection } from './renovation-validate';
+import { lineAmounts, lineCostSen, parseMeasureMilli, soMirrorRow } from '../shared/renovation-money';
+import { isMeasuredUom } from './so-line-measure';
 import { fmtSen } from '../shared/format';
 import { canonicalizeVariants } from '../shared/so-variant-rule';
 import { buildVariantSummary } from '../shared/variant-summary';
@@ -119,29 +121,52 @@ export function voNoFor(soDocNo: string, seq: number): string {
   return `VO-${soDocNo}-${String(seq).padStart(2, '0')}`;
 }
 
+/* discount_change is read through to_jsonb so a database that has not run migration 0371 yet still reads its VOs
+   (as no discount change) instead of failing every VO screen; only saving a discount change needs the column. */
 async function lockVo(db: RenoDb, id: string, companyId: number) {
   const [v] = await db.q(
     `select id, vo_no, so_doc_no, seq, status, title, doc_date::text as doc_date, net_sen, version, signed_name, signed_at::text as signed_at,
-            approved_at::text as approved_at, amendment_id
+            approved_at::text as approved_at, amendment_id, edits, to_jsonb(reno_variation_orders) -> 'discount_change' as discount_change
        from scm.reno_variation_orders where id = $1 and company_id = $2 for update`,
     [id, companyId],
   );
   if (!v) throw refuse(404, 'vo_not_found', 'That variation order does not exist.');
-  return v as { id: string; vo_no: string; so_doc_no: string; seq: number; status: VoStatus; title: string; doc_date: string; net_sen: number; version: number; signed_name: string | null; signed_at: string | null; approved_at: string | null; amendment_id: string | null };
+  return { ...v, edits: voEditsOf(v.edits), discount_change: discountChangeOf(v.discount_change) } as { id: string; vo_no: string; so_doc_no: string; seq: number; status: VoStatus; title: string; doc_date: string; net_sen: number; version: number; signed_name: string | null; signed_at: string | null; approved_at: string | null; amendment_id: string | null; edits: VoEdits | null; discount_change: DiscountChange | null };
 }
 
-export async function createVo(db: RenoDb, actor: RenoActor, soDocNo: string, body: { title?: string }): Promise<{ id: string; voNo: string }> {
+/** The contract's document discount a VO moves from and to, in sen (both 0 or more); null = the VO leaves it alone. */
+export interface DiscountChange { fromSen: number; toSen: number; label: string; remark?: string }
+
+export function discountChangeOf(raw: unknown): DiscountChange | null {
+  const value: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  if (!value || typeof value !== 'object') return null;
+  const { fromSen, toSen, label, remark } = value as { fromSen?: unknown; toSen?: unknown; label?: unknown; remark?: unknown };
+  if (typeof fromSen !== 'number' || typeof toSen !== 'number') return null;
+  return { fromSen, toSen, label: typeof label === 'string' ? label : '', ...(typeof remark === 'string' ? { remark } : {}) };
+}
+
+/** What a discount change does to the contract: removing RM 100 of discount raises it by RM 100. */
+export const discountNetSen = (change: DiscountChange | null): number => (change ? change.fromSen - change.toSen : 0);
+
+export function voEditsOf(raw: unknown): VoEdits | null {
+  const v: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  if (!v || typeof v !== 'object') return null;
+  const { lines, adds } = v as { lines?: unknown; adds?: unknown };
+  return Array.isArray(lines) && Array.isArray(adds) ? { lines: lines as QuickLineEdit[], adds: adds as QuickLineAdd[] } : null;
+}
+
+export async function createVo(db: RenoDb, actor: RenoActor, soDocNo: string, body: { title?: string }): Promise<{ id: string; voNo: string; version: number }> {
   const head = await readContractHead(db, soDocNo, actor.companyId, true);
   if (!(RENO_LIVE_STATUSES as readonly string[]).includes(head.status)) throw refuse(409, 'contract_not_live', `A ${head.status} contract cannot take a variation order.`);
   const [m] = await db.q<{ n: number }>(`select coalesce(max(seq), 0)::int as n from scm.reno_variation_orders where so_doc_no = $1`, [soDocNo]);
   const seq = Number(m.n) + 1;
   const voNo = voNoFor(soDocNo, seq);
-  const [v] = await db.q<{ id: string }>(
-    `insert into scm.reno_variation_orders (company_id, vo_no, so_doc_no, seq, title, created_by, doc_date) values ($1, $2, $3, $4, $5, $6, $7::date) returning id`,
+  const [v] = await db.q<{ id: string; version: number }>(
+    `insert into scm.reno_variation_orders (company_id, vo_no, so_doc_no, seq, title, created_by, doc_date) values ($1, $2, $3, $4, $5, $6, $7::date) returning id, version`,
     [actor.companyId, voNo, soDocNo, seq, body.title ?? '', actor.name, todayKl()],
   );
   await auditSo(db, { companyId: actor.companyId, docNo: soDocNo, action: 'VO_CREATE', actorName: actor.name, note: voNo });
-  return { id: v.id, voNo };
+  return { id: v.id, voNo, version: Number(v.version) };
 }
 
 interface OmitTarget extends DocLineOut { sectionHeading: string }
@@ -167,15 +192,16 @@ export function omitAmountSen(target: Pick<DocLineOut, 'kind' | 'qty' | 'measure
   return -(full - rest);
 }
 
-export async function readVo(db: RenoDb, id: string, companyId: number) {
+export async function readVo(db: RenoDb, idOrVoNo: string, companyId: number) {
+  const matchColumn = UUID_RE.test(idOrVoNo) ? 'id' : 'vo_no';
   const [v] = await db.q(
     `select id, vo_no, so_doc_no, seq, status, title, doc_date::text as doc_date, net_sen, version, signed_name, signed_at::text as signed_at,
-            approved_at::text as approved_at, approved_by, amendment_id
-       from scm.reno_variation_orders where id = $1 and company_id = $2`,
-    [id, companyId],
+            approved_at::text as approved_at, approved_by, amendment_id, edits, to_jsonb(reno_variation_orders) -> 'discount_change' as discount_change
+       from scm.reno_variation_orders where ${matchColumn} = $1 and company_id = $2`,
+    [idOrVoNo, companyId],
   );
   if (!v) throw refuse(404, 'vo_not_found', 'That variation order does not exist.');
-  const sections = await readSections(db, { kind: 'vo', id });
+  const sections = await readSections(db, { kind: 'vo', id: v.id });
   const targets = v.status === 'APPROVED' ? new Map<string, OmitTarget>() : await contractTargets(db, v.so_doc_no);
   let addSen = 0;
   let omitSen = 0;
@@ -194,15 +220,19 @@ export async function readVo(db: RenoDb, id: string, companyId: number) {
   return {
     id: v.id, voNo: v.vo_no, soDocNo: v.so_doc_no, seq: Number(v.seq), status: v.status as VoStatus, title: v.title, docDate: v.doc_date,
     version: Number(v.version), signedName: v.signed_name, signedAt: v.signed_at, approvedAt: v.approved_at, approvedBy: v.approved_by,
-    amendmentId: v.amendment_id, sections, totals: { addSen, omitSen, netSen: v.status === 'APPROVED' ? Number(v.net_sen) : addSen + omitSen },
+    amendmentId: v.amendment_id, sections,
+    totals: { addSen, omitSen, netSen: v.status === 'APPROVED' ? Number(v.net_sen) : addSen + omitSen + discountNetSen(discountChangeOf(v.discount_change)) },
+    discountChange: discountChangeOf(v.discount_change),
+    edits: voEditsOf(v.edits),
+    lineSpecs: v.status === 'DRAFT' || v.status === 'SENT' ? await lineSpecsOf(db, v.so_doc_no, companyId) : {},
   };
 }
 
 /** Replace a draft VO's lines. OMIT lines are filled from the contract line they name. */
-export async function saveVo(db: RenoDb, actor: RenoActor, id: string, body: { version: number; title?: string; docDate?: string; sections?: NormSection[] }): Promise<{ version: number; netSen: number }> {
+export async function saveVo(db: RenoDb, actor: RenoActor, id: string, body: { version: number; title?: string; docDate?: string; sections?: NormSection[] }, opts: { rebuild?: boolean } = {}): Promise<{ version: number; netSen: number }> {
   const v = await lockVo(db, id, actor.companyId);
   if (v.version !== body.version) throw refuse(409, 'stale_version', 'Someone else saved this variation order first. Reload to see their changes.', { version: v.version });
-  if (v.status !== 'DRAFT') throw refuse(409, 'not_editable', 'Only a draft variation order can be edited.');
+  if (v.status !== 'DRAFT' && !(opts.rebuild && v.status === 'SENT')) throw refuse(409, 'not_editable', 'Only a draft variation order can be edited.');
   let net = 0;
   if (body.sections) {
     const targets = await contractTargets(db, v.so_doc_no);
@@ -230,10 +260,11 @@ export async function saveVo(db: RenoDb, actor: RenoActor, id: string, body: { v
   } else {
     net = (await readVo(db, id, actor.companyId)).totals.netSen;
   }
+  // Lines saved by hand drop the room-editor edits; approval's rebuild keeps them.
   const [r] = await db.q<{ version: number }>(
     `update scm.reno_variation_orders set title = coalesce($2, title), doc_date = coalesce($3::date, doc_date), net_sen = $4,
-        version = version + 1, updated_at = now() where id = $1 returning version`,
-    [id, body.title ?? null, body.docDate ?? null, net],
+        edits = case when $5 then null else edits end, version = version + 1, updated_at = now() where id = $1 returning version`,
+    [id, body.title ?? null, body.docDate ?? null, net, body.sections !== undefined && !opts.rebuild],
   );
   return { version: Number(r.version), netSen: net };
 }
@@ -287,7 +318,11 @@ export async function applyVo(
     }
   }
   const addLines = addSections.flatMap((s) => s.lines.filter((l) => l.kind === 'ITEM' || l.kind === 'CHILD'));
-  if (addLines.length === 0 && omits.length === 0) throw refuse(422, 'empty_vo', 'This variation order adds and omits nothing.');
+  const discountChange = v.discount_change;
+  if (addLines.length === 0 && omits.length === 0 && !discountChange) throw refuse(422, 'empty_vo', 'This variation order adds and omits nothing.');
+  if (discountChange && discountChange.fromSen !== head.header.docDiscountSen) {
+    throw refuse(409, 'discount_moved', `The contract's discount is now ${fmtSen(head.header.docDiscountSen)}, not ${fmtSen(discountChange.fromSen)}. Reload and try again.`);
+  }
   for (const o of omits) {
     const t = o.target;
     const after = o.omitQty === null || o.omitQty >= t.qty || t.measureMilli !== null ? 0 : t.qty - o.omitQty;
@@ -393,6 +428,12 @@ export async function applyVo(
     }
   }
 
+  if (discountChange) {
+    await applyDiscountChange(db, {
+      soDocNo, amendmentId: amd.id, companyId: actor.companyId, debtorName: head.debtorName, discountSoItemId: head.discountSoItemId, change: discountChange,
+    });
+  }
+
   // 4. Roll up, stamp the revision, close the VO.
   const before = await db.q<{ total: number }>(`select local_total_sen as total from scm.mfg_sales_orders where doc_no = $1`, [soDocNo]);
   const revised = await recomputeSoHeader(db, soDocNo);
@@ -408,10 +449,72 @@ export async function applyVo(
   );
   await auditSo(db, {
     companyId: actor.companyId, docNo: soDocNo, action: 'VO_APPLY', actorName: actor.name,
-    note: `${v.vo_no} approved: ${rows.length} line(s) added, ${omits.length} omitted, net ${fmtSen(net)}${flags ? `, ${flags} PO line(s) flagged` : ''}`,
+    note: `${v.vo_no} approved: ${rows.length} line(s) added, ${omits.length} omitted`
+      + `${discountChange ? `, discount ${fmtSen(discountChange.fromSen)} -> ${fmtSen(discountChange.toSen)}` : ''}, net ${fmtSen(net)}${flags ? `, ${flags} PO line(s) flagged` : ''}`,
   });
   const added = addSections.flatMap((s) => s.lines).filter((l) => l.soItemId).map((l) => ({ voLineId: voLineOf.get(l.id)!, soItemId: l.soItemId! }));
   return { soDocNo, netSen: net, revisedContractSen: revised, flags, voNo: v.vo_no, docDate: v.doc_date, added };
+}
+
+/* The document discount is one negative RENO-DISCOUNT row on the SO (renovation-so.ts convertQuotationToSo), not a
+   contract line: it is removed by cancelling that row, changed by repricing it, and brought back as a new row. */
+async function applyDiscountChange(db: RenoDb, c: {
+  soDocNo: string; amendmentId: string; companyId: number; debtorName: string; discountSoItemId: string | null; change: DiscountChange;
+}): Promise<void> {
+  const discountRowSen = -c.change.toSen;
+  const liveRow = c.discountSoItemId
+    ? (await db.q<{ snap: unknown }>(
+      `select to_jsonb(i) as snap from scm.mfg_sales_order_items i where i.id = $1 and not coalesce(i.cancelled, false) for update`, [c.discountSoItemId])).at(0)
+    : undefined;
+  let discountItemId = liveRow ? c.discountSoItemId : null;
+  const oldSnapshot = JSON.stringify(liveRow?.snap ?? null);
+  if (discountItemId && c.change.toSen === 0) {
+    await db.q(`update scm.mfg_sales_order_items set cancelled = true where id = $1`, [discountItemId]);
+    await db.q(
+      `insert into scm.so_amendment_lines (amendment_id, sales_order_item_id, change_type, old_snapshot, company_id) values ($1, $2, 'REMOVE', $3::text::jsonb, $4)`,
+      [c.amendmentId, discountItemId, oldSnapshot, c.companyId],
+    );
+  } else if (discountItemId) {
+    await db.q(
+      `update scm.mfg_sales_order_items set qty = 1, unit_price_sen = $2, discount_sen = 0, total_sen = $2, total_inc_sen = $2, balance_sen = $2,
+          line_cost_sen = 0, line_margin_sen = $2,
+          remark = nullif(coalesce($3::text, remark), '') where id = $1`,
+      [discountItemId, discountRowSen, c.change.remark ?? null],
+    );
+    await db.q(
+      `insert into scm.so_amendment_lines (amendment_id, sales_order_item_id, change_type, new_qty, new_unit_price_sen, new_discount_sen, old_snapshot, company_id)
+       values ($1, $2, 'MODIFY', 1, $3, 0, $4::text::jsonb, $5)`,
+      [c.amendmentId, discountItemId, discountRowSen, oldSnapshot, c.companyId],
+    );
+  } else if (c.change.toSen > 0) {
+    const [lastLine] = await db.q<{ n: number }>(`select coalesce(max(line_no), 0)::int as n from scm.mfg_sales_order_items where doc_no = $1`, [c.soDocNo]);
+    discountItemId = crypto.randomUUID();
+    await insertSoItems(db, c.soDocNo, [{
+      id: discountItemId, line_no: Number(lastLine.n) + 1, item_code: 'RENO-DISCOUNT', description: c.change.label || 'Discount', description2: null,
+      uom: 'LOT', location: '', qty: 1, unit_price_sen: discountRowSen, discount_sen: 0, total_sen: discountRowSen, unit_cost_sen: 0, line_cost_sen: 0, remark: c.change.remark,
+    }], { companyId: c.companyId, debtorName: c.debtorName, lineDate: todayKl() });
+    await db.q(
+      `insert into scm.so_amendment_lines (amendment_id, sales_order_item_id, change_type, new_item_code, new_qty, new_unit_price_sen, new_discount_sen, company_id)
+       values ($1, $2, 'ADD', 'RENO-DISCOUNT', 1, $3, 0, $4)`,
+      [c.amendmentId, discountItemId, discountRowSen, c.companyId],
+    );
+  }
+  await db.q(
+    `update scm.reno_so_contracts set doc_discount_sen = $2, discount_so_item_id = $3, updated_at = now() where so_doc_no = $1`,
+    [c.soDocNo, c.change.toSen, discountItemId],
+  );
+}
+
+/** The discount a quick VO asks for: a new amount sent as `discountSen`, or the discount row's bin. Undefined when the
+    discount is not touched. A price edited on the row itself is refused: older clients send prices floored at 0, which
+    would read as "no discount". */
+export function requestedDiscountSen(discountSoItemId: string | null, edits: readonly QuickLineEdit[], discountSen: number | undefined): number | undefined {
+  const rowEdit = discountSoItemId ? edits.find((e) => e.soItemId === discountSoItemId) : undefined;
+  if (rowEdit && !rowEdit.remove && discountSen === undefined) {
+    throw refuse(422, 'discount_row_edit', 'Update the app to change the discount amount, or use the bin to remove it.');
+  }
+  if (discountSen !== undefined) return discountSen;
+  return rowEdit?.remove ? 0 : undefined;
 }
 
 /** One line's edit from the SO page or the project PO tab. Absent = unchanged. `remove` omits the line whole;
@@ -419,9 +522,11 @@ export async function applyVo(
     re-specification (owner, 2 Nov 2026: a line a PO already buys changes its options by VO): the line is omitted and
     added again, in the same room, carrying the new options, so its PO line is flagged CANCEL and the new one is
     ordered as it now is. */
-export interface QuickLineEdit { soItemId: string; qty?: number; itemCode?: string; unitPriceSen?: number; remove?: boolean; variants?: Record<string, unknown>; remark?: string }
+/* `measure` (owner, 2 Dec 2026): a size like 20.5 FT makes the line one measured piece; null turns a measured line back
+   into a count; absent leaves it as it is. */
+export interface QuickLineEdit { soItemId: string; qty?: number; measure?: number | null; itemCode?: string; unitPriceSen?: number; remove?: boolean; variants?: Record<string, unknown>; remark?: string; label?: string }
 /** A line added on the SO page, in a room. */
-export interface QuickLineAdd { room: string; itemCode: string; qty: number; unitPriceSen: number; variants?: Record<string, unknown>; remark?: string }
+export interface QuickLineAdd { room: string; itemCode: string; qty: number; measure?: number | null; unitPriceSen: number; variants?: Record<string, unknown>; remark?: string; fromPackageId?: string | null; label?: string }
 
 type QuickProduct = { name: string; costSen: number; supplierId: string | null; uom: string | null; group?: string };
 
@@ -442,26 +547,45 @@ export function quickVoLines(t: DocLineOut, e: QuickLineEdit, onPo: boolean, pro
   if (e.remove) return { omit: omit(null), add: null, sameSku: true };
   const sameSku = code === t.itemCode;
   const respec = sameSku && e.variants !== undefined;
-  if (!respec && sameSku && qty === t.qty && price === t.unitPriceSen) return null;
+  /* The size asked for: undefined = keep the line's, null = a count again, else the new size in thousandths. */
+  const wantMilli = e.measure === undefined ? undefined : e.measure === null ? null : parseMeasureMilli(String(e.measure));
+  const measureMoved = wantMilli !== undefined && wantMilli !== t.measureMilli;
+  if (!respec && sameSku && qty === t.qty && price === t.unitPriceSen && !measureMoved) return null;
+  const milli = wantMilli === undefined ? t.measureMilli : wantMilli;
+  const sizeUom = (t.measureUom ?? (sameSku || !product ? base.uom : product.uom ?? base.uom) ?? 'FT').toUpperCase();
   const add = (n: number): NormLine => ({
-    ...base, id: crypto.randomUUID(), voChange: 'ADD', omitTargetLineId: null, omitQty: null, amountOverrideSen: null, qty: n, unitPriceSen: price,
+    ...base, id: crypto.randomUUID(), voChange: 'ADD', omitTargetLineId: null, omitQty: null, amountOverrideSen: null, qty: milli !== null ? 1 : n, unitPriceSen: price,
     ...(sameSku || !product ? {} : { itemCode: code, description: product.name, unitCostSen: product.costSen, supplierId: product.supplierId, uom: product.uom ?? base.uom, stageCode: null }),
+    ...(milli !== null ? { measureMilli: milli, measureUom: sizeUom } : { measureMilli: null, measureUom: null }),
   });
-  if (sameSku && !respec && price === t.unitPriceSen && t.measureMilli === null) {
+  if (sameSku && !respec && price === t.unitPriceSen && t.measureMilli === null && !measureMoved) {
     if (qty < t.qty) return { omit: omit(t.qty - qty), add: null, sameSku };
     if (onPo) return { omit: null, add: add(qty - t.qty), sameSku };
   }
   return { omit: omit(null), add: add(qty), sameSku };
 }
 
-/** Edit contract lines in place: raise one VO for every change, approve it, and carry each replaced line's options,
-    remark and dates onto the line that replaces it. */
-export async function quickVo(db: RenoDb, actor: RenoActor, soDocNo: string, edits: QuickLineEdit[], newLines: QuickLineAdd[], title: string): Promise<Awaited<ReturnType<typeof applyVo>>> {
+// Rebuilt into add and omit lines on every save and again at approval, so the PO split follows that day's POs.
+export interface VoEdits { lines: QuickLineEdit[]; adds: QuickLineAdd[] }
+
+export interface EditBuild { sections: NormSection[]; carries: QuickAdd[]; groups: Map<string, string> }
+
+export async function buildEditSections(db: RenoDb, actor: RenoActor, soDocNo: string, edits: QuickLineEdit[], newLines: QuickLineAdd[]): Promise<EditBuild> {
+  const seenEdit = new Set<string>();
+  for (const e of edits) {
+    if (seenEdit.has(e.soItemId)) throw refuse(422, 'edit_twice', 'A contract line is changed twice in this variation order.');
+    seenEdit.add(e.soItemId);
+  }
   const targets = await contractTargets(db, soDocNo);
   const bySoItem = new Map([...targets.values()].filter((t) => t.soItemId).map((t) => [t.soItemId!, t]));
   /* A same-SKU re-specification needs its own product's group, to canonicalize and print the new options. */
   const editCode = (e: QuickLineEdit): string | undefined => e.itemCode?.trim() || (e.variants !== undefined ? bySoItem.get(e.soItemId)?.itemCode ?? undefined : undefined);
   const codes = [...new Set([...edits.map(editCode), ...newLines.map((a) => a.itemCode.trim())].filter((c): c is string => !!c))];
+  const pickedReservedCodes = [...edits.map((e) => e.itemCode?.trim()), ...newLines.map((a) => a.itemCode.trim())]
+    .filter((code): code is string => !!code && (RESERVED_ITEM_CODES as readonly string[]).includes(code));
+  if (pickedReservedCodes.length) {
+    throw refuse(422, 'reserved_item_code', `${[...new Set(pickedReservedCodes)].join(', ')} is written by the system and cannot be picked. Change the discount in the Discount box.`);
+  }
   const products = new Map<string, QuickProduct>();
   if (codes.length) {
     const rows = await db.q(
@@ -490,6 +614,13 @@ export async function quickVo(db: RenoDb, actor: RenoActor, soDocNo: string, edi
     const t = bySoItem.get(e.soItemId);
     if (!t) throw refuse(422, 'line_not_editable', 'One of the lines is no longer live on the contract (or sits in a lump-sum section). Reload and try again.');
     if (e.qty !== undefined && (!Number.isInteger(e.qty) || e.qty < 1)) throw refuse(422, 'bad_qty', `"${t.description}": qty must be a whole number, 1 or more.`);
+    if (e.measure != null) {
+      const sized = parseMeasureMilli(String(e.measure));
+      const editCode = e.itemCode?.trim();
+      const unit = t.measureUom ?? (editCode && editCode !== t.itemCode ? products.get(editCode)?.uom : null) ?? t.uom;
+      if (sized === null || !Number.isFinite(sized) || sized <= 0) throw refuse(422, 'bad_measure', `"${t.description}": the size must be a positive number with up to 3 decimals.`);
+      if (!isMeasuredUom(unit)) throw refuse(422, 'bad_measure', `"${t.description}" is counted in ${unit ?? 'pieces'}, so its quantity must be a whole number.`);
+    }
     if (e.unitPriceSen !== undefined && (!Number.isInteger(e.unitPriceSen) || e.unitPriceSen < 0)) throw refuse(422, 'bad_price', `"${t.description}": the price cannot be negative.`);
     const po = await db.q(
       `select po.po_number, pi.received_qty from scm.purchase_order_items pi join scm.purchase_orders po on po.id = pi.purchase_order_id
@@ -510,24 +641,117 @@ export async function quickVo(db: RenoDb, actor: RenoActor, soDocNo: string, edi
   for (const a of newLines) {
     const prod = products.get(a.itemCode.trim())!;
     const room = a.room.trim();
+    /* A size like 20.5 FT: one measured piece, in the SKU's own unit, which must measure length or area. */
+    const addMilli = a.measure != null ? parseMeasureMilli(String(a.measure)) : null;
+    if (a.measure != null && (addMilli === null || !Number.isFinite(addMilli) || addMilli <= 0)) throw refuse(422, 'bad_measure', `"${prod.name}": the size must be a positive number with up to 3 decimals.`);
+    if (addMilli !== null && !isMeasuredUom(prod.uom)) throw refuse(422, 'bad_measure', `"${prod.name}" is counted in ${prod.uom ?? 'pieces'}, so its quantity must be a whole number.`);
     const line: NormLine = {
-      id: crypto.randomUUID(), parentId: null, kind: 'ITEM', sortOrder: 0, room, itemCode: a.itemCode.trim(), description: prod.name, qty: a.qty,
-      measureMilli: null, measureUom: null, uom: prod.uom, unitPriceSen: a.unitPriceSen, listPriceSen: null, discountBp: 0, amountOverrideSen: null,
+      id: crypto.randomUUID(), parentId: null, kind: 'ITEM', sortOrder: 0, room, itemCode: a.itemCode.trim(), description: prod.name, qty: addMilli !== null ? 1 : a.qty,
+      measureMilli: addMilli, measureUom: addMilli !== null ? String(prod.uom).toUpperCase() : null, uom: prod.uom, unitPriceSen: a.unitPriceSen, listPriceSen: null, discountBp: 0, amountOverrideSen: null,
       isFoc: false, supplyByOwner: false, highlight: 'NONE', supplierId: prod.supplierId, unitCostSen: prod.costSen, stageCode: null, processingAfterDays: null, deliveryAfterDays: null,
-      pageBreakBefore: false, voChange: 'ADD', omitTargetLineId: null, omitQty: null,
+      pageBreakBefore: false, voChange: 'ADD', omitTargetLineId: null, omitQty: null, fromPackageId: a.fromPackageId ?? null,
     };
     put(room || 'Additional works', line);
     adds.push({ lineId: line.id, fromSoItemId: null, sameSku: false, respec: false, itemCode: line.itemCode!, variants: a.variants, remark: a.remark, room });
   }
-  if (sections.size === 0) throw refuse(422, 'nothing_changed', 'Nothing on the contract changed.');
-  const vo = await createVo(db, actor, soDocNo, { title });
-  const saved = await saveVo(db, actor, vo.id, { version: 1, sections: [...sections.values()] });
-  const out = await applyVo(db, actor, vo.id, { version: saved.version });
-  for (const a of adds) {
+  return { sections: [...sections.values()], carries: adds, groups: new Map([...products].map(([code, p]) => [code, p.group ?? ''])) };
+}
+
+async function carryAll(db: RenoDb, out: Awaited<ReturnType<typeof applyVo>>, b: EditBuild): Promise<void> {
+  for (const a of b.carries) {
     const to = out.added.find((x) => x.voLineId === a.lineId)?.soItemId;
-    if (to) await carryToAddedLine(db, a, to, products.get(a.itemCode)?.group ?? '');
+    if (to) await carryToAddedLine(db, a, to, b.groups.get(a.itemCode) ?? '');
   }
+}
+
+/** Edit contract lines in place: raise one VO for every change, approve it, and carry each replaced line's options,
+    remark and dates onto the line that replaces it. */
+export async function quickVo(
+  db: RenoDb, actor: RenoActor, soDocNo: string, edits: QuickLineEdit[], newLines: QuickLineAdd[], title: string, discountSen?: number, discountRemark?: string,
+): Promise<Awaited<ReturnType<typeof applyVo>>> {
+  const head = await readContractHead(db, soDocNo, actor.companyId);
+  const wantedDiscountSen = requestedDiscountSen(head.discountSoItemId, edits, discountSen);
+  const lineEdits = edits.filter((e) => e.soItemId !== head.discountSoItemId);
+  const discountChange: DiscountChange | null = wantedDiscountSen === undefined || wantedDiscountSen === head.header.docDiscountSen ? null
+    : { fromSen: head.header.docDiscountSen, toSen: wantedDiscountSen, label: head.header.docDiscountLabel || 'Discount', ...(discountRemark === undefined ? {} : { remark: discountRemark.trim() }) };
+  const b = await buildEditSections(db, actor, soDocNo, lineEdits, newLines);
+  if (b.sections.length === 0 && !discountChange) throw refuse(422, 'nothing_changed', 'Nothing on the contract changed.');
+  const vo = await createVo(db, actor, soDocNo, { title });
+  const saved = await saveVo(db, actor, vo.id, { version: 1, sections: b.sections });
+  if (discountChange) await db.q(`update scm.reno_variation_orders set discount_change = $2::text::jsonb where id = $1`, [vo.id, JSON.stringify(discountChange)]);
+  const out = await applyVo(db, actor, vo.id, { version: saved.version });
+  await carryAll(db, out, b);
   return out;
+}
+
+/** A new VO saved with its first edits in one go, so a VO opened and left never exists. */
+export async function createVoWithEdits(db: RenoDb, actor: RenoActor, soDocNo: string, body: { title?: string; docDate?: string; edits?: VoEdits }): Promise<{ id: string; voNo: string; version: number }> {
+  const created = await createVo(db, actor, soDocNo, { title: body.title });
+  if (!body.edits) return created;
+  const saved = await saveVoEdits(db, actor, created.id, { version: created.version, title: body.title, docDate: body.docDate, edits: body.edits });
+  return { ...created, version: saved.version };
+}
+
+export async function saveVoEdits(db: RenoDb, actor: RenoActor, id: string, body: { version: number; title?: string; docDate?: string; edits: VoEdits }): Promise<{ version: number; netSen: number }> {
+  const v = await lockVo(db, id, actor.companyId);
+  const b = await buildEditSections(db, actor, v.so_doc_no, body.edits.lines, body.edits.adds);
+  const saved = await saveVo(db, actor, id, { version: body.version, title: body.title, docDate: body.docDate, sections: b.sections });
+  await db.q(`update scm.reno_variation_orders set edits = $2::text::jsonb where id = $1`, [id, JSON.stringify(body.edits)]);
+  return saved;
+}
+
+export async function approveVo(db: RenoDb, actor: RenoActor, id: string, body: { version: number; signedName?: string | null; signedAt?: string | null }): Promise<Awaited<ReturnType<typeof applyVo>>> {
+  const v = await lockVo(db, id, actor.companyId);
+  if (!v.edits || (v.status !== 'DRAFT' && v.status !== 'SENT')) return applyVo(db, actor, id, body);
+  if (v.version !== body.version) throw refuse(409, 'stale_version', 'Someone else saved this variation order first. Reload to see their changes.', { version: v.version });
+  const b = await buildEditSections(db, actor, v.so_doc_no, v.edits.lines, v.edits.adds);
+  const saved = await saveVo(db, actor, id, { version: v.version, sections: b.sections }, { rebuild: true });
+  /* What the customer signed must be what applies: a sent VO whose total moved since (POs raised or cancelled, catalog
+     changes) goes back to the draft to be saved and printed again. */
+  if (v.status === 'SENT' && saved.netSen !== Number(v.net_sen)) {
+    throw refuse(409, 'vo_changed_since_sent', `This VO now comes to ${fmtSen(saved.netSen)}, not the ${fmtSen(Number(v.net_sen))} that was sent. Press Back to draft, save, and print it again.`);
+  }
+  if (b.sections.length === 0) {
+    throw refuse(422, 'remarks_only', 'This VO only changes remarks. A VO needs a qty, price, product or option change; a remark alone is changed on the SO tab.');
+  }
+  const out = await applyVo(db, actor, id, { ...body, version: saved.version });
+  await carryAll(db, out, b);
+  await applyRemarks(db, out, b, v.edits.lines);
+  return out;
+}
+
+async function applyRemarks(db: RenoDb, out: Awaited<ReturnType<typeof applyVo>>, b: EditBuild, edits: QuickLineEdit[]): Promise<void> {
+  for (const edit of edits) {
+    if (edit.remark === undefined || edit.remove) continue;
+    const carry = b.carries.find((c) => c.fromSoItemId === edit.soItemId);
+    // A line omitted and added again takes the remark on its replacement; a qty drop keeps the line itself.
+    const replacedBy = carry ? out.added.find((x) => x.voLineId === carry.lineId)?.soItemId : undefined;
+    await db.q(
+      `update scm.mfg_sales_order_items set remark = nullif($2, '') where id = $1 and not coalesce(cancelled, false)`,
+      [replacedBy ?? edit.soItemId, edit.remark.trim().slice(0, 500)],
+    );
+  }
+}
+
+export interface LineSpec { variants: Record<string, unknown>; remark: string | null; optionsText: string | null; group: string }
+
+async function lineSpecsOf(db: RenoDb, soDocNo: string, companyId: number): Promise<Record<string, LineSpec>> {
+  const rows = await db.q<{ id: string; variants: unknown; remark: string | null; description2: string | null; category: string | null; sub_category: string | null }>(
+    `select i.id::text as id, i.variants, i.remark, i.description2, p.category, p.sub_category
+       from scm.mfg_sales_order_items i
+       left join lateral (select pr.category::text as category, to_jsonb(pr) ->> 'sub_category' as sub_category from scm.mfg_products pr
+                           where pr.code = i.item_code and pr.company_id = $2 order by (pr.status::text = 'ACTIVE') desc limit 1) p on true
+      where i.doc_no = $1 and not coalesce(i.cancelled, false)`,
+    [soDocNo, companyId],
+  );
+  const parsed = (raw: unknown): Record<string, unknown> => {
+    const value: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return value && typeof value === 'object' && !Array.isArray(value) ? { ...(value as Record<string, unknown>) } : {};
+  };
+  return Object.fromEntries(rows.map((r) => [r.id, {
+    variants: parsed(r.variants), remark: r.remark, optionsText: r.description2,
+    group: (variantCategoryOf(r.category, r.sub_category) ?? '').toLowerCase(),
+  }]));
 }
 
 /** What a VO-added line of quickVo takes on: a line added for a re-specification (same SKU, new options) gets the
@@ -578,7 +802,7 @@ export async function carryToAddedLine(db: RenoDb, a: QuickAdd, to: string, grou
   }
   await db.q(
     `insert into scm.reno_beta_line_plans (so_item_id, company_id, order_on, deliver_on, no_po, updated_by, updated_at, from_sla)
-     select $1, company_id, order_on, deliver_on, no_po and $3, updated_by, now(), from_sla from scm.reno_beta_line_plans where so_item_id = $2
+     select $1, company_id, order_on, deliver_on, case when $3 then no_po end, updated_by, now(), from_sla from scm.reno_beta_line_plans where so_item_id = $2
      on conflict (so_item_id) do nothing`,
     [to, a.fromSoItemId, a.sameSku],
   );

@@ -15,11 +15,14 @@ import { fireEvent, render, screen } from '@testing-library/react';
 vi.mock('../lib/mfg-products-queries', async (orig) => ({
   ...(await orig<typeof import('../lib/mfg-products-queries')>()),
   useMfgProducts: () => ({ data: [], isSuccess: true, isFetching: false }),
+  useMfgProductSearch: () => ({ data: { products: [], more: false }, isSuccess: true, isFetching: false, isPlaceholderData: false }),
   useMaintenanceConfig: () => ({ data: undefined }),
   useSpecialAddons: () => ({ data: [] }),
   useModelAllowedOptionsByCode: () => ({ data: null }),
   // What GET /mfg-products/by-code answers for AR01 on production.
   useSkuCategoryByCode: () => ({ data: 'FABRIC_ACCESSORY' }),
+  useSkuPhotoThumbByCode: () => ({ data: null }),
+  useSkuUomByCode: () => ({ data: null }),
 }));
 vi.mock('../lib/fabric-queries', async (orig) => ({
   ...(await orig<typeof import('../lib/fabric-queries')>()),

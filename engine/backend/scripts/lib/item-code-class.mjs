@@ -18,7 +18,7 @@
 // PURE: codes and lookup tables in, a verdict out. No filesystem, no database.
 // The callers own the I/O and the writes.
 //
-// NO SHEBANG: tests/itemCodeClass.test.mjs imports this module (see
+// NO SHEBANG: keep it importable from a vitest test (see
 // lib/so-item-code-correction.mjs for the Windows vitest reason).
 
 import { SOFA_MODEL_ALIAS } from "./parse-sofa.mjs";

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { SearchableSelect, nextOptionWindow } from "./SearchableSelect";
 
 // Unmount is handled by the global afterEach(cleanup) in src/test-setup.ts.
@@ -115,5 +115,59 @@ describe("SearchableSelect windowing", () => {
     openMenu();
     fireEvent.mouseDown(renderedOptions()[3]);
     expect(picked).toEqual(["P3"]);
+  });
+});
+
+describe("clearable", () => {
+  test("emptying the box and leaving it clears the value only when clearable", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<SearchableSelect value="P1" onChange={onChange} options={many} clearable />);
+    const box = screen.getByRole("textbox");
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "" } });
+    fireEvent.blur(box);
+    expect(onChange).toHaveBeenCalledWith("");
+
+    onChange.mockClear();
+    rerender(<SearchableSelect value="P1" onChange={onChange} options={many} />);
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "" } });
+    fireEvent.blur(box);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  test("leaving the box right after a pick keeps the pick", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<SearchableSelect value="" onChange={onChange} options={many} clearable />);
+    const box = screen.getByRole("textbox");
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "Product 7" } });
+    fireEvent.mouseDown(screen.getByText("Product 7"));
+    rerender(<SearchableSelect value="P7" onChange={onChange} options={many} clearable />);
+    fireEvent.blur(box);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("P7");
+  });
+});
+
+describe("SearchableSelect opening with a value", () => {
+  const suppliers = [
+    { value: "S1", label: "400-H004 · HIN LIM" },
+    { value: "S2", label: "HOOKKA · HOOKKA INDUSTRIES" },
+    { value: "S3", label: "INHOUSE · In-house Production Team" },
+  ];
+
+  test("opening a picker with a saved value lists every option, not only the selected one", () => {
+    render(<SearchableSelect value="S1" onChange={() => {}} options={suppliers} />);
+    openMenu();
+    expect(menu().querySelectorAll("li")).toHaveLength(3);
+    expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("400-H004 · HIN LIM");
+  });
+
+  test("typing after opening narrows the list", () => {
+    render(<SearchableSelect value="S1" onChange={() => {}} options={suppliers} />);
+    openMenu();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "hookka" } });
+    expect(Array.from(menu().querySelectorAll("li")).map((li) => li.textContent)).toEqual(["HOOKKA · HOOKKA INDUSTRIES"]);
   });
 });

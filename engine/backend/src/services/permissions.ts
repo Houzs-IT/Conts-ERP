@@ -58,6 +58,7 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: "projects.checklist.tick", resource: "Projects", verb: "write", label: "Tick checklist items", description: "Flip the status of (non-gated) checklist items, without editing project config" },
   { key: "projects.write",   resource: "Projects", verb: "write",  label: "Edit projects",     description: "Create and update projects, checklist items, finance" },
   { key: "projects.approve", resource: "Projects", verb: "manage", label: "Approve gated steps", description: "Tick permission-gated checklist items (e.g. 3D final approval)" },
+  { key: "projects.design.override", resource: "Projects", verb: "manage", label: "Override design limits", description: "On a renovation's 2D and 3D design: allow a 4th or later amendment, mark Measure, 3D or 2D done without the client (skip), and change a stage's days. Each needs a reason and is noted" },
   { key: "stock_transfer.approve", resource: "Projects", verb: "manage", label: "Approve stock OUT transfers", description: "Approve the Stock Out Transfer Record checklist step (owner rule 2026-07-21: HQ + Peter + Kingsley only)" },
   // Owner 2026-07-21: Stock IN got its own key (it used to share
   // projects.approve with the 3D final approval) so its approver set can be
@@ -84,6 +85,8 @@ export const PERMISSIONS: PermissionDef[] = [
   // to one super_admin row). Owner + IT Admin already cover all four via "*";
   // grant it to a ROLE later under Team > Roles & Permissions.
   { key: "scm.config.write",        resource: "Supply Chain", verb: "write",  label: "Edit SCM master data",         description: "Edit SCM master data: products, sofa combos, delivery fees, fabric library + tier add-ons, PWP rules, sofa quick picks, special add-ons, Maintenance config, category hero images" },
+  { key: "scm.products.create_sku", resource: "Supply Chain", verb: "create", label: "Create SKUs",                  description: "Add a new SKU from SKU Master (New SKU). Prices and the rest of product setup still need Edit SCM master data." },
+  { key: "scm.products.edit_sku",   resource: "Supply Chain", verb: "write",  label: "Edit SKUs",                    description: "Change a SKU's details, import SKUs and manage SKU photos. Prices, price changes, deleting and activating still need Edit SCM master data." },
   { key: "scm.so.price_override",   resource: "Supply Chain", verb: "manage", label: "Override SO line unit price",  description: "Hand-override the unit price on a SCM Sales Order line (audited, admin-level)" },
   { key: "scm.so.view_all",         resource: "Supply Chain", verb: "read",   label: "View all salespersons' SOs",   description: "View every salesperson's My-Orders board (bypass per-rep attribution scoping)" },
   { key: "scm.so.attribute_other",  resource: "Supply Chain", verb: "manage", label: "Attribute SO to another rep",  description: "Create or edit a SCM Sales Order on behalf of another salesperson (stamp a different salesperson_id)" },
@@ -99,6 +102,10 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: "scm.renovation.quote",    resource: "Supply Chain", verb: "write",  label: "Edit renovation quotations",   description: "Create, revise, send and accept renovation quotations and package templates, convert an accepted quotation to the contract, edit the contract's print header, raise variation orders" },
   { key: "scm.renovation.vo.apply", resource: "Supply Chain", verb: "approve", label: "Approve variation orders",    description: "Approve a signed variation order: its lines change the renovation contract and flag the purchase-order lines it omits" },
   { key: "scm.renovation.bill",     resource: "Supply Chain", verb: "manage", label: "Bill renovation instalments",  description: "Issue the progress invoice (or credit note) for a renovation contract instalment, release and record payments on a renovation PO's payment schedule" },
+  // Conts (chew, 21 Nov 2026): every salesperson bills the instalments of their OWN renovation contracts. The bill route
+  // takes this in place of scm.renovation.bill only for an order in the caller's sales scope (scm/lib/salesScope.ts);
+  // it opens nothing else scm.renovation.bill covers (contract credits, PO payment schedules).
+  { key: "scm.renovation.bill_own", resource: "Supply Chain", verb: "write",  label: "Bill own renovation instalments", description: "Issue the progress invoice (or credit note) for an instalment of a renovation contract the caller may see as theirs (own or downline sales orders)" },
   { key: "scm.renovation.terms",    resource: "Supply Chain", verb: "write",  label: "Edit payment terms and letterheads", description: "Edit customer and PO payment-term templates and the brand letterheads printed on renovation documents" },
   { key: "scm.renovation.po_split", resource: "Supply Chain", verb: "manage", label: "Raise renovation POs",         description: "Raise the purchase orders of a renovation contract (one per supplier) and edit a PO's payment schedule" },
   // Owner 2026-09-23 — a keyed-in payment's transaction-slip date must fall in
@@ -173,6 +180,7 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: "scm.payment_voucher.check", resource: "Supply Chain", verb: "manage", label: "Check payment voucher", description: "The first of the two yeses (owner 2026-09-02): check a prepared Payment Voucher — checking locks it and reserves it against Daily Bank's available money; a checker may also reject back to draft" },
   // Conts (finance phase 1): the Ledger area. Every ledger route asks for it literally (conts/ledger-access.ts).
   { key: "scm.ledger.use", resource: "Supply Chain", verb: "manage", label: "Use the ledger", description: "Accounts, payment vouchers, receipts and bank reconciliation. Never implied by *." },
+  { key: "scm.ledger.reports", resource: "Supply Chain", verb: "read", label: "Read the books", description: "Read the financial statements, ledgers and reconciliations without posting or approving anything." },
   // Conts (finance phase 1.5; SOP 3.4): extra limit for a project, approved by someone other than who asked.
   { key: "scm.project_limit.approve", resource: "Supply Chain", verb: "manage", label: "Approve extra project limit", description: "Approve or reject a request for more limit (an amount, a higher percentage) or more budget on a project; never one's own request" },
   // Conts (SOP 4.2.1, chew 2 Nov 2026): finance, and HOD when given it, set a new expected total cost on a renovation contract.

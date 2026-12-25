@@ -19,7 +19,7 @@ const staffPos = ops?.positions.find(p => p.name === 'Operations Staff');
 const areaCount = (start?.categories ?? []).reduce((n, c) => n + c.areas.length, 0);
 check('chart lists every area and every department with its positions', r.status === 200 && areaCount >= 20 && !!ops && !!finance && !!management && !!staffPos && start.canEdit === true, r.text.slice(0, 200));
 const stored = (scope, id, key) => start.rules[scope][id]?.[key] ?? null;
-const touched = [['position', staffPos.id, 'finance'], ['position', staffPos.id, 'reservations'], ['position', staffPos.id, 'scInvoices'], ['department', finance.id, 'comms'], ['department', finance.id, 'properties']];
+const touched = [['position', staffPos.id, 'finance'], ['position', staffPos.id, 'reservations'], ['position', staffPos.id, 'scInvoices'], ['department', finance.id, 'comms'], ['department', finance.id, 'properties'], ['department', dept('Admin').id, 'reservations']];
 const keep = touched.map(([scope, scopeId, key]) => ({ scope, scopeId, key, level: stored(scope, scopeId, key) }));
 await put(keep.filter(k => k.scope === 'position').map(k => ({ ...k, level: null })));
 await sleep(WAIT);
@@ -68,13 +68,13 @@ check('the new level reaches the session', r.json?.user?.access?.comms === 'view
 r = await call('POST', '/api/reservations', {});
 check('management is untouched by the rules (not 403)', r.status !== 403, `${r.status}`);
 
-// Invoices are Dream Crafter work; Operations is on The Conts side, so even a View rule leaves them closed.
+// Invoices are Dream Crafter work. Operations is on The Conts side, but a department's side closes nothing: the View rule opens them.
 r = await callAsUser(staff, 'GET', '/api/sales-invoices');
 check('seeded: operations staff refused on sales invoices', r.status === 403, `${r.status}`);
 await put([{ scope: 'position', scopeId: staffPos.id, key: 'scInvoices', level: 'view' }]);
 await sleep(WAIT);
 r = await callAsUser(staff, 'GET', '/api/sales-invoices');
-check('view on Invoices: still closed, the department is on The Conts side', r.status === 403, `${r.status} ${r.text.slice(0, 120)}`);
+check('view on Invoices: opens, a department side closes nothing', r.status === 200, `${r.status} ${r.text.slice(0, 120)}`);
 
 r = await call('GET', '/api/system/health/audit-feed?range=24h&sensitive=1');
 const logged = (r.json?.data ?? []).filter(e => e.action === 'user.permission_change');
@@ -90,26 +90,32 @@ check('Edit on Units: the Finance department reaches the inventory form checks (
 r = await call('POST', '/api/users', {}, 'finance_admin');
 check('inviting users stays with management whatever the rules say (403)', r.status === 403, `${r.status}`);
 
-// Works on (owner, 23 Oct 2026): it must fit the department, a department on both sides leaves it to the person, and
-// cleaners and technicians are added on HR > Employees, never through Users and roles.
+// Works on (owner, 23 Oct 2026): it must fit the department, and a department on both sides leaves it to the person.
 const cleaning = start.departments.find(d => d.kind === 'cleaning'), admin = dept('Admin');
 const adminPos = admin.positions[0];
-r = await call('POST', '/api/users', { fullName: 'Field Test', email: `field-${Date.now()}@example.com`, side: 'conts', departmentId: cleaning.id });
-check('a cleaner cannot be invited through Users (422)', r.status === 422 && /Employees/.test(r.text), r.text);
+r = await call('POST', '/api/users', { fullName: 'Field Test', phone: null, departmentId: cleaning.id });
+check('adding a cleaner through Users needs a position (422)', r.status === 422 && !!r.json?.error?.fields?.positionId, r.text);
+r = await call('POST', '/api/users', { fullName: `Field Test ${Date.now()}`, phone: null, departmentId: cleaning.id, positionId: cleaning.positions[0]?.id });
+check('...with a position it makes a phone login and returns the employee ID and PIN once (201)', r.status === 201 && !!r.json?.employeeId && !!r.json?.pin, r.text);
 r = await call('POST', '/api/users', { fullName: 'Side Test', email: `side-${Date.now()}@example.com`, side: 'dream_crafter', departmentId: ops.id });
 check('Works on must fit the department: Operations is The Conts only (422)', r.status === 422, r.text);
 r = await call('POST', '/api/users', { fullName: 'No Side', email: `noside-${Date.now()}@example.com`, departmentId: admin.id });
 check('Works on is required (422)', r.status === 422 && /side/.test(r.text), r.text);
 r = await call('GET', '/api/users');
-check('Users and roles lists no cleaners or technicians', r.status === 200 && !r.json.data.some(u => u.role === 'housekeeper' || u.role === 'technician'), r.text.slice(0, 160));
+check('Users and roles lists cleaners and technicians', r.status === 200 && r.json.data.some(u => u.role === 'housekeeper'), r.text.slice(0, 160));
+const seededCleanerName = r.json?.data?.find(u => u.id === '11111111-1111-4111-8111-000000000005')?.fullName;
+await put([{ scope: 'department', scopeId: admin.id, key: 'reservations', level: 'view' }]);
 r = await call('PATCH', `/api/users/${staff.userId}`, { side: 'dream_crafter', departmentId: admin.id, positionId: adminPos?.id ?? null });
 check('a person moves to Admin (on both sides) working on Dream Crafter only', r.status === 200, r.text);
+await sleep(WAIT);
+// A department on both sides gives each person only their own company's part of its ticks.
 r = await callAsUser(staff, 'GET', '/api/reservations');
-check('...so The Conts screens close for them', r.status === 403, `${r.status}`);
+check('...so Admin\'s View on Reservations (The Conts) does not reach them (403)', r.status === 403, `${r.status}`);
 r = await callAsUser(staff, 'GET', '/api/sales-orders');
 check('...and the Dream Crafter ones open', r.status === 200, `${r.status} ${r.text.slice(0, 120)}`);
 r = await call('GET', `/api/users/${staff.userId}/access`);
-check('...and their own access chart says the same', r.status === 200 && r.json?.user?.side === 'dream_crafter' && r.json.areas.find(a => a.key === 'reservations')?.level === 'none', r.text.slice(0, 200));
+const reservationsArea = r.json?.areas?.find(a => a.key === 'reservations');
+check('...and their own access chart says the same', r.status === 200 && r.json?.user?.side === 'dream_crafter' && reservationsArea?.level === 'none', r.text.slice(0, 200));
 r = await call('PATCH', `/api/users/${staff.userId}`, { side: 'conts', departmentId: ops.id, positionId: staffPos.id });
 check('back to Operations / Operations Staff', r.status === 200, r.text);
 
@@ -132,8 +138,12 @@ r = await call('DELETE', `/api/departments/${temp?.id}`, { moveTo: { departmentI
 check('nobody is moved into Cleaning by a delete (422)', !!temp && r.status === 422, r.text);
 r = await call('DELETE', `/api/departments/${temp?.id}`);
 check('...and the empty department still deletes', r.status === 200, r.text);
+r = await call('PATCH', '/api/users/11111111-1111-4111-8111-000000000005', { email: 'field-moved@example.com' });
+check('a cleaner account keeps its phone sign-in: no email under Users (422)', r.status === 422, r.text);
 r = await call('PATCH', '/api/users/11111111-1111-4111-8111-000000000005', { fullName: 'Renamed Here' });
-check('a cleaner account cannot be changed under Users (422)', r.status === 422 && /Employees/.test(r.text), r.text);
+check('a cleaner account can be renamed under Users', r.status === 200, r.text);
+r = await call('PATCH', '/api/users/11111111-1111-4111-8111-000000000005', { fullName: seededCleanerName ?? 'Cleaner' });
+check('...and renamed back', r.status === 200, r.text);
 
 // Back to how it was.
 r = await put(keep);

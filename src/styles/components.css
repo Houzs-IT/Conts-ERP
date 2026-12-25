@@ -23,6 +23,11 @@
 }
 .ds-more-menu > * { width: 100%; justify-content: flex-start !important; border-color: transparent !important; background: transparent !important; box-shadow: none !important; }
 .ds-more-menu > *:hover { background: var(--color-muted) !important; }
+/* On a phone the buttons start at the left edge: the menu opens from the row's left, not off the screen. */
+@media (max-width: 639.98px) {
+  .ds-more { position: static; }
+  .ds-more-menu { left: 0; right: auto; }
+}
 
 /* ---------- Sub-tabs: one line with a gold underline, scrolling sideways when they do not fit ---------- */
 .ds-subnav {
@@ -74,6 +79,13 @@
 .ds-fs-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .ds-fs-h b { font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-ink-2); }
 .ds-fs-h span { font-size: 12px; color: var(--color-muted-ink); }
+
+/* The Hand in form on a desktop: 36px fields and tighter bands. Phones keep the 44px targets. */
+@media (min-width: 768px) {
+  .claim-form-compact { --control-height: var(--control-height-sm); }
+  .claim-form-compact .ds-fs { gap: var(--space-2); }
+  .claim-form-compact .ds-fs + .ds-fs { padding-top: var(--space-3); }
+}
 
 .ds-label { font-size: 12px; font-weight: 600; color: var(--color-ink-2); display: flex; gap: 6px; align-items: center; }
 .ds-label .ds-req { color: var(--color-critical-fg); }
@@ -163,4 +175,30 @@
 @media (max-width: 639.98px) {
   .ds-tiles:not(:has(> .dash-hero)) > :last-child:nth-child(odd),
   .ds-tiles:has(> .dash-hero) > :last-child:nth-child(even) { grid-column: 1 / -1; }
+}
+
+/* Meeting rooms (src/pages/meetings, MeetingBookPage): the page is shared with Houzs ERP and Hookka ERP, whose Tailwind
+   keeps its preflight. These are the preflight rules its classes rely on, kept to its own container (.meetings-ui). */
+@layer base {
+  .meetings-ui *, .meetings-ui *::before, .meetings-ui *::after { box-sizing: border-box; border-width: 0; border-style: solid; border-color: var(--color-line); }
+  .meetings-ui :where(h1, h2, h3, h4, p, ul, ol, figure) { margin: 0; }
+  .meetings-ui :where(ul, ol) { padding: 0; list-style: none; }
+  .meetings-ui :where(table) { border-collapse: collapse; }
+}
+
+/* Meetings: a thin scrollbar for the sidebar and the time grid. */
+.meet-scroll { scrollbar-width: thin; scrollbar-color: var(--color-line-strong) transparent; }
+.meet-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+.meet-scroll::-webkit-scrollbar-track { background: transparent; }
+.meet-scroll::-webkit-scrollbar-thumb { background: var(--color-line-strong); border-radius: 999px; }
+
+/* Meetings: the phone sheets slide up from the bottom (Houzs IT Hub's sheet keyframes, the page files use them by name). */
+@keyframes sheet-in { from { transform: translateY(100%); } }
+@keyframes sheet-out { to { transform: translateY(100%); } }
+@keyframes sheet-fade-in { from { opacity: 0; } }
+@keyframes sheet-fade-out { to { opacity: 0; } }
+@keyframes sheet-item-in { from { opacity: 0; transform: translateY(12px); } }
+.meetings-ui { --meet-ended-opacity: 0.55; --meet-event-saturate: 1; }
+@media (pointer: coarse) {
+  .meetings-ui .tap { min-height: 2.75rem; min-width: 2.75rem; }
 }

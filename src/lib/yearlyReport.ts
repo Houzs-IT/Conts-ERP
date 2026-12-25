@@ -14,13 +14,17 @@ export interface YearlyRow {
   late?: number;
   /** What The Conts paid cleaners for the cleans finished on the unit that month. */
   cleanerCost: number;
+  /** A row standing for one unit's two listings: the owner base the statement pays for the two together
+   *  (listingFold.ts foldedOwnerBase). Absent: the higher of the owner's share and the minimum (PS), or the rent (LT). */
+  ownerBaseSen?: number;
 }
 
 /** Choices the owner has not made yet (29 Oct 2026); each is one switch here, and the page says which are on. */
 export interface ReportRules {
   /** Owner payout counts the owner's credits and charges (O2), as the Overall unit report column does. */
   ownerPayoutIncludesO2: boolean;
-  /** Fixed-rent (LT) units charge the owner for cleaning. Off: the company carries it, so the owner is charged nothing. */
+  /** Fixed-rent (LT) units charge the owner for cleaning. Off: the company carries it, so the owner is charged nothing. A
+   *  managed unit let by the month (an LT row in the MANAGE group) takes it off the rent it pays the owner, whatever this says. */
   ltOwnerPaysCleaning: boolean;
 }
 export const REPORT_RULES: ReportRules = { ownerPayoutIncludesO2: true, ltOwnerPaysCleaning: false };
@@ -46,11 +50,14 @@ export type Figures = Record<BlockKey, number>;
 /** To the sen, halves away from zero (ownerOverall.ts roundSen). */
 const roundSen = (x: number): number => Math.sign(x) * Math.round(Number(Math.abs(x).toFixed(6)));
 
+const gpOf = (r: YearlyRow): number => r.revenue - (r.cleaning + r.electricity + r.water + r.internet + r.sewerage + r.additional + r.misc);
+/** PS: the owner's share of GP (O1); LT: 0. */
+export const ownerShareOf = (r: YearlyRow): number => (r.contract === 'PS' ? roundSen((gpOf(r) * r.ownerPct) / 100) : 0);
+
 export function figures(r: YearlyRow, rules: ReportRules = REPORT_RULES): Figures {
-  const utilities = r.electricity + r.water + r.internet + r.sewerage;
-  const gp = r.revenue - (r.cleaning + utilities + r.additional + r.misc);
-  const ownerBase = r.contract === 'PS' ? Math.max(roundSen((gp * r.ownerPct) / 100), r.ltGrr) : r.ltGrr;
-  const cleaning = r.contract === 'LT' && !rules.ltOwnerPaysCleaning ? 0 : r.cleaning;
+  const gp = gpOf(r);
+  const ownerBase = r.ownerBaseSen ?? (r.contract === 'PS' ? Math.max(ownerShareOf(r), r.ltGrr) : r.ltGrr);
+  const cleaning = r.contract === 'LT' && r.group !== 'MANAGE' && !rules.ltOwnerPaysCleaning ? 0 : r.cleaning;
   return {
     revenue: r.revenue, gp, payout: ownerBase + (rules.ownerPayoutIncludesO2 ? r.o2 : 0), company: gp - ownerBase + (r.late ?? 0), late: r.late ?? 0,
     electricity: r.electricity, water: r.water, sewerage: r.sewerage, internet: r.internet,

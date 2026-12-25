@@ -175,7 +175,7 @@ function ViewToggle({ value, onChange }: { value: "table" | "cards"; onChange: (
         onClick={() => onChange(which)}
         aria-pressed={active}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition-colors",
+          "inline-flex items-center gap-1.5 rounded px-3 py-1.5 max-sm:min-h-11 text-[11px] font-semibold uppercase tracking-wider transition-colors",
           active ? "bg-primary text-white shadow-sm" : "text-ink-secondary hover:bg-primary-soft hover:text-primary"
         )}
       >
@@ -201,7 +201,7 @@ function SplitDropdown({ onFromPo }: { onFromPo: () => void }) {
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="inline-flex h-9 items-center rounded-md border border-primary/60 bg-primary/10 px-2.5 text-primary hover:bg-primary/20"
+        className="inline-flex h-9 items-center rounded-md rounded-l-none border-l border-white/25 bg-primary px-2.5 text-white hover:bg-primary/90"
       >
         <ChevronDown size={14} />
       </button>
@@ -308,11 +308,11 @@ function DetailDrawer({
                 <XIcon size={18} />
               </button>
               <div className="min-w-0 flex-1">
-                <div className="font-mono text-[14px] font-bold tracking-wide">{row.grn_number}</div>
+                <div className="truncate whitespace-nowrap font-mono text-[14px] font-bold tracking-wide">{row.grn_number}</div>
                 <div className="mt-0.5 text-[11px] text-sidebar-ink-muted">Goods Receipt Note</div>
               </div>
               <button type="button" onClick={onOpenFull} className="inline-flex items-center gap-1.5 rounded-md border border-accent-bright/40 px-2.5 py-1.5 text-[11.5px] font-semibold text-accent-bright hover:bg-accent-bright/10">
-                Open full page <ExternalLink size={12} />
+                <span className="hidden sm:inline">Open full page</span> <ExternalLink size={12} aria-label="Open full page" />
               </button>
               <Badge tone={st.tone} variant="solid" size="xs">{st.label}</Badge>
             </div>
@@ -674,7 +674,10 @@ export function GoodsReceivedListV2() {
   const filtersActive = status !== "all" || view !== "table" || search.trim().length > 0;
 
   const onPullToRefresh = async () => {
-    await queryClient.invalidateQueries({ queryKey: ["grns"] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["grns"] }),
+      queryClient.invalidateQueries({ queryKey: ["grns-paged"] }),
+    ]);
   };
 
   /* The ONE Export (owner 2026-09-15): every receipt the list's tab + search +
@@ -869,7 +872,9 @@ export function GoodsReceivedListV2() {
     },
     supplier_code: {
       key: "supplier_code",
-      label: GRN_LABELS.creditorCode,
+      // On screen the owner's word (25 Dec 2026); the file keeps AutoCount's caption.
+      label: "Supplier code",
+      exportLabel: GRN_LABELS.creditorCode,
       width: "120px",
       disableSort: true,
       getValue: (r) => r.supplier?.code ?? "",
@@ -878,7 +883,8 @@ export function GoodsReceivedListV2() {
     },
     supplier: {
       key: "supplier",
-      label: GRN_LABELS.creditorName,
+      label: "Supplier",
+      exportLabel: GRN_LABELS.creditorName,
       disableSort: true,
       getValue: (r) => r.supplier?.name ?? "",
       filterSeedValues: supplierNames, // server-filterable; seed with every creditor name
@@ -1011,11 +1017,11 @@ export function GoodsReceivedListV2() {
           </div>
         </div>
 
-        <div className="hidden md:block">
+        <div className="hidden md:contents">
           <PageHeader
             eyebrow="Procurement"
             title="Goods receipts"
-            description="Every GRN raised on incoming supplier shipments — Draft to Submitted. Click any row for the quick view; open the full page to edit."
+            description="Every GRN raised on incoming supplier shipments — Draft to Submitted. Click any row for the quick view; double-click to open the full page and edit."
             primaryAction={
               <div className="flex items-stretch gap-2">
                 <Button variant="secondary" icon={<ArrowRightLeft size={14} />} onClick={goFromPo}>
@@ -1037,23 +1043,23 @@ export function GoodsReceivedListV2() {
           />
         </div>
 
-        <div className="mb-5 hidden grid-cols-2 gap-3 md:grid lg:grid-cols-4">
-          <StatCard pending={statsPending} {...statsFail} label="Total Receipts" value={total.toLocaleString("en-MY")} subtitle="All matching receipts" rail="bg-primary" active />
-          <StatCard pending={statsPending} {...statsFail} label="Received Value" value={fmtRm(money.received)} subtitle="Value on this page" tone="success" rail="bg-synced" />
-          <StatCard pending={statsPending} {...statsFail} label="Awaiting PI" value={fmtRm(money.awaitingPi)} subtitle="Not yet invoiced · on this page" tone="warning" rail="bg-accent-bright" />
-          <StatCard pending={statsPending} {...statsFail} label="Draft" value={fmtRm(money.draft)} subtitle="Not yet submitted · on this page" rail="bg-accent" />
+        <div className="mb-3 hidden flex-wrap gap-2 md:flex">
+          <StatCard compact pending={statsPending} {...statsFail} label="Total Receipts" value={total.toLocaleString("en-MY")} subtitle="All matching receipts" active />
+          <StatCard compact pending={statsPending} {...statsFail} label="Received Value" value={fmtRm(money.received)} subtitle="Value on this page" tone="success" />
+          <StatCard compact pending={statsPending} {...statsFail} label="Awaiting PI" value={fmtRm(money.awaitingPi)} subtitle="Not yet invoiced · on this page" tone="warning" />
+          <StatCard compact pending={statsPending} {...statsFail} label="Draft" value={fmtRm(money.draft)} subtitle="Not yet submitted · on this page" />
         </div>
 
-        <div className="sticky top-0 z-10 -mx-4 mb-3 bg-bg/95 px-4 py-2 backdrop-blur-sm md:hidden">
+        <div className="dc-glass sticky top-2 z-10 mb-3 rounded-xl border border-border bg-surface p-2 shadow-stone md:hidden">
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search GRN no, delivery note or notes…"
-            className="h-10 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
+            className="h-11 w-full rounded-lg border border-border bg-surface px-3.5 text-[14px] text-ink outline-none transition-colors placeholder:text-ink-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
           />
           <SearchProgress active={searchTransition.isSearching} label={searchTransition.statusText} className="mt-1.5" />
-          <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1" />
+          <SearchScopeHint scope="server" searching={searchTransition.isSearching} countPending={isLoading || isPlaceholderData || Boolean(error) || searchTransition.resultsAreStale} resultCount={total} term={search} className="mt-1 px-1" />
         </div>
 
         <div className="mb-4 flex flex-wrap items-center gap-3">
@@ -1124,6 +1130,7 @@ export function GoodsReceivedListV2() {
                   isCancelledDocStatus(r.status) ? "dt-row-cancelled" : undefined
                 }
                 onRowClick={(r) => setSelected(r)}
+                onRowDoubleClick={goFullPage}
                 expandable={{
                   render: (r) => <GrnLinesExpansion id={r.id} />,
                   rowKey: (r) => r.id,

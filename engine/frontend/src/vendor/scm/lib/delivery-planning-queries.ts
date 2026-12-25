@@ -672,6 +672,7 @@ export type DpOrderRow = {
   so_venue?: string | null;
   so_processing_date?: string | null;
   so_total_sen?: number | null;
+  project_label?: string | null;
 };
 export function useDpOrders() {
   return useQuery({

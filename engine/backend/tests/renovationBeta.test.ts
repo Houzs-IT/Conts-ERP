@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import renovationBeta from "../src/routes/renovationBeta";
 import {
   cleanBetaReminder, cleanBetaSettings, cleanDefectFixed, cleanDefectRedo, cleanDefectReport, cleanDesignApproval, cleanDesignSent,
-  defectMoveRefusal, defectState, designLabel, instalmentStatus, isIsoDay, paymentsOf,
+  defectMoveRefusal, defectState, designLabel, instalmentStatus, isIsoDay, paymentsOf, type BetaReceipt,
 } from "../src/services/renovation/beta";
 import { activityText } from "../src/services/renovation/timeline";
 import type { BillingInstalment, BillingView } from "../src/scm/lib/renovation-billing";
@@ -21,6 +21,7 @@ describe("Beta routes: the switch", () => {
       "DELETE /events/:id",
       "DELETE /projects/:id/appointments/:kind",
       "GET /board",
+      "GET /design-files/:fileId",
       "GET /po-drawings/:poId",
       "GET /projects/:id/approved-2d",
       "GET /projects/:id/builtin-pos",
@@ -54,6 +55,7 @@ describe("Beta routes: the switch", () => {
       "PUT /projects/:id/lines/:itemId/materials",
       "PUT /projects/:id/lines/:itemId/plan",
       "PUT /projects/:id/lines/:itemId/supplier",
+      "PUT /projects/:id/lines/:itemId/warehouse",
       "PUT /settings",
     ]);
   });
@@ -147,11 +149,12 @@ describe("Beta input: drawings, settings, reminders", () => {
     expect(isIsoDay("2026-1-1")).toBe(false);
     expect(isIsoDay(20261023)).toBe(false);
   });
-  test("sent: both days, due not before sent", () => {
+  test("sent: the sent day is required, the answer day is optional and not before it", () => {
     expect(cleanDesignSent({ sentOn: "2026-10-20", dueOn: "2026-10-27" }, TODAY)).toEqual({ ok: true, value: { sentOn: "2026-10-20", dueOn: "2026-10-27" } });
     expect(cleanDesignSent({ sentOn: "2026-10-20", dueOn: "2026-10-20" }, TODAY).ok).toBe(true);
     expect(cleanDesignSent({ sentOn: "2026-10-20", dueOn: "2026-10-19" }, TODAY)).toMatchObject({ ok: false, error: "due_before_sent" });
-    expect(cleanDesignSent({ sentOn: "2026-10-20" }, TODAY)).toMatchObject({ ok: false, error: "date_invalid" });
+    expect(cleanDesignSent({ sentOn: "2026-10-20" }, TODAY)).toEqual({ ok: true, value: { sentOn: "2026-10-20", dueOn: null } });
+    expect(cleanDesignSent({ sentOn: "2026-10-20", dueOn: "soon" }, TODAY)).toMatchObject({ ok: false, error: "date_invalid" });
     expect(cleanDesignSent({ dueOn: "2026-10-20" }, TODAY)).toMatchObject({ ok: false, error: "date_invalid" });
   });
   test("approval: day and name required, note optional", () => {
@@ -206,10 +209,10 @@ describe("Beta payments: instalment status", () => {
     id: `i${seq}`, seq, label: `Payment ${seq}`, pctBp: 3000, cumBp: seq * 3000, description: "", stageCode: seq === 1 ? "hacking" : null, trigger: "stage_start", bill, isNext: false, amountSen,
   });
   const bill = (seq: number, amountSen: number, paidSen: number, kind: "INVOICE" | "CREDIT_NOTE" | "ZERO" = "INVOICE"): NonNullable<BillingInstalment["bill"]> => ({
-    instalmentId: `i${seq}`, seq, kind, amountSen, invoiceDate: "2026-10-01", invoiceNumber: "INV-1", salesInvoiceId: null, noteNumber: null, creditNoteId: null, paidSen, invoiceStatus: null, noteStatus: null,
+    instalmentId: `i${seq}`, seq, kind, amountSen, invoiceDate: "2026-10-01", invoiceNumber: "INV-1", salesInvoiceId: null, noteNumber: null, creditNoteId: null, paidSen, waitingSen: 0, invoiceStatus: null, noteStatus: null,
   });
   const view: BillingView = {
-    soDocNo: "SO-1", status: "RENO_CONFIRMED", originalContractSen: 1000000, revisedContractSen: 1000000, voTotalSen: 0, billedSen: 600000, receivedSen: 300000, nextSeq: 3,
+    soDocNo: "SO-1", status: "RENO_CONFIRMED", originalContractSen: 1000000, revisedContractSen: 1000000, voTotalSen: 0, billedSen: 600000, receivedSen: 300000, orderPaidSen: 0, waitingSen: 0, orderWaitingSen: 0, nextSeq: 3,
     instalments: [inst(1, bill(1, 300000, 300000), 300000), inst(2, bill(2, 300000, 0), 300000), inst(3, null, 400000)],
   };
 
@@ -251,6 +254,30 @@ describe("Beta payments: instalment status", () => {
   test("a sales order with no money yet still shows four empty payments", () => {
     const p = paymentsOf(null, { docNo: "SO-2", totalSen: 0, receipts: [] });
     expect(p.state === "ok" && p.instalments.map((i) => i.status)).toEqual(["not_billed", "not_billed", "not_billed", "not_billed"]);
+  });
+  test("a contract counts only money finance has confirmed: the rest waits for finance (chew, 21 Nov 2026)", () => {
+    const v: BillingView = { ...view, receivedSen: 0, instalments: [inst(1, null, 300000), inst(2, null, 300000)] };
+    const p = paymentsOf(v, { docNo: "RN-1", totalSen: 600000, receipts: [
+      { paidOn: "2026-10-05", amountSen: 100000, method: "Online" },
+      { paidOn: "2026-10-06", amountSen: 300000, method: "Online", confirmed: false },
+    ] });
+    expect(p.state === "ok" && p.receivedSen).toBe(100000);
+    expect(p.state === "ok" && p.waitingSen).toBe(300000);
+    expect(p.state === "ok" && p.instalments.map((i) => [i.status, i.paidSen, i.waitingSen ?? 0])).toEqual([["not_billed", 100000, 200000], ["not_billed", 0, 100000]]);
+  });
+  test("recorded money moves the step on before finance confirms it, and sen short do not hold it", () => {
+    const v: BillingView = { ...view, receivedSen: 0, instalments: [inst(1, null, 726135), inst(2, null, 2420449), inst(3, null, 1452270)] };
+    const moneyOf = (receipts: BetaReceipt[]) => {
+      const p = paymentsOf(v, { docNo: "RN-1", totalSen: 4598854, receipts });
+      return p.state === "ok" ? { receivedSen: p.receivedSen, steps: p.instalments.map((i) => i.stepMoney ?? null) } : null;
+    };
+    const first = { paidOn: "2026-12-20", amountSen: 726100, method: "Online" };
+    const second = { paidOn: "2026-12-22", amountSen: 2420449, method: "Online", confirmed: false };
+    expect(moneyOf([{ ...first, confirmed: false }])).toEqual({ receivedSen: 0, steps: ["recorded", null, null] });
+    expect(moneyOf([first])).toEqual({ receivedSen: 726100, steps: ["received", null, null] });
+    expect(moneyOf([{ ...first, confirmed: false }, second])).toEqual({ receivedSen: 0, steps: ["recorded", "recorded", null] });
+    expect(moneyOf([{ ...first, amountSen: 726035, confirmed: false }])).toEqual({ receivedSen: 0, steps: [null, null, null] });
+    expect(moneyOf([])).toEqual({ receivedSen: 0, steps: [null, null, null] });
   });
   test("money recorded on a contract fills its instalments in order", () => {
     const v: BillingView = { ...view, receivedSen: 0, instalments: [inst(1, null, 300000), inst(2, null, 300000)] };

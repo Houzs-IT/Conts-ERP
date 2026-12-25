@@ -6,7 +6,8 @@
 //   2. Products → Maintenance → Fabrics sub-tab
 //
 // Columns: Fabric Code · Description · Supplier Code (editable) · Sofa Tier
-// (cycle PRICE_1/2/3 on click) · Bedframe Tier (cycle on click).
+// (cycle PRICE_1/2/3 on click) · Bedframe Tier (cycle on click) · Curtain Tier
+// (cycle on click).
 //
 // DataGrid conversion (owner request 2026-06-12): the plain <table> is now
 // the shared DataGrid (sort / per-column filter / column show-hide /
@@ -24,6 +25,9 @@ import {
   useUpdateFabricSeries,
   useUpdateFabricActive,
   useDeleteFabric,
+  useUpdateFabricUse,
+  FABRIC_USES,
+  isFabricForUse,
   type FabricTier,
   type FabricTierField,
   type FabricTrackingRow,
@@ -54,7 +58,7 @@ const TierCell = ({ row, field, tier }: {
   const updateTier = useUpdateFabricTier();
   const askConfirm = useConfirm();
   const next = TIER_NEXT[tier ?? 'PRICE_2'];
-  const label = field === 'sofaPriceTier' ? 'Sofa' : 'Bedframe';
+  const label = field === 'sofaPriceTier' ? 'Sofa' : field === 'curtainPriceTier' ? 'Curtain' : 'Bedframe';
   return (
     <button
       type="button"
@@ -64,7 +68,7 @@ const TierCell = ({ row, field, tier }: {
       onClick={async () => {
         if (await askConfirm({
           title: 'Change tier?',
-          body: `Set this fabric's ${label} tier to ${tierShort(next)}? This changes its price.`,
+          body: `Set this fabric's ${label} tier to ${tierShort(next)}?${field === 'curtainPriceTier' ? '' : ' This changes its price.'}`,
           confirmLabel: 'Change',
         })) {
           updateTier.mutate({ id: row.id, field, tier: next });
@@ -112,6 +116,49 @@ const ActiveCell = ({ row }: { row: FabricTrackingRow }) => {
   );
 };
 
+const fabricUseSummary = (fabric: FabricTrackingRow): string =>
+  FABRIC_USES.filter((use) => isFabricForUse(fabric, use.column)).map((use) => use.label).join(', ') || 'None';
+
+const UsesCell = ({ row }: { row: FabricTrackingRow }) => {
+  const updateUse = useUpdateFabricUse();
+  const askConfirm = useConfirm();
+  const tickedUseCount = FABRIC_USES.filter((use) => isFabricForUse(row, use.column)).length;
+  return (
+    <div className={styles.useToggles}>
+      {FABRIC_USES.map((use) => {
+        const isForUse = isFabricForUse(row, use.column);
+        const isLastTicked = isForUse && tickedUseCount === 1;
+        const lineName = use.label.toLowerCase();
+        return (
+          <button
+            key={use.field}
+            type="button"
+            className={styles.useToggle}
+            aria-pressed={isForUse}
+            disabled={updateUse.isPending || isLastTicked}
+            onClick={async () => {
+              if (await askConfirm({
+                title: isForUse ? `Hide on ${lineName} lines?` : `Show on ${lineName} lines?`,
+                body: isForUse
+                  ? `${row.fabric_code} will no longer be offered in the fabric picker on ${lineName} lines. Existing documents keep it.`
+                  : `${row.fabric_code} will be offered in the fabric picker on ${lineName} lines.`,
+                confirmLabel: isForUse ? 'Hide' : 'Show',
+              })) {
+                updateUse.mutate({ id: row.id, fabricCode: row.fabric_code, field: use.field, isForUse: !isForUse });
+              }
+            }}
+            title={isLastTicked
+              ? 'A fabric needs at least one use. Deactivate it instead.'
+              : isForUse ? `Shown on ${lineName} lines. Click to hide.` : `Hidden on ${lineName} lines. Click to show.`}
+          >
+            {use.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+};
+
 const DeleteCell = ({ row }: { row: FabricTrackingRow }) => {
   const deleteFabric = useDeleteFabric();
   const askConfirm = useConfirm();
@@ -142,6 +189,7 @@ const DeleteCell = ({ row }: { row: FabricTrackingRow }) => {
    cell components, so the array is stable and the DataGrid memo hits. */
 const sofaTier = (r: FabricTrackingRow): FabricTier | null => r.sofa_price_tier ?? r.price_tier;
 const bedTier = (r: FabricTrackingRow): FabricTier | null => r.bedframe_price_tier ?? r.price_tier;
+const curtainTier = (fabric: FabricTrackingRow): FabricTier | null => fabric.curtain_price_tier;
 
 const FABRIC_COLUMNS: GridColumn<FabricTrackingRow>[] = [
   {
@@ -205,6 +253,24 @@ const FABRIC_COLUMNS: GridColumn<FabricTrackingRow>[] = [
     searchValue: (r) => tierShort(bedTier(r)),
     filterValue: (r) => tierShort(bedTier(r)),
     sortFn: (a, b) => tierShort(bedTier(a)).localeCompare(tierShort(bedTier(b))),
+  },
+  {
+    key: 'curtainTier',
+    label: 'Curtain Tier',
+    width: 110,
+    accessor: (fabric) => <TierCell row={fabric} field="curtainPriceTier" tier={curtainTier(fabric)} />,
+    searchValue: (fabric) => tierShort(curtainTier(fabric)),
+    filterValue: (fabric) => tierShort(curtainTier(fabric)),
+    sortFn: (left, right) => tierShort(curtainTier(left)).localeCompare(tierShort(curtainTier(right))),
+  },
+  {
+    key: 'usedFor',
+    label: 'Used for',
+    width: 230,
+    accessor: (fabric) => <UsesCell row={fabric} />,
+    searchValue: fabricUseSummary,
+    filterValue: fabricUseSummary,
+    sortFn: (left, right) => fabricUseSummary(left).localeCompare(fabricUseSummary(right)),
   },
   {
     key: 'active',

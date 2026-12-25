@@ -78,25 +78,25 @@ body { margin: 0; }
   --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
 
-  /* Conts DS v2 (Nov 2026 redesign, the approved prototype): one neutral family tinted toward the green, a darker
-     canvas (page) behind white cards, the black slab, champagne gold, and Conts green for the primary action. */
-  --color-black: #121714;
-  --color-charcoal: #242824;
-  --color-ink: #11140F;
-  --color-ink-2: #3B4035;
-  --color-muted-ink: #5C6155;
-  --color-faint: #686E63; /* 4.58:1 on the page, 5.25:1 on cards; #7D8378 was 3.4-3.9:1 */
+  /* Conts DS v2 (Nov 2026 redesign, the approved prototype): one neutral family warm white, a darker
+     canvas (page) behind white cards, the black slab, champagne gold, and dark grey for the primary action. */
+  --color-black: #141413;
+  --color-charcoal: #262624;
+  --color-ink: #141412;
+  --color-ink-2: #3D3B37;
+  --color-muted-ink: #5E5A52;
+  --color-faint: #6A665E; /* 4.58:1 on the page, 5.25:1 on cards; #7D8378 was 3.4-3.9:1 */
 
-  --color-page: #EEF0EC;
+  --color-page: #F1EEE6;
   --color-card: #FFFFFF;
-  --color-muted: #F4F6F3;
-  --color-sunken: #E3E6E0;
+  --color-muted: #F8F6F1;
+  --color-sunken: #E9E4D9;
 
-  --color-line: #D6D9D2;
-  --color-line-soft: #E3E6E0;
-  --color-line-strong: #C2C6BD;
+  --color-line: #DDD8CC;
+  --color-line-soft: #E6E1D6;
+  --color-line-strong: #CFC9BC;
   /* A field's own outline where it must read as a control (WCAG 3:1): 3.3:1 on the canvas, 3.8:1 on white. */
-  --color-line-input: #7F857A;
+  --color-line-input: #7F7A70;
 
   --color-gold: #C8A46A;
   --color-gold-ink: #87612A;
@@ -112,18 +112,40 @@ body { margin: 0; }
   /* The active tab's underline on TabBar and the sub-tabs: gold (Conts DS v2; was indigo from Oct 2026). */
   --color-tab: #C8A46A;
   /* The shared bar chart (BarTrend: Dashboard, Analytics, Reviews): soft tan bars (gold at 75% on the card) and the
-     current period in Conts green, as the prototype's ui.bars. */
+     current period in dark grey, as the prototype's ui.bars. */
   --color-chart-bar: #D6BB8F;
-  --color-chart-now: #1A6152;
+  --color-chart-now: #3D3B37;
 
-  /* Conts green: the one primary button per page, a switch that is on, a selected tile. */
-  --color-primary: #1A6152;
-  --color-primary-hover: #134A3F;
-  --color-primary-soft: #E1EFEC;
-  --color-primary-ink: #0C3F37;
+  /* Conts dark grey: the one primary button per page, a switch that is on, a selected tile. */
+  --color-primary: #3D3B37;
+  --color-primary-hover: #2B2A27;
+  --color-primary-soft: #E8E4DA;
+  --color-primary-ink: #2B2A27;
   --color-on-primary: #FFFFFF;
   /* Text on the solid red (danger button): white in both themes, 5.9:1; dark's text-inverse is near-black (3.1:1). */
   --color-on-danger-solid: #FFFFFF;
+
+  /* Meetings calendar (src/pages/meetings): the warm canvas behind its calendar card, the Book a room button (Conts
+     green with white text, 6.75:1) and the now line. Redefined for the dark theme in theme-dark.css. */
+  --color-meet-canvas: #F4F1EA;
+  --color-meet-accent: #3D3B37;
+  --color-meet-accent-hover: #2B2A27;
+  --color-on-meet-accent: #FFFFFF;
+  --color-meet-now: #3D3B37;
+  /* Text on a meeting block, which is painted in its room's own colour. Rooms keep one colour in both themes, so
+     these two stay the same in dark: white on deep colours, near-black on bright ones. */
+  --color-meet-ink-light: #FFFFFF;
+  --color-meet-ink-dark: #141412;
+  /* The selected button in a Meetings segmented switcher: a card-white pill with ink text on the grey track.
+     Dark swaps the two, as a card-dark pill on the dark track is only 1.2:1. */
+  --color-meet-seg-on: var(--color-card);
+  --color-on-meet-seg-on: var(--color-ink);
+  --color-meet-grid: var(--color-card);
+  --color-meet-live-edge: var(--color-success-line);
+  --color-toast: var(--color-black);
+  --color-on-toast: #FFFFFF;
+  --color-toast-action: var(--color-gold);
+  --color-on-toast-action: var(--color-black);
 
   /* text-on-dark: the quiet line on a black panel or photo tile. Pages used the class before it existed, so the
      Portfolio tiles drew it in page ink, unreadable on the photo. */
@@ -178,7 +200,7 @@ body { margin: 0; }
   --color-info-bg: #E6EEF8;
   --color-info-line: #2B5C9E;
   /* Chart series that are not a status (unit P&L report): a dark bar and a teal that read in both themes. */
-  --color-chart-ink: #242824;
+  --color-chart-ink: #262624;
   --color-chart-teal: #1F8A8A;
   --color-neutral: #5C6155;
   --color-neutral-bg: #F4F6F3;

@@ -3,8 +3,8 @@
 import { describe, expect, test } from 'vitest';
 
 import {
-  buildPickerPage, cleanSearch, compareKeys, decodeCursor, encodeCursor, facetValue, parseOutstandingSoPageQuery,
-  passesTopBar, readPickerLines, type OutstandingSoPageQuery, type PickerLine, type PickerSort,
+  buildPickerGroups, buildPickerPage, cleanSearch, compareKeys, decodeCursor, encodeCursor, facetValue, parseOutstandingSoPageQuery,
+  passesTopBar, readPickerLines, readPickerLinesCached, type OutstandingSoPageQuery, type PickerLine, type PickerSort,
 } from './outstanding-so-page';
 import poRouterSrc from '../routes/mfg-purchase-orders.ts?raw';
 
@@ -15,15 +15,15 @@ const line = (i: number, over: Partial<PickerLine> = {}): PickerLine => ({
   qty: (i % 4) + 1, poQtyPicked: 0,
   soDate: '2026-11-01', processingDate: null, deliveryDate: i % 4 === 0 ? '2026-12-01' : '2026-11-20',
   debtorName: `Customer ${i % 3}`, ref: null, customerSoNo: null,
-  projectCode: `P${i % 6}`, projectName: i % 6 === 5 ? null : `Project ${i % 6}`,
+  projectId: i % 6 === 4 ? null : 100 + (i % 6), projectCode: `P${i % 6}`, projectName: i % 6 === 5 ? null : `Project ${i % 6}`,
   mainSupplierCode: i % 2 === 0 ? 'SUP-A' : null, mainSupplierName: i % 2 === 0 ? 'Supplier A' : null,
   ...over,
 });
 const lines = (n: number): PickerLine[] => Array.from({ length: n }, (_, i) => line(i));
 
 const pageOf = (over: Partial<OutstandingSoPageQuery> = {}): OutstandingSoPageQuery => ({
-  limit: 10, cursor: null, q: '', category: null, dateField: 'soDate', dateFrom: null, dateTo: null,
-  supplier: null, location: null, docNo: null, colFilters: {}, sort: null, ...over,
+  groups: false, limit: 10, cursor: null, q: '', category: null, dateField: 'soDate', dateFrom: null, dateTo: null,
+  supplier: null, location: null, docNo: null, projectIds: [], noProject: false, debtor: null, colFilters: {}, sort: null, ...over,
 });
 
 function walk(all: PickerLine[], over: Partial<OutstandingSoPageQuery>) {
@@ -85,6 +85,67 @@ describe('paging', () => {
   });
 });
 
+describe('project groups', () => {
+  test('one group per project and customer, with matching and total counts, in heading order', () => {
+    const all = lines(60);
+    const res = buildPickerGroups(all, pageOf());
+    expect(res.groups.reduce((n, g) => n + g.total, 0)).toBe(60);
+    expect(res.groups.every((g) => g.matching === g.total)).toBe(true);
+    const headings = res.groups.map((g) => g.heading);
+    expect(headings).toEqual([...headings].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })));
+    expect(headings).toContain('Project 0 - Customer 0');
+    expect(headings).toContain('P5 - Customer 2');
+  });
+
+  test("a group's two funnel texts read exactly its lines from the page endpoint", () => {
+    const all = lines(60);
+    for (const g of buildPickerGroups(all, pageOf()).groups) {
+      const page = buildPickerPage(all, pageOf({ limit: 200, colFilters: { project: [g.project], debtorName: [g.customer] } }));
+      expect(page.total).toBe(g.total);
+    }
+  });
+
+  test('filters narrow matching, keep total, and drop empty groups', () => {
+    const all = lines(60);
+    const res = buildPickerGroups(all, pageOf({ category: 'FURNITURE' }));
+    expect(res.groups.every((g) => g.matching <= g.total)).toBe(true);
+    expect(res.groups.reduce((n, g) => n + g.matching, 0)).toBe(30);
+    expect(buildPickerGroups(all, pageOf({ q: 'nothing at all' })).groups).toEqual([]);
+  });
+
+  test('supplier and category choices ignore their own filter', () => {
+    const all = lines(60);
+    const bySupplier = buildPickerGroups(all, pageOf({ supplier: 'SUP-A' }));
+    expect(bySupplier.suppliers).toEqual([['SUP-A', 'Supplier A', 30]]);
+    expect(bySupplier.categories).toEqual([['FURNITURE', 30]]);
+    const byCategory = buildPickerGroups(all, pageOf({ category: 'CURTAIN' }));
+    expect(byCategory.categories).toEqual([['CURTAIN', 30], ['FURNITURE', 30]]);
+    expect(byCategory.suppliers).toEqual([]);
+  });
+
+  test('each group names the project ids and whether lines without a project are in it', () => {
+    const res = buildPickerGroups(lines(60), pageOf());
+    const p0 = res.groups.find((g) => g.heading === 'Project 0 - Customer 0');
+    expect(p0).toMatchObject({ projectIds: [100], noProject: false });
+    const p4 = res.groups.find((g) => g.heading.startsWith('Project 4'));
+    expect(p4).toMatchObject({ projectIds: [], noProject: true });
+  });
+
+  test('project ids, no-project and debtor are read for the database to narrow on', () => {
+    const r = parseOutstandingSoPageQuery({ limit: '200', projectIds: '12,40', noProject: '1', debtor: 'MS NATALIE' });
+    expect(r.ok && r.page).toMatchObject({ projectIds: [12, 40], noProject: true, debtor: 'MS NATALIE' });
+    expect(parseOutstandingSoPageQuery({ limit: '200', projectIds: '12,x' }).ok).toBe(false);
+    expect(parseOutstandingSoPageQuery({ limit: '200' })).toMatchObject({ page: { projectIds: [], noProject: false, debtor: null } });
+  });
+
+  test('groups=1 asks for groups without a limit; no limit and no groups is still the whole list', () => {
+    const r = parseOutstandingSoPageQuery({ groups: '1', category: 'SOFA' });
+    expect(r.ok && r.page?.groups).toBe(true);
+    expect(r.ok && r.page?.category).toBe('SOFA');
+    expect(parseOutstandingSoPageQuery({})).toEqual({ ok: true, page: null });
+  });
+});
+
 describe('column funnels run over every line, not the loaded page', () => {
   test('a project that sits on the last page is offered and filtered from the first request', () => {
     const all = lines(300);
@@ -139,6 +200,13 @@ describe('top bar', () => {
     expect(passesTopBar(l, pageOf({ q: 'customer 1' }))).toBe(true);
     expect(passesTopBar(l, pageOf({ q: 'nothing' }))).toBe(false);
   });
+  test("search reads a supplier's own SKU, only the chosen supplier's when one is chosen", () => {
+    const l = line(0, { itemCode: 'AIB-0011', description: 'CORKSCREW', mainSupplierCode: 'SUP-A', supplierSkus: [['SUP-A', '40531549'], ['SUP-B', 'B-777']] });
+    expect(passesTopBar(l, pageOf({ q: '40531549' }))).toBe(true);
+    expect(passesTopBar(l, pageOf({ q: 'b-777' }))).toBe(true);
+    expect(passesTopBar(l, pageOf({ q: '40531549', supplier: 'SUP-A' }))).toBe(true);
+    expect(passesTopBar(l, pageOf({ q: 'B-777', supplier: 'SUP-A' }))).toBe(false);
+  });
   test('the date filter reads the field the screen picked', () => {
     const l = line(0);
     expect(passesTopBar(l, pageOf({ dateField: 'delivery', dateTo: '2026-11-30' }))).toBe(false);   // line date 12-01
@@ -189,7 +257,8 @@ describe('readPickerLines', () => {
       not(col: string, op: string, v: unknown) { log.push(`${this.table}.not ${col} ${op} ${String(v)}`); return this; }
       gte(col: string) { log.push(`${this.table}.gte ${col}`); return this; }
       lte(col: string) { log.push(`${this.table}.lte ${col}`); return this; }
-      in() { return this; }
+      in(col: string, v: unknown[]) { log.push(`${this.table}.in ${col} ${v.join(',')}`); return this; }
+      is(col: string, v: unknown) { log.push(`${this.table}.is ${col} ${String(v)}`); return this; }
       filter() { return this; }
       order() { return this; }
       range() { return this; }
@@ -207,16 +276,89 @@ describe('readPickerLines', () => {
         { id: 'b', doc_no: 'SO-1', item_code: 'RENO-PAINT', description: null, item_group: 'WORKS', qty: 1, po_qty_picked: 0, line_delivery_date: null, so: { ...head, project_id: null } },
       ],
       projects: [{ id: 9, code: 'KL48', name: 'KL 48 B-2' }],
-      supplier_material_bindings: [{ item_code: 'TV', supplier: { code: 'S1', name: 'Hisense' } }],
+      supplier_material_bindings: [{ item_code: 'TV', supplier_sku: 'HS-55', supplier: { code: 'S1', name: 'Hisense' } }],
     }, log);
     const res = await readPickerLines(sb, (q) => q, 1, { ...pageOf(), dateFrom: '2026-11-01' });
     expect(res.error).toBeNull();
     expect(res.lines).toEqual([expect.objectContaining({
-      id: 'a', qty: 2, poQtyPicked: 0, projectName: 'KL 48 B-2', mainSupplierCode: 'S1', mainSupplierName: 'Hisense', deliveryDate: '2026-11-20',
+      id: 'a', qty: 2, poQtyPicked: 0, projectName: 'KL 48 B-2', mainSupplierCode: 'S1', mainSupplierName: 'Hisense', supplierSkus: [['S1', 'HS-55']], deliveryDate: '2026-11-20',
     })]);
     expect(log).toContain('mfg_sales_order_items.not so.status in (CANCELLED,DRAFT,ON_HOLD)');
     expect(log).toContain('mfg_sales_order_items.not so.on_hold is true');
     expect(log).toContain('mfg_sales_order_items.gte so.so_date');
+  });
+
+  test("an opened project's ids, or no project and its customer, narrow the database read", async () => {
+    const read = async (over: Partial<OutstandingSoPageQuery>) => {
+      const log: string[] = [];
+      await readPickerLines(fakeSb({}, log), (q) => q, 1, pageOf(over));
+      return log.filter((l) => l.startsWith('mfg_sales_order_items.'));
+    };
+    expect(await read({ projectIds: [12, 40] })).toContain('mfg_sales_order_items.in so.project_id 12,40');
+    const noProject = await read({ noProject: true, debtor: 'Walk-in' });
+    expect(noProject).toContain('mfg_sales_order_items.is so.project_id null');
+    expect(noProject).toContain('mfg_sales_order_items.eq so.debtor_name');
+    const both = await read({ projectIds: [12], noProject: true });
+    expect(both.some((l) => l.includes('project_id'))).toBe(false);
+  });
+});
+
+describe('readPickerLinesCached', () => {
+  const countingSb = (reads: { count: number }, error: string | null = null) => {
+    class CountingQuery {
+      from() { return this; }
+      schema() { return this; }
+      select() { return this; }
+      eq() { return this; }
+      not() { return this; }
+      in() { return this; }
+      is() { return this; }
+      filter() { return this; }
+      order() { return this; }
+      range() { reads.count += 1; return this; }
+      then<R>(ok: (v: { data: unknown[]; error: { message: string } | null }) => R) {
+        return Promise.resolve(ok({ data: [], error: error ? { message: error } : null }));
+      }
+    }
+    return new CountingQuery();
+  };
+  const startMs = 1_000_000;
+  const passQueryThrough = <Query,>(query: Query): Query => query;
+
+  test('a second search within 30 seconds reuses the read, whatever the search text', async () => {
+    const reads = { count: 0 };
+    const sb = countingSb(reads);
+    await readPickerLinesCached(sb, passQueryThrough, 701, pageOf({ q: 'oak' }), startMs);
+    const readsAfterFirst = reads.count;
+    await readPickerLinesCached(sb, passQueryThrough, 701, pageOf({ q: 'oak table', category: 'FURNITURE' }), startMs + 29_000);
+    expect(reads.count).toBe(readsAfterFirst);
+    await readPickerLinesCached(sb, passQueryThrough, 701, pageOf(), startMs + 31_000);
+    expect(reads.count).toBeGreaterThan(readsAfterFirst);
+  });
+
+  test('another company, another project or an unknown company reads again', async () => {
+    const reads = { count: 0 };
+    const sb = countingSb(reads);
+    await readPickerLinesCached(sb, passQueryThrough, 702, pageOf(), startMs);
+    const readsAfterFirst = reads.count;
+    await readPickerLinesCached(sb, passQueryThrough, 703, pageOf(), startMs);
+    expect(reads.count).toBeGreaterThan(readsAfterFirst);
+    const readsAfterSecond = reads.count;
+    await readPickerLinesCached(sb, passQueryThrough, 702, pageOf({ projectIds: [5] }), startMs);
+    expect(reads.count).toBeGreaterThan(readsAfterSecond);
+    const readsAfterThird = reads.count;
+    await readPickerLinesCached(sb, passQueryThrough, undefined, pageOf(), startMs);
+    await readPickerLinesCached(sb, passQueryThrough, undefined, pageOf(), startMs);
+    expect(reads.count).toBe(readsAfterThird + 2);
+  });
+
+  test('a failed read is not kept', async () => {
+    const reads = { count: 0 };
+    const failing = countingSb(reads, 'timeout');
+    expect((await readPickerLinesCached(failing, passQueryThrough, 704, pageOf(), startMs)).error).toBe('timeout');
+    const readsAfterFailure = reads.count;
+    await readPickerLinesCached(countingSb(reads), passQueryThrough, 704, pageOf(), startMs + 1_000);
+    expect(reads.count).toBeGreaterThan(readsAfterFailure);
   });
 });
 
@@ -224,7 +366,7 @@ describe('wiring', () => {
   test('the route builds the page from the light list and limits the stock check to the page', () => {
     expect(poRouterSrc).toContain('readPickerLines');
     expect(poRouterSrc).toContain('buildPickerPage(index.lines, page)');
-    expect(poRouterSrc).toContain('startPickerMrp(c, codes, picked.ids)');
+    expect(poRouterSrc).toContain('startPickerMrp(c, codes, picked.ids, mrpTimer)');
     expect(poRouterSrc).toContain('startPickerMrp(c, null)');
     expect(poRouterSrc).toContain('facets: picked.facets');
   });

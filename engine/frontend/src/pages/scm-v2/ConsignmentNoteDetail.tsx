@@ -21,6 +21,7 @@ import {
   forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
 } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useDocNumberInAddress } from '../../lib/docRef';
 import { RelationshipMapButton } from '../../vendor/scm/components/RelationshipMapButton';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
@@ -34,6 +35,7 @@ import { PhoneInput } from '../../vendor/scm/components/PhoneInput';
 import { StatusPill } from '../../vendor/scm/components/StatusPill';
 import {
   useConsignmentNoteDetail,
+  CONSIGNMENT_NOTE_REF,
   useUpdateConsignmentNoteHeader,
   useUpdateConsignmentNoteStatus,
   useAddConsignmentNoteItem,
@@ -60,6 +62,7 @@ import { PageHeader } from '../../components/Layout';
 import { PrintPreviewModal, usePrintPreview } from '../../components/scm-v2/PrintPreviewModal';
 import type { PdfAction } from '../../vendor/scm/lib/pdf-common';
 import { DateField } from "../../vendor/scm/components/DateField";
+import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -146,12 +149,14 @@ const draftFromItem = (it: CnItem): SoLineDraft => ({
 });
 
 export const ConsignmentNoteDetail = () => {
-  const { id } = useParams<{ id: string }>();
+  const { id: docRef } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const askConfirm = useConfirm();
   const notify = useNotify();
   const [searchParams] = useSearchParams();
-  const detail = useConsignmentNoteDetail(id ?? null);
+  const detail = useConsignmentNoteDetail(docRef ?? null);
+  const id: string | undefined = detail.data?.deliveryOrder?.id;
+  useDocNumberInAddress(CONSIGNMENT_NOTE_REF, docRef, detail.data);
   const updateHeader = useUpdateConsignmentNoteHeader();
   const updateStatus = useUpdateConsignmentNoteStatus();
   const addItem = useAddConsignmentNoteItem();
@@ -399,7 +404,7 @@ export const ConsignmentNoteDetail = () => {
             </Button>
           ) : !isEditing ? (
             <Button variant="ghost" size="md" onClick={handleCancel} disabled={updateStatus.isPending}
-              style={{ color: 'var(--c-festive-b, #B8331F)' }}>
+              style={{ color: 'var(--c-festive-b, var(--c-festive-b))' }}>
               <Ban {...ICON} /><span>Cancel Note</span>
             </Button>
           ) : null}
@@ -715,7 +720,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
                   onChange={(v) => set('salespersonId', v)}
                   disabled={inputsDisabled}
                   options={[
-                    ...sortByText(staffList).map((s) => ({ value: s.id, label: `${s.name} (${s.staffCode})` })),
+                    ...sortByText(staffList).map((s) => ({ value: s.id, label: s.name })),
                     ...(form.salespersonId && !staffList.some((s) => s.id === form.salespersonId)
                       ? [{ value: form.salespersonId, label: '(former staff)' }]
                       : []),
@@ -846,15 +851,15 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
         <div className={styles.cardBody}>
           <div className={styles.formGrid4}>
             <label className={styles.field} style={{ gridColumn: 'span 4' }}>
-              <span className={styles.fieldLabel}>Address Line 1</span>
+              <span className={styles.fieldLabel}>{ADDRESS_LINE_1_LABEL}</span>
               <input className={styles.fieldInput} value={form.address1}
-                placeholder="Unit, street, area" disabled={inputsDisabled}
+                placeholder={ADDRESS_LINE_1_PLACEHOLDER} disabled={inputsDisabled}
                 onChange={(e) => set('address1', e.target.value)} />
             </label>
             <label className={styles.field} style={{ gridColumn: 'span 4' }}>
-              <span className={styles.fieldLabel}>Address Line 2</span>
+              <span className={styles.fieldLabel}>{ADDRESS_LINE_2_LABEL}</span>
               <input className={styles.fieldInput} value={form.address2}
-                placeholder="Apt, floor, building (optional)" disabled={inputsDisabled}
+                placeholder={ADDRESS_LINE_2_PLACEHOLDER} disabled={inputsDisabled}
                 onChange={(e) => set('address2', e.target.value)} />
             </label>
             {/* Owner spec 2026-07-23 — StatePicker (MY-default, click Others for CN/SG, Search). Same shared component as Warehouse / Supplier / Venue / MobileNewSO / SalesOrderNew / SalesOrderDetail. No `(legacy)` sneak-through, no free-text fallback. */}

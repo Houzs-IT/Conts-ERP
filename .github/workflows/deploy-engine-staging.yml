@@ -2,7 +2,8 @@
 # theconts-scm, both pointed at the staging database. Runs when a push to `staging` changes it (a one-off preview)
 # and when a merge to `main` changes it (`staging` only moves through pull requests, so pushes to main are
 # watched directly). Also by hand. Publishes only the part that changed: engine/backend is the
-# server, engine/frontend the screens. Uses the repository secret CLOUDFLARE_API_TOKEN (Conts ERP account).
+# server, engine/frontend the screens. Uses the repository secret CLOUDFLARE_API_TOKEN (Conts ERP account), and
+# STAGING_DB_URL to stop the deploy while the staging database has migrations pending.
 name: Deploy engine to staging
 on:
   push:
@@ -63,6 +64,18 @@ jobs:
           fi
           echo "Publishing: $part"
           echo "part=$part" >> "$GITHUB_OUTPUT"
+      - name: Install migration script
+        if: steps.part.outputs.part != 'none'
+        # Its own step, so package install scripts never see STAGING_DB_URL.
+        run: npm ci --no-audit --no-fund
+      - name: Stop if staging has pending migrations
+        if: steps.part.outputs.part != 'none'
+        # Read-only (--check never writes). Engine code merged before its migration would hit missing columns.
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DB_URL }}
+        run: |
+          [ -n "$DATABASE_URL" ] || { echo "::error::STAGING_DB_URL secret is not set"; exit 1; }
+          node scripts/migrate-pg.mjs --check || { echo "::error::Migrations are pending on staging. Run node scripts/migrate-pg.mjs against the staging database, then re-run this deploy. Nothing was published."; exit 1; }
       - name: Install engine server
         if: steps.part.outputs.part == 'both' || steps.part.outputs.part == 'server'
         run: npm ci

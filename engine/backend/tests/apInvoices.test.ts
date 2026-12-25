@@ -14,7 +14,14 @@
 
 import { Hono } from 'hono';
 import { SCM_SYSTEM_STAFF_ID } from '../src/scm/middleware/auth';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
+import { fakeRunScmPgCommand } from './lib/fake-scm-command';
+
+vi.mock('../src/scm/lib/pg-supabase-transaction', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  runScmPgCommand: fakeRunScmPgCommand,
+}));
+import { withPvAllocationRpcs } from './lib/pv-allocation-rpc-fake';
 import { fakeSb, type Row } from '../src/scm/lib/fake-postgrest';
 import { computePiSettlement } from '../src/scm/lib/pi-settlement';
 import { apInvoices } from '../src/scm/routes/ap-invoices';
@@ -85,6 +92,56 @@ const BILL = {
   ],
 };
 
+describe('one supplier bill is owed once', () => {
+  test('a second live AP invoice with the same supplier + bill number is a 409 naming the first; cancelled and another supplier do not block', async () => {
+    const { app, sb } = harness();
+    expect((await json(app, '/ap-invoices', 'POST', BILL)).status).toBe(201);
+    const again = await json(app, '/ap-invoices', 'POST', { ...BILL, supplierInvoiceRef: ' hvh-0912 ' });
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ error: 'duplicate_supplier_bill', existing: { invoiceNumber: `2990-API-${yymm}-001` } });
+    expect(sb.tables.ap_invoices).toHaveLength(1);
+
+    expect((await json(app, '/ap-invoices', 'POST', { ...BILL, supplierId: 'sup-t' })).status).toBe(201);
+
+    sb.tables.ap_invoices[0]!.status = 'CANCELLED';
+    expect((await json(app, '/ap-invoices', 'POST', BILL)).status).toBe(201);
+  });
+
+  test('a quotation and a formal invoice with the same number never pair; two quotations do', async () => {
+    const { app } = harness();
+    expect((await json(app, '/ap-invoices', 'POST', { ...BILL, provisional: true })).status).toBe(201);
+    expect((await json(app, '/ap-invoices', 'POST', BILL)).status).toBe(201);
+    const twice = await json(app, '/ap-invoices', 'POST', { ...BILL, provisional: true });
+    expect(twice.status).toBe(409);
+  });
+
+  test('a quotation replaced by its formal invoice saves; onto a number the supplier already has, it refuses', async () => {
+    const { app, sb } = harness();
+    await json(app, '/ap-invoices', 'POST', BILL);
+    await json(app, '/ap-invoices', 'POST', { ...BILL, supplierInvoiceRef: 'Q-55', provisional: true });
+    const quote = sb.tables.ap_invoices[1]!;
+    /* Its own quotation number, kept as it turns formal: not a duplicate of itself. */
+    expect((await json(app, `/ap-invoices/${quote.id}`, 'PATCH', { provisional: false })).status).toBe(200);
+    expect((await json(app, `/ap-invoices/${quote.id}`, 'PATCH', { provisional: true })).status).toBe(200);
+    const clash = await json(app, `/ap-invoices/${quote.id}`, 'PATCH', { provisional: false, supplierInvoiceRef: 'HVH-0912' });
+    expect(clash.status).toBe(409);
+    expect(await clash.json()).toMatchObject({ error: 'duplicate_supplier_bill' });
+    expect(sb.tables.ap_invoices[1]!.provisional).toBe(true);
+    expect((await json(app, `/ap-invoices/${quote.id}`, 'PATCH', { provisional: false, supplierInvoiceRef: 'HVH-0913' })).status).toBe(200);
+  });
+
+  test('editing a bill onto a number that bill\'s supplier already has is refused; keeping its own number is not', async () => {
+    const { app, sb } = harness();
+    await json(app, '/ap-invoices', 'POST', BILL);
+    await json(app, '/ap-invoices', 'POST', { ...BILL, supplierInvoiceRef: 'HVH-0913' });
+    const second = sb.tables.ap_invoices[1]!;
+    const clash = await json(app, `/ap-invoices/${second.id}`, 'PATCH', { supplierInvoiceRef: 'HVH-0912' });
+    expect(clash.status).toBe(409);
+    expect(await clash.json()).toMatchObject({ error: 'duplicate_supplier_bill' });
+    expect((await json(app, `/ap-invoices/${second.id}`, 'PATCH', { supplierInvoiceRef: 'HVH-0913', notes: 'x' })).status).toBe(200);
+  });
+});
+
 describe('raising an AP invoice', () => {
   test('mints {co}API-YYMM-NNN, stores the lines, totals them, stays DRAFT', async () => {
     const { app, sb } = harness();
@@ -124,7 +181,7 @@ describe('raising an AP invoice', () => {
     });
     expect(String(sb.tables.acc_vendor_memory[0]!.vendor_key)).not.toBe('');
     /* The habit is last-saved-wins; times_seen only grows. */
-    await json(app, '/ap-invoices', 'POST', { ...BILL, lines: [{ debitAccountCode: '900-A002', amountSen: 5_000 }] });
+    await json(app, '/ap-invoices', 'POST', { ...BILL, supplierInvoiceRef: 'HVH-1012', lines: [{ debitAccountCode: '900-A002', amountSen: 5_000 }] });
     expect(sb.tables.acc_vendor_memory).toHaveLength(1);
     expect(sb.tables.acc_vendor_memory[0]).toMatchObject({ debit_account_code: '900-A002', times_seen: 2 });
   });
@@ -248,7 +305,7 @@ describe('an AP Payment allocation may name an AP invoice', () => {
       c.set('supabase' as never, {
         from: (t: string) => new FakeQuery((tables[t] ||= []), t),
         schema(_s: string) { return this; },
-        rpc: async (fn: string, args: Row) => {
+        rpc: withPvAllocationRpcs(tables, async (fn: string, args: Row) => {
           if (fn === 'entity_audit_writable') return { data: true, error: null };
           if (fn === 'settle_api_paid_sen') {
             const inv = (tables.ap_invoices ?? []).find((p) => p.id === args.p_id);
@@ -264,7 +321,7 @@ describe('an AP Payment allocation may name an AP invoice', () => {
             return { data: n, error: null };
           }
           return { data: null, error: { message: `unexpected rpc ${fn}` } };
-        },
+        }),
       } as never);
       c.set('companyId' as never, 1 as never);
       c.set('user' as never, { id: 'u1' } as never);
@@ -421,6 +478,25 @@ describe('projects on an AP invoice', () => {
   });
 });
 
+/* The unit on each line (chew, 4 Dec 2026: the General Ledger shows the unit a bill's line was for). A Rental line's
+   unit rides to its expense leg, as a voucher's does (pvLines); a line on another department carries none. */
+describe('units on an AP invoice', () => {
+  test('a Rental line carries its unit to the ledger; a Renovation line and the AP side carry none', async () => {
+    const { app, sb } = harness();
+    const created = await (await json(app, '/ap-invoices', 'POST', { ...BILL, lines: [
+      { description: 'Service A/C 1HP', debitAccountCode: '900-A001', amountSen: 12_000, department: 'rental', unitId: 'u-b2203a' },
+      { description: 'Top up gas', debitAccountCode: '900-A002', amountSen: 10_000, department: 'supply', unitId: 'u-b2203a' },
+    ] })).json() as { invoice: Row };
+    expect(sb.tables.ap_invoice_lines.map((l) => l.unit_id ?? null)).toEqual(['u-b2203a', 'u-b2203a']);
+    expect((await json(app, `/ap-invoices/${created.invoice.id}/post`, 'POST')).status).toBe(200);
+    const je = sb.tables.journal_entries.find((j) => j.source_type === 'API')!;
+    const legs = sb.tables.journal_entry_lines.filter((l) => l.journal_entry_id === je.id);
+    expect(legs.find((l) => l.account_code === '900-A001')!.unit_id).toBe('u-b2203a');
+    expect(legs.find((l) => l.account_code === '900-A002')!.unit_id ?? null).toBeNull();
+    expect(legs.filter((l) => Number(l.credit_sen) > 0).map((l) => l.unit_id ?? null)).toEqual(legs.filter((l) => Number(l.credit_sen) > 0).map(() => null));
+  });
+});
+
 /* Each line's sub-department (SOP 1.1; chew 4 Nov 2026): it sets the department, rides to the journal's cost line. */
 describe('sub-departments on an AP invoice', () => {
   test('a Maintenance line saves Rental and its sub-department, and the journal carries it', async () => {
@@ -471,5 +547,49 @@ describe('a project on an AP invoice line fits its sub-department', () => {
     expect(((await tc.json()) as { message: string }).message).toBe('Line 1: SKYLINE is a Dream Crafter project.');
     expect(sb.tables.ap_invoices).toHaveLength(0);
     expect((await json(app, '/ap-invoices', 'POST', { ...BILL, lines: [{ debitAccountCode: '900-A001', amountSen: 100, subDepartmentId: 's-dc', projectId: 7 }] })).status).toBe(201);
+  });
+});
+
+/* Finance, 15 Dec 2026: the list's filters could only reach the 50 bills on screen — nothing before 30/11. The Date,
+   Supplier and Status funnels now list every bill (GET /facets) and their ticks filter on the server. */
+describe('the list filters reach every bill', () => {
+  /* The fake PostgREST does not join: each row carries the supplier the real read embeds. */
+  const tables = () => ({
+    purchase_invoices: [
+      { id: 'pi-1', company_id: CO, invoice_number: '2990-PI-2508-001', supplier_invoice_ref: 'SO/2608/001396', supplier_id: 'sup-t', invoice_date: '2025-08-28', due_date: null, currency: 'MYR', total_sen: 58_050, paid_sen: 0, status: 'POSTED', supplier: { name: 'TODERN' } },
+      { id: 'pi-d', company_id: CO, invoice_number: '2990-PI-2609-099', supplier_invoice_ref: null, supplier_id: 'sup-t', invoice_date: '2026-09-05', due_date: null, currency: 'MYR', total_sen: 1, paid_sen: 0, status: 'DRAFT', supplier: { name: 'TODERN' } },
+    ],
+    ap_invoices: [
+      { id: 'api-1', company_id: CO, invoice_number: '2990-API-2611-001', supplier_id: 'sup-h', supplier_invoice_ref: 'A', invoice_date: '2026-11-30', due_date: null, currency: 'MYR', exchange_rate: 1, total_sen: 100, paid_sen: 0, status: 'POSTED', supplier: { name: 'HOUZS VENTURE HOLDING SDN BHD' } },
+      { id: 'api-2', company_id: CO, invoice_number: '2990-API-2611-002', supplier_id: 'sup-h', supplier_invoice_ref: 'B', invoice_date: '2026-11-30', due_date: null, currency: 'MYR', exchange_rate: 1, total_sen: 200, paid_sen: 0, status: 'DRAFT', supplier: { name: 'HOUZS VENTURE HOLDING SDN BHD' } },
+    ],
+  });
+
+  test('the funnels count every bill of both kinds, a draft purchase invoice left out as the list leaves it', async () => {
+    const { app } = harness(tables());
+    const res = await app.request('/ap-invoices/facets?kind=ALL');
+    expect(res.status).toBe(200);
+    const { facets } = await res.json() as { facets: Record<string, Array<[string, number]>> };
+    expect(Object.fromEntries(facets.date!)).toEqual({ '2026-11-30': 2, '2025-08-28': 1 });
+    expect(Object.fromEntries(facets.supplier!)).toEqual({ 'HOUZS VENTURE HOLDING SDN BHD': 2, TODERN: 1 });
+    expect(Object.fromEntries(facets.status!)).toEqual({ POSTED: 2, DRAFT: 1 });
+  });
+
+  test('a column is counted without its own filter, under the others', async () => {
+    const { app } = harness(tables());
+    const { facets } = await (await app.request('/ap-invoices/facets?kind=ALL&dates=2026-11-30')).json() as { facets: Record<string, Array<[string, number]>> };
+    expect(Object.fromEntries(facets.date!)).toEqual({ '2026-11-30': 2, '2025-08-28': 1 });
+    expect(Object.fromEntries(facets.supplier!)).toEqual({ 'HOUZS VENTURE HOLDING SDN BHD': 2 });
+  });
+
+  test('a ticked date or supplier filters the paged list on the server', async () => {
+    const { app } = harness(tables());
+    const byDate = await (await app.request('/ap-invoices?kind=ALL&page=0&pageSize=1&dates=2025-08-28')).json() as { rows: Row[]; total: number };
+    expect(byDate.total).toBe(1);
+    expect(byDate.rows.map((r) => r.supplierInvoiceRef)).toEqual(['SO/2608/001396']);
+    const bySupplier = await (await app.request(`/ap-invoices?kind=ALL&page=0&pageSize=50&supplierName=${encodeURIComponent('TODERN')}`)).json() as { rows: Row[]; total: number };
+    expect(bySupplier.rows.map((r) => r.invoiceNumber)).toEqual(['2990-PI-2508-001']);
+    const nobody = await (await app.request('/ap-invoices?kind=ALL&page=0&pageSize=50&supplierName=NOBODY')).json() as { rows: Row[]; total: number };
+    expect(nobody.total).toBe(0);
   });
 });

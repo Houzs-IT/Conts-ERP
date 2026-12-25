@@ -35,9 +35,17 @@ const extractAsync = vi.fn(async (_bills: unknown) => ({ bills: [{
 let detailStatus = 'DRAFT';
 
 const ROWS = [
-  { kind: 'API', id: 'api-1', invoiceNumber: '2990-API-2609-001', supplierId: 'sup-h', supplierCode: '405-H001', supplierName: 'HOUZS VENTURE HOLDING SDN BHD', supplierInvoiceRef: 'HVH-0912', description: 'Rent September', invoiceDate: '2026-09-01', dueDate: '2026-09-30', currency: 'MYR', totalSen: 420_000, paidSen: 0, outstandingSen: 420_000, status: 'DRAFT' },
+  { kind: 'API', id: 'api-1', invoiceNumber: '2990-API-2609-001', supplierId: 'sup-h', supplierCode: '405-H001', supplierName: 'HOUZS VENTURE HOLDING SDN BHD', supplierInvoiceRef: 'HVH-0912', description: 'Rent September', invoiceDate: '2026-09-01', dueDate: '2026-09-30', currency: 'MYR', totalSen: 420_000, paidSen: 0, outstandingSen: 420_000, status: 'DRAFT', projects: ['Astrum R-13-03 renovation'], units: ['SKYLINE A-39-01'] },
   { kind: 'PI', id: 'pi-1', invoiceNumber: '2990-PI-2607-005', supplierId: 'sup-t', supplierCode: '400-H004', supplierName: 'HOOKKA INDUSTRIES SDN. BHD.', supplierInvoiceRef: null, description: null, invoiceDate: '2026-06-27', dueDate: '2026-07-27', currency: 'MYR', totalSen: 300_000, paidSen: 100_000, outstandingSen: 200_000, status: 'PARTIALLY_PAID' },
 ];
+
+const FACETS = {
+  date: [['2026-09-01', 1], ['2026-06-27', 1], ['2025-08-28', 1]],
+  supplier: [['HOUZS VENTURE HOLDING SDN BHD', 1], ['HOOKKA INDUSTRIES SDN. BHD.', 1], ['HIN LIM FURNITURE MANUFACTURER SDN BHD', 1]],
+  status: [['DRAFT', 1], ['PARTIALLY_PAID', 1], ['POSTED', 1]],
+};
+const facetsAsked = vi.fn((_f: unknown) => undefined);
+const pagedAsked = vi.fn((_f: unknown) => undefined);
 
 /* The sub-departments a line names (SOP 1.1; chew 4 Nov 2026): one built-in row per department. */
 vi.mock('../../conts/subDepartmentQueries', () => ({
@@ -54,11 +62,19 @@ vi.mock('../../conts/projectLimitQueries', () => ({
   useUnitOptions: () => ({ data: { units: [{ id: 'u-1', building: 'SKYLINE', unitNumber: 'D-25-13' }] } }),
 }));
 vi.mock('../../vendor/scm/lib/ap-invoice-queries', () => ({
-  useApInvoices: () => ({ data: { rows: ROWS }, isLoading: false, isError: false, error: null }),
+  useApInvoicesPaged: (filters: { supplierId?: string }) => {
+    pagedAsked(filters);
+    const rows = ROWS.filter((row) => !filters.supplierId || row.supplierId === filters.supplierId);
+    return { data: { rows, total: rows.length, page: 0, pageSize: 50 }, isLoading: false, isFetching: false, isPlaceholderData: false, isError: false, error: null };
+  },
+  /* Every bill's date, supplier and status, as the server counts them — an opening bill from 28/08/2025 is not on the page. */
+  useApInvoiceFacets: (filters: unknown) => { facetsAsked(filters); return { data: { facets: FACETS } }; },
+  fetchAllApInvoices: async (filters: { supplierId?: string }) => ROWS.filter((row) => !filters.supplierId || row.supplierId === filters.supplierId),
   useApInvoiceDetail: (id: string | null) => ({ data: id ? {
     invoice: { id: 'api-1', invoice_number: '2990-API-2609-001', supplier_id: 'sup-h', supplier_invoice_ref: 'HVH-0912', invoice_date: '2026-09-01', due_date: null, currency: 'MYR', total_sen: 420_000, paid_sen: 0, status: detailStatus, notes: 'Rent September', posted_at: null, posted_by: null },
-    lines: [{ id: 'l1', line_no: 1, description: 'Rent Sept', debit_account_code: '900-A001', amount_sen: 400_000, department: 'rental' }, { id: 'l2', line_no: 2, description: null, debit_account_code: '900-A002', amount_sen: 20_000, department: 'shared' }],
+    lines: [{ id: 'l1', line_no: 1, description: 'Rent Sept', debit_account_code: '900-A001', amount_sen: 400_000, department: 'rental', project_id: 7, project_name: 'Skyline Reno', unit_id: 'u-1', unit_label: 'SKYLINE A-30-07' }, { id: 'l2', line_no: 2, description: null, debit_account_code: '900-A002', amount_sen: 20_000, department: 'shared' }],
     supplier: { id: 'sup-h', code: '405-H001', name: 'HOUZS VENTURE HOLDING SDN BHD' },
+    projects: ['Skyline Reno'], units: ['SKYLINE A-30-07'],
   } : undefined, isLoading: false }),
   useCreateApInvoice: () => ({ mutateAsync: createAsync, isPending: false }),
   useUpdateApInvoice: () => ({ mutateAsync: updateAsync, isPending: false }),
@@ -67,6 +83,7 @@ vi.mock('../../vendor/scm/lib/ap-invoice-queries', () => ({
   useApInvoiceFiles: (id: string | null) => ({ data: id ? { files: [{ id: 'f1', file_name: 'rent.pdf', mime: 'application/pdf', size_bytes: 120_000, sort_no: 1, created_at: '2026-09-06T02:00:00Z' }] } : undefined, isLoading: false }),
   useUploadApInvoiceFile: () => ({ mutateAsync: uploadAsync, isPending: false }),
   useDeleteApInvoiceFile: () => ({ mutateAsync: deleteAsync, isPending: false }),
+  useReorderApInvoiceFiles: () => ({ mutateAsync: vi.fn(), isPending: false }),
   fetchApInvoiceFileBlobUrl: vi.fn(),
 }));
 vi.mock('../../vendor/scm/lib/payment-voucher-queries', () => ({
@@ -94,7 +111,7 @@ vi.mock('../../vendor/scm/lib/accounting-queries', async (importOriginal) => ({
   ] }, isLoading: false }),
 }));
 vi.mock('../../vendor/scm/lib/suppliers-queries', () => ({
-  useSuppliers: () => ({ data: [{ id: 'sup-h', code: '405-H001', name: 'HOUZS VENTURE HOLDING SDN BHD' }], isLoading: false }),
+  useSuppliers: () => ({ data: [{ id: 'sup-h', code: '405-H001', name: 'HOUZS VENTURE HOLDING SDN BHD' }, { id: 'sup-t', code: '400-H004', name: 'HOOKKA INDUSTRIES SDN. BHD.' }], isLoading: false }),
 }));
 vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ can: () => true }) }));
 const confirmFn = vi.fn(async (_a: unknown) => true);
@@ -122,6 +139,13 @@ describe('both kinds on one list', () => {
     expect(screen.getByText('Rent September')).toBeTruthy();
   });
 
+  test('Project / unit names what each bill is for: the project, then the unit; a purchase invoice shows a dash', () => {
+    draw();
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(expect.arrayContaining([expect.stringMatching(/^Project \/ unit$/i)]));
+    expect(screen.getByText('Astrum R-13-03 renovation, SKYLINE A-39-01')).toBeTruthy();
+    expect(screen.getByText('2990-PI-2607-005').closest('tr')!.textContent).toContain('—');
+  });
+
   test('an AP invoice opens in a pop-out OVER the list with its lines and description; Post confirms then calls the post', async () => {
     postAsync.mockClear(); confirmFn.mockClear();
     draw();
@@ -129,6 +153,10 @@ describe('both kinds on one list', () => {
     const d = dialog();
     expect(within(d).getByText('Rent Sept')).toBeTruthy();
     expect(within(d).getByText('Rent September')).toBeTruthy();
+    /* What the bill is for (finance, 15 Dec 2026): the header names the project and unit, and each line its own. */
+    expect(within(d).getByText('Skyline Reno, SKYLINE A-30-07')).toBeTruthy();
+    expect(within(d).getByText('Skyline Reno')).toBeTruthy();
+    expect(within(d).getByText('SKYLINE A-30-07')).toBeTruthy();
     /* The list is still there behind it — nothing was pushed in above it. */
     expect(screen.getByText('2990-PI-2607-005')).toBeTruthy();
     fireEvent.click(within(d).getByText('Post'));
@@ -138,16 +166,18 @@ describe('both kinds on one list', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  test('the supplier filter narrows the list, and Print listing prints exactly what is shown', () => {
+  test('the supplier filter narrows the list, and Print listing prints exactly what is shown', async () => {
     listingAsync.mockClear();
     draw();
     fireEvent.click(screen.getByText('Print listing'));
+    await waitFor(() => expect(listingAsync).toHaveBeenCalledTimes(1));
     expect((listingAsync.mock.calls[0]![0] as unknown[]).length).toBe(2);
     expect(listingAsync.mock.calls[0]![1]).toEqual({ kind: 'ALL', supplierName: null });
     fireEvent.focus(screen.getByLabelText('Filter by supplier'));
     fireEvent.mouseDown(screen.getByText('400-H004 · HOOKKA INDUSTRIES SDN. BHD.'));
     expect(screen.queryByText('2990-API-2609-001')).toBeNull();
     fireEvent.click(screen.getByText('Print listing'));
+    await waitFor(() => expect(listingAsync).toHaveBeenCalledTimes(2));
     expect((listingAsync.mock.calls[1]![0] as unknown[]).length).toBe(1);
     expect(listingAsync.mock.calls[1]![1]).toEqual({ kind: 'ALL', supplierName: 'HOOKKA INDUSTRIES SDN. BHD.' });
   });
@@ -355,8 +385,7 @@ describe('the bill pile hands one bill over as one AP invoice', () => {
 
   test("a request's papers are read as the form opens: number, date and descriptions from the bill (chew, 16 Nov 2026)", async () => {
     extractAsync.mockClear();
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = (async () => new Response(new Blob(['%PDF']))) as typeof fetch;
+    vi.stubGlobal('fetch', async () => new Response(new Blob(['%PDF'])));
     const revoke = URL.revokeObjectURL;
     URL.revokeObjectURL = () => {};
     const req = { id: 'Q3', requestNo: 'PRQ-2611-003', type: 'PAYMENT', supplierId: 'sup-h', payeeName: 'Houzs Venture', wantedOn: null, note: null,
@@ -368,7 +397,7 @@ describe('the bill pile hands one bill over as one AP invoice', () => {
     await waitFor(() => expect((within(d).getByLabelText('Supplier invoice ref') as HTMLInputElement).value).toBe('HVH-0912'));
     expect((within(d).getByLabelText('line 1 description') as HTMLInputElement).value).toBe('RENT SEPT');
     expect(within(d).getByText(/Read from the request's papers/)).toBeTruthy();
-    globalThis.fetch = realFetch;
+    vi.unstubAllGlobals();
     URL.revokeObjectURL = revoke;
   });
 
@@ -439,5 +468,23 @@ describe('editing and copying a bill (round 3)', () => {
     expect(body.supplierInvoiceRef).toBeUndefined();
     expect(body.notes).toBe('Rent September');
     expect(body.lines).toHaveLength(2);
+  });
+});
+
+/* Finance, 15 Dec 2026: the filter only reached the 50 bills on screen, so nothing before 30/11 could be picked. */
+describe('the column filters reach every bill, not the page', () => {
+  test('the Supplier filter lists a supplier whose bills are on another page, and asks the server for its bills', async () => {
+    pagedAsked.mockClear();
+    draw();
+    fireEvent.click(screen.getByLabelText('Filter & sort Supplier'));
+    const option = await screen.findByText('HIN LIM FURNITURE MANUFACTURER SDN BHD');
+    fireEvent.click(option);
+    await waitFor(() => expect(pagedAsked).toHaveBeenLastCalledWith(expect.objectContaining({ supplierNames: ['HIN LIM FURNITURE MANUFACTURER SDN BHD'] })));
+  });
+
+  test('the Date filter offers a date off the page', async () => {
+    draw();
+    fireEvent.click(screen.getByLabelText('Filter & sort Date'));
+    expect(await screen.findByText(/2025/)).toBeTruthy();
   });
 });

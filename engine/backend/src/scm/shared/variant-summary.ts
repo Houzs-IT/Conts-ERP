@@ -295,7 +295,8 @@ export function buildVariantSummary(
   if (fabric && fabricSupplierCode && fabricSupplierCode !== fabricCodeRaw) {
     fabric = `${fabric} (${fabricSupplierCode})`;
   }
-  if (fabric) segments.push(opts?.labelled ? `Fabric: ${fabric}` : fabric);
+  const allFabrics = [fabric, ...specialsList(variants.extraFabricCodes).map(liveColour)].filter(Boolean).join(' + ');
+  if (allFabrics) segments.push(opts?.labelled ? `Fabric: ${allFabrics}` : allFabrics);
 
   // 2026-06-04 — POS handover sofa lines carry the leg pick as sofaLegHeight
   // (PR #473) and the seat pick as depth; Backend-keyed lines use legHeight /
@@ -327,6 +328,7 @@ export function buildVariantSummary(
     if (seat) segments.push(`SEAT ${seat}`);
     if (leg)  segments.push(`LEG ${leg}`);
   }
+  if (str(variants.curtainLayer).toUpperCase() === 'DOUBLE') segments.push('DOUBLE LAYER');
 
   // Special orders always appended last, labelled so they read clearly in the
   // combined "Description 2" string (Commander 2026-05-28: "还要加 special order").

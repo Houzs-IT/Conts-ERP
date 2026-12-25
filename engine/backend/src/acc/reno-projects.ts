@@ -14,12 +14,14 @@
 import { paginateAll } from '../scm/lib/paginate-all';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { todayMyt } from '../scm/lib/my-time';
-import { nextInstalmentAmount } from '../scm/shared/renovation-money';
+import { instalmentPreview } from '../scm/shared/renovation-money';
 import { contractCompletions, inChunks, type ContractCompletion } from './reno-completion';
 import { goLiveOf } from './go-live';
 import { countsInTheBooks } from './reversal-pairs';
 import { closeOutOf, RENOVATION_DEPOSIT_ACCOUNT, type CloseOut } from './reno-close-out';
 import { OPENING_DEPOSITS } from './opening-deposits';
+import { claimedSen, claimsOnPos } from '../conts/po-claims';
+import { poIdsOfProjects, poProjectShares, spreadOverProjects } from '../scm/lib/po-project';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped throughout the acc layer */
 type Db = any;
@@ -29,7 +31,7 @@ type Row = Record<string, any>;
 export const WORK_AHEAD_BP = 2000;
 
 export interface RenoProjectRow {
-  soDocNo: string; projectId: number | null; projectName: string; customerCode: string | null; customerName: string;
+  soDocNo: string; projectId: number | null; projectName: string; projectCode: string | null; customerCode: string | null; customerName: string;
   salesperson: string | null; brand: string | null; kind: 'RENOVATION' | 'INHOUSE_RENOVATION'; status: string; stage: string | null;
   handoverDate: string | null; delayed: boolean; handedOver: boolean;
   contractSen: number; voSen: number; revisedContractSen: number;
@@ -70,16 +72,17 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
   const projectIds = [...new Set(comps.map((c) => c.projectId).filter((p): p is number => p != null))];
 
   const [contracts, orders, projects, instalments, bills, soPays, invoices, pos] = await Promise.all([
-    inChunks(docs, (b, f, t) => sb.from('reno_so_contracts').select('so_doc_no, original_contract_sen, advance_account_code, customer_name, doc_date, billed_before_golive_sen, golive_contract_sen')
+    inChunks(docs, (b, f, t) => sb.from('reno_so_contracts').select('so_doc_no, original_contract_sen, advance_account_code, customer_name, doc_date, billed_before_golive_sen, golive_contract_sen, autocount_received_sen')
       .eq('company_id', companyId).in('so_doc_no', b).order('so_doc_no').range(f, t), 'contracts'),
     inChunks(docs, (b, f, t) => sb.from('mfg_sales_orders').select('doc_no, debtor_code, debtor_name, agent').eq('company_id', companyId).in('doc_no', b).order('doc_no').range(f, t), 'orders'),
     inChunks(projectIds, (b, f, t) => sb.schema('public').from('projects').select('id, code, name, reno_stage, planned_handover_date, salesperson_name')
       .eq('company_id', companyId).in('id', b).order('id').range(f, t), 'projects'),
     inChunks(docs, (b, f, t) => sb.from('reno_doc_instalments').select('so_doc_no, seq, label, pct_bp, trigger').in('so_doc_no', b).order('so_doc_no').order('seq').range(f, t), 'instalments'),
-    inChunks(docs, (b, f, t) => sb.from('reno_instalment_bills').select('so_doc_no, seq, kind, amount_sen, invoice_date').in('so_doc_no', b).order('so_doc_no').order('seq').range(f, t), 'bills'),
+    inChunks(docs, (b, f, t) => sb.from('reno_instalment_bills').select('so_doc_no, seq, kind, amount_sen, invoice_date, sales_invoice_id, credit_note_id').in('so_doc_no', b).order('so_doc_no').order('seq').range(f, t), 'bills'),
     inChunks(docs, (b, f, t) => sb.from('mfg_sales_order_payments').select('id, so_doc_no, paid_at, amount_sen').eq('company_id', companyId).in('so_doc_no', b).order('id').range(f, t), 'order payments'),
     inChunks(docs, (b, f, t) => sb.from('sales_invoices').select('id, so_doc_no, status').eq('company_id', companyId).in('so_doc_no', b).order('id').range(f, t), 'invoices'),
-    inChunks(projectIds, (b, f, t) => sb.from('purchase_orders').select('id, project_id, status, total_sen, po_date, supplier:suppliers (code)').eq('company_id', companyId).in('project_id', b).order('id').range(f, t), 'purchase orders'),
+    poIdsOfProjects(sb, companyId, projectIds).then(({ ids, error }) => (error ? fail('purchase orders', { message: error })
+      : inChunks(ids, (b, f, t) => sb.from('purchase_orders').select('id, status, total_sen, po_date, supplier:suppliers (code)').eq('company_id', companyId).in('id', b).order('id').range(f, t), 'purchase orders'))),
   ]);
 
   /* A contract signed before go-live: what AutoCount still had open on it came over as opening invoices of the project's
@@ -108,11 +111,15 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
   const liveSi = [...invoices, ...openingSis.filter((i) => !invoices.some((x) => String(x.id) === String(i.id)))]
     .filter((i) => !['DRAFT', 'CANCELLED', 'VOID'].includes(String(i.status).toUpperCase()));
   const siDoc = new Map(liveSi.map((i) => [String(i.id), String(i.so_doc_no)]));
+  const cancelledSi = new Set(invoices.filter((i) => String(i.status).toUpperCase() === 'CANCELLED').map((i) => String(i.id)));
   /* As at the date: a PO raised by then, not drafted or cancelled. */
   const livePos = pos.filter((p) => !['CANCELLED', 'DRAFT'].includes(String(p.status).toUpperCase()) && (!p.po_date || day(p.po_date) <= asOf));
   const poIds = livePos.map((p) => String(p.id));
   const advanceCodes = [...new Set(contracts.map((c) => String(c.advance_account_code ?? '').trim()).filter(Boolean))];
-  const [siPays, pis, apLines, advLines, depLines, settings, openingDeposits] = await Promise.all([
+  const [poProjects, poClaims, siPays, pis, apLines, advLines, depLines, settings, openingDeposits, billNotes] = await Promise.all([
+    poProjectShares(sb, companyId, poIds),
+    /* A PO petty cash paid (a claim names it; finance, 14 Dec 2026) waits for no supplier bill: the claim is its bill. */
+    claimsOnPos(sb, companyId, poIds),
     inChunks(liveSi.map((i) => String(i.id)), (b, f, t) => sb.from('sales_invoice_payments').select('id, sales_invoice_id, paid_at, amount_sen').eq('company_id', companyId)
       .in('sales_invoice_id', b).order('id').range(f, t), 'invoice payments'),
     inChunks(poIds, (b, f, t) => sb.from('purchase_invoices').select('id, purchase_order_id, status, total_sen, invoice_date').eq('company_id', companyId).in('purchase_order_id', b).order('id').range(f, t), 'purchase invoices'),
@@ -123,9 +130,12 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
       .eq('account_code', RENOVATION_DEPOSIT_ACCOUNT).in('project_id', b).order('id').range(f, t), 'deposit lines'),
     sb.from('acc_company_settings').select('ledger_start_date, documents_cutover_date').eq('company_id', companyId).maybeSingle(),
     sb.from('journal_entries').select('id, posted, reversed, reversed_by_je').eq('company_id', companyId).eq('source_type', OPENING_DEPOSITS),
+    inChunks(bills.filter((b) => b.credit_note_id).map((b) => String(b.credit_note_id)), (b, f, t) => sb.from('acc_credit_notes').select('id, status').eq('company_id', companyId).in('id', b).order('id').range(f, t), 'instalment credit notes'),
   ]);
+  if (poProjects.error) fail('purchase order projects', { message: poProjects.error });
   if (settings.error) fail('settings', settings.error);
   if (openingDeposits.error) fail('opening deposits', openingDeposits.error);
+  const cancelledCn = new Set(billNotes.filter((n) => String(n.status).toUpperCase() === 'CANCELLED').map((n) => String(n.id)));
   const ledgerStart = day((settings.data as Row | null)?.ledger_start_date) || null;
   const depositsTagged = ((openingDeposits.data ?? []) as Row[]).some(countsInTheBooks);
   /* The renovation deposit account's balance in the OPENING journal: nil means no deposit was out at go-live (null: no opening journal yet). */
@@ -193,13 +203,12 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
     paidBy.set(doc, at);
   };
   /* Every payment recorded on the contract counts from the day it is recorded, confirmed or not: finance reconciles
-     the bank later (chew, 17 Nov 2026). A contract AutoCount carried (seeded with its go-live amount) takes only the
-     payments from go-live on: AutoCount's figures already hold the earlier ones. */
+     the bank later (chew, 17 Nov 2026). On a contract AutoCount carried it counts on top of what AutoCount collected,
+     whatever its date: the ERP's books start on the ledger start, and a payment AutoCount also recorded has AutoCount's
+     copy taken back (chew, 23 Nov 2026; scm/lib/renovation-billing's header). */
   const goLive = goLiveOf(settings.data as Row | null);
-  const seeded = new Set(contracts.filter((k) => k.golive_contract_sen != null).map((k) => String(k.so_doc_no)));
-  const counts = (doc: string | undefined, p: Row) => !doc || !seeded.has(doc) || !goLive || day(p.paid_at) >= goLive;
-  for (const p of soPays) if (counts(String(p.so_doc_no), p)) addPay(String(p.so_doc_no), p);
-  for (const p of siPays) { const doc = siDoc.get(String(p.sales_invoice_id)); if (counts(doc, p)) addPay(doc, p); }
+  for (const p of soPays) addPay(String(p.so_doc_no), p);
+  for (const p of siPays) addPay(siDoc.get(String(p.sales_invoice_id)), p);
   /* What AutoCount collected before go-live, on the day before it. A contract seeded with its go-live amount was
      invoiced whole by AutoCount ("TOTAL SALES ORDER"): collected is that amount less what was still open, plus what was
      paid ahead. One seeded with only what AutoCount invoiced takes that less what was open. */
@@ -208,7 +217,8 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
     for (const k of contracts) {
       const doc = String(k.so_doc_no);
       const base = k.golive_contract_sen != null ? Number(k.golive_contract_sen) + (paidAhead.get(doc) ?? 0) : Number(k.billed_before_golive_sen ?? 0);
-      const before = base - (openingOutstanding.get(doc) ?? 0);
+      /* AutoCount's own collection, where finance gave it from its AR collection list, is the figure (chew, 25 Nov 2026). */
+      const before = k.autocount_received_sen != null ? Number(k.autocount_received_sen) : base - (openingOutstanding.get(doc) ?? 0);
       if (before > 0) addPay(doc, { paid_at: eve, amount_sen: before });
     }
   }
@@ -224,11 +234,15 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
   const owed = new Map<number, number>();
   const add = (m: Map<number, number>, k: number, v: number) => m.set(k, (m.get(k) ?? 0) + v);
   for (const po of livePos) {
-    const p = Number(po.project_id);
-    const billed = (piByPo.get(String(po.id)) ?? []).reduce((s, pi) => s + Number(pi.total_sen ?? 0), 0);
+    /* One PO can buy for several projects (chew, 16 Dec 2026): each takes its part of what the PO still owes. */
+    const addByProject = (m: Map<number, number>, sen: number) => {
+      for (const part of spreadOverProjects(sen, poProjects.shares.get(String(po.id)) ?? [])) if (part.projectId != null) add(m, part.projectId, part.sen);
+    };
+    const bought = piByPo.get(String(po.id)) ?? [];
+    const billed = bought.reduce((s, pi) => s + Number(pi.total_sen ?? 0), 0) + claimedSen(poClaims.get(String(po.id)));
     /* A PO to our own team has no bill to wait for (owner, 4 Nov 2026). */
-    if ((po as { supplier?: { code?: string | null } | null }).supplier?.code !== 'INHOUSE') add(orderedNotBilled, p, Math.max(Number(po.total_sen ?? 0) - billed, 0));
-    for (const pi of piByPo.get(String(po.id)) ?? []) add(owed, p, Math.max(Number(pi.total_sen ?? 0) - (piPaid.get(String(pi.id)) ?? 0), 0));
+    if ((po as { supplier?: { code?: string | null } | null }).supplier?.code !== 'INHOUSE') addByProject(orderedNotBilled, Math.max(Number(po.total_sen ?? 0) - billed, 0));
+    for (const pi of bought) addByProject(owed, Math.max(Number(pi.total_sen ?? 0) - (piPaid.get(String(pi.id)) ?? 0), 0));
   }
   const apById = new Map(liveAps.map((a) => [String(a.id), a]));
   for (const l of apLines) {
@@ -251,17 +265,18 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
     const pays = (paidBy.get(c.soDocNo) ?? []).sort((a, b) => a.date.localeCompare(b.date));
     const receivedSen = pays.reduce((s, x) => s + x.sen, 0);
     const myInst = instalments.filter((i) => String(i.so_doc_no) === c.soDocNo).sort((a, b) => Number(a.seq) - Number(b.seq));
-    const myBills = bills.filter((b) => String(b.so_doc_no) === c.soDocNo && day(b.invoice_date) <= asOf).sort((a, b) => Number(a.seq) - Number(b.seq));
-    const billedSeqs = new Set(myBills.map((b) => Number(b.seq)));
-    const next = myInst.find((i) => !billedSeqs.has(Number(i.seq)));
-    let nextInstalment: RenoProjectRow['nextInstalment'] = null;
-    if (next) {
-      const n = nextInstalmentAmount({
-        instalments: myInst.map((i) => ({ seq: Number(i.seq), pctBp: Number(i.pct_bp) })), seq: Number(next.seq),
-        revisedContractSen: c.revisedContractSen, billedSen: c.invoicedSen,
-      });
-      nextInstalment = { seq: Number(next.seq), label: String(next.label ?? ''), amountSen: n.amountSen, trigger: String(next.trigger ?? '') };
-    }
+    /* The next instalment is the sales order page's (scm/lib/renovation-billing assembleView), as at the date: the first
+       one neither billed here nor covered by what AutoCount had taken before go-live, for what is left of it. A cancelled
+       invoice or credit note billed nothing: its instalment is due again. */
+    const myBills = bills.filter((b) => String(b.so_doc_no) === c.soDocNo && day(b.invoice_date) <= asOf && !(b.sales_invoice_id && cancelledSi.has(String(b.sales_invoice_id)))
+      && !(b.credit_note_id && cancelledCn.has(String(b.credit_note_id))))
+      .sort((a, b) => Number(a.seq) - Number(b.seq));
+    const schedule = instalmentPreview(myInst.map((i) => ({ seq: Number(i.seq), pctBp: Number(i.pct_bp) })), c.revisedContractSen,
+      new Map(myBills.map((b) => [Number(b.seq), Number(b.amount_sen ?? 0)])), c.creditedSen, c.billedBeforeGoLiveSen);
+    const due = schedule.find((i) => !i.billed && !i.beforeGoLive);
+    const next = due && myInst.find((i) => Number(i.seq) === due.seq);
+    const nextInstalment: RenoProjectRow['nextInstalment'] = due && next
+      ? { seq: due.seq, label: String(next.label ?? ''), amountSen: due.amountSen, trigger: String(next.trigger ?? '') } : null;
     /* Gaps: by invoice date between instalment invoices; by payment date, the day confirmed money first covered each. */
     const invoiceDates = myBills.filter((b) => b.kind === 'INVOICE').map((b) => day(b.invoice_date));
     let cumBilled = 0;
@@ -276,7 +291,7 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
     const collectedBp = bp(receivedSen, c.revisedContractSen);
     const parent = String(k.advance_account_code ?? '').slice(0, 3);
     return {
-      soDocNo: c.soDocNo, projectId: c.projectId, projectName: String(p?.name ?? k.customer_name ?? c.soDocNo),
+      soDocNo: c.soDocNo, projectId: c.projectId, projectName: String(p?.name ?? k.customer_name ?? c.soDocNo), projectCode: p?.code ? String(p.code) : null,
       customerCode: o.debtor_code ?? null, customerName: String(o.debtor_name ?? k.customer_name ?? ''),
       salesperson: p?.salesperson_name ?? o.agent ?? null, brand: BRAND_OF_PARENT[parent] ?? null,
       kind: String(o.debtor_code ?? '').startsWith('302-') ? 'INHOUSE_RENOVATION' : 'RENOVATION',

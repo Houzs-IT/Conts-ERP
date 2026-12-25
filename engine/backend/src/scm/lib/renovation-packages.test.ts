@@ -13,13 +13,14 @@ const line = (over: Record<string, unknown> = {}) => ({
 const section = (heading: string, lines: ReturnType<typeof line>[]) => ({
   id: crypto.randomUUID(), heading, bandColor: null, sortOrder: 1, lumpSumSen: null, pageBreakBefore: false, soItemId: null, voId: null, lines,
 }) as unknown as DocSectionOut;
-const ref = (sellSen: number): SkuRef => ({ name: 'x', sellSen, costSen: 1, supplierId: null, uom: null, active: true });
+const ref = (sellSen: number): SkuRef => ({ name: 'x', sellSen, costSen: 1, supplierId: null, uom: null, active: true, variantCategory: '' });
 
 describe('suggestCode', () => {
   it('starts at 001 and follows the highest number of the same kind', () => {
     expect(suggestCode('PACKAGE', [])).toBe('PKG-001');
     expect(suggestCode('PACKAGE', ['PKG-001', 'PKG-007', 'PKG-SKY-A', 'KIT-020'])).toBe('PKG-008');
     expect(suggestCode('KIT', ['PKG-001', 'kit-004'])).toBe('KIT-005');
+    expect(suggestCode('PACKAGE_KIT', ['PKG-001', 'PKG-007', 'KIT-020'])).toBe('PKG-008');
   });
 });
 
@@ -35,6 +36,7 @@ describe('normalisePackageHeader', () => {
     expect(normalisePackageHeader({ status: 'ACTIVE' }, true)).toEqual({ ok: true, value: { status: 'ACTIVE' } });
     expect(normalisePackageHeader({ status: 'LIVE' }, true).ok).toBe(false);
     expect(normalisePackageHeader({ kind: 'BUNDLE' }, true).ok).toBe(false);
+    expect(normalisePackageHeader({ kind: 'PACKAGE_KIT' }, true)).toEqual({ ok: true, value: { kind: 'PACKAGE_KIT' } });
   });
 });
 
