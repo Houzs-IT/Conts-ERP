@@ -249,7 +249,7 @@ const collectCodepoints = (value: unknown, into: Set<number>, depth = 0): void =
    one spread of that size blows the call stack. */
 const fetchFaceBase64 = async (url: FontAssetUrl): Promise<string> => {
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url} → ${res.status}`);
+  if (!res.ok) throw new Error('The PDF could not be made because a font did not load. Check your connection and try again.');
   const bytes = new Uint8Array(await res.arrayBuffer());
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) {

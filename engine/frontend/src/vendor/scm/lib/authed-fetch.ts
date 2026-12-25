@@ -20,6 +20,7 @@
 //   is kept verbatim.
 // ---------------------------------------------------------------------------
 
+import { sentenceForCode, wordsAndNextStep } from '../../../lib/error-sentences';
 import { serviceConfirm } from './dialog-service';
 import { describeRefusal } from './refusal-detail';
 import {
@@ -892,9 +893,19 @@ export function humanApiError(status: number, body: string): string {
     //    message below.
     const said = sayable(j.message) ?? sayable(j.reason);
     if (said) return said;
-    /* 3. A refused input with only an uncurated code: its words say more than the generic line below. */
-    if ((status === 400 || status === 422) && typeof j.error === 'string' && isErrorCode(j.error)) {
-      const words = codeToWords(j.error);
+    /* 2b. A code the server sent with no sentence of its own: the written list (lib/error-sentences). */
+    if (typeof j.error === 'string' && isErrorCode(j.error)) {
+      const written = sentenceForCode(j.error);
+      if (written) return written;
+    }
+    /* 2c. A sentence put in `error` itself: some refusals do that, and it used to be thrown away for the status line. */
+    if (typeof j.error === 'string' && !isErrorCode(j.error)) {
+      const inError = sayable(j.error);
+      if (inError) return inError;
+    }
+    /* 3. A refusal with only an unwritten code: its words and what to do say more than the generic status line. */
+    if ((status === 400 || status === 404 || status === 409 || status === 422) && typeof j.error === 'string' && isErrorCode(j.error) && j.error.length >= 3) {
+      const words = wordsAndNextStep(status, j.error);
       if (words) return words;
     }
   } catch { /* body wasn't JSON — fall through to the status map */ }
@@ -903,6 +914,7 @@ export function humanApiError(status: number, body: string): string {
   if (status === 404) return 'That item could no longer be found — it may have been changed or removed. Please refresh.';
   if (status === 409) return 'That clashes with something already in the system. Please refresh and check.';
   if (status === 400 || status === 422) return "Some of the details weren't accepted. Please check what you entered and try again.";
+  if (status === 413) return 'That file is too large. Make it smaller (for a photo, a lower size) and try again.';
   if (status >= 500) return 'The system hit a problem. Please try again — if it keeps happening, let IT know.';
   return 'Something went wrong. Please try again.';
 }
