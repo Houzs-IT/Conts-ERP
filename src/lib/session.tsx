@@ -6,7 +6,8 @@ import type { SessionUser } from './types';
 import { go } from './go';
 import { confirmLeaving } from './useLeaveGuard';
 import { isFieldRole } from './fieldRoles';
-import { clearSnapshots, setSnapshotOwner, snapshotsReady } from './snapshots';
+import { clearSnapshots, setSnapshotOwner, snapshotOwner, snapshotsReady } from './snapshots';
+import { claimTabs } from './pageTabs';
 import { takeAiConnect } from './aiConnectReturn';
 import { screenClosed } from './navigation';
 import { forgetEngineSignIn } from './enginePlaces';
@@ -53,8 +54,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUserState] = useState<SessionUser | null>(null);
   const [loading, setLoading] = useState(true);
   /** The saved snapshots follow the person (lib/snapshots.ts): set before the screens render, so the first one can
-   *  use them, and a different person, role, view-as or permission set drops the ones kept before. */
-  const setUser = (next: SessionUser | null) => { setSnapshotOwner(next); setUserState(next); };
+   *  use them, and a different person, role, view-as or permission set drops the ones kept before. The row of open
+   *  pages follows the person the same way (lib/pageTabs.ts claimTabs). */
+  const setUser = (next: SessionUser | null) => {
+    setSnapshotOwner(next);
+    if (next) claimTabs(snapshotOwner(next));
+    setUserState(next);
+  };
 
   const refresh = async () => {
     try {
