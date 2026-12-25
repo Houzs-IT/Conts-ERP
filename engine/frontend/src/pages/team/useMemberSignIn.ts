@@ -8,10 +8,22 @@ export const signsInThroughPropertyOs = (member: { sso_source?: string | null })
 
 export const PROPERTY_OS_SIGN_IN = "They sign in through Property OS. Reset their password there, under Users and roles.";
 
-/** What an admin can do about another person's sign-in: the same two steps on every Team screen. */
+/** What an admin can do about another person's sign-in: the same steps on every Team screen. */
 export function useMemberSignIn(onChanged: () => void) {
   const dialog = useDialog();
   const toast = useToast();
+
+  /** Emails the invitation again. When the email did not go, the link is copied so the admin can pass it on. */
+  async function resendInvite(u: TeamMember) {
+    try {
+      const res = await api.post<{ invite_url?: string; email_sent?: boolean; email_status?: string }>(`/api/users/${u.id}/resend-invite`, {});
+      if (res.email_sent) return toast.success(`Invitation emailed to ${u.email}`);
+      const copied = res.invite_url ? await navigator.clipboard.writeText(res.invite_url).then(() => true, () => false) : false;
+      toast.error(`Email not sent (${res.email_status || "check Settings, Email"}).${copied ? " The invite link is copied: send it to them yourself." : ""}`);
+    } catch (e) {
+      toast.error(e instanceof Error && e.message ? e.message : "Could not resend the invitation");
+    }
+  }
 
   async function sendReset(u: TeamMember) {
     if (
@@ -46,5 +58,5 @@ export function useMemberSignIn(onChanged: () => void) {
     }
   }
 
-  return { sendReset, resetTwoStep };
+  return { resendInvite, sendReset, resetTwoStep };
 }

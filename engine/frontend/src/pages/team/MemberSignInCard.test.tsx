@@ -8,6 +8,7 @@ vi.mock("../../hooks/useToast", () => ({ useToast: () => ({ success, error }) })
 vi.mock("../../hooks/useDialog", () => ({ useDialog: () => ({ confirm }) }));
 
 import { MemberSignInCard } from "./MemberSignInCard";
+import { useMemberSignIn } from "./useMemberSignIn";
 
 const member = (over: Partial<TeamMember>) => ({ id: 7, email: "lee@example.test", name: "Lee", status: "active", totp_enabled: 0, sso_source: null, ...over }) as TeamMember;
 const show = (over: Partial<TeamMember>, onChanged = vi.fn()) => {
@@ -43,6 +44,21 @@ test("nothing is sent when the question is answered no, and no reset is offered 
   fireEvent.click(screen.getByRole("button", { name: "Send reset link" }));
   await waitFor(() => expect(confirm).toHaveBeenCalled());
   expect(post).not.toHaveBeenCalled();
+});
+
+test("an invitation whose email did not go is said, and its link is copied to pass on", async () => {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  post.mockResolvedValue({ email_sent: false, email_status: "skipped", invite_url: "https://x.test/invite/abc" });
+  function Resend() {
+    const { resendInvite } = useMemberSignIn(() => {});
+    return <button onClick={() => void resendInvite(member({ status: "invited" }))}>go</button>;
+  }
+  render(<Resend />);
+  fireEvent.click(screen.getByRole("button", { name: "go" }));
+  await waitFor(() => expect(error).toHaveBeenCalledWith("Email not sent (skipped). The invite link is copied: send it to them yourself."));
+  expect(writeText).toHaveBeenCalledWith("https://x.test/invite/abc");
+  expect(success).not.toHaveBeenCalled();
 });
 
 test("an account that signs in through Property OS is sent there instead of offered a link", () => {

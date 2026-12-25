@@ -679,7 +679,7 @@ function MembersTab({
   const { user: me, can } = useAuth();
   const toast = useToast();
   const dialog = useDialog();
-  const { sendReset, resetTwoStep } = useMemberSignIn(() => reload());
+  const { resendInvite: resendInviteForUser, sendReset, resetTwoStep } = useMemberSignIn(() => reload());
 
   // NOTE: unbounded fetch — pulls ALL users in one request; the grid below is
   // DOM-windowed, but fetch pagination is a separate follow-up.
@@ -859,26 +859,6 @@ function MembersTab({
   // Re-send the invite email to a member who hasn't joined yet, keyed by
   // user id (the member row). Reuses the existing invite token — only the
   // email is fired again.
-  async function resendInviteForUser(u: TeamMember) {
-    try {
-      const res = await api.post<{
-        ok: boolean;
-        invite_url: string;
-        email_sent?: boolean;
-        email_status?: string;
-      }>(`/api/users/${u.id}/resend-invite`);
-      if (res.email_sent) {
-        toast.success(`Invitation emailed to ${u.email}`);
-      } else {
-        toast.error(
-          `Email not sent (${res.email_status || "check Settings, Email"}) — use Copy Link on the pending invite instead`
-        );
-      }
-    } catch (e: any) {
-      toast.error(e?.message || "Failed to resend invitation");
-    }
-  }
-
   async function toggleStatus(u: TeamMember) {
     const next = u.status === "active" ? "disabled" : "active";
     const body: Record<string, unknown> = { status: next };
