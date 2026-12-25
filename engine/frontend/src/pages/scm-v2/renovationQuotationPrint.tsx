@@ -41,7 +41,7 @@ export function QuotationSoPrint({ open, onClose, docNo, status, header, section
   const [pricedLineIds, setPricedLineIds] = useState<string[]>([]);
   const printLines = [
     ...rows.map((r) => ({ id: r.id, item_code: r.item_code, description: r.description })),
-    ...(header.docDiscountSen !== 0 ? [{ id: 'quote-discount', item_code: 'RENO-DISCOUNT', description: header.docDiscountLabel || 'Discount' }] : []),
+    ...(header.docDiscountSen !== 0 ? [{ id: 'quote-discount', item_code: 'RENO-DISCOUNT', description: header.docDiscountLabel || 'Total discount' }] : []),
   ];
   const catalogQ = useMfgProducts({ enabled: open });
   const catalogNames = useRenovationCatalog();
@@ -68,7 +68,7 @@ export function QuotationSoPrint({ open, onClose, docNo, status, header, section
        discount off passes it negative, so the line adds to the total. */
     if (header.docDiscountSen !== 0) {
       items.push({
-        id: 'quote-discount', item_code: 'RENO-DISCOUNT', description: header.docDiscountLabel || 'Discount', description2: null, uom: 'LOT', qty: 1,
+        id: 'quote-discount', item_code: 'RENO-DISCOUNT', description: header.docDiscountLabel || 'Total discount', description2: null, uom: 'LOT', qty: 1,
         unit_price_sen: -header.docDiscountSen, discount_sen: 0, total_sen: -header.docDiscountSen, item_group: 'RENOVATION', variants: null,
       });
     }

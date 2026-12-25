@@ -116,7 +116,7 @@ export function QuotationTemplateEditor() {
             </div>
           </Card>
           <DocEditor sections={sections} disabled={!canEdit} onChange={(s) => { setSections(s); mark(); }} />
-          <Card title="Payment terms"><InstalmentEditor rows={instalments} disabled={!canEdit} terms={terms.data?.templates ?? []} totalSen={totals.finalSen} onChange={(r) => { setInstalments(r); mark(); }} /></Card>
+          <Card title="Payment schedule"><InstalmentEditor rows={instalments} disabled={!canEdit} terms={terms.data?.templates ?? []} totalSen={totals.finalSen} onChange={(r) => { setInstalments(r); mark(); }} /></Card>
         </div>
         <div className="2xl:sticky 2xl:top-4 2xl:self-start"><TotalsCard sections={sections} docDiscountSen={docDiscountSen} /></div>
       </div>

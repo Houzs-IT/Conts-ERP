@@ -287,7 +287,7 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
             </label>
             <CatalogCategoryPicker idPrefix={`sku-${row.id}`} group={group} sub={sub} onChange={(n) => { setGroup(n.group); setSub(n.sub); }} />
             <label className={styles.field}>
-              <span className={styles.fieldLabel}>Unit</span>
+              <span className={styles.fieldLabel}>UOM</span>
               <UomSelect value={uom} onChange={setUom} keep={row.uom} />
             </label>
             {/* Branding: salespeople on the other brand are not offered this SKU; none = open to everyone (owner, 25 Dec 2026). */}

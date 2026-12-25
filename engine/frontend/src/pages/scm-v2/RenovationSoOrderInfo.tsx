@@ -62,7 +62,7 @@ export function RenovationOrderInfoCells({ info, project, payment, splitProject 
       <Cell label="Start date" value={dates.start} muted={!dates.startSet} />
       <Cell label="End date" value={dates.end} muted={!dates.endSet} />
       <Cell label="Building" span value={info.building || "—"} muted={!info.building} />
-      <Cell label="Unit" value={info.unitNo || "—"} muted={!info.unitNo} />
+      <Cell label="Unit No." value={info.unitNo || "—"} muted={!info.unitNo} />
       <Cell label="Property type" value={info.propertyType || "—"} muted={!info.propertyType} />
       <Cell label="Layout" span value={layout ? `${layout}${layoutCounts}` : "—"} muted={!layout} />
       <Cell label="Built-up" value={info.builtUpSqft ? `${Number(info.builtUpSqft).toLocaleString("en-MY")} sq ft` : "—"} muted={!info.builtUpSqft} />

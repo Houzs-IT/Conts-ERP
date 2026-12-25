@@ -808,7 +808,7 @@ export const PurchaseInvoiceNew = () => {
               <DateField fullWidth value={dueDate} onChange={(iso) => { setDueTouched(true); setDueDate(iso); }} className={styles.fieldInput}/>
             </label>
             <label className={styles.field}>
-              <span className={styles.fieldLabel}>Notes</span>
+              <span className={styles.fieldLabel}>Remarks</span>
               <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Internal notes for AP" className={styles.fieldInput} rows={2} style={{ resize: 'vertical', minHeight: 60 }} />
             </label>
             {/* PI-level freight allocation (Phase 1-A) — choose how a freight

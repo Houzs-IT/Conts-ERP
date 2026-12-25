@@ -364,7 +364,7 @@ export interface SoPdfOptions {
   propertyRows?: ReadonlyArray<[string, string]>;
 }
 
-/* subtotal: the per-room / per-category "Subtotal - X" rows. With Amount also off, the blank SubTotal (RM) column goes too.
+/* subtotal: the per-room / per-category "Subtotal - X" rows. With Amount also off, the blank Subtotal (RM) column goes too.
    original: an "Original total" row above the Subtotal, the sum before the RENO-DISCOUNT row (CONTS-0129). Off by default. */
 export interface SoPdfColumns { qty: boolean; unit: boolean; price: boolean; discount: boolean; amount: boolean; subtotal: boolean; original: boolean }
 
@@ -430,7 +430,7 @@ function moneyColumns(currency: string, columns: SoPdfColumns, pricedLineIds: re
   /* Amount unticked keeps the column, blank on each line: money shows on the group subtotal rows and the totals. */
   const amountColumn: LineColumn = columns.amount
     ? { label: 'Amount (RM)', style: { cellWidth: moneyWidth, ...NUMBER_CELL }, cell: (line) => fmtRm(line.item.total_sen, currency) }
-    : { label: 'SubTotal (RM)', style: { cellWidth: moneyWidth, ...NUMBER_CELL }, cell: () => '' };
+    : { label: 'Subtotal (RM)', style: { cellWidth: moneyWidth, ...NUMBER_CELL }, cell: () => '' };
   /* Amount and Subtotal both off (owner, 2 Dec 2026): no column left to fill, only the Total at the foot prints money. */
   const lastColumn = columns.amount || columns.subtotal ? [amountColumn] : [];
   const showPrice = columns.price || pricedLineIds.length > 0;
@@ -450,7 +450,7 @@ async function loadPrintUoms(): Promise<void> {
 function qtyColumn(columns: SoPdfColumns, width: number): LineColumn[] {
   if (!columns.qty && !columns.unit) return [];
   const cell = (line: PrintedLine): string => [columns.qty ? String(line.item.qty) : '', columns.unit ? uomPrintLabel(line.item.uom, printUoms) : ''].filter(Boolean).join(' ');
-  return [{ label: columns.qty ? 'Qty' : 'Unit', style: { cellWidth: width, ...NUMBER_CELL }, cell }];
+  return [{ label: columns.qty ? 'Qty' : 'UOM', style: { cellWidth: width, ...NUMBER_CELL }, cell }];
 }
 
 /* Money cells must stay on ONE line ("MYR 2,990.00", never wrapped): numeric columns are 7.5 pt, right-aligned, at a
@@ -1070,7 +1070,7 @@ export async function renderSalesOrderInto(
   if (!noTerms) {
   if (ty > 255) { doc.addPage(); ty = margin; }
   doc.setFont('helvetica', 'bold'); doc.setFontSize(8);
-  doc.text(contract ? 'Payment Terms' : 'Terms & Conditions', margin, ty);
+  doc.text(contract ? 'Payment Schedule' : 'Terms & Conditions', margin, ty);
   ty += 4;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);

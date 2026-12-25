@@ -212,7 +212,7 @@ export function PaymentTermPicker({ rows, onChange, canCustomise, totalSen, bran
   };
   return (
     <div className="space-y-3">
-      <Field label="Payment term">
+      <Field label="Payment schedule">
         <select className={cn(inputCls, "h-11 md:h-9")} disabled={isDisabled} value={matchedTerm?.id ?? (isUnset ? "" : CUSTOM_TERM_VALUE)} onChange={(event) => pickTerm(event.target.value)}>
           {isUnset && <option value="">Choose...</option>}
           {offered.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}

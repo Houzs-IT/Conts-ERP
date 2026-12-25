@@ -73,7 +73,7 @@ describe('the printed page', () => {
     vi.restoreAllMocks();
   });
 
-  test('draws "Payments received" between the GRAND TOTAL and the Outstanding, and never the word Deposit', async () => {
+  test('draws "Payments received" between the TOTAL and the Outstanding, and never the word Deposit', async () => {
     setBrandingCache({ ...DEFAULT_BRANDING, logoR2Key: '' }, 'HOUZS');
     const [{ jsPDF }, autoTable, { renderSalesInvoiceInto }] = await Promise.all([
       import('jspdf'), import('jspdf-autotable').then((m) => m.default), import('./sales-invoice-pdf'),
@@ -90,7 +90,7 @@ describe('the printed page', () => {
       receipts: { order: [{ paid_at: '2026-06-15', method: 'cash', amount_sen: 100_000 }], invoice: [] } },
     ITEMS);
     const y = (needle: string) => draws.find((d) => d.text.includes(needle))!.y;
-    expect(y('Payments received')).toBeGreaterThan(y('GRAND TOTAL'));
+    expect(y('Payments received')).toBeGreaterThan(draws.find((d) => d.text === 'TOTAL')!.y);
     expect(y('15/06/2026 · Cash · on order TC-SO-2606-036')).toBeGreaterThan(y('Payments received'));
     expect(y('Outstanding')).toBeGreaterThan(y('15/06/2026 · Cash'));
     expect(draws.some((d) => d.text.includes('RM 2,365.00'))).toBe(true);

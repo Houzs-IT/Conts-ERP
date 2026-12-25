@@ -132,7 +132,7 @@ export function QuotationCustomerCard({ header, projectId, disabled, onChange, r
         <Cell label="Building" className="col-span-2" htmlFor={id('building')}>
           <input id={id('building')} className={input} value={value.building} disabled={disabled} placeholder="e.g. Skyline Residence" onChange={(e) => set({ building: e.target.value })} />
         </Cell>
-        <Cell label="Unit" htmlFor={id('unit')}>
+        <Cell label="Unit No." htmlFor={id('unit')}>
           <input id={id('unit')} className={input} value={value.unitNo} disabled={disabled} placeholder="A-12-3" onChange={(e) => set({ unitNo: e.target.value })} />
         </Cell>
         <Cell label="Property type" htmlFor={id('ptype')}>

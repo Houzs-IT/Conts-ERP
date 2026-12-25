@@ -30,7 +30,7 @@ export type PartyBlock = {
 /* Party we're billing / selling TO — the "customer receiving" side (SO, SI,
    and DR's "FROM CUSTOMER" reuse this shape per the audit). All fields
    optional so a PDF with a thin record still renders; drawInfoColumns drops
-   any row whose value trims to empty. `extras` slot in BEFORE Note so a
+   any row whose value trims to empty. `extras` slot in BEFORE Remarks so a
    per-doc extra (SO's Family contact, DR's return Reason) sits with the
    party lines, not after the tail comment. */
 export type BillToInput = {
@@ -62,7 +62,7 @@ export function billToBlock(input: BillToInput, opts?: { title?: string }): Part
       ['Tel', input.phone ?? null],
       ['Email', input.email ?? null],
       ...(input.extras ?? []),
-      ['Note', input.note ?? null],
+      ['Remarks', input.note ?? null],
     ],
   };
 }
@@ -93,7 +93,7 @@ export function shipToBlock(input: ShipToInput, opts?: { title?: string }): Part
       ['Tel', input.phone ?? null],
       ['Contact', input.contact ?? null],
       ...(input.extras ?? []),
-      ['Note', input.note ?? null],
+      ['Remarks', input.note ?? null],
     ],
   };
 }
@@ -132,7 +132,7 @@ export function supplierBlock(input: SupplierInput, opts?: { title?: string }): 
       ['Attn', input.attention ?? null],
       ['Terms', input.paymentTerms ?? null],
       ...(input.extras ?? []),
-      ['Note', input.note ?? null],
+      ['Remarks', input.note ?? null],
     ],
   };
 }

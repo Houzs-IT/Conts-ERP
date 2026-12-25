@@ -439,7 +439,7 @@ describe('Delivery Order template', () => {
     expect(spans.some((s) => s.text === 'Vehicle')).toBe(true);
     expect(spans.some((s) => s.text === 'WXY 1234')).toBe(true);
     expect(spans.some((s) => s.text === HEADER.debtor_code)).toBe(false);
-    expect(spans.some((s) => s.text === 'Note:')).toBe(true);
+    expect(spans.some((s) => s.text === 'Remarks:')).toBe(true);
     expect(spans.some((s) => s.text.includes('guardhouse'))).toBe(true);
   });
 
@@ -450,7 +450,7 @@ describe('Delivery Order template', () => {
     const { spans } = await renderDo([itemAt(1)]);
     expect(spans.some((s) => s.text === 'Driver')).toBe(false);
     expect(spans.some((s) => s.text === 'Vehicle')).toBe(false);
-    expect(spans.some((s) => s.text === 'Note:')).toBe(false);
+    expect(spans.some((s) => s.text === 'Remarks:')).toBe(false);
   });
 
   test('the Salesperson row prints in DELIVERY DETAILS only when the record carries one', async () => {

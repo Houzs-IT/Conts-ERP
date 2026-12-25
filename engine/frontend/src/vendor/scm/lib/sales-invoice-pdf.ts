@@ -253,11 +253,11 @@ export async function renderSalesInvoiceInto(
   doc.setFontSize(9);
   let ty = lastY;
   drawRow('Subtotal', fmtRm(header.subtotal_sen, header.currency), ty); ty += 4;
-  drawRow('Discount', fmtRm(header.discount_sen, header.currency), ty); ty += 4;
+  drawRow('Total discount', fmtRm(header.discount_sen, header.currency), ty); ty += 4;
   drawRow('Tax',      fmtRm(header.tax_sen,      header.currency), ty); ty += 5;
   doc.setDrawColor(0); doc.line(totalsX, ty - 2, pageW - margin, ty - 2);
   doc.setFontSize(11);
-  drawRow('GRAND TOTAL', fmtRm(header.total_sen, header.currency), ty + 2, true);
+  drawRow('TOTAL', fmtRm(header.total_sen, header.currency), ty + 2, true);
   ty += 6;
   doc.setFontSize(9);
   /* THIS IS THE CUSTOMER'S COPY, so it is the one place the old bug was worst:

@@ -1317,7 +1317,7 @@ export const MODULE_CONFIGS: Record<string, ModuleConfig> = {
     fields: [
       [(r) => pick(r, "poNumber", "po_number") ?? "—", "PO No"],
       [(r) => dm(pick(r, "poDate", "po_date")), "Date"],
-      [(r) => dm(pick(r, "expectedAt", "expected_at")), "Expected"],
+      [(r) => dm(pick(r, "expectedAt", "expected_at")), "Delivery date"],
       [(r) => rmField(pick(r, "totalSen", "total_sen")), "Value"],
     ],
     // Mirrors the desktop PO list (PurchaseOrders.tsx): the buyer's 95% view is
@@ -1330,7 +1330,7 @@ export const MODULE_CONFIGS: Record<string, ModuleConfig> = {
       { key: "draft", label: "Draft", match: (r) => eq(pick(r, "status"), "draft") },
     ],
     sorts: [
-      { key: "exp", label: "Expected", cmp: (a, b) => byDate(pick(a, "expectedAt", "expected_at"), pick(b, "expectedAt", "expected_at")) },
+      { key: "exp", label: "Delivery date", cmp: (a, b) => byDate(pick(a, "expectedAt", "expected_at"), pick(b, "expectedAt", "expected_at")) },
       { key: "total", label: "Value", cmp: (a, b) => byNum(pick(a, "totalSen", "total_sen"), pick(b, "totalSen", "total_sen")) },
     ],
   },

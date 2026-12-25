@@ -65,9 +65,9 @@ export const PurchaseOrderReceiptPanel = ({ meta, lines, totals }: PurchaseOrder
     >
       <div className="shrink-0 space-y-2 p-4">
         <h2 className={styles.cardTitle}>Order details</h2>
-        <MetaRow label="Creditor" value={meta.creditorLabel} />
+        <MetaRow label="Supplier" value={meta.creditorLabel} />
         <MetaRow label="PO date" value={meta.poDate} />
-        <MetaRow label="Expected delivery" value={meta.expectedAt} />
+        <MetaRow label="Delivery date" value={meta.expectedAt} />
         <MetaRow label="Purchase location" value={meta.purchaseLocationLabel} />
         <MetaRow label="Currency" value={meta.currency} />
       </div>
@@ -99,7 +99,7 @@ export const PurchaseOrderReceiptPanel = ({ meta, lines, totals }: PurchaseOrder
         <TotalRow label="Total Lines" value={String(lines.length)} />
         <TotalRow label="Total Units" value={String(totals.totalUnits)} />
         <TotalRow label="Subtotal" value={money(totals.grossSen)} />
-        <TotalRow label="Total Discount" value={money(totals.discountSen)} />
+        <TotalRow label="Discount" value={money(totals.discountSen)} />
         <div className="border-t border-[rgb(var(--eng-border))] pt-2">
           <TotalRow label={`Total (${meta.currency})`} value={money(totals.netSen)} isStrong />
         </div>

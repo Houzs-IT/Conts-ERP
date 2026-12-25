@@ -537,7 +537,7 @@ function DeliveryStatusCard({
             : header.customer_delivery_date
             ? `Scheduled ${fmtDate(header.customer_delivery_date)}`
             : header.expected_delivery_at
-              ? `Expected ${fmtDate(header.expected_delivery_at)}`
+              ? `Delivery date ${fmtDate(header.expected_delivery_at)}`
               : "Not yet scheduled"}
         </span>
       </div>
@@ -1249,7 +1249,7 @@ export function DeliveryOrderDetailV2() {
                 : deliveryOrder.customer_delivery_date
                 ? `Scheduled ${fmtDate(deliveryOrder.customer_delivery_date)}`
                 : deliveryOrder.expected_delivery_at
-                  ? `Expected ${fmtDate(deliveryOrder.expected_delivery_at)}`
+                  ? `Delivery date ${fmtDate(deliveryOrder.expected_delivery_at)}`
                   : "Not scheduled"}
             </span>
             <span>· {totalQty} items</span>
@@ -1391,7 +1391,7 @@ export function DeliveryOrderDetailV2() {
               <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-3">
                 <Field label="DO date" value={fmtDate(deliveryOrder.do_date)} />
                 <Field
-                  label="Expected delivery"
+                  label="Delivery date"
                   value={fmtDate(deliveryOrder.expected_delivery_at)}
                   muted={!deliveryOrder.expected_delivery_at}
                 />
@@ -1430,7 +1430,7 @@ export function DeliveryOrderDetailV2() {
               {foldedNote && (
                 <div className="mt-4 rounded-lg border border-warning-text/25 bg-warning-bg px-4 py-3">
                   <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-warning-text">
-                    Note
+                    Remarks
                   </div>
                   <p className="mt-1.5 text-[13px] leading-relaxed text-warning-text">
                     {foldedNote}

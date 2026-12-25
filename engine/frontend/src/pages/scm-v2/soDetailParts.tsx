@@ -309,13 +309,18 @@ export function OrderTotalCard({
   header,
   subtotalSen,
   discountSen,
+  totalDiscountSen,
   totalSen,
   title = "Order total",
   statusShown,
 }: {
   header: SoTotalHeader;
   subtotalSen: number;
+  /** Every discount the total takes off: the lines' own and the whole-document one. */
   discountSen: number;
+  /** The whole-document part of `discountSen`. The card prints it as "Total discount" and the rest, the lines', as
+      "Discount" (owner's words, 25 Dec 2026); one "Discount" row showing both read as a line discount. */
+  totalDiscountSen: number;
   totalSen: number;
   /** A quotation's words and status; a sales order uses its own. */
   title?: string;
@@ -354,7 +359,11 @@ export function OrderTotalCard({
 
       <div className="mt-4 space-y-2 border-t border-border-subtle pt-4">
         <TotalLine k="Subtotal" v={fmtMoney(subtotalSen, header.currency)} />
-        <TotalLine k="Discount" v={fmtMoney(discountSen, header.currency)} />
+        {discountSen !== totalDiscountSen && (
+          <TotalLine k="Discount" v={fmtMoney(discountSen - totalDiscountSen, header.currency)} />
+        )}
+        {/* `|| 0`: a sum negated from nothing is -0, which printed as "RM -0.00". */}
+        <TotalLine k="Total discount" v={fmtMoney(totalDiscountSen || 0, header.currency)} />
         {feeSen > 0 && (
           <TotalLine k="Delivery fee" v={fmtMoney(feeSen, header.currency)} />
         )}
@@ -634,10 +643,11 @@ export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency,
 // ─── Aside ─────────────────────────────────────────────────────────────────
 
 /** The right-hand cards, the same in view and in edit. */
-export function SoDetailAsideCards({ header, subtotalSen, discountSen, totalSen, slipImageKey, renoMode, nameOf }: {
+export function SoDetailAsideCards({ header, subtotalSen, discountSen, totalDiscountSen, totalSen, slipImageKey, renoMode, nameOf }: {
   header: SoAsideHeader;
   subtotalSen: number;
   discountSen: number;
+  totalDiscountSen: number;
   totalSen: number;
   slipImageKey: string | null;
   renoMode: boolean;
@@ -649,6 +659,7 @@ export function SoDetailAsideCards({ header, subtotalSen, discountSen, totalSen,
             header={header}
             subtotalSen={subtotalSen}
             discountSen={discountSen}
+            totalDiscountSen={totalDiscountSen}
             totalSen={totalSen}
           />
 
@@ -656,7 +667,7 @@ export function SoDetailAsideCards({ header, subtotalSen, discountSen, totalSen,
               is removed from the SO document view for EVERYONE — costing
               moves to the separate Finance "Fulfillment Costing" module.
               The customer-facing OrderTotalCard above (Subtotal / Discount /
-              Total) stays; only cost/margin is gone. */}
+              Total discount / Total) stays; only cost/margin is gone. */}
 
           {/* The customer's handwritten slip, photographed on the phone.
               It lives on the order (slip_image_key, mig 0033) and until

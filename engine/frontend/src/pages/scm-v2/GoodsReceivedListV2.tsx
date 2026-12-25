@@ -872,7 +872,9 @@ export function GoodsReceivedListV2() {
     },
     supplier_code: {
       key: "supplier_code",
-      label: GRN_LABELS.creditorCode,
+      // On screen the owner's word (25 Dec 2026); the file keeps AutoCount's caption.
+      label: "Supplier code",
+      exportLabel: GRN_LABELS.creditorCode,
       width: "120px",
       disableSort: true,
       getValue: (r) => r.supplier?.code ?? "",
@@ -881,7 +883,8 @@ export function GoodsReceivedListV2() {
     },
     supplier: {
       key: "supplier",
-      label: GRN_LABELS.creditorName,
+      label: "Supplier",
+      exportLabel: GRN_LABELS.creditorName,
       disableSort: true,
       getValue: (r) => r.supplier?.name ?? "",
       filterSeedValues: supplierNames, // server-filterable; seed with every creditor name
