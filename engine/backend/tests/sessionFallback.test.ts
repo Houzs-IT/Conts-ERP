@@ -1,4 +1,5 @@
 import { env } from "cloudflare:test";
+import { storedTokenKey } from "../src/services/token-hash";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { getUserBySession } from "../src/services/auth";
 import {
@@ -37,11 +38,13 @@ import type { Env } from "../src/types";
 let roleId = 0;
 let userId = 0;
 let token = "";
+let stored = "";
 
-const sessionKey = () => `sess:${token}`;
+const sessionKey = () => `sess:${stored}`;
 
 async function seedSession(): Promise<void> {
   token = `session-fallback-${crypto.randomUUID()}`;
+  stored = await storedTokenKey(token);
   const role = await env.DB.prepare(
     `INSERT INTO roles (name, description, permissions, scope_to_pic)
      VALUES (?, 'session fallback test', ?, 0)`,
@@ -61,7 +64,7 @@ async function seedSession(): Promise<void> {
   await env.DB.prepare(
     `INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)`,
   )
-    .bind(token, userId, new Date(Date.now() + 3_600_000).toISOString())
+    .bind(stored, userId, new Date(Date.now() + 3_600_000).toISOString())
     .run();
 }
 
@@ -127,7 +130,7 @@ afterEach(async () => {
   __resetSessionLivenessForTest();
   await env.SESSION_CACHE.delete(sessionKey());
   if (token) {
-    await env.DB.prepare(`DELETE FROM sessions WHERE token = ?`).bind(token).run();
+    await env.DB.prepare(`DELETE FROM sessions WHERE token = ?`).bind(stored).run();
   }
   if (userId) {
     await env.DB.prepare(`DELETE FROM users WHERE id = ?`).bind(userId).run();
@@ -240,7 +243,7 @@ describe("bounded short-TTL session-revocation fallback (switch ON)", () => {
     // Admin revokes by deleting the session row directly — the same raw DELETE a
     // password reset / disable performs, and (like a revoke handled on another
     // isolate) it does NOT touch this isolate's in-memory fallback.
-    await env.DB.prepare(`DELETE FROM sessions WHERE token = ?`).bind(token).run();
+    await env.DB.prepare(`DELETE FROM sessions WHERE token = ?`).bind(stored).run();
 
     // 1) During an outage, a FRESH fallback still serves it — the accepted
     //    <= TTL availability window the owner signed off on.

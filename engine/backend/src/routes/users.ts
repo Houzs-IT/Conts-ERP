@@ -54,6 +54,7 @@ import {
 } from "../db/schema";
 import { revokeUserTokens } from "../conts/mcp/store";
 import { clearLoginLock } from "../services/login-lock";
+import { storedTokenKey } from "../services/token-hash";
 import { SIGN_IN_THROUGH_PROPERTY_OS, isContsSsoAccount, statusReasonPatch } from "../conts/sso-account";
 import { alias } from "drizzle-orm/pg-core";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -1867,7 +1868,7 @@ app.post("/:id/impersonate", requirePermission("users.manage"), async (c) => {
   await c.env.DB.prepare(
     `INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)`
   )
-    .bind(token, id, expires)
+    .bind(await storedTokenKey(token), id, expires)
     .run();
 
   await audit(c, {
@@ -1949,7 +1950,7 @@ app.post("/:id/reset-password", requirePermission("users.manage"), async (c) => 
   const expiresAt = isoIn(RESET_TTL_SECONDS);
   await db.insert(password_resets).values({
     user_id: id,
-    token,
+    token: await storedTokenKey(token),
     requested_by: me?.id || null,
     expires_at: expiresAt,
   });

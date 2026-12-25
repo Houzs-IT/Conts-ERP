@@ -25,6 +25,7 @@ vi.mock("../src/services/email", async (importOriginal) => {
 import sso from "../src/conts/sso";
 import authRoutes from "../src/routes/auth";
 import { hashPassword } from "../src/services/auth";
+import { storedTokenKey } from "../src/services/token-hash";
 import { CONTS_AREAS } from "../src/conts/access";
 import { CONTS_ACCESS_ENDED, statusReasonPatch } from "../src/conts/sso-account";
 
@@ -77,8 +78,8 @@ const signOn = async (extra: Record<string, unknown> = {}) => post(sso, "/", { a
 const user = () => raw.prepare("SELECT id, status, status_reason, password_hash, sso_source FROM users WHERE email = ?").get(EMAIL) as
   { id: number; status: string; status_reason: string | null; password_hash: string | null; sso_source: string | null };
 const count = (sql: string, ...v: unknown[]) => (raw.prepare(sql).get(...(v as never[])) as { n: number }).n;
-const hoursLeft = (token: string) =>
-  (Date.parse((raw.prepare("SELECT expires_at FROM sessions WHERE token = ?").get(token) as { expires_at: string }).expires_at) - Date.now()) / 3_600_000;
+const hoursLeft = async (token: string) =>
+  (Date.parse((raw.prepare("SELECT expires_at FROM sessions WHERE token = ?").get(await storedTokenKey(token)) as { expires_at: string }).expires_at) - Date.now()) / 3_600_000;
 
 beforeEach(() => {
   raw = new Database(":memory:");
@@ -141,7 +142,7 @@ describe("DC-02: engine access follows Property OS", () => {
     const res = await post(sso, "/end", { statement: await sign({ aud: "end-access", email: EMAIL, exp: Date.now() + 45_000 }) });
     expect(res.status).toBe(200);
     expect(count("SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?", id)).toBe(0);
-    expect(count("SELECT COUNT(*) AS n FROM sessions WHERE token = ?", token)).toBe(0);
+    expect(count("SELECT COUNT(*) AS n FROM sessions WHERE token IN (?, ?)", token, await storedTokenKey(token))).toBe(0);
     expect(count("SELECT COUNT(*) AS n FROM mcp_tokens WHERE revoked_at IS NULL")).toBe(0);
     expect(user().status).toBe("disabled");
   });
@@ -169,10 +170,10 @@ describe("DC-02: engine access follows Property OS", () => {
 
   it("a sign-on session lives about a day, and a one-read session five minutes with no signed pass", async () => {
     const day = (await (await signOn()).json()) as { token: string };
-    expect(hoursLeft(day.token)).toBeGreaterThan(24);
-    expect(hoursLeft(day.token)).toBeLessThanOrEqual(26);
+    expect(await hoursLeft(day.token)).toBeGreaterThan(24);
+    expect(await hoursLeft(day.token)).toBeLessThanOrEqual(26);
     const once = (await (await signOn({ once: true })).json()) as { token: string; session_pass?: string };
-    expect(hoursLeft(once.token) * 60).toBeLessThanOrEqual(5);
+    expect((await hoursLeft(once.token)) * 60).toBeLessThanOrEqual(5);
     expect(once.session_pass).toBeUndefined();
   });
 

@@ -14,6 +14,7 @@ import {
   REMEMBER_TTL_SECONDS,
 } from "../services/auth";
 import { bustUserSessions } from "../services/sessionCache";
+import { lookupKeys, storedTokenKey } from "../services/token-hash";
 import { isFinanceViewer, isProductCostViewer } from "../services/pmsAccess";
 import { userCanWriteScmConfig } from "../services/positionPolicy";
 import { resolveCapabilities } from "../services/capabilities";
@@ -464,7 +465,7 @@ app.post("/forgot-password", async (c) => {
     `INSERT INTO password_resets (user_id, token, requested_by, expires_at)
      VALUES (?, ?, NULL, ?)`
   )
-    .bind(user.id, token, expiresAt)
+    .bind(user.id, await storedTokenKey(token), expiresAt)
     .run();
 
   const name = (user.name || user.email.split("@")[0]).split(" ")[0];
@@ -751,14 +752,16 @@ async function cancelResetLinks(env: Env, userId: number): Promise<void> {
 app.get("/reset/:token", async (c) => {
   const token = c.req.param("token");
   if (!token) return c.json({ error: "Bad token" }, 400);
+  const keys = await lookupKeys(token);
+  if (!keys) return c.json({ error: "Invalid or expired link" }, 404);
   const row = await c.env.DB.prepare(
     `SELECT pr.id, pr.user_id, pr.expires_at, pr.consumed_at,
             u.email, u.name, u.sso_source
        FROM password_resets pr
        JOIN users u ON u.id = pr.user_id
-      WHERE pr.token = ?`
+      WHERE pr.token IN (?, ?)`
   )
-    .bind(token)
+    .bind(...keys)
     .first<{
       id: number;
       user_id: number;
@@ -791,13 +794,15 @@ app.post("/reset/:token", async (c) => {
   if (!body.password) {
     return c.json({ error: "password is required" }, 400);
   }
+  const keys = await lookupKeys(token);
+  if (!keys) return c.json({ error: "Invalid or expired link" }, 404);
   const row = await c.env.DB.prepare(
     `SELECT pr.id, pr.user_id, pr.expires_at, pr.consumed_at, u.email, u.sso_source
        FROM password_resets pr
        JOIN users u ON u.id = pr.user_id
-      WHERE pr.token = ?`
+      WHERE pr.token IN (?, ?)`
   )
-    .bind(token)
+    .bind(...keys)
     .first<{
       id: number;
       user_id: number;
@@ -912,9 +917,9 @@ app.post("/me/password", async (c) => {
   await revokeUserTokens(c.env.DB, auth.user.id);
   await bustUserSessions(c.env, auth.user.id, auth.token);
   await c.env.DB.prepare(
-    `DELETE FROM sessions WHERE user_id = ? AND token != ?`
+    `DELETE FROM sessions WHERE user_id = ? AND token NOT IN (?, ?)`
   )
-    .bind(auth.user.id, auth.token)
+    .bind(auth.user.id, await storedTokenKey(auth.token), auth.token)
     .run();
   return c.json({ ok: true });
 });
