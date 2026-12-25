@@ -1,4 +1,5 @@
 import { CONTS_EMBEDDED } from "../conts/embed";
+import { FullPageButton } from "./FullPageButton";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { siCreditNotesSen, siDepositAppliedSen, siOutstandingSen } from "../vendor/scm/lib/si-outstanding";
 import { lineIdentity } from "@2990s/shared";
@@ -126,9 +127,8 @@ export type ModuleConfig = {
    *   • "product"   — .ph thumbnail + name/SKU·category + right price/uom.
    *   • "inventory" — name + stock badge, SKU·warehouse sub-line, 3-KPI footer.
    *   • "warehouse" — name + code grey badge, address line, SKU/Units footer.
-   *   • "mrp"       — name + state badge, SKU sub-line, 4-col KPI grid.
    *   • "person"    — avatar initials + name/sub + status badge (row layout). */
-  variant?: "doc" | "product" | "inventory" | "warehouse" | "mrp" | "person";
+  variant?: "doc" | "product" | "inventory" | "warehouse" | "person";
   /** Muted `.tnum` sub-line under the card name (spec: "{{doc_no}} · {{date}}"). */
   subline?: (row: any) => string;
   /** Optional brand chip trailing the doc sub-line. Reuses the neutral status
@@ -143,7 +143,7 @@ export type ModuleConfig = {
   /** Footer-row right value. When `footMoney`, it's a *_sen total → RM x/100. */
   footR?: (row: any) => string;
   footMoney?: boolean;
-  /** KPI cells for the inventory / mrp footers: [label, value] pairs. */
+  /** KPI cells for the inventory footers: [label, value] pairs. */
   kpis?: (row: any) => Array<[string, string]>;
   /** Avatar seed for the "person" variant — initials come from this string. */
   avatar?: (row: any) => string;
@@ -281,16 +281,6 @@ const stockLevel = (qty: unknown): string => {
   const q = Number(qty ?? 0);
   if (!Number.isFinite(q) || q === 0) return "Zero";
   if (q < 0) return "Negative";
-  return "In stock";
-};
-
-/** MRP row state pill (design: In stock / Shortage / On PO), derived from the
- *  computed shortage / poOutstanding fields. Shortage wins, then incoming PO. */
-const mrpState = (r: any): string => {
-  const shortage = Number(pick(r, "shortage") ?? 0);
-  const incoming = Number(pick(r, "poOutstanding", "po_outstanding") ?? 0);
-  if (shortage > 0) return "Shortage";
-  if (incoming > 0) return "On PO";
   return "In stock";
 };
 
@@ -553,6 +543,7 @@ export function MobileModuleList({
             {config.eyebrow && <div className="eyebrow">{config.eyebrow}</div>}
             <div className="scr-title">{config.title}</div>
           </div>
+          <span style={{ marginLeft: "auto", marginRight: 8 }}><FullPageButton /></span>
           {onNew && (
             // Render whenever the parent wires onNew — a module with a `form`
             // opens MobileModuleForm; a doc module (DO/SI/GRN/PO) opens the
@@ -758,10 +749,9 @@ function ListCard({ config, row, onOpen }: { config: ModuleConfig; row: any; onO
     );
   }
 
-  // ── inventory / mrp / warehouse: name + badge, sub-line, KPI footer ──────────
-  if (config.variant === "inventory" || config.variant === "mrp" || config.variant === "warehouse") {
+  // ── inventory / warehouse: name + badge, sub-line, KPI footer ──────────
+  if (config.variant === "inventory" || config.variant === "warehouse") {
     const kpis = config.kpis ? config.kpis(row) : [];
-    const isGrid = config.variant === "mrp"; // 4-col centred grid vs inline row
     return (
       <div className="card" onClick={open} style={cardStyle}>
         <div className="card-b" style={{ padding: "12px 13px" }}>
@@ -772,23 +762,10 @@ function ListCard({ config, row, onOpen }: { config: ModuleConfig; row: any; onO
           {sub && <div className="tnum" style={{ fontSize: 11, color: "var(--mut)", marginTop: 3 }}>{sub}</div>}
           {noteLine && <div style={{ fontSize: 11.5, color: "var(--ink2)", marginTop: 6, lineHeight: 1.4 }}>{noteLine}</div>}
           {kpis.length > 0 && (
-            <div
-              style={
-                isGrid
-                  ? { display: "grid", gridTemplateColumns: `repeat(${kpis.length},1fr)`, gap: 6, marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--line2)", textAlign: "center" }
-                  : { display: "flex", gap: 14, marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--line2)", fontSize: 11 }
-              }
-            >
-              {kpis.map(([label, value], k) =>
-                isGrid ? (
-                  <div key={label}>
-                    <div style={{ color: "var(--mut2)", fontSize: 10.5 }}>{label}</div>
-                    <div className="tnum" style={{ fontWeight: 700, fontSize: 10.5, color: label === "Shortage" ? "var(--red)" : "var(--ink)" }}>{value}</div>
-                  </div>
-                ) : (
-                  <span key={label} style={{ color: "var(--mut)" }}>{label} <b className="tnum" style={{ color: k === kpis.length - 1 && config.variant === "inventory" ? "var(--brand-d)" : "var(--ink)" }}>{value}</b></span>
-                ),
-              )}
+            <div style={{ display: "flex", gap: 14, marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--line2)", fontSize: 11 }}>
+              {kpis.map(([label, value], k) => (
+                <span key={label} style={{ color: "var(--mut)" }}>{label} <b className="tnum" style={{ color: k === kpis.length - 1 && config.variant === "inventory" ? "var(--brand-d)" : "var(--ink)" }}>{value}</b></span>
+              ))}
             </div>
           )}
         </div>
@@ -1939,57 +1916,6 @@ export const MODULE_CONFIGS: Record<string, ModuleConfig> = {
     ],
   },
 
-  // Design m-mrp: SKU/Required/On hand/Shortage/Incoming + state pill. MrpSku
-  // is a COMPUTED type (camelCase keys): itemCode, description, qtyNeeded,
-  // stock, shortage, poOutstanding, category, warehouseCode/Name. State pill
-  // (In stock / Shortage / On PO) is derived from shortage/poOutstanding.
-  mrp: {
-    title: "MRP · Stock Status",
-    eyebrow: "Planning",
-    placeholder: "Search product · SKU",
-    endpoint: "/mrp",
-    listKey: "skus",
-    primary: (r) =>
-      lineIdentity({
-        code: pick(r, "itemCode", "item_code"),
-        description: pick(r, "description"),
-      }).primary || "—",
-    secondary: (r) => join(pick(r, "itemCode", "item_code"), mfgCategoryLabel(pick(r, "category")), pick(r, "warehouseCode", "warehouse_code", "warehouseName", "warehouse_name")),
-    search: (r) => join(pick(r, "description"), pick(r, "itemCode", "item_code"), pick(r, "category")),
-    pill: (r) => mrpState(r),
-    // Spec #mrp: name + state badge, 4-col KPI grid (Demand / On hand /
-    // Incoming / Shortage). Maps to qtyNeeded / stock / poOutstanding /
-    // shortage on the computed MrpSku row.
-    // Description ONCE, code NOT displayed — the shared rule
-    // (vendor/shared/line-identity.ts). The sub-line was ONLY "SKU {{sku}}", the
-    // identity `primary` already names, so it now renders nothing rather than a
-    // duplicate; a row whose description is missing still shows its code,
-    // because `primary` falls back to it. The code still BINDS — `search` above
-    // still matches item_code.
-    variant: "mrp",
-    subline: () => "",
-    kpis: (r) => {
-      const g = (...k: string[]) => { const n = pick(r, ...k); return n == null ? "—" : String(n); };
-      return [["Demand", g("qtyNeeded", "qty_needed")], ["On hand", g("stock")], ["Incoming", g("poOutstanding", "po_outstanding")], ["Shortage", g("shortage")]];
-    },
-    fields: [
-      [(r) => pick(r, "itemCode", "item_code") ?? "—", "SKU"],
-      [(r) => { const n = pick(r, "qtyNeeded", "qty_needed"); return n == null ? "—" : String(n); }, "Required"],
-      [(r) => { const n = pick(r, "stock"); return n == null ? "—" : String(n); }, "On hand"],
-      [(r) => { const n = pick(r, "shortage"); return n == null ? "—" : String(n); }, "Shortage"],
-      [(r) => { const n = pick(r, "poOutstanding", "po_outstanding"); return n == null ? "—" : String(n); }, "Incoming"],
-    ],
-    chips: [
-      { key: "all", label: "All", match: () => true },
-      { key: "in", label: "In stock", match: (r) => mrpState(r) === "In stock" },
-      { key: "short", label: "Shortage", match: (r) => mrpState(r) === "Shortage" },
-      { key: "po", label: "On PO", match: (r) => mrpState(r) === "On PO" },
-    ],
-    sorts: [
-      { key: "short", label: "Shortage", cmp: (a, b) => byNum(pick(a, "shortage"), pick(b, "shortage")) },
-      { key: "name", label: "Name", cmp: (a, b) => byStr(pick(a, "description", "itemCode"), pick(b, "description", "itemCode")) },
-    ],
-  },
 
   // Design m-fleet: Type/Capacity/Driver/Region + status pill. Real cols: plate,
   // type, is_internal, capacity_m3, capacity_kg, active. Driver and Region have

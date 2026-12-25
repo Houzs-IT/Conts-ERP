@@ -10,7 +10,7 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!session.manage && !can(session, 'finance', 'view')) return fail('FORBIDDEN', 'Only managers and finance take back an invoice.', 403);
-  if (!(await hasJobInvoices(env))) return fail('NOT_CONFIGURED', 'Job invoices need a database update (migration 0127) that is not applied yet.', 501);
+  if (!(await hasJobInvoices(env))) return fail('NOT_CONFIGURED', 'Job invoices need a system update from IT.', 501);
   const e = await one<any>(env, `SELECT * FROM expenses WHERE id = ? AND (invoice_maintenance_id IS NOT NULL OR invoice_task_id IS NOT NULL)`, String(params.id));
   if (!e) return fail('NOT_FOUND', 'That invoice no longer exists.', 404);
   await run(env, 'DELETE FROM expenses WHERE id = ?', e.id);

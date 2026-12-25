@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { FullPageButton } from "./FullPageButton";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { uploadSlipFull, ALLOWED_SLIP_MIMES } from "../vendor/scm/lib/slip";
@@ -207,6 +208,7 @@ export function MobileMileageCapture({ onBack }: { onBack: () => void }) {
       <header className="hdr">
         <div className="hdr-row">
           <button className="back" onClick={onBack}><span className="chev">‹</span> Fleet</button>
+          <FullPageButton />
         </div>
         <div className="scr-title">Mileage · Day complete</div>
         <div style={{ fontSize: 11.5, color: "var(--mut)", marginTop: 2 }}>

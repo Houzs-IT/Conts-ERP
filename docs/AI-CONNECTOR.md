@@ -22,7 +22,7 @@ Approve in the ERP:
 | What | Examples |
 | --- | --- |
 | Removals | an expense, a utility bill split, a cleaning job's price, a maintenance job, an owner and their adjustments, a saved reply, a guest merge, a unit, a building, a department, a meeting |
-| Accounts, roles and access | create and change a user, access and category access, the org chart, invites and reset links, a door code or pass key, a cleaner's or technician's field access |
+| Accounts, roles and access | create and change a user, access and category access, the org chart, invites, a door code or pass key |
 | Messages to guests and owners | sending an owner statement, a guest review request, an IT support ticket and its replies, every Meetings write (the hub emails everyone invited) |
 | Job sign-off | completing a maintenance job and setting the items on it |
 | Money | payouts, statements, the Airbnb reconciliation, expenses and utility bills, payables, payment vouchers, purchase invoices, payroll, penalties, holidays, working hours, cleaning prices and invoices, pricing and rates, an owner's payout bank account |
@@ -65,7 +65,8 @@ A route that names ONE record and touches an account, its access, its password o
 page reads that record back, so the person sees whose account it is before they approve. The check is in the catalog
 itself (`applyWriteRules`, `NO_RECORD_PAGE_REASON`), not in the data file, so it cannot be lifted by adding an entry:
 giving a renovation worker app access or a new PIN, and changing a position inside a department, are shut for exactly
-this reason, because no page lists those rows.
+this reason, because no page lists those rows. A cleaner's or technician's new PIN and a user's reset link are shut too:
+they are shown only on the ERP screen, so made through an AI app they would reach nobody.
 
 The same rule decides which row a removal card shows: the one the address names LAST. A visit window on a maintenance
 job is its own row with no page of its own, so that removal is shut too, rather than showing the job above it.
@@ -267,6 +268,19 @@ Checked by `src/lib/mcpPreview.test.mjs` and, on a throwaway database, `scripts/
 | `functions/api/ai-connector/approvals/` | the approval page's own routes |
 | `src/pages/AiApprovals.tsx` | the approval page, on the desk and on the phone |
 
+## Reporting a wrong number (`report_wrong_answer`)
+
+When a number a person sees in the ERP disagrees with the number the AI gave, the AI calls `report_wrong_answer` with the
+question and both numbers. It files one IT Support request and changes nothing in the ERP, so it has no confirm step.
+Who reported it comes from the sign-in, never from the AI. The same report twice in a Malaysia day returns the first
+request; a person may file 20 in 24 hours. Without the hub settings (`IT_HUB_URL`, `IT_HUB_API_KEY`) it says IT must set
+the hub key and records the attempt.
+
+Migration 0536 adds `mcp_feedback` (one row per report) and four call-log fields: `question_redacted`, `metric_ids`,
+`error_class` and `client_version`. Tokens, emails, IC, phone and account numbers and amounts are removed from the
+question before it is stored; a name typed into a question or search is not. The text is cleared after 180 days by the
+daily job. Until 0536 is applied the log is written as before and the tool says it is not set up yet.
+
 ## The drill (26 Dec 2026)
 
 `src/lib/mcpDrillMatrix.test.mjs` (The Conts) and `engine/backend/tests/mcpDrillMatrix.test.ts` (Dream Crafter) take
@@ -295,3 +309,10 @@ Each line is the class of problem and the rule that closes it. A new route, tool
 
 Taking the release back: a password or PIN set after it cannot be read by the code before it. Those people would need a
 reset; everyone else is unaffected, because old ones are not rewritten at sign-in.
+
+## Words on the card
+
+What a person reads (chat card, approval page, refusals, results) is written in the screens' own words: field labels, status
+words, money as RM, dates as the screens show them, names instead of ids where the record can be read. The words are in
+`functions/_lib/mcpWords.ts`; codes (action ids, field keys) travel in separate fields of the answer.
+`src/lib/mcpWords.test.mjs` walks every open action and fails on a code in a card.

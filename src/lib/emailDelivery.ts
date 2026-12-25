@@ -19,5 +19,5 @@ export function deliveryToast(res: Delivery | undefined, sent: { title: string; 
   if (res.delivery === 'failed') {
     return { tone: 'critical', title: `The ${what} email could not be delivered.`, body: `${(res.reason ?? 'Unknown error').replace(/\.$/, '')}. It is retried automatically. ${fallback}` };
   }
-  return { tone: 'warning', title: `The ${what} email is queued, not delivered yet.`, body: res.reason ?? 'It will send shortly.' };
+  return { tone: 'warning', title: `The ${what} email is waiting to be sent.`, body: res.reason ?? 'It will send shortly.' };
 }

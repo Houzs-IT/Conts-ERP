@@ -91,6 +91,14 @@ every pull request.
   `DataTable`: search, a Filters popover whose choices carry counts, a date button with presets, removable chips with
   Clear all, and an optional second row for the page's one either/or switch. Its panels are bottom sheets at 640px and under.
 
+## 9. Phone
+
+- A list card carries four facts (who or what, the amount, the state, the date that matters); the rest sit under
+  "Show all details". A bare date or figure is written with its column's name.
+- Extra filters wait behind one button that says how many are on; search stays visible.
+- The first screen answers why the person opened it: the owner sees the payout, Today shows who arrives and leaves.
+- No hint that says what a row or button plainly does. Screen code has no look-behind patterns (old iPhones).
+
 ## The checks
 
 | Check (`scripts/checks/`) | Fails on |

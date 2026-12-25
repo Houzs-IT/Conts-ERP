@@ -67,7 +67,7 @@ export function PwaBanners() {
           aria-live="polite"
         >
           <WifiOff size={12} />
-          You're offline — showing cached data
+          You're offline — showing what was loaded before
         </div>
       )}
 

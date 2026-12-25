@@ -9,6 +9,7 @@ import AppShell from './components/AppShell';
 import UpdateNotice from './components/UpdateNotice';
 // Signed-in visits (nearly all of them) never show it, so it stays out of the entry script.
 const LoginPage = lazy(() => import('./pages/LoginPage'));
+const ClosedScreen = lazy(() => import('./components/ClosedScreen'));
 import { HOME, firstOpenPath, homeFor, screenClosed, switchedOff } from './lib/navigation';
 import { setNavigate } from './lib/go';
 import { BootScreen, PageShown, PageSkeleton } from './components/Loading';
@@ -166,31 +167,13 @@ function AppLayout() {
           <Suspense fallback={<Fallback />}><SupplyChainEngine enginePath={lastEnginePath.current} active={engineShown} /></Suspense>
         </div>
       )}
-      {closed ? <NoAccess />
+      {closed ? <Suspense fallback={<Fallback />}><ClosedScreen path={screenPath} /></Suspense>
         : viaEngine ? null
         : enginePath && !engine.data && (engine.loading || engine.error) ? <Fallback />
-        : enginePath ? <EngineNotConnected />
+        : enginePath ? <Suspense fallback={<Fallback />}><ClosedScreen /></Suspense>
         // Settings categories share one page, so an unsaved edit in one survives a visit to another.
         : <CrashScreen inline key={location.pathname.replace(/^\/system\/settings\/.*/, '/system/settings')}><Suspense fallback={<Fallback />}><PageShown /><Outlet /></Suspense></CrashScreen>}
     </AppShell>
-  );
-}
-
-function EngineNotConnected() {
-  return (
-    <div className="p-10 text-center">
-      <h1 className="m-0 text-[18px] font-semibold">Supply chain is not connected here</h1>
-      <p className="mt-2 text-[13px] text-muted-ink">This screen opens from the supply chain system, which is not set up for this account or environment.</p>
-    </div>
-  );
-}
-
-function NoAccess() {
-  return (
-    <div className="p-10 text-center">
-      <h1 className="m-0 text-[18px] font-semibold">Your role does not have access to this screen</h1>
-      <p className="mt-2 text-[13px] text-muted-ink">Management sets what each department and position can open, under Users and roles.</p>
-    </div>
   );
 }
 

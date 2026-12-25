@@ -42,13 +42,13 @@ test('every path in the list belongs to a real action and one of its fields', ()
 test('shown as RM, sent as it was; counts and percents untouched', () => {
   const body = { unitIds: ['U'], minStay: 2, adjustPct: 10, lines: [{ from: '2026-12-01', baseRate: 12000, minStay: 3 }] };
   const shown = M.withRm('rates_bulk', body);
-  assert.equal(shown.lines[0].baseRate, 'RM 120.00 (12000 sen)');
+  assert.equal(shown.lines[0].baseRate, 'RM 120.00');
   assert.deepEqual([shown.minStay, shown.adjustPct, shown.lines[0].minStay], [2, 10, 3]);
   assert.equal(body.lines[0].baseRate, 12000, 'the body itself is not changed');
-  assert.equal(M.withRm('finance_unit_pnl_limits_set', { lines: { cleaning: { pctMax: 20, perNightMax: 5000 } } }).lines.cleaning.perNightMax, 'RM 50.00 (5000 sen)');
+  assert.equal(M.withRm('finance_unit_pnl_limits_set', { lines: { cleaning: { pctMax: 20, perNightMax: 5000 } } }).lines.cleaning.perNightMax, 'RM 50.00');
   assert.equal(M.withRm('finance_unit_pnl_limits_set', { lines: { cleaning: { pctMax: 20 } } }).lines.cleaning.pctMax, 20);
-  assert.equal(M.withRm('penalties_create', { lines: [{ amountSen: 500 }] }).lines[0].amountSen, 'RM 5.00 (500 sen)', 'a Sen key needs no entry');
-  assert.equal(M.withRm('statements_adjust', { amount: -2550 }).amount, '-RM 25.50 (-2550 sen)');
+  assert.equal(M.withRm('penalties_create', { lines: [{ amountSen: 500 }] }).lines[0].amountSen, 'RM 5.00', 'a Sen key needs no entry');
+  assert.equal(M.withRm('statements_adjust', { amount: -2550 }).amount, '-RM 25.50');
   assert.equal(M.withRm('expenses_create', { amount: null }).amount, null);
 });
 
@@ -60,10 +60,10 @@ test('the card, the approval page and the action list all say it', async () => {
   const made = [];
   const p = await X.proposeChange(deps(made), { action_id: 'expenses_create', changes: { category: 'cleaning', amount: 120, incurredOn: '2026-12-01', description: 'ZZTEST' } });
   assert.equal(p.ok, true, p.message);
-  assert.match(p.body.summary, /amount: none -> RM 1\.20 \(120 sen\)/, 'RM120 sent as 120 is now visible');
+  assert.match(p.body.summary, /Amount: \(new\) -> RM 1\.20/, 'RM120 sent as 120 is now visible');
   assert.equal(made[0].payload.body.amount, 120, 'what is sent is unchanged');
   const rows = V.inRm('expenses_create', V.changeFields('POST', null, made[0].payload.body));
-  assert.equal(rows.find(r => r.field === 'amount').after, 'RM 1.20 (120 sen)');
+  assert.equal(rows.find(r => r.field === 'amount').after, 'RM 1.20');
 
   const list = await X.listWriteActions(deps([]), { module: 'finance' });
   assert.match(list.body.money, /RM 120 is sent as 12000/);
@@ -74,6 +74,6 @@ test('ringgit with a decimal is refused before anything is proposed', async () =
   const made = [];
   const p = await X.proposeChange(deps(made), { action_id: 'expenses_create', changes: { category: 'cleaning', amount: 120.5, incurredOn: '2026-12-01' } });
   assert.equal(p.ok, false);
-  assert.match(p.message, /amount is in whole sen/);
+  assert.match(p.message, /Amount must be sent in sen/);
   assert.equal(made.length, 0);
 });

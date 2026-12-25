@@ -9,7 +9,7 @@ import { coord, workedMinutes, openTooLong, isForgottenOut, ON_SITE_METRES, FORG
  */
 
 export const hasAttendance = (env: Env): Promise<boolean> => hasColumn(env, 'attendance', 'id');
-export const NOT_MIGRATED = 'Attendance needs a database update (migration 0166) that has not been applied yet.';
+export const NOT_MIGRATED = 'Attendance needs a system update from IT.';
 
 export interface AttendanceRow {
   id: string; employee_id: string; work_date: string; clock_in_at: string; clock_out_at: string | null;

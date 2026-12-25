@@ -59,7 +59,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   if (typeof items === 'string') return fail('VALIDATION', items, 422, { items });
   const many = items.length > 1;
   if (many && items.some(i => i.decision !== 'confirm')) return fail('VALIDATION', 'Keep reservations as they are one at a time.', 422, { items: 'One at a time.' });
-  if (!(await hasAirbnbRecon(env)) || !(await hasIncomeTypes(env))) return fail('NOT_READY', 'Confirming is not set up on this database yet (migration 0259).', 503);
+  if (!(await hasAirbnbRecon(env)) || !(await hasIncomeTypes(env))) return fail('NOT_READY', 'Confirming is not set up on this system yet.', 503);
 
   const today = mytToday();
   const [{ recon }, types, taken] = await Promise.all([

@@ -1351,7 +1351,7 @@ export const PurchaseOrderDetail = () => {
                 the whole sentence rides in ONE span. */}
             <span>
               ⚠ <strong>{driftCount}</strong> line{driftCount === 1 ? "'s" : 's'} source SO changed after this
-              PO was raised. Check the red notes below, sync the specs, then <strong>re-send to the
+              PO was raised. Check the red notes below, copy the new details across, then <strong>re-send to the
               supplier</strong> — otherwise the factory keeps building to the old spec.
             </span>
           </div>
@@ -1916,7 +1916,7 @@ const PoRevisionsTab = ({ poId, currency }: { poId: string; currency: string }) 
         ) : revisions.length === 0 ? (
           <p className={styles.muted}>
             No prior revisions — this Purchase Order hasn't been amended yet. Approved
-            amendments snapshot the previous version here.
+            amendments keep the earlier version here.
           </p>
         ) : (
           <table className={styles.table}>
@@ -1942,7 +1942,7 @@ const PoRevisionsTab = ({ poId, currency }: { poId: string; currency: string }) 
                           color: 'var(--c-burnt)', fontWeight: 600, fontSize: 'var(--fs-13)',
                           textDecoration: 'underline',
                         }}>
-                        {isOpen ? 'Hide snapshot' : 'View snapshot'}
+                        {isOpen ? 'Hide this version' : 'View this version'}
                       </button>
                       {isOpen && (
                         <PoRevisionSnapshot snapshot={r.snapshot} currency={currency} />

@@ -64,7 +64,11 @@ export function friendlyMessage(status: number, code: string | undefined, messag
     .replace(/\s*\((?:status|HTTP|code)?\s*\d{3}\)/gi, '')
     .replace(/\s*\b(?:status|HTTP)\s*\d{3}\b/gi, '')
     .trim();
-  if (cleaned && !TECHNICAL.test(cleaned) && cleaned.length <= 400) return cleaned;
+  // One word with no space, or a permission's own name, is a code and not a sentence.
+  const isCode = !!cleaned && (!/\s/.test(cleaned) || /\b[a-z]+:[A-Za-z]+(:[a-z]+)?\b/.test(cleaned));
+  if (cleaned && !isCode && !TECHNICAL.test(cleaned) && cleaned.length <= 400) return cleaned;
+  const known = code && CODE_MESSAGE[code];
+  if (isCode && !known) return `${statusMessage(status)} If it keeps happening, tell IT. (Code: ${code && code !== 'UNKNOWN' ? code : cleaned})`;
   return (code && CODE_MESSAGE[code]) || statusMessage(status);
 }
 

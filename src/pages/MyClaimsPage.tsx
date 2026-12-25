@@ -146,7 +146,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   /* What the bill says beyond the amount (finance, 18 Dec 2026: "cross check with a few dimensions, like company name,
      invoice no, date, items, amount ... lalamove ... the order ID"): its own number, its date and its items as read from the
      photo. Nothing to fill in (finance: requesters would not fill it); checked against papers already in before sending,
-     and handed in with the bill (migration 0498). */
+     and handed in with the bill. */
   const billRead = useRef<{ no: string | null; date: string | null; items: string | null }>({ no: null, date: null, items: null });
   const seed = editing ?? reviewing?.request ?? null;
   const [isSendingBack, setIsSendingBack] = useState(false);

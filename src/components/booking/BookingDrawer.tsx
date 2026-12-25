@@ -1044,10 +1044,10 @@ function Panel({ id, summary, onClose, onChanged, onDuplicated }: {
               ? <GuestPhoneRow guestId={d.guestId} phone={d.guestPhone} onSaved={() => { reload(); onChanged?.(id); }} />
               : <div className="flex justify-between gap-3"><span className="text-muted-ink">Phone</span><span className="text-right break-all"><PhoneText value={d.guestPhone} className="text-ink" /></span></div>}
             {d.guestEmail && <div className="flex justify-between gap-3"><span className="text-muted-ink">Email</span><span className="text-right break-all">{d.guestEmail}</span></div>}
-            {nationality || !d.country ? (
+            {nationality ? (
               <div className="flex justify-between gap-3"><span className="text-muted-ink">Nationality</span>
-                <span className="text-right">{nationality ?? '—'}{nationality && !/malaysia/i.test(nationality) ? <span className="text-muted-ink"> · tourism tax applies</span> : null}</span></div>
-            ) : (
+                <span className="text-right">{nationality}{!/malaysia/i.test(nationality) ? <span className="text-muted-ink"> · tourism tax applies</span> : null}</span></div>
+            ) : !d.country ? null : (
               // No nationality on record: the phone number's country says where the guest is likely from, but it is not
               // a nationality, so it says nothing about tourism tax.
               <div className="flex justify-between gap-3"><span className="text-muted-ink">Country</span>

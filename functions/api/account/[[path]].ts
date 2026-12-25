@@ -23,7 +23,7 @@ import {
  */
 
 const UNAVAILABLE = 'Two-step sign-in cannot be set up yet: the server key for it (TOTP_ENC_KEY) has not been added. Ask management. Signing in with your password still works.';
-const NOT_MIGRATED = 'Two-step sign-in needs a database update (migration 0098) that has not been applied yet. Ask management.';
+const NOT_MIGRATED = 'Two-step sign-in needs a system update from IT. Ask management.';
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
@@ -97,7 +97,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
 
   if (path === 'sign-out-others') {
     const kept = await keepOnlyThisSession(env, request, session);
-    if (!kept) return fail('NOT_MIGRATED', 'Signing out other devices needs a database update (migration 0055) that has not been applied yet.', 503);
+    if (!kept) return fail('NOT_MIGRATED', 'Signing out other devices needs a system update from IT.', 503);
     await endEngineAccess(env, session.userId);
     await audit(env, { ...me, action: 'account.sign_out_others' });
     return json({ ok: true }, 200, { 'set-cookie': kept });
@@ -106,7 +106,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const ending = /^sessions\/([0-9a-f-]{36})\/end$/.exec(path);
   if (ending) {
     if (ending[1] === session.sid) return fail('VALIDATION', 'That is this browser. Use Log out instead.', 422);
-    if (!(await sessionTable(env))) return fail('NOT_MIGRATED', 'Signing out one device needs a database update (migration 0106) that has not been applied yet.', 503);
+    if (!(await sessionTable(env))) return fail('NOT_MIGRATED', 'Signing out one device needs a system update from IT.', 503);
     await endSession(env, ending[1], session.userId);
     // Supply chain cannot tell devices apart, so its sessions all end; this browser signs on again by itself.
     await endEngineAccess(env, session.userId);

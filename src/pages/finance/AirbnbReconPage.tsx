@@ -232,7 +232,7 @@ export default function AirbnbReconPage() {
             on the Unit report; both are the same locks. */}
         {data?.ready && <LockBars month={month} stages={['income']} onChange={reload} />}
         {loading && !data ? <TableSkeleton rows={8} cols={6} />
-          : data && !data.ready ? <EmptyState title="Airbnb reconciliation is not set up yet." body="It is waiting for a database update (migration 0258)." />
+          : data && !data.ready ? <EmptyState title="Airbnb reconciliation is not set up yet." body="It is waiting for a system update from IT." />
           : data && !(data.files?.length || lines.length) ? (
             <EmptyState title={`No Airbnb files for ${monthLabel(month)} yet.`} icon="FileSpreadsheet"
               body={<>Download the transaction history from Airbnb (Earnings › Transaction history › Export CSV) for each account, then upload the files here. A line already uploaded is never recorded twice.{data.months?.length ? <> Months with lines: {data.months.map(m => monthLabel(m.month)).join(', ')}.</> : null}</>}
@@ -261,7 +261,7 @@ export default function AirbnbReconPage() {
                   { value: 'bank', label: `Bank transfers (${count(data.payouts?.length ?? 0)})` },
                 ]} />
               {!data.confirmReady && data.mayUpload && (
-                <p className="m-0 text-meta text-muted-ink">Confirming starts after a database update (migration 0259). Until then this page only shows.</p>
+                <p className="m-0 text-meta text-muted-ink">Confirming starts after a system update from IT. Until then this page only shows.</p>
               )}
               {view === 'income' ? <IncomeTable rows={income} kinds={data.incomeKinds} typeName={typeName} ready={!!data.confirmReady} ruleText={ruleText} month={month}
                   onTypes={data.confirmReady ? () => setTypesOpen(true) : undefined} />

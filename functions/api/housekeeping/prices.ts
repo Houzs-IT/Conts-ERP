@@ -37,7 +37,7 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!maySetCleaningPrices(session)) return fail('FORBIDDEN', 'Setting cleaning prices is not in your access.', 403);
-  if (!(await hasCleanPrices(env))) return fail('NOT_CONFIGURED', 'Cleaning prices need a database update (migration 0126) that is not applied yet.', 501);
+  if (!(await hasCleanPrices(env))) return fail('NOT_CONFIGURED', 'Cleaning prices need a system update from IT.', 501);
   const b = await request.json<any>().catch(() => null);
   if (!Array.isArray(b?.rows) || b.rows.length > 200) return fail('VALIDATION', 'Send the price rows.', 422);
   for (const r of b.rows) {

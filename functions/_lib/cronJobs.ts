@@ -20,6 +20,8 @@ import { passKeyUrgencyChanges, applyPassKeyUrgency } from './passKeyJobs';
 import { syncLate } from './ownerLocks';
 import { pushMeetingsDirectory, meetingsConnected } from './meetingsHub';
 import { sendMeetingMail } from './meetingMail';
+import { clearOldQuestions } from './mcpStore';
+import { QUESTION_RETENTION_DAYS } from './mcpWrongAnswer';
 
 /**
  * The scheduled jobs, shared by the cron worker (worker/scheduled.ts) and the local dry run
@@ -163,7 +165,7 @@ export async function drainOutbox(env: Env, o: RunOptions = {}): Promise<JobRepo
   const rows = [...queued, ...failed];
   const items = rows.map(r => `${r.state === 'queued' ? 'send' : `retry #${r.attempts + 1}`}: ${r.template} by ${r.channel}`);
   const lead = quiet ? 'Quiet hours (22:00-08:00): queued messages wait. ' : '';
-  if (!retryable) items.push('Retries need migration 0095 (notification_log.attempts); not applied here.');
+  if (!retryable) items.push('Retries are not switched on yet. IT has a system update still to do.');
   if (o.dryRun) return { job: 'notification-outbox', summary: `${lead}Would send ${plural(queued.length, 'queued message')} and retry ${plural(failed.length, 'failed one')}.`, items };
 
   let sent = 0, failedAgain = 0;
@@ -378,7 +380,7 @@ export async function autoGuestLeft(env: Env, o: RunOptions = {}): Promise<JobRe
  *  phone stop counting it up and payroll pays it as a normal shift. No clock-out time is made up: the office keys the real
  *  one on Attendance. The phone's next clock-in or clock-out does the same; this catches the people who do neither. */
 export async function forgottenClockOuts(env: Env, o: RunOptions = {}): Promise<JobReport> {
-  if (!(await hasAttendance(env))) return { job: 'forgotten-clock-outs', summary: 'Attendance is not set up on this database (migration 0166).' };
+  if (!(await hasAttendance(env))) return { job: 'forgotten-clock-outs', summary: 'Attendance is not set up on this system.' };
   const cutoff = new Date((o.now ?? new Date()).getTime() - FORGOTTEN_AFTER_HOURS * 3600e3).toISOString();
   const open = await all<{ id: string; employee_id: string; work_date: string; clock_in_at: string }>(env, `
     SELECT id, employee_id, work_date, clock_in_at FROM attendance WHERE clock_out_at IS NULL AND forgot_out = 0 AND clock_in_at < ?`, cutoff);
@@ -446,8 +448,16 @@ export const SCHEDULE: Record<string, ((env: Env, o?: RunOptions) => Promise<Job
   [CRON.fiveMinutes]: [hostplatformPull, autoGuestLeft, engineMailOutbox, meetingMail],
   [CRON.quarterHour]: [drainOutbox, repairBlockSweep, guestReviewSweep, lateIncomeSweep, aiBriefTick],
   [CRON.hourly]: [overdueSweep, forgottenClockOuts, hostplatformSweep, passKeyUrgencySweep, meetingsDirectory],
-  [CRON.daily]: [dailyDigest],
+  [CRON.daily]: [dailyDigest, mcpQuestionRetention],
 };
+
+/** Daily: the AI Connector's call log keeps the redacted question text QUESTION_RETENTION_DAYS (180) days (phase 2,
+ *  migration 0536). Only that text is cleared; every call row stays. Bounded, so a backlog clears over several days. */
+export async function mcpQuestionRetention(env: Env, o: RunOptions = {}): Promise<JobReport> {
+  if (o.dryRun) return { job: 'mcp-question-retention', summary: `Would clear AI Connector question text older than ${QUESTION_RETENTION_DAYS} days.` };
+  const n = await clearOldQuestions(env, QUESTION_RETENTION_DAYS);
+  return { job: 'mcp-question-retention', summary: `Cleared the question text of ${plural(n, 'AI Connector call')} older than ${QUESTION_RETENTION_DAYS} days.` };
+}
 
 /** Every hour: the Houzs IT Hub's meeting-room staff list gets every active desk person, so colleagues in Houzs ERP and
  *  Hookka ERP can invite them (functions/_lib/meetingsHub.ts). A failure is only reported; opening the Meetings page

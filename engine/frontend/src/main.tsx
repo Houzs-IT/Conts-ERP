@@ -14,6 +14,7 @@ import { AuthProvider } from "./auth/AuthContext";
 import { AuthGate } from "./auth/AuthGate";
 import { PwaBanners } from "./components/PwaBanners";
 import { NewVersionBanner } from "./components/NewVersionBanner";
+import { LoadFailedBanner } from "./components/LoadFailedBanner";
 import { ChunkReloadBoundary } from "./components/RouteFallback";
 import { LazySlot } from "./components/LazySlot";
 import { registerPwa } from "./pwa";
@@ -274,6 +275,7 @@ function RootApp() {
           all 28 lazy mobile screens got no deploy warning whatsoever. One mount
           here covers both surfaces. */}
       <NewVersionBanner />
+      <LoadFailedBanner />
     </AuthProvider>
   );
 }

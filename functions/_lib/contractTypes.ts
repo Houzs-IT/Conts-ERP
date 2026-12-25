@@ -79,7 +79,7 @@ export const mergeOptions = (base: ContractTypeOptions, changes: Partial<Contrac
 });
 export const changedOptionKeys = (before: ContractTypeOptions, after: ContractTypeOptions): ContractTypeOptionKey[] =>
   CONTRACT_TYPE_OPTION_KEYS.filter(key => before[key] !== after[key]);
-export const OPTIONS_NOT_READY = 'The contract type options cannot be changed on this database yet.';
+export const OPTIONS_NOT_READY = 'The contract type options cannot be changed on this system yet.';
 
 export const optionsOfType =(types: readonly ContractTypeRow[], code: string, model: RevenueModel): ContractTypeOptions =>
   types.find(type => type.code === code) ?? legacyOptions(code, model);

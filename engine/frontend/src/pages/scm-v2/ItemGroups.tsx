@@ -226,7 +226,7 @@ export const ItemGroupsTab = () => {
   ];
 
   if (groupsQ.isLoading) return <div className="text-[13px] text-ink-muted">Loading…</div>;
-  if (groupsQ.isError || !groupsQ.data) return <div className="text-[13px] text-ink-muted">Item groups did not load. Refresh to retry.</div>;
+  if (groupsQ.isError || !groupsQ.data) return <div className="text-[13px] text-ink-muted">Item groups did not load. Refresh to try again.</div>;
   if (activeCo == null) return <div className="text-[13px] text-ink-muted">No company grants resolve for this session.</div>;
 
   const rows = groupsQ.data.groups;

@@ -21,6 +21,8 @@ import { entriesMatching, catalogCounts, checkBody, fillByPosition, fillPattern,
 import { beforeFingerprint, comparedKeys, fieldChanges, fieldOf, namedChanges, wholeFingerprint, type ChangeKind, type FieldChange } from "./diff";
 import { NO_DELETE_REASON, isDeleteAction, isDeleteRoute, keepLinesRefusal } from "./classify";
 import { grantWritePermit, sha256Hex } from "./permit";
+import { alsoHappens } from "./also";
+import { cardText, fieldLabel, headline, plainError, worded, type WordedChange } from "./words";
 import {
   APPROVAL_TTL_MS,
   cancelPending,
@@ -76,13 +78,13 @@ export function switchesFor(e: CatalogEntry): string[] {
 export function switchRefusal(ad: Pick<WriteAdapter, "modules" | "systemName">, e: CatalogEntry, on: ReadonlySet<string>): string | null {
   const label = ad.modules[e.module] ?? e.module;
   if (!on.has(MAIN_SWITCH)) {
-    return `AI actions are switched off, so the AI can only look things up. An admin can turn on "Allow AI actions" in ${ad.systemName} Settings > AI Connector (setting ${MAIN_SWITCH}).`;
+    return `AI actions are switched off, so the AI can only look things up. An admin can turn on "Allow AI actions" in ${ad.systemName} Settings > AI Connector.`;
   }
   if (!on.has(moduleSwitch(e.module))) {
-    return `AI changes to ${label} are switched off. An admin can turn on "${label}" under AI write actions in ${ad.systemName} Settings > AI Connector (setting ${moduleSwitch(e.module)}).`;
+    return `AI changes to ${label} are switched off. An admin can turn on "${label}" under AI write actions in ${ad.systemName} Settings > AI Connector.`;
   }
   if (e.tier === "high" && !on.has(HIGH_SWITCH)) {
-    return `This is a high-risk change (money, deleting or cancelling, access, or sending outside). High-risk AI changes are switched off: an admin can turn on "High-risk changes" in ${ad.systemName} Settings > AI Connector (setting ${HIGH_SWITCH}).`;
+    return `This is a high-risk change (money, deleting or cancelling, access, or sending outside). High-risk AI changes are switched off: an admin can turn on "High-risk changes" in ${ad.systemName} Settings > AI Connector.`;
   }
   return null;
 }
@@ -146,15 +148,15 @@ export async function listWriteActions<P extends WritePerson>(ad: WriteAdapter<P
 export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, caller: WriteCaller<P>, args: { action_id?: unknown; target?: unknown; changes?: unknown }): Promise<FlowAnswer> {
   const actionId = String(args.action_id ?? "").trim();
   const e = entryById(ad, actionId);
-  if (!e) return refuse(`No action "${actionId}". Use list_write_actions to find one.`, 400, actionId);
+  if (!e) return refuse("There is no such action. Use list_write_actions to find one.", 400, actionId);
   const tgt = `${e.id}`;
-  if (e.tier === "excluded") return refuse(`This action is never available through the AI connector: ${e.reason ?? "excluded"}.`, 403, tgt, "excluded");
+  if (e.tier === "excluded") return refuse(`This action is never done through the AI. Do it in ${ad.systemName} yourself.`, 403, tgt, "excluded");
   if (!offered(e)) return refuse(NO_READ_HIGH, 403, tgt, "high without read");
   const on = await ad.switchesOn(switchesFor(e));
   const off = switchRefusal(ad, e, on);
   if (off) return refuse(off, 403, tgt, "switched off");
   if (!ad.personMay(caller.person, e.gates)) {
-    return refuse(`Your role in ${ad.systemName} may not do this (it needs ${e.permission}). Ask your supervisor or management for the permission.`, 403, tgt, "no permission");
+    return refuse(`Your role in ${ad.systemName} may not do this. Ask your supervisor or management for access.`, 403, tgt, "no permission");
   }
   const filled = fillPattern(e.path, args.target);
   if (!filled.ok) return refuse(filled.error, 400, tgt);
@@ -162,7 +164,7 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
   /* The door (permit.ts) refuses an address that also fits an action that is not offered, so say it here: "un-archive
      several cases" was proposed, approved, and only then refused with "not confirmed" (drill, 26 Dec 2026). */
   if (entriesMatching(ad.catalog, e.method, filled.path).some((x) => !offered(x))) {
-    return refuse(`This cannot be made through the AI connector: its address is shared with an action that is closed to it. Nothing was proposed. Make this change in ${ad.systemName} directly.`, 403, tgt, "address shared with a closed action");
+    return refuse(`This change cannot be made through the AI. Nothing was proposed. Make this change in ${ad.systemName} directly.`, 403, tgt, "address shared with a closed action");
   }
   const checked = checkBody(e, args.changes);
   if (!checked.ok) return refuse(checked.error, 400, tgt);
@@ -178,9 +180,9 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
     const r = await readBefore(ad, caller.person, e, filled.params, checked.body);
     if (r && !r.ok) {
       if (e.preview && !e.read) {
-        return refuse(`${ad.systemName} worked out what this would do and refused it, so nothing was proposed: ${r.message}`, r.status === 404 ? 404 : r.status >= 500 ? 502 : 409, `${tgt} ${filled.path}`, "preview refused");
+        return refuse(`${ad.systemName} worked out what this would do and refused it, so nothing was proposed: ${plainError(r.message)}`, r.status === 404 ? 404 : r.status >= 500 ? 502 : 409, `${tgt} ${filled.path}`, "preview refused");
       }
-      const why = r.status === 404 ? "was not found, or is not in your company" : r.status === 401 || r.status === 403 ? "is not open to your role" : `could not be read (${r.message})`;
+      const why = r.status === 404 ? "was not found, or is not in your company" : r.status === 401 || r.status === 403 ? "is not open to your role" : "could not be read";
       return refuse(`${e.each ? `Record ${r.message.split(":")[0]}` : "That record"} ${why} in ${ad.systemName}, so nothing was proposed.`, r.status === 404 ? 404 : 403, `${tgt} ${filled.path}`);
     }
     before = r?.ok ? r.value : null;
@@ -210,7 +212,12 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
     { id, userId: caller.person.id, tokenId: caller.tokenId, clientId: caller.clientId, appName: caller.appName ?? null, actionId: e.id, tier: e.tier, method: e.method, path: filled.path, body: bodyText, before: beforeText, beforeHash: await fingerprintFor(e, before, body), summary: e.summary },
     ad.now(),
   );
+  const next =
+    e.tier === "high"
+      ? `Nothing is saved yet. To do it, say yes here. Then open ${ad.approvalPlace}, and click Approve within 24 hours.`
+      : "Nothing is saved yet. To save it, say yes here.";
   return answer(true, 200, {
+    card: cardText({ title: headline({ route: `${e.method} ${e.path}`, before, body, params: filled.params, isNew: kind === "create", fallback: e.summary }), company: companyName(ad, before), isNew: kind === "create", changes, also: alsoHappens(`${e.method} ${e.path}`, body, before), next }),
     proposal: e.summary,
     action_id: e.id,
     route: `${e.method} ${filled.path}`,
@@ -225,10 +232,15 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
     expiresInMinutes: PROPOSAL_TTL_MS / 60_000,
     next:
       e.tier === "high"
-        ? `Nothing has changed. This is a high-risk change: it is never made from the chat. Show this to the person; if they want it, call confirm_action {confirmationId} to send it for their approval, then they approve it themselves in ${ad.approvalPlace}.`
-        : "Nothing has changed. Show this to the person and call confirm_action {confirmationId} only after they say yes.",
+        ? `Show the person the card word for word. Nothing has changed, and this is a high-risk change: it is never made from the chat. If they say yes, call confirm_action {confirmationId} to send it for their approval, then they approve it themselves in ${ad.approvalPlace}.`
+        : "Show the person the card word for word. Nothing has changed: call confirm_action {confirmationId} only after they say yes.",
   }, `${tgt} ${filled.path}`);
 }
+
+const companyName = (ad: Pick<WriteAdapter, "systemName">, before: unknown): string => {
+  const f = fieldOf(before, "company_name");
+  return f.found && typeof f.value === "string" && f.value ? f.value : ad.systemName.replace(/ ERP$/, "");
+};
 
 /** The one item of a list whose `field` equals `want`, looked for in the list itself or in a list one or two levels
  *  down ({ rows: [...] }, { data: { items: [...] } }). Not found, or found more than once: why not. */
@@ -293,12 +305,12 @@ function eachIds(e: CatalogEntry, body: Record<string, unknown> | null): { ok: t
   const key = e.each?.key ?? "";
   const max = Math.min(e.each?.max ?? MAX_EACH, MAX_EACH);
   const v = body?.[key];
-  if (!Array.isArray(v) || v.length === 0) return { ok: false, error: `"${key}" must list the ids of the records this changes.` };
+  if (!Array.isArray(v) || v.length === 0) return { ok: false, error: `${fieldLabel(key)}: list the records this changes.` };
   if (v.length > max) return { ok: false, error: `At most ${max} records at a time through the AI connector (each one is shown for approval); this names ${v.length}.` };
   const t = e.each?.idType;
   const ids = v.map((x) => (t !== "text" && typeof x === "number" && Number.isInteger(x)) || (t !== "number" && typeof x === "string" && x.trim() !== "") ? String(x).trim() : null);
-  if (ids.some((x) => x === null)) return { ok: false, error: `"${key}" must hold only record ids${t ? ` (as ${t === "text" ? "text" : "whole numbers"})` : ""}.` };
-  if (new Set(ids).size !== ids.length) return { ok: false, error: `"${key}" names a record twice.` };
+  if (ids.some((x) => x === null)) return { ok: false, error: `${fieldLabel(key)}: give only record ids${t ? ` (as ${t === "text" ? "text" : "whole numbers"})` : ""}.` };
+  if (new Set(ids).size !== ids.length) return { ok: false, error: `${fieldLabel(key)}: a record is named twice.` };
   return { ok: true, ids: ids as string[] };
 }
 
@@ -401,7 +413,7 @@ export function replaceAllRefusal(e: CatalogEntry, body: Record<string, unknown>
     if (isObj(inner)) for (const k of Object.keys(inner)) if (!(isObj(sent) && k in sent)) missing.push(`${n}.${k}`);
   }
   if (!missing.length) return null;
-  return `This replaces the whole record: a field left out is reset. Send every field, also those that stay as they are (copy them from the record as it is now). Missing: ${missing.join(", ")}`;
+  return `This replaces the whole record: a field left out is reset. Send every field, also those that stay as they are (copy them from the record as it is now). Missing: ${missing.map(fieldLabel).join(", ")}`;
 }
 
 /** The same person confirming the same id again on the same connection (an app retrying after a lost reply): what came of
@@ -414,7 +426,7 @@ function settledAnswer<P extends WritePerson>(ad: WriteAdapter<P>, row: PendingR
   }
   if (row.outcome === "cancelled" || row.outcome === "rejected") return refuse(`This was ${row.outcome}, so nothing was done. Propose it again only if the person asks for it.`, 409, tgt, "already used");
   if (row.outcome === "stale") return refuse(`${again} The first time nothing was changed: ${row.note ?? "the record had changed"}. Read the record again before proposing the change.`, 409, tgt, "already used");
-  if (row.outcome === "done" && row.status !== null && row.status < 500) return refuse(`${again} The first time ${ad.systemName} did not make the change: ${row.note ?? "it was refused"}`, 409, tgt, "already used");
+  if (row.outcome === "done" && row.status !== null && row.status < 500) return refuse(`${again} The first time ${ad.systemName} did not make the change: ${plainError(row.note ?? "")}`, 409, tgt, "already used");
   return refuse(`${again} It is not known whether the change was made the first time. Open the record in ${ad.systemName} and check before proposing it again.`, 409, tgt, "already used, outcome unknown");
 }
 
@@ -534,7 +546,7 @@ async function runClaimed<P extends WritePerson>(ad: WriteAdapter<P>, person: P,
       }, tgt, `route ${res.status}, outcome unknown`);
     }
     const why = errorText(res.value);
-    return answer(false, res.status, { refused: `${ad.systemName} did not make the change: ${why}`, status: res.status, confirmationId: row.id }, tgt, `route ${res.status}`);
+    return answer(false, res.status, { refused: `${ad.systemName} did not make the change: ${plainError(why)}`, status: res.status, confirmationId: row.id }, tgt, `route ${res.status}`);
   }
   return answer(true, res.status, {
     done: e.summary,
@@ -585,7 +597,9 @@ export interface AwaitingView {
   actionId: string;
   route: string;
   target: string[];
-  changes: FieldChange[];
+  changes: WordedChange[];
+  /** What else it does by itself. */
+  also: string[];
   proposedVia: string;
   proposedAt: string;
   expiresAt: string;
@@ -602,11 +616,12 @@ export async function listAwaitingApprovals<P extends WritePerson>(ad: WriteAdap
     const body = row.body ? (safeJson(row.body) as Record<string, unknown> | null) : null;
     return {
       id: row.id,
-      action: row.summary,
+      action: e ? headline({ route: `${e.method} ${e.path}`, before: row.before ? safeJson(row.before) : null, body, params: decodeParams(row.path, e.path), isNew: kind === "create", fallback: row.summary }) : row.summary,
       actionId: row.actionId,
       route: `${row.method} ${row.path}`,
       target: e ? decodeParams(row.path, e.path) : [],
-      changes: e ? changesFor(kind, e, row.before ? safeJson(row.before) : null, body && typeof body === "object" ? body : null) : fieldChanges(kind, row.before ? safeJson(row.before) : null, body && typeof body === "object" ? body : null),
+      changes: worded(e ? changesFor(kind, e, row.before ? safeJson(row.before) : null, body && typeof body === "object" ? body : null) : fieldChanges(kind, row.before ? safeJson(row.before) : null, body && typeof body === "object" ? body : null)),
+      also: e ? alsoHappens(`${e.method} ${e.path}`, body, row.before ? safeJson(row.before) : null) : [],
       proposedVia: row.appName ?? "an AI app",
       proposedAt: row.createdAt,
       expiresAt: row.expiresAt,
@@ -617,10 +632,10 @@ export async function listAwaitingApprovals<P extends WritePerson>(ad: WriteAdap
 
 /** In app: the proposer's Approve. Claimed once (a second click finds it taken), then the same checked write. */
 export async function approveInApp<P extends WritePerson>(ad: WriteAdapter<P>, person: P, id: unknown): Promise<FlowAnswer> {
-  if (!validConfirmationId(id)) return refuse("Not a valid approval id.", 400);
+  if (!validConfirmationId(id)) return refuse("That change could not be found. Refresh the page and try again.", 400);
   const row = await getOwnPending(ad.db, id, person.id);
   // Another person's proposal reads as not found: only the person who proposed it may approve it.
-  if (!row) return refuse("No change of yours is waiting with that id.", 404, id);
+  if (!row) return refuse("No change of yours is waiting here. Refresh the page to see what is waiting.", 404, id);
   const tgt = `${row.actionId} ${row.path}`;
   if (row.usedAt) return refuse("This change was already approved, rejected or cancelled.", 409, tgt, "already decided");
   if (row.outcome !== "awaiting") return refuse("That change has not been sent for approval from the AI app.", 404, tgt);
@@ -633,14 +648,17 @@ export async function approveInApp<P extends WritePerson>(ad: WriteAdapter<P>, p
   if (!(await decideAwaiting(ad.db, row.id, person.id, now, "running"))) return refuse("This change was already approved, rejected or has expired.", 409, tgt, "claim lost");
   const at = new Date(now).toISOString();
   await auditEvent(ad, person, row, e, "approved", `approved in the app by ${person.name}`);
-  return runClaimed(ad, person, row, e, { at });
+  const done = await runClaimed(ad, person, row, e, { at });
+  // Said as it happened: the yes was given, and the change then did not go through.
+  if (done.ok || done.status >= 500) return done;
+  return { ...done, value: { ...done.value, refused: `Approved, but not done. ${String(done.value.refused)} Put that right, then ask the AI app to propose it again.` } };
 }
 
 /** In app: the proposer's Reject. Nothing runs. */
 export async function rejectInApp<P extends WritePerson>(ad: WriteAdapter<P>, person: P, id: unknown): Promise<FlowAnswer> {
-  if (!validConfirmationId(id)) return refuse("Not a valid approval id.", 400);
+  if (!validConfirmationId(id)) return refuse("That change could not be found. Refresh the page and try again.", 400);
   const row = await getOwnPending(ad.db, id, person.id);
-  if (!row || row.outcome !== "awaiting") return refuse("No change of yours is waiting with that id.", 404, id);
+  if (!row || row.outcome !== "awaiting") return refuse("No change of yours is waiting here. Refresh the page to see what is waiting.", 404, id);
   if (!(await decideAwaiting(ad.db, row.id, person.id, ad.now(), "rejected"))) return refuse("This change was already approved, rejected or has expired.", 409, `${row.actionId} ${row.path}`, "claim lost");
   await auditEvent(ad, person, row, entryById(ad, row.actionId), "rejected", `rejected in the app by ${person.name}`);
   return answer(true, 200, { rejected: true, id: row.id }, `${row.actionId} ${row.path}`);
@@ -655,10 +673,10 @@ function unshowableValue(changes: readonly FieldChange[]): string | null {
     for (const [side, v] of [["new", c.after], ["current", c.before]] as const) {
       const t = typeof v === "string" ? v : JSON.stringify(v ?? null);
       if (/^data:[^,]{0,100};base64,/i.test(t) || /[\u0000-\u0008\u000e-\u001f]/.test(t)) {
-        return `The ${side} value of "${c.field}" is binary data, which cannot be shown for approval, so nothing was proposed. Make this change in the app directly.`;
+        return `The ${side} value of ${fieldLabel(c.field)} is binary data, which cannot be shown for approval, so nothing was proposed. Make this change in the app directly.`;
       }
       if (t.length > MAX_VALUE_CHARS) {
-        return `The ${side} value of "${c.field}" is ${t.length} characters, more than the ${MAX_VALUE_CHARS} a proposal shows in full, so nothing was proposed. Make this change in the app directly.`;
+        return `The ${side} value of ${fieldLabel(c.field)} is ${t.length} characters, more than the ${MAX_VALUE_CHARS} a proposal shows in full, so nothing was proposed. Make this change in the app directly.`;
       }
     }
   }

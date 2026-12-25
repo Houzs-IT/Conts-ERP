@@ -3,7 +3,7 @@ import { requireSession } from '../../../../_lib/auth';
 import { can } from '../../../../_lib/access';
 import { bankAccountsReady, parseAccountInput, last4Of } from '../../../../_lib/ownerBank';
 
-const NOT_READY = () => fail('NOT_READY', 'Several bank accounts need the latest database update.', 501);
+const NOT_READY = () => fail('NOT_READY', 'Several bank accounts need the latest system update from IT.', 501);
 
 /** GET /api/owners/:id/accounts: the owner's extra bank accounts (the main one is on the owner itself), tail only:
  *  { data: [{ id, label, bankName, accountHolder, last4, inUse }] }, inUse = how many units pay to it.

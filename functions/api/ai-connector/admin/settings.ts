@@ -37,7 +37,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
     if (typeof body.enabled !== 'boolean') return fail('VALIDATION', 'Say whether it is allowed.', 422);
     if (body.enabled && !((await mcpActionsReady(env)) && (await changeReady(env)))) {
-      return fail('NOT_CONFIGURED', 'AI write actions are not set up on this system yet: their database update (migration 0475) has not been applied.', 503);
+      return fail('NOT_CONFIGURED', 'AI write actions are not set up on this system yet: IT still has a system update to do.', 503);
     }
     const key = body.writeHigh === true ? HIGH_SWITCH_KEY : moduleSwitchKey(body.writeModule as typeof WRITE_MODULES[number]);
     await setOne(key, body.enabled);
@@ -48,14 +48,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (typeof body.enabled !== 'boolean') return fail('VALIDATION', 'Say whether that AI action is allowed.', 422);
     const action = body.action as WriteAction;
     if (body.enabled && !(await writeKindsReady(env))) {
-      return fail('NOT_CONFIGURED', 'This AI action is not set up on this system yet: its database update (migration 0396) has not been applied.', 503);
+      return fail('NOT_CONFIGURED', 'This AI action is not set up on this system yet: IT still has a system update to do.', 503);
     }
     await setOne(writeSettingKey(action), body.enabled);
     return json({ ok: true, writeActions: await writeSwitches(env) });
   }
   if (typeof body?.actionsEnabled !== 'boolean') return fail('VALIDATION', 'Say whether AI actions are allowed.', 422);
   if (body.actionsEnabled && !(await mcpActionsReady(env))) {
-    return fail('NOT_CONFIGURED', 'AI actions are not set up on this system yet: their database update (migration 0380) has not been applied.', 503);
+    return fail('NOT_CONFIGURED', 'AI actions are not set up on this system yet: IT still has a system update to do.', 503);
   }
   await setOne(MAIN_SWITCH_KEY, body.actionsEnabled);
   return json({ ok: true, actionsEnabled: await actionsEnabled(env) });

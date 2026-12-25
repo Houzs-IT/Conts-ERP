@@ -54,6 +54,7 @@ const hmParts = (min: number): [number, string] => [Math.floor(min / 60), String
 const en = {
   nav: { portal: 'Portal', jobs: 'Jobs', clock: 'Clock', pay: 'Pay', me: 'Me', receipts: 'Receipts', settings: 'Settings', backToday: 'Back to today' },
   common: {
+    filter: 'Filter',
     loading: 'Loading…', back: 'Back', send: 'Send',
     days: (n: number): string => `${n} ${n === 1 ? 'day' : 'days'}`,
     hm: (min: number): string => { const [h, m] = hmParts(min); return `${h}h ${m}m`; },
@@ -280,6 +281,7 @@ export const wordFor = (words: Record<string, string>, code: string): string => 
 const ms: PortalStrings = {
   nav: { portal: 'Portal', jobs: 'Kerja', clock: 'Kehadiran', pay: 'Gaji', me: 'Saya', receipts: 'Resit', settings: 'Tetapan', backToday: 'Kembali ke hari ini' },
   common: {
+    filter: 'Tapis',
     loading: 'Memuatkan…', back: 'Kembali', send: 'Hantar',
     days: n => `${n} hari`,
     hm: min => { const [h, m] = hmParts(min); return `${h}j ${m}m`; },
@@ -498,6 +500,7 @@ const ms: PortalStrings = {
 const zh: PortalStrings = {
   nav: { portal: '员工入口', jobs: '工作', clock: '打卡', pay: '薪水', me: '我', receipts: '收据', settings: '设置', backToday: '返回今天' },
   common: {
+    filter: '筛选',
     loading: '加载中…', back: '返回', send: '提交',
     days: n => `${n} 天`,
     hm: min => { const [h, m] = hmParts(min); return `${h}小时${m}分`; },
@@ -716,6 +719,7 @@ const zh: PortalStrings = {
 const my: PortalStrings = {
   nav: { portal: 'ဝန်ထမ်းပေါ်တယ်', jobs: 'အလုပ်များ', clock: 'အချိန်မှတ်', pay: 'လစာ', me: 'ကျွန်ုပ်', receipts: 'ပြေစာများ', settings: 'ဆက်တင်', backToday: 'ယနေ့သို့ ပြန်သွားရန်' },
   common: {
+    filter: 'စစ်ထုတ်',
     loading: 'တင်နေသည်…', back: 'ပြန်သွား', send: 'ပို့ရန်',
     days: n => `${n} ရက်`,
     hm: min => { const [h, m] = hmParts(min); return `${h} နာရီ ${m} မိနစ်`; },

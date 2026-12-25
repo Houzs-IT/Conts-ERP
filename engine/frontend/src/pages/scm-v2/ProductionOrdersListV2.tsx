@@ -1361,7 +1361,6 @@ export function ProductionOrdersListV2() {
           <PageHeader
             eyebrow="Production"
             title="Production orders"
-            description="Works done by our own team. Click any row for the quick view; double-click to open the full page and edit."
             primaryAction={
               <div className="flex items-stretch gap-2">
                 <Button

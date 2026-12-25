@@ -213,7 +213,7 @@ export async function switchesAllRoute(request: Request, deps: RouteDeps): Promi
   if (typeof body?.enabled !== 'boolean' || !expected) return failJson('VALIDATION', 'Say enabled (true or false) and expected, the switches you were shown.', 422);
   const ready = await deps.readiness();
   const keys = availableSwitches(ready).map(s => s.key);
-  if (!keys.length) return failJson('NOT_CONFIGURED', 'AI actions are not set up on this system yet: their database update (migration 0380) has not been applied.', 503);
+  if (!keys.length) return failJson('NOT_CONFIGURED', 'AI actions are not set up on this system yet: IT still has a system update to do.', 503);
   const outcome = await setSwitches(deps.store(), { keys, enabled: body.enabled, expected, note: body.enabled ? 'Turn all on' : 'Turn all off' });
   if (!outcome.matches) return failJson('SWITCHES_CHANGED', STALE_MESSAGE, 409, { wouldChange: outcome.wouldChange, actions: await deps.state() });
   return okJson({ ok: true, changed: outcome.changed.map(c => c.key), actions: await deps.state() });

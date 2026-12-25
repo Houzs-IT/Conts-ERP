@@ -145,7 +145,7 @@ function TransferLineRow({
               : !line.itemCode ? 'Pick SKU first'
               : bucketsQ.isLoading ? 'Loading…'
               : variantBuckets.length === 0 ? 'No stock at source'
-              : 'Pick variant / bucket…'}
+              : 'Pick variant…'}
           </option>
           {variantBuckets.map((v) => (
             <option key={v.variantKey || '__plain__'} value={v.variantKey}>
@@ -307,7 +307,7 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
     if (!canSave) {
       notify({
         title: needsBucket
-          ? 'Pick the variant bucket for every line — that is the exact stock the transfer moves.'
+          ? 'Pick the exact version for every line — that is the exact stock the transfer moves.'
           : 'Pick From + To warehouses (must differ), date, and at least one valid line.',
         tone: 'error',
       });
@@ -463,7 +463,7 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
             <thead>
               <tr>
                 <th style={{ width: '22%' }}>SKU *</th>
-                <th>Variant bucket *</th>
+                <th>Variant *</th>
                 <th style={{ width: 110, textAlign: 'right' }}>Available</th>
                 <th style={{ width: 110, textAlign: 'right' }}>Qty *</th>
                 <th style={{ width: 200 }}>Remarks</th>
@@ -524,9 +524,9 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
             }}>
               <AlertTriangle size={16} strokeWidth={1.75} style={{ flexShrink: 0, marginTop: 2 }} />
               <span>
-                <strong>Pick the variant bucket on every line.</strong>
+                <strong>Pick the exact version on every line.</strong>
                 {' '}That is the exact stock (fabric / height / special) the transfer moves —
-                a transfer with no bucket would desync stock and MRP.
+                a transfer without it would leave stock and material planning wrong.
               </span>
             </div>
           )}

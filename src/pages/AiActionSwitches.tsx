@@ -48,7 +48,7 @@ export function AiActionSwitches({ a, reload }: { a: ActionsState; reload: () =>
   if (!a.ready) {
     return (
       <Section title="Allow AI actions">
-        <Empty>Not available yet: its database update (migration 0380) has not been applied.</Empty>
+        <Empty>Not available yet: IT still has a system update to do.</Empty>
       </Section>
     );
   }
@@ -63,7 +63,7 @@ export function AiActionSwitches({ a, reload }: { a: ActionsState; reload: () =>
           </div>
         } />
       <Section title="AI write actions" sub="One switch per module. Each action still needs the person's own permission, like the same button in the ERP.">
-        {a.list.length === 0 ? <Empty>Not available yet: their database update (migration 0475) has not been applied.</Empty> : (
+        {a.list.length === 0 ? <Empty>Not available yet: IT still has a system update to do.</Empty> : (
           <ul className="m-0 p-0 list-none">
             {a.list.map(row => <ModuleRow key={row.key} row={row} isMainOn={a.enabled} disabled={busy} onSet={(key, enabled) => void setSwitch(key, enabled)} />)}
           </ul>

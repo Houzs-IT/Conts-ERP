@@ -66,7 +66,7 @@ describe("MUST-FIX 2 and 7: personal ID and bank numbers never reach the AI app"
     expect(personalIdKeyIn({ name: "ZZTEST", accountCode: "310-0010" })).toBeNull();
     const ad = contsWriteAdapter({ env: { DB: {} } as never, read: async () => ({ ok: false, status: 500, message: "x" }), write: async () => new Response("{}") });
     expect(ad.bodyRefusal?.(entry("POST /api/scm/drivers"), { name: "ZZTEST", icNumber: "900101145678" })).toMatch(/personal ID/);
-    expect(ad.bodyRefusal?.(entry("POST /api/scm/accounting/debtors"), { name: "ZZTEST", idType: "NRIC", idNumber: "900101145678" })).toMatch(/idNumber/);
+    expect(ad.bodyRefusal?.(entry("POST /api/scm/accounting/debtors"), { name: "ZZTEST", idType: "NRIC", idNumber: "900101145678" })).toMatch(/ID number/);
     expect(ad.bodyRefusal?.(entry("POST /api/scm/drivers"), { name: "ZZTEST" })).toBeNull();
   });
   test("no offered entry advertises such a field", () => {

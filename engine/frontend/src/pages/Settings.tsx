@@ -78,7 +78,7 @@ export function Settings() {
     },
     sync: {
       title: "Sync",
-      description: "Cron status, error retry, and manual full refresh.",
+      description: "Scheduled runs, trying errors again, and manual full refresh.",
     },
     email: {
       title: "Email Notifications",
@@ -100,7 +100,7 @@ export function Settings() {
     },
     logs: {
       title: "Activity Log",
-      description: "Execution history across every sync and scheduled job.",
+      description: "Execution history across every update and scheduled job.",
     },
   };
 
@@ -322,11 +322,11 @@ interface EmailSettingsResponse {
 
 const EMAIL_TOGGLES: { key: string; label: string; description: string }[] = [
   { key: "email.enabled", label: "Master switch", description: "When off, every channel is muted regardless of individual toggles." },
-  { key: "email.assr_survey", label: "ASSR satisfaction survey", description: "Auto-send the tokenized survey link to the customer when a case closes (requires customer_email)." },
+  { key: "email.assr_survey", label: "ASSR satisfaction survey", description: "Auto-send the survey link to the customer when a case closes (needs the customer's email)." },
   { key: "email.assr_sla_escalation", label: "ASSR SLA breach alerts", description: "Email the assignee + managers when a case is escalated for missing its deadline >24h." },
   { key: "email.member_invite", label: "Team member invitations", description: "Email the invite / accept link when you add a staff account in User Management." },
   { key: "email.supplier_invite", label: "Supplier portal invites", description: "Email the invite / password-reset link to a supplier account." },
-  { key: "email.project_due_reminder", label: "Project due reminders", description: "Daily cron emails checklist items due within 3 days or overdue." },
+  { key: "email.project_due_reminder", label: "Project due reminders", description: "Every day, emails checklist items due within 3 days or overdue." },
   { key: "email.password_reset", label: "Password reset emails", description: "Send a reset link when an admin clicks 'Send reset' on a team member." },
   { key: "email.delivery_order", label: "Delivery Order (to customer)", description: "Auto-email the customer their D.O. when an order is dispatched. Sends to real customers — keep OFF until verified and customer emails are set on orders." },
   { key: "email.invoice", label: "Invoice (to customer)", description: "Auto-email invoices to customers (trigger not built yet — leave OFF)." },

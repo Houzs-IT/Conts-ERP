@@ -17,6 +17,7 @@ on:
       - 'engine/backend/**'
       - 'engine/frontend/**'
       - 'scripts/engine-production.mjs'
+      - 'scripts/checks/engine-settings.mjs'
       - '.github/workflows/deploy-engine-production.yml'
   workflow_dispatch:
     inputs:

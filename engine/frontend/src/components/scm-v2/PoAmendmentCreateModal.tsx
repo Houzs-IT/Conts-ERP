@@ -229,7 +229,7 @@ export function PoAmendmentCreateModal({
         <div className="space-y-4">
           <p className="text-[12px] text-ink-secondary">
             Change the lines below, then submit. An approver applies the change in place and the
-            Purchase Order keeps a snapshot of its prior revision.
+            Purchase Order keeps a copy of its prior revision.
           </p>
 
           {/* Line editor */}

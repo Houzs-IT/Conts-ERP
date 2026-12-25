@@ -27,7 +27,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params, 
   // dropped. It never reaches the pending row, the audit trail or the AI app.
   const typed = typeof body?.secret === 'string' ? body.secret : undefined;
   if (decision !== 'approve' && decision !== 'reject') return fail('VALIDATION', 'Choose Approve or Reject.', 422);
-  if (!(await changeReady(env))) return fail('NOT_CONFIGURED', 'AI write actions are not set up on this system yet (migration 0475).', 503);
+  if (!(await changeReady(env))) return fail('NOT_CONFIGURED', 'Changes by the AI are not set up on this system yet. Tell IT.', 503);
   const id = String(params.id ?? '');
   if (!/^mcpx_[A-Za-z0-9_-]{16,40}$/.test(id)) return fail('NOT_FOUND', 'That AI action does not exist.', 404);
 

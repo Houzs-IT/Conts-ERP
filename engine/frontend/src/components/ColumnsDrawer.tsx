@@ -240,7 +240,7 @@ export function ColumnsDrawer({
   function handleExport() {
     setPopover(null);
     onExport?.();
-    toast?.success("Column config exported");
+    toast?.success("Column setup exported");
   }
 
   /* Naming goes through the app dialog rather than an inline field: the
@@ -756,7 +756,7 @@ export function ColumnsDrawer({
                   }}
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12px] font-semibold text-ink-secondary hover:bg-surface-2"
                 >
-                  <Download size={13} /> Export config
+                  <Download size={13} /> Export setup
                 </button>
                 {target.seed && target.overridden && onResetLayout && (
                   <>
@@ -855,7 +855,7 @@ export function ColumnsDrawer({
         className="flex w-full items-center gap-2 rounded-[9px] px-2.5 py-2 text-left text-[12px] font-semibold text-ink-secondary hover:bg-surface-2"
       >
         <Download size={14} />
-        Export column config
+        Export column setup
       </button>
       {defaultManager && (
         <button
