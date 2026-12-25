@@ -115,6 +115,8 @@ export default function OperationsTodayPage() {
         primary={<Button size="sm" variant="primary" icon={<Icon name="Sparkles" size="sm" />} onClick={() => navigate('/operations/cleaning')}>Open Cleaning</Button>} />
       {error && <StaleBanner message={`Showing the last figures we have. ${error}`} onRetry={reload} />}
 
+      {/* On a phone who comes and goes is read first; the counts follow (the header line already sums them). */}
+      <div className="max-md:order-2 min-w-0">
       <StatRow cols={5}>
         <StatTile label="Check-ins" value={data ? String(data.arrivals.length) : undefined}
           // vocab-ok: data.arrivals is an API field name, not a word on screen
@@ -126,9 +128,10 @@ export default function OperationsTodayPage() {
         <StatTile label={pick === 'today' ? 'Free tonight' : 'Free tomorrow night'} value={data ? String(data.available.length) : undefined}
           hint={data ? `${readyFree} ready` : undefined} />
       </StatRow>
+      </div>
 
       {/* Checkouts beside Check-ins from 1180px (prototype rops-tgrid2), Maintenance and the free units full width below. */}
-      <div className="grid grid-cols-1 min-[1180px]:grid-cols-2 gap-4 items-start">
+      <div className="max-md:order-1 grid grid-cols-1 min-[1180px]:grid-cols-2 gap-4 items-start">
         <Panel title="Checkouts" count={data?.departures.length} loading={loading && !data} empty="Nobody checks out on this day.">
           {data?.departures.map(d => {
             const canEdit = !d.guestOut && d.state !== 'checked_out';
