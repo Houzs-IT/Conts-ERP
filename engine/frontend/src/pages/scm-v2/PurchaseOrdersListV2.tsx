@@ -1537,7 +1537,6 @@ export function PurchaseOrdersListV2() {
           <PageHeader
             eyebrow="Procurement"
             title="Purchase orders"
-            description="Every PO raised to a supplier — Draft to Received. Click any row for the quick view; double-click to open the full page and edit or receive."
             primaryAction={
               <div className="flex items-stretch gap-2">
                 <div className="flex items-stretch">
