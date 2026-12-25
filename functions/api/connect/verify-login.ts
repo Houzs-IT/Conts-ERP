@@ -1,6 +1,6 @@
 import { type Env, one, run, json, fail, nowIso } from '../../_lib/db';
 import { securitySettings, timingSafeEqualStr, verifyPassword } from '../../_lib/auth';
-import { CONNECT_FAILURE_LIMIT, addressRefusal, decryptSecret, logLogin, matchTotp, readChallenge, signChallenge, twoFactorTables, useBackupCode } from '../../_lib/twoFactor';
+import { ADDRESS_FAILURE_LIMIT, CONNECT_FAILURE_LIMIT, addressRefusal, decryptSecret, logLogin, matchTotp, readChallenge, signChallenge, twoFactorTables, useBackupCode } from '../../_lib/twoFactor';
 import { takeTry, tryFailed, tryReleased } from '../../_lib/signIn';
 import { PIN_ROLES } from '../../_lib/fieldPin';
 
@@ -16,6 +16,9 @@ import { PIN_ROLES } from '../../_lib/fieldPin';
  * account is refused, two-step sign-in is asked for, and every attempt is in login_events. No Conts session is
  * made; Connect keeps its own. Office staff only: an owner is a customer, a field worker signs in with a PIN, and a
  * temporary password is changed here first (notForConnect).
+ *
+ * Connect may say where the person is signing in from (header x-client-ip). Wrong tries are then counted and
+ * recorded against that network; without it, against Connect's own server, with the higher limit.
  */
 type Account = {
   id: string; email: string; full_name: string; password_hash: string; role: string;
@@ -24,6 +27,15 @@ type Account = {
 };
 
 const person = (u: Account) => ({ ok: true, user: { email: u.email, name: u.full_name, role: u.role } });
+
+/** The request as if it came from the person's own network, when a caller that has proved itself names one. */
+function fromPerson(request: Request): Request | null {
+  const ip = (request.headers.get('x-client-ip') ?? '').trim();
+  if (!/^(\d{1,3}(\.\d{1,3}){3}|[0-9a-fA-F]{0,4}(:[0-9a-fA-F]{0,4}){2,7}(\.\d{1,3}){0,3})$/.test(ip)) return null;
+  const headers = new Headers(request.headers);
+  headers.set('cf-connecting-ip', ip);
+  return new Request(request.url, { method: request.method, headers });
+}
 
 /** Why this account does not open the company chat, though its password is right. */
 function notForConnect(u: Account): Response | null {
@@ -39,7 +51,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const given = (request.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
   if (!key || !given || !timingSafeEqualStr(given, key)) return fail('UNAUTHENTICATED', 'Not allowed.', 401);
 
-  const busy = await addressRefusal(env, request, CONNECT_FAILURE_LIMIT);
+  // Every count and record below is made against this, never against the request as it arrived.
+  const own = fromPerson(request);
+  const from = own ?? request;
+  const busy = await addressRefusal(env, from, own ? ADDRESS_FAILURE_LIMIT : CONNECT_FAILURE_LIMIT);
   if (busy) return fail('TOO_MANY_ATTEMPTS', busy, 429);
   const body = await request.json<{ email?: string; password?: string; challenge?: string; code?: string }>().catch(() => null);
   const settings = await securitySettings(env);
@@ -48,7 +63,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const passed = async (u: Account, method: 'password' | 'totp' | 'backup_code') => {
     await run(env, 'UPDATE users SET failed_attempts = 0, locked_until = NULL, last_login_at = ? WHERE id = ?', nowIso(), u.id);
-    await logLogin(env, request, { userId: u.id, email: u.email, result: 'success', method });
+    await logLogin(env, from, { userId: u.id, email: u.email, result: 'success', method });
     return json(person(u), 200, { 'cache-control': 'no-store' });
   };
 
@@ -61,7 +76,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (refusedHere) return refusedHere;
     const code = String(body.code ?? '').trim();
     if (!code) return fail('VALIDATION', 'Enter the code from your authenticator app, or a backup code.', 422);
-    const turn = await takeTry(env, request, settings, u);
+    const turn = await takeTry(env, from, settings, u);
     if (turn.refusal) return fail('ACCOUNT_LOCKED', turn.refusal, 423);
     const digits = code.replace(/\s+/g, '');
     if (/^\d{6}$/.test(digits)) {
@@ -75,7 +90,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       return passed(u, 'backup_code');
     }
     const locked = await tryFailed(env, settings, u.id, turn);
-    await logLogin(env, request, { userId: u.id, email: u.email, result: locked ? 'locked' : '2fa_failed', method: /^\d{6}$/.test(digits) ? 'totp' : 'backup_code' });
+    await logLogin(env, from, { userId: u.id, email: u.email, result: locked ? 'locked' : '2fa_failed', method: /^\d{6}$/.test(digits) ? 'totp' : 'backup_code' });
     return fail('INVALID_CODE', 'That code is not right. Enter the one showing now in your authenticator app, or a backup code.', 401);
   }
 
@@ -84,20 +99,20 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const password = String(body?.password ?? '');
   if (!address || !password) return fail('VALIDATION', 'Enter your email and password.', 422);
   const u = await one<Account>(env, `SELECT ${columns} FROM users WHERE email = ? LIMIT 1`, address);
-  const turn = u ? await takeTry(env, request, settings, u) : null;
+  const turn = u ? await takeTry(env, from, settings, u) : null;
   const ok = await verifyPassword(password, u?.password_hash); // the same work with no such account
   if (u && turn?.refusal) {
-    await logLogin(env, request, { userId: u.id, email: address, result: 'locked', method: 'password' });
+    await logLogin(env, from, { userId: u.id, email: address, result: 'locked', method: 'password' });
     return fail('ACCOUNT_LOCKED', turn.refusal, 423);
   }
   if (!u || !ok) {
     if (u && turn) await tryFailed(env, settings, u.id, turn);
-    await logLogin(env, request, { userId: u?.id ?? null, email: address, result: 'wrong_password', method: 'password' });
+    await logLogin(env, from, { userId: u?.id ?? null, email: address, result: 'wrong_password', method: 'password' });
     return fail('INVALID_CREDENTIALS', 'Wrong email or password.', 401);
   }
   if (!u.is_active) {
     await tryReleased(env, u.id);
-    await logLogin(env, request, { userId: u.id, email: address, result: 'inactive', method: 'password' });
+    await logLogin(env, from, { userId: u.id, email: address, result: 'inactive', method: 'password' });
     return fail('ACCOUNT_INACTIVE', 'This Conts account is inactive.', 403);
   }
   const refusedHere = notForConnect(u);
