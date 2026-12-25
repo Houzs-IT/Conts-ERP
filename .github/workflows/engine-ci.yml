@@ -35,6 +35,8 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: engine/backend/package-lock.json
+      - name: Production settings name only Conts's own things
+        run: node ../../scripts/checks/engine-settings.mjs
       - run: npm ci --no-audit --no-fund
       - name: Typecheck
         run: npx tsc -b
