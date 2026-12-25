@@ -188,18 +188,21 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
   const user = await one<{ email: string; full_name: string; role: string; must_change_password: number | boolean; last_login_at: string | null }>(env,
     'SELECT email, full_name, role, must_change_password, last_login_at FROM users WHERE id = ?', id);
   if (!user) return fail('NOT_FOUND', 'That account no longer exists.', 404);
-  if (user.last_login_at || !user.must_change_password) {
-    return fail('ALREADY_USED', 'This person has already signed in, so there is no invitation to cancel. Switch the account off instead.', 409);
-  }
+  const alreadyUsed = () => fail('ALREADY_USED', 'This person has already signed in, so there is no invitation to cancel. Switch the account off instead.', 409);
+  if (user.last_login_at || !user.must_change_password) return alreadyUsed();
   if (isFieldRole(user.role)) return fail('VALIDATION', 'Cleaners and technicians are managed on HR > Employees. Switch the account off instead.', 422);
 
   try {
-    await transaction(env, async tx => {
+    const cancelled = await transaction(env, async tx => {
+      // Locks the row: they may be signing in for the first time at this very moment.
+      if (!(await one<{ id: string }>(tx, 'SELECT id FROM users WHERE id = ? AND last_login_at IS NULL FOR UPDATE', id))) return false;
       await run(tx, 'UPDATE owners SET user_id = NULL WHERE user_id = ?', id);
-      await run(tx, 'DELETE FROM users WHERE id = ? AND last_login_at IS NULL', id);
+      await run(tx, 'DELETE FROM users WHERE id = ?', id);
       await audit(tx, { actorId: session.userId, actorLabel: session.fullName, action: 'user.cancel_invite', entityTable: 'users', entityId: id,
         before: { email: user.email, fullName: user.full_name, role: user.role } });
+      return true;
     });
+    if (!cancelled) return alreadyUsed();
   } catch (e) {
     // Something already names this account (a job assigned to them, say): keep it.
     if ((e as { code?: string }).code !== '23503') throw e;

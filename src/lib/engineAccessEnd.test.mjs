@@ -27,6 +27,8 @@ const ENGINE = 'https://engine.zztest.invalid';
 
 /** Every statement the handler sends, in order, with a fetch marker between them. */
 let log = [];
+/** The invited person signs in between the check and the delete. */
+let signedInMeanwhile = false;
 const USERS = {
   'u-office': { role: 'operations_staff', is_active: 1, email: 'ZZTest.Clerk@zztest.invalid' },
   'u-owner': { role: 'owner', is_active: 1, email: 'zztest.owner@zztest.invalid' },
@@ -56,6 +58,7 @@ const env = {
         const invited = { 'u-invited': { must_change_password: 1, last_login_at: null }, 'u-office': { must_change_password: 0, last_login_at: '2026-01-01' } }[args[0]];
         return invited ? [{ email: 'zztest.invited@zztest.invalid', full_name: 'ZZTEST Invited', role: 'operations_staff', ...invited }] : [];
       }
+      if (/SELECT id FROM users WHERE id = \$1 AND last_login_at IS NULL FOR UPDATE/.test(sql)) return signedInMeanwhile ? [] : [{ id: args[0] }];
       if (/SELECT role, is_active, manager_id, full_name, email/.test(sql)) {
         const u = USERS[args[0]];
         return u ? [{ ...u, manager_id: null, full_name: 'ZZTEST Person', phone: null, department_id: null, position_id: null, department: null, position: null, side: 'both' }] : [];
@@ -192,6 +195,10 @@ test('an invitation is cancelled only for an account that has never signed in', 
   log = [];
   assert.equal((await cancel('u-office')).status, 409);
   assert.ok(!log.some(s => /^DELETE FROM users/.test(s)));
+  signedInMeanwhile = true;
+  assert.equal((await cancel('u-invited')).status, 409);
+  assert.ok(!log.some(s => /^(DELETE FROM users|UPDATE owners|INSERT INTO audit)/.test(s)), 'nothing is written for somebody who just signed in');
+  signedInMeanwhile = false;
   assert.equal((await cancel('u-invited')).status, 200);
   assert.ok(log.some(s => /^DELETE FROM users/.test(s)));
 });
