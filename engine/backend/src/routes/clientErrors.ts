@@ -4,6 +4,7 @@ import type { Env } from "../types";
 import { requirePermission } from "../middleware/auth";
 import { checkRateLimit } from "../middleware/rateLimit";
 import { captureError } from "../services/errorTracking";
+import { withoutLinkKeys } from "../lib/link-tokens";
 
 // ---------------------------------------------------------------------------
 // /api/client-errors -- self-hosted client error reporting (owner ruling: no
@@ -77,10 +78,10 @@ async function dedupHash(message: string, route: string, buildId: string): Promi
 
 /** Pathname only -- no query string, no fragment, no origin. Privacy boundary:
  *  query strings routinely carry search terms, filters, and (in the reset/invite
- *  flows) tokens. */
+ *  flows) tokens. A page that carries its key in the path itself keeps the page and loses the key. */
 function sanitizeRoute(raw: string | undefined): string {
   const r = (raw ?? "").split("?")[0].split("#")[0];
-  return r.slice(0, MAX_ROUTE);
+  return withoutLinkKeys(r).slice(0, MAX_ROUTE);
 }
 
 app.post("/", async (c) => {
@@ -124,10 +125,10 @@ app.post("/", async (c) => {
 
   let stored = 0;
   for (const ev of parsed.data.events) {
-    const message = ev.message.slice(0, MAX_MESSAGE);
+    const message = withoutLinkKeys(ev.message).slice(0, MAX_MESSAGE);
     const route = sanitizeRoute(ev.route);
     const buildId = (ev.buildId ?? "").slice(0, 64);
-    const stack = ev.stack ? ev.stack.slice(0, MAX_STACK) : null;
+    const stack = ev.stack ? withoutLinkKeys(ev.stack).slice(0, MAX_STACK) : null;
     const userAgent = ev.userAgent ? ev.userAgent.slice(0, 500) : null;
     const occurredAt = ev.occurredAt && ISO_RE.test(ev.occurredAt) ? ev.occurredAt : nowIso;
     const hash = await dedupHash(message, route, buildId);
@@ -210,8 +211,9 @@ app.get("/summary", requirePermission("*"), async (c) => {
       }>();
     const data = (rows.results ?? []).map((r) => ({
       dedup_hash: r.dedup_hash,
-      message: r.message,
-      route: r.route,
+      // Again on the way out, for rows stored before.
+      message: withoutLinkKeys(r.message),
+      route: withoutLinkKeys(r.route),
       build_id: r.build_id,
       count: Number(r.n),
       affected_users: Number(r.affected_users),

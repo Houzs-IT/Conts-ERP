@@ -1,5 +1,6 @@
 import type { MiddlewareHandler } from "hono";
 import type { Env } from "../types";
+import { withoutLinkKeys } from "../lib/link-tokens";
 import { ReadMeter, readScope } from "../lib/readMeter";
 
 // One structured access-log line per request + a request id echoed back in the
@@ -40,7 +41,7 @@ export const requestLog: MiddlewareHandler<{ Bindings: Env }> = async (c, next) 
   const ms = Date.now() - t0;
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- unset on routes without sign-in, whatever the type says
   if (c.get("user")) c.header("x-db-read", `${reads.bytes};q=${reads.statements}`);
-  const path = new URL(c.req.url).pathname;
+  const path = withoutLinkKeys(new URL(c.req.url).pathname);
   if (path === "/health") return; // skip keep-alive noise
   const uid = c.get("user")?.id ?? "-";
   console.log(`[req] ${c.req.method} ${path} ${c.res.status} ${ms}ms id=${id} user=${uid} read=${reads.bytes} q=${reads.statements}`);
