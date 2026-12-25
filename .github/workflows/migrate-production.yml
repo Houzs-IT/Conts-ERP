@@ -2,6 +2,8 @@
 # The production database is reachable only through the PROD_DB_URL secret (Session pooler string, see
 # docs/DR-RUNBOOK.md). "dry-run" prints the target and what is pending; "apply" also needs the production project
 # ref typed into confirm_ref, and can be limited to some files with "only" (e.g. 0129 or 0129,0130).
+# "apply" runs from main only, so what reaches the live database has been merged. Order: apply on staging from the
+# branch, merge, apply here while the release runs its checks.
 # Already-applied files are checksummed and skipped; a changed applied file stops the run.
 name: Apply migrations to production
 on:
@@ -45,6 +47,7 @@ jobs:
           args=""
           [ -n "$ONLY" ] && args="--only=$ONLY"
           if [ "$MODE" = "apply" ]; then
+            if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "::error::Apply runs from main only. Merge the migration first."; exit 1; fi
             if [ "$CONFIRM_REF" != "cweomoenhsjvsxfsmiiw" ]; then echo "::error::confirm_ref must be the production project ref"; exit 1; fi
             case "$DATABASE_URL" in *cweomoenhsjvsxfsmiiw*) ;; *) echo "::error::PROD_DB_URL is not the production project"; exit 1;; esac
             node scripts/migrate-pg.mjs $args
