@@ -12,8 +12,9 @@ import { runCheck, runIfMain, ROOT } from './_lib.mjs';
  *  at 149.98 KB and the reservation drawer (in this script) needs a lazy hook for its Review section (150.02 KB); the
  *  section itself loads on its own (src/pages/reviews/ReservationReview.tsx). 152 on 27 Nov 2026: main measured 151.00 KB,
  *  so any change to a lazy chunk (its file name is in the entry) tipped it over; the AI Connector help work moved
- *  0.01 KB and adds nothing to the entry itself (its page is lazy; the ?highlight= helper loads only when asked). */
-export const BUDGET_KB = 153;
+ *  0.01 KB and adds nothing to the entry itself (its page is lazy; the ?highlight= helper loads only when asked). 154 on 26 Dec 2026: the react-router-dom patch update adds
+ *  0.2 KB to this script (152.83 KB before, 153.04 KB after). */
+export const BUDGET_KB = 154;
 
 const SAMPLE = { 'assets/index-fat.js': 283 * 1024, 'assets/index-slim.js': 150 * 1024 };
 const gzipKB = (src, rel) => {
