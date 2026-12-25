@@ -15,6 +15,7 @@ import { useToast } from './Toast';
 import { PhoneText } from './PhoneText';
 import { Floating, ToolButton, TableFilterChipsContext, type TableFilterChips, PanelItem, PanelHeading, StatusCell, ChannelCell, PersonCell, channelLabel } from './DataTableParts';
 import { useTableViews, type TableLayout, type SavedView } from './DataTableViews';
+import { phoneCardFacts, hasValue } from '../lib/phoneCard';
 import { accountOrderNewer, columnControls, columnSaver, COLUMN_DRAG_TYPE, dropSide, layoutKeys, moveColumn, readLayout, viewKeepsColumns, type LayoutKeys } from '../lib/columnOrder';
 import { useSession } from '../lib/session';
 import { isFieldRole } from '../lib/fieldRoles';
@@ -1029,15 +1030,24 @@ function AlertLine({ text }: { text: string | null }) {
   return text ? <span className={cx('max-w-full text-meta whitespace-pre-wrap [overflow-wrap:anywhere]', TONE.critical.text)}>{text}</span> : null;
 }
 
-/** A phone card from the columns: title and amount on the first line, the rest as one muted line, status last. */
+/** A phone card from the columns: at most four facts (who or what, the amount, the state, the date that matters; other
+ *  columns fill a missing one), and the rest of the row's columns behind "Show all details". Nothing the table shows is
+ *  left out, and an empty value is not written. */
 function DefaultCard<R>({ columns, r }: { columns: Column<R>[]; r: R }) {
-  const role = (c: Column<R>, i: number) => c.phone ?? (i === 0 ? 'title' : typeOf(c) === 'status' ? 'badge' : 'meta');
-  const title = columns.find((c, i) => role(c, i) === 'title');
-  const right = columns.find((c, i) => role(c, i) === 'right') ?? columns.find((c, i) => role(c, i) === 'meta' && typeOf(c) === 'money' && c.phone === undefined);
-  const badge = columns.find((c, i) => role(c, i) === 'badge');
-  const meta = columns.filter((c, i) => role(c, i) === 'meta' && c !== right && !c.noExport).slice(0, 4);
+  const [allOn, setAllOn] = useState(false);
+  const { title, right, badge, meta, rest } = phoneCardFacts(columns.map((c, i) => ({
+    column: c,
+    type: typeOf(c),
+    role: c.phone ?? (i === 0 ? 'title' : typeOf(c) === 'status' ? 'badge' : 'meta'),
+    explicit: c.phone !== undefined,
+    exported: !c.noExport,
+    filled: typeOf(c) === 'status' ? !!statusFor(c, r) : hasValue(rawOf(c, r)) || (!c.value && !!c.render),
+  })));
   const action = columns.find(c => c.phone === 'action');
   const act = action?.render ? action.render(r) : null;
+  const face = (c: Column<R>) => (typeOf(c) === 'person' ? textOf(c, r) : cellFace(c, r));
+  // A tap on the toggle or inside the details is not a tap on the row.
+  const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
   return (
     <span className="flex flex-col gap-[3px] min-w-0">
       <span className="flex items-start justify-between gap-2">
@@ -1050,7 +1060,7 @@ function DefaultCard<R>({ columns, r }: { columns: Column<R>[]; r: R }) {
             <span key={c.key} className="inline-flex items-center gap-1 min-w-0 max-w-full">
               {i > 0 && <span aria-hidden>·</span>}
               <span className="sr-only">{c.label}: </span>
-              <span className="min-w-0 overflow-hidden [&_*]:!text-meta">{typeOf(c) === 'person' ? (textOf(c, r) || '—') : cellFace(c, r)}</span>
+              <span className="min-w-0 overflow-hidden [&_*]:!text-meta">{face(c)}</span>
             </span>
           ))}
         </span>
@@ -1058,6 +1068,24 @@ function DefaultCard<R>({ columns, r }: { columns: Column<R>[]; r: R }) {
       {badge && <span className="pt-[2px]">{cellFace(badge, r)}</span>}
       {columns.map(column => column.alert && <AlertLine key={column.key} text={column.alert(r)} />)}
       {act != null && act !== false && <span className="pt-2 flex">{act}</span>}
+      {rest.length > 0 && (
+        <span className="flex flex-col items-start" onKeyDown={stop}>
+          <button type="button" aria-expanded={allOn} onClick={e => { stop(e); setAllOn(v => !v); }}
+            className="min-h-11 -mb-2 px-0 bg-transparent border-none cursor-pointer font-sans text-meta font-semibold text-primary">
+            {allOn ? 'Hide details' : 'Show all details'}
+          </button>
+          {allOn && (
+            <span className="self-stretch flex flex-col gap-1 pt-2" onClick={stop}>
+              {rest.map(c => (
+                <span key={c.key} className="flex justify-between gap-3 text-meta">
+                  <span className="text-muted-ink flex-none max-w-[45%]">{c.label}</span>
+                  <span className="min-w-0 text-right [overflow-wrap:anywhere] [&_*]:!text-meta">{face(c)}</span>
+                </span>
+              ))}
+            </span>
+          )}
+        </span>
+      )}
     </span>
   );
 }
