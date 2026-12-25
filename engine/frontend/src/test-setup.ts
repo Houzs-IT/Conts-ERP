@@ -34,6 +34,9 @@ afterEach(() => {
      its own address; here each test gets a clean one. (Node-environment
      files have no window at all.) */
   if (typeof window === "undefined") return;
+  /* Lists remember their search, filters and tab for the browser tab (hooks/useListMemory); jsdom keeps one
+     session for a whole file, so a tab one test picks would open the next test's list on it. */
+  try { window.sessionStorage.removeItem("conts.listMemory.v1"); } catch { /* no storage */ }
   const url = new URL(window.location.href);
   const stale = [...url.searchParams.keys()].filter((k) => k.startsWith("cf."));
   if (stale.length > 0) {
