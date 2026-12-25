@@ -988,7 +988,7 @@ export const appendDoLinesToSalesInvoiceHandler = async (c: any) => {
     sb.from('sales_invoices').select('id, invoice_number, status').eq('id', id), c,
   ).maybeSingle();
   if (!si) return c.json({ error: 'not_found' }, 404);
-  if ((si as { status: string }).status === 'CANCELLED') return c.json({ error: 'invoice_cancelled' }, 409);
+  if ((si as { status: string }).status === 'CANCELLED') return c.json({ error: 'invoice_cancelled', message: 'This invoice is cancelled, so nothing can be added to it. Reopen it first, or raise a new invoice.' }, 409);
   /* ISSUED gate — same rule as the other three line paths. The in-place "append
      a DO into this invoice" button was retired from the UI (Commander
      2026-05-30, Phase B: one invoice per convert, via /sales-invoices/from-do),
@@ -1078,7 +1078,7 @@ export const appendDoLinesToSalesInvoiceHandler = async (c: any) => {
       lineSuffix: it.lineSuffix ?? it.line_suffix ?? null,
       specialOrderPriceSen: it.specialOrderPriceSen ?? it.special_order_price_sen ?? 0,
     }, baseLineNo === null ? null : baseLineNo + idx));
-  if (rows.length === 0) return c.json({ error: 'do_fully_invoiced' }, 409);
+  if (rows.length === 0) return c.json({ error: 'do_fully_invoiced', message: 'Every line of this delivery order is already on an invoice, so there is nothing left to invoice. Open the existing invoice instead.' }, 409);
 
   const { error: iErr } = await sb.from('sales_invoice_items').insert(stampCompany(rows, c));
   if (isDoLineOverInvoiced(iErr)) return c.json({ error: 'race_conflict', message: 'Another operator just invoiced overlapping qty from this Delivery Order. Refresh and try again.', reason: iErr?.message }, 409);

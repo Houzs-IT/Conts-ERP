@@ -63,3 +63,12 @@ export function findOverConvertOffender(
   }
   return null;
 }
+
+/** The sentence for an over-order refusal. The code is shared with goods receipt, whose curated screen sentence
+ *  ("already fully received") is wrong for a purchase order, so the PO routes send their own. */
+export function overConvertMessage(o: { requested: number; remaining: number }): string {
+  const left = Math.max(0, o.remaining);
+  return left <= 0
+    ? `This sales-order line is already fully ordered on other purchase orders, so ${o.requested} more cannot be added. Check the purchase orders already raised for it.`
+    : `Only ${left} of this sales-order line is still to be ordered, but ${o.requested} was entered. Lower the quantity to ${left} or less.`;
+}
