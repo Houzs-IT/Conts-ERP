@@ -31,6 +31,7 @@
 // ----------------------------------------------------------------------------
 
 import { useEffect, useMemo, useState } from 'react';
+import { isString, oneOf, useListMemory } from '../../hooks/useListMemory';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { takeBack } from '../../lib/backTrail';
 import { Camera, Copy, Plus, Printer } from 'lucide-react';
@@ -180,9 +181,9 @@ export const ApInvoices = () => {
   const canPost = can('scm.payment_voucher.post');
   const canCancel = can('scm.payment_voucher.cancel');
 
-  const [kind, setKind] = useState<ApListKind>('ALL');
-  const [supplierFilter, setSupplierFilter] = useState('');
-  const [search, setSearch] = useState('');
+  const [kind, setKind] = useListMemory<ApListKind>('ap-invoices', 'kind', 'ALL', oneOf('ALL', 'API', 'PI'));
+  const [supplierFilter, setSupplierFilter] = useListMemory('ap-invoices', 'supplier', '', isString);
+  const [search, setSearch] = useListMemory('ap-invoices', 'search', '', isString);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useLocalStorage<number>('scm:perpage:ap-invoices', 50);
   const { serverFunnels, onColFiltersChange } = useServerColumnFunnels(

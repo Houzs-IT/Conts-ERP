@@ -16,6 +16,7 @@
 // ----------------------------------------------------------------------------
 
 import { useMemo, useState } from 'react';
+import { isString, oneOf, useListMemory } from '../../hooks/useListMemory';
 import { Link } from 'react-router-dom';
 import { AsOfSection } from './InventoryAsOf';
 import {
@@ -127,11 +128,11 @@ const incomingPoSummary = (pos: InventoryIncomingPo[] | null | undefined): strin
 };
 
 export const Inventory = () => {
-  const [tab, setTab] = useState<Tab>('balances');
-  const [warehouseId, setWarehouseId] = useState<string | null>(null);
-  const [category, setCategory] = useState<Category>('all');
+  const [tab, setTab] = useListMemory<Tab>('inventory', 'tab', 'balances', oneOf('balances', 'batches', 'reservations', 'warehouses', 'analytics'));
+  const [warehouseId, setWarehouseId] = useListMemory<string | null>('inventory', 'warehouse', null, (v): v is string | null => v === null || typeof v === 'string');
+  const [category, setCategory] = useListMemory<Category>('inventory', 'category', 'all', isString);
   const categoryOptions = useCategoryOptions();
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useListMemory('inventory', 'search', '', isString);
 
   const warehouses = useWarehouses();
   const [breakdownFor, setBreakdownFor] = useState<{ code: string; name: string } | null>(null);
@@ -1189,7 +1190,7 @@ const ReservationsTab = ({
 }) => {
   // Owner 2026-07-25 — filter on the MRP-derived split (assigned / free) and a
   // Dead-stock view (free un-assigned OWNED stock), not the hard reservation.
-  const [statusFilter, setStatusFilter] = useState<'all' | 'ASSIGNED' | 'FREE' | 'DEAD'>('all');
+  const [statusFilter, setStatusFilter] = useListMemory<'all' | 'ASSIGNED' | 'FREE' | 'DEAD'>('inventory', 'reservation-status', 'all', oneOf('all', 'ASSIGNED', 'FREE', 'DEAD'));
   const { data, isLoading, error } = useInventoryReservations({
     warehouseId: warehouseId ?? undefined,
   });

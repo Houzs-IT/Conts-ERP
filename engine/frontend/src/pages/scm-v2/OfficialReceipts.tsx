@@ -18,7 +18,8 @@
 // payment with no receipt, a receipt whose amount is not its payment's, a
 // receipt whose payment is gone). "Any month" is the newest 100, as before.
 // ----------------------------------------------------------------------------
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { isMonthOrEmpty, oneOf, useListMemory } from '../../hooks/useListMemory';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
@@ -107,9 +108,11 @@ export const OfficialReceipts = () => {
   /* ?status=DRAFT (Finance's To do: payments to confirm) opens on the drafts of any month. */
   const [searchParams] = useSearchParams();
   const askedDrafts = searchParams.get('status') === 'DRAFT';
-  const [status, setStatus] = useState<'' | 'DRAFT' | 'FORMAL'>(askedDrafts ? 'DRAFT' : '');
+  const [status, setStatus] = useListMemory<'' | 'DRAFT' | 'FORMAL'>('official-receipts', 'status', askedDrafts ? 'DRAFT' : '', oneOf('', 'DRAFT', 'FORMAL'));
   /* '' = any month: the newest 100 receipts. */
-  const [month, setMonth] = useState<string>(askedDrafts ? '' : mytMonth());
+  const [month, setMonth] = useListMemory<string>('official-receipts', 'month', askedDrafts ? '' : mytMonth(), isMonthOrEmpty);
+  /* The To do link opens on the drafts of any month, whatever the list showed last. */
+  useEffect(() => { if (askedDrafts) { setStatus('DRAFT'); setMonth(''); } }, [askedDrafts, setStatus, setMonth]);
   const [filesFor, setFilesFor] = useState<ReceiptRow | null>(null);
   /* Print opens the app's one Print preview, as every other document does (owner, 3 Nov 2026). */
   const [printFor, setPrintFor] = useState<ReceiptRow | null>(null);
