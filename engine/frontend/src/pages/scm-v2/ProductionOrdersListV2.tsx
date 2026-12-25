@@ -92,6 +92,7 @@ import { PrintPreviewBatchModal, usePrintPreview } from "../../components/scm-v2
 import { ProgressBar } from "./renovationProductionParts";
 import type { PdfAction } from "../../vendor/scm/lib/pdf-common";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
+import { isBlankCell } from "../../lib/phoneCard";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -544,7 +545,7 @@ function DetailDrawer({
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-2 border-t border-border bg-surface px-5 py-3">
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-surface px-5 py-3">
               <Button variant="ghost" icon={<Edit3 size={14} />} onClick={onEdit}>
                 Edit
               </Button>
@@ -581,7 +582,7 @@ function DetailDrawer({
 
 function MetaItem({ k, v, mono }: { k: string; v: ReactNode; mono?: boolean }) {
   return (
-    <div>
+    <div className={isBlankCell(v) ? "max-sm:hidden" : undefined}>
       <dt className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
         {k}
       </dt>

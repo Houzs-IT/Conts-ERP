@@ -882,7 +882,7 @@ const SupplierPricingPanel = ({
 };
 
 const InfoCell = ({ label, value }: { label: string; value: string }) => (
-  <div className={styles.infoCell}>
+  <div className={`${styles.infoCell} ${value && value !== '—' ? '' : 'max-md:!hidden'}`}>
     <span className={styles.infoLabel}>{label}</span>
     <span className={styles.infoValue}>{value}</span>
   </div>

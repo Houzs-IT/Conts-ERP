@@ -36,6 +36,7 @@ import { useStaffLookup } from "../../hooks/useStaffLookup";
 import { formatDate } from "../../lib/utils";
 import { SoAmendmentDiffCard } from "./so-amendment-diff-card";
 import { PoAmendmentDiffCard, poAmendmentHeaderDiffRows } from "./po-amendment-diff-card";
+import { isBlankCell } from "../../lib/phoneCard";
 
 /** Which amendment the drawer shows. `label` is the row's amendment number,
  *  shown at once while the detail loads. */
@@ -324,7 +325,7 @@ function Changes({
 
 function MetaItem({ k, v }: { k: string; v: ReactNode }) {
   return (
-    <div>
+    <div className={isBlankCell(v) ? "max-sm:hidden" : undefined}>
       <dt className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">{k}</dt>
       <dd className="mt-0.5 text-[13px] font-semibold text-ink">{v}</dd>
     </div>
