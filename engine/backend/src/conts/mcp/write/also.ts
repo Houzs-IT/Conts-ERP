@@ -22,6 +22,12 @@ const PV_POSTED: Effect = (_s, b) => [
 /* Approving a request does not cancel the document: the screen's own cancel does. */
 const CANCEL_APPROVAL: Effect = () => ["This records an approval only: nothing is cancelled yet.", "After the last approval, press Cancel now on the order in the screen."];
 
+/** A returned-goods document cancelled: what it booked into stock is taken out, and it stays cancelled. */
+const RETURN_STATUS: Effect = (s, b) => (up(s, "status") === "CANCELLED" && up(b, "status") !== "CANCELLED"
+  ? ["Stock that came back with this return is taken out again.", "A cancelled return cannot be reopened."]
+  : []);
+const COMPLETED: Effect = () => ["Once completed it can no longer be cancelled."];
+
 export const EFFECTS: Readonly<Partial<Record<string, Effect>>> = {
   "PATCH /api/scm/grns/:id/post": () => ["Stock comes into the warehouse, except for goods received at a customer's unit.", "The purchase order's received quantities are updated."],
   "PATCH /api/scm/grns/:id/cancel": (_s, b) => [
@@ -72,6 +78,22 @@ export const EFFECTS: Readonly<Partial<Record<string, Effect>>> = {
       from !== "DRAFT" && AUTOCOUNT_CANCEL,
     ];
   },
+  "PATCH /api/scm/delivery-returns/:id/status": RETURN_STATUS,
+  "PATCH /api/scm/consignment-returns/:id/status": RETURN_STATUS,
+  "PATCH /api/scm/consignment-notes/:id/status": (s, b) => {
+    const to = up(s, "status"), from = up(b, "status");
+    if (!to || to === from) return [];
+    if (to === "CANCELLED") return [SHIPPED(from) && "Stock that left with this note comes back.", "A cancelled note cannot be reopened."];
+    return [SHIPPED(to) && !SHIPPED(from) && "The stock leaves the warehouse."];
+  },
+  "PATCH /api/scm/purchase-consignment-receives/:id/post": (_s, b) => (["POSTED", "CANCELLED"].includes(up(b, "status"))
+    ? [] : ["Stock comes into the warehouse.", "The consignment order's received quantities are updated."]),
+  "PATCH /api/scm/purchase-consignment-receives/:id/cancel": (_s, b) => (up(b, "status") === "CANCELLED"
+    ? [] : ["Any stock this receipt brought in is taken out again.", "The consignment order's received quantities are updated."]),
+  "PATCH /api/scm/purchase-consignment-returns/:id/cancel": (_s, b) => [!["CANCELLED", "COMPLETED"].includes(up(b, "status")) && "The returned stock comes back into the warehouse."],
+  "PATCH /api/scm/purchase-consignment-returns/:id/complete": COMPLETED,
+  "PATCH /api/scm/purchase-returns/:id/complete": COMPLETED,
+  "POST /api/scm/deposit-invoices/:id/cancel": (_s, b) => [up(b, "status") !== "CANCELLED" && "If it was in the books, a reversing entry is posted."],
   "POST /api/scm/delivery-messages/send": () => ["The delivery message goes through Houzs Connect to customers who have a phone number; some may not go through."],
 };
 

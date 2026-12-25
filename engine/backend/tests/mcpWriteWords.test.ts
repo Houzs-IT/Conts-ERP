@@ -73,6 +73,17 @@ describe("what a person reads about a write", () => {
     both(so, /cannot be opened again/, [{ status: "CANCELLED" }, { status: "CONFIRMED" }], [{ status: "CANCELLED" }, { status: "CONFIRMED", linked_ac_docno: "ZZ-1" }]);
     both(so, /credit/, [{ status: "CANCELLED" }, { status: "CONFIRMED" }], [{ status: "CANCELLED" }, { status: "DRAFT" }]);
     both(so, /AutoCount/, [{ status: "CANCELLED" }, { status: "CONFIRMED" }], [{ status: "CANCELLED" }, { status: "DRAFT" }]);
+    for (const route of ["PATCH /api/scm/delivery-returns/:id/status", "PATCH /api/scm/consignment-returns/:id/status"]) {
+      both(route, /taken out/, [{ status: "CANCELLED" }, { status: "RECEIVED" }], [{ status: "INSPECTED" }, { status: "RECEIVED" }]);
+      both(route, /reopened/, [{ status: "CANCELLED" }, { status: "RECEIVED" }], [{ status: "CANCELLED" }, { status: "CANCELLED" }]);
+    }
+    const note = "PATCH /api/scm/consignment-notes/:id/status";
+    both(note, /leaves the warehouse/, [{ status: "DISPATCHED" }, { status: "DRAFT" }], [{ status: "DELIVERED" }, { status: "DISPATCHED" }]);
+    both(note, /comes back/, [{ status: "CANCELLED" }, { status: "DISPATCHED" }], [{ status: "CANCELLED" }, { status: "DRAFT" }]);
+    both("PATCH /api/scm/purchase-consignment-receives/:id/post", /comes into/, [{}, { status: "DRAFT" }], [{}, { status: "POSTED" }]);
+    both("PATCH /api/scm/purchase-consignment-receives/:id/cancel", /taken out/, [{}, { status: "POSTED" }], [{}, { status: "CANCELLED" }]);
+    both("PATCH /api/scm/purchase-consignment-returns/:id/cancel", /comes back/, [{}, { status: "POSTED" }], [{}, { status: "COMPLETED" }]);
+    both("POST /api/scm/deposit-invoices/:id/cancel", /reversing entry/, [{}, { status: "POSTED" }], [{}, { status: "CANCELLED" }]);
   });
   test("approving a cancel request never reads as the cancel itself", () => {
     for (const route of ["POST /api/scm/mfg-sales-orders/:docNo/cancel-request/approve", "POST /api/scm/mfg-purchase-orders/:id/cancel-request/approve"]) {
