@@ -177,7 +177,7 @@ export async function readChallenge(env: Env, token: unknown): Promise<string | 
 export type LoginResult = 'success' | 'wrong_password' | 'locked' | '2fa_failed' | 'inactive' | 'pin_requested';
 export type LoginMethod = 'password' | 'totp' | 'backup_code' | 'reset_link' | 'pin';
 
-const clientIp = (request: Request) =>
+export const clientIp = (request: Request) =>
   request.headers.get('cf-connecting-ip') ?? request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null;
 
 /** Failed sign-ins from one address in the last 15 minutes after which it is refused for a while. The per-account lock
@@ -186,6 +186,8 @@ const clientIp = (request: Request) =>
 export const ADDRESS_FAILURE_LIMIT = 20;
 const ADDRESS_WINDOW_MS = 15 * 60_000;
 const ADDRESS_PIN_REQUEST_LIMIT = 10;
+/** Houzs Connect's server signs all its people in from one address and has its own limit per person, so it gets more. */
+export const CONNECT_FAILURE_LIMIT = 200;
 
 async function countRecentFromAddress(env: Env, request: Request, results: LoginResult[]): Promise<number> {
   const ip = clientIp(request);
@@ -205,8 +207,9 @@ export const hasReachedPinRequestLimit = async (env: Env, request: Request): Pro
 
 /** A refusal message when this address has failed too often lately, else null. Read from the sign-in record, so it needs
  *  no store of its own; a database without migration 0098, or a read error, never stops anyone signing in. */
-export async function addressRefusal(env: Env, request: Request): Promise<string | null> {
-  return await countRecentFromAddress(env, request, ['wrong_password', '2fa_failed', 'locked']) >= ADDRESS_FAILURE_LIMIT
+export async function addressRefusal(env: Env, request: Request, limit = ADDRESS_FAILURE_LIMIT): Promise<string | null> {
+  // A try refused because the account is locked is not a guess, so it does not count against everyone else there.
+  return await countRecentFromAddress(env, request, ['wrong_password', '2fa_failed']) >= limit
     ? 'Too many failed sign-ins from this connection. Wait 15 minutes and try again, or ask management to reset your password.'
     : null;
 }
@@ -224,9 +227,10 @@ export async function logLogin(env: Env, request: Request, e: { userId: string |
   await audit(env, signInAudit(e));
 }
 
-const auditActionOf = (result: LoginResult): string => {
+const auditActionOf = (result: LoginResult, method: LoginMethod): string => {
   if (result === 'success') return 'auth.sign_in';
-  return result === 'pin_requested' ? 'account.pin_requested' : 'auth.sign_in_failed';
+  if (result !== 'pin_requested') return 'auth.sign_in_failed';
+  return method === 'reset_link' ? 'account.reset_requested' : 'account.pin_requested';
 };
 
 /** The same attempt on the audit trail (owner, 13 Dec 2026: sign-ins, failed ones too, beside every other action), on
@@ -234,7 +238,7 @@ const auditActionOf = (result: LoginResult): string => {
 export function signInAudit(e: { userId: string | null; email: string; result: LoginResult; method: LoginMethod }) {
   const email = e.email.trim().toLowerCase().slice(0, 200);
   return {
-    actorId: e.userId, actorLabel: email || 'unknown', action: auditActionOf(e.result),
+    actorId: e.userId, actorLabel: email || 'unknown', action: auditActionOf(e.result, e.method),
     entityTable: 'users', entityId: e.userId ?? `email:${email}`, after: { result: e.result, method: e.method }, source: 'sign_in',
   };
 }

@@ -55,6 +55,7 @@ import { actionsEnabled, catalogSwitches, changeReady, mcpActionsReady, writeKin
 import { scmEngineConfigured } from './scmEngine';
 import { AnswerCache, QUICK_OUTPUT_SCHEMA, STRUCTURED_TOOLS, cacheKey, noAccessText, parseQuickText, readToolAllowed, withLinksAndRm } from './mcpVisibility';
 import { MORE_TOOLS, runMoreTool } from './mcpMoreTools';
+import { checkReadAlarm, sizeOf } from './mcpReadAlarm';
 import { CONTS4_TOOLS, runConts4Tool } from './mcpConts4Tools';
 import { GET_DOCUMENT_TOOLS, runGetDocumentTool } from './mcpGetDocumentTools';
 import { AUDIT_TRAIL_TOOLS, runAuditTrailTool } from './mcpAuditTrailTool';
@@ -531,7 +532,8 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
   if (ckey && !note.startsWith('cached') && !result.isError && status === 200) answerCache.set(ckey, { result, target, note });
   if (STRUCTURED_TOOLS.has(name) && !result.isError) result = structured(name, result, originOf(request));
   result = finishResult(name, result, await seesForToken(env, token));
-  waitUntil(logCall(env, { logId, tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note, ms: Date.now() - t0 }));
+  waitUntil(logCall(env, { logId, tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note, ms: Date.now() - t0, size: sizeOf(result.content) })
+    .then(() => checkReadAlarm(env, { id: id.user.id, fullName: id.user.fullName })));
   return result;
 }
 

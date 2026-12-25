@@ -29,7 +29,7 @@ import { serverFault } from './mcpRedact';
 import { type DryRunResult, type PlanChange, planDeletes, planFields, planLines, planRefusal } from './mcpPreview';
 import { WRITE_OVERRIDES } from './mcpWriteOverrides';
 import { cardRecord, shownChanges } from './mcpCard';
-import type { RemovalRule } from './mcpOpenActions';
+import { SIGN_IN_FIELD_REASON, neverFields, type RemovalRule } from './mcpOpenActions';
 import { removalCard, removalGoneRefusal, removalRefusal, removalSetCard, removalSummaryLines, type RemovalCard } from './mcpRemoval';
 import { secretBodyRefusal, secretNoun, typedSecretRefusal, withTypedSecret } from './mcpTypedSecret';
 import {
@@ -359,6 +359,7 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   const off = switchRefusal(e, tier, sw);
   if (off) return no(403, target0, off);
 
+  if (isObj(changes) && neverFields(e.method, e.path).some(k => k in changes)) return no(403, target0, `Not proposed: ${SIGN_IN_FIELD_REASON}`);
   if (!bodyAllowed(e, changes)) {
     const allowed = Array.isArray(e.body) ? e.body.join(', ') || 'none' : e.body;
     return no(400, target0, `Not allowed: this action takes only these fields: ${allowed}.`);

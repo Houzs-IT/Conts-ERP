@@ -2,13 +2,14 @@ import { type Env, one, json, fail } from '../../_lib/db';
 import { verifyPassword, securitySettings } from '../../_lib/auth';
 import { doorFor, doorRefusal } from '../../_lib/door';
 import { addressRefusal, logLogin, signChallenge, twoFactorAvailable, twoFactorTables } from '../../_lib/twoFactor';
-import { completeSignIn, countFailure, lockedMessage, type SignInUser } from '../../_lib/signIn';
+import { completeSignIn, takeTry, tryFailed, tryReleased, type SignInUser } from '../../_lib/signIn';
 import { PIN_ROLES, employeeIdOf, hasEmployeeIds } from '../../_lib/fieldPin';
 
 /**
  * POST /api/auth/login-pin { employeeId, pin } — the field app's sign-in for cleaners and technicians given app access
- * on HR > Employees. "1", "001" and "EMP-001" all mean EMP-001. Same locks and records as POST /api/auth/login: wrong PINs
- * count towards the account's lock and the connection's limit, so six digits are never open to unlimited guessing.
+ * on HR > Employees. "1", "001" and "EMP-001" all mean EMP-001. Same records as POST /api/auth/login. Wrong
+ * PINs stop the connection they came from, and only many more lock the account (functions/_lib/pinLock.ts), so six digits
+ * are never open to unlimited guessing and a stranger cannot lock the workers out.
  */
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const busy = await addressRefusal(env, request);
@@ -28,30 +29,36 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
        FROM users WHERE employee_id = ? AND role IN (${PIN_ROLES.map(() => '?').join(', ')}) LIMIT 1`, employeeId, ...PIN_ROLES)
     : null;
 
-  // Same response shape and timing whether or not the account exists.
-  const ok = user ? await verifyPassword(pin, user.password_hash) : false;
-  const wrong = `Wrong employee ID or PIN. ${settings.maxAttempts} wrong tries lock the account for ${settings.lockoutMinutes} minutes.`;
+  const turn = user ? await takeTry(env, request, settings, user) : null;
+  // The same answer and the same work whether or not the account exists: verifyPassword does its rounds for null too.
+  const ok = await verifyPassword(pin, user?.password_hash);
+  const wrong = `Wrong employee ID or PIN. ${settings.maxAttempts} wrong tries stop sign-in from this connection for ${settings.lockoutMinutes} minutes.`;
 
-  if (user?.locked_until && new Date(user.locked_until) > new Date()) {
+  if (user && turn?.refusal) {
     await logLogin(env, request, { userId: user.id, email: tried, result: 'locked', method: 'pin' });
-    return fail('ACCOUNT_LOCKED', lockedMessage(settings, user.locked_until), 423);
+    return fail('ACCOUNT_LOCKED', turn.refusal, 423);
   }
 
   if (!user || !ok) {
-    if (user) await countFailure(env, settings, user);
+    if (user && turn) await tryFailed(env, settings, user.id, turn);
     await logLogin(env, request, { userId: user?.id ?? null, email: tried, result: 'wrong_password', method: 'pin' });
     return fail('INVALID_CREDENTIALS', wrong, 401);
   }
 
   if (!user.is_active) {
+    await tryReleased(env, user.id);
     await logLogin(env, request, { userId: user.id, email: tried, result: 'inactive', method: 'pin' });
     return fail('ACCOUNT_INACTIVE', 'This account is switched off. Ask the office to switch it back on.', 403);
   }
 
   const refusal = doorRefusal(doorFor(request), user.role);
-  if (refusal) return fail('WRONG_DOOR', refusal, 403);
+  if (refusal) {
+    await tryReleased(env, user.id);
+    return fail('WRONG_DOOR', refusal, 403);
+  }
 
   if (user.totp_enabled_at) {
+    await tryReleased(env, user.id);
     return json({ twoStep: true, challenge: await signChallenge(env, user.id), backupOnly: !twoFactorAvailable(env) },
       200, { 'cache-control': 'no-store' });
   }

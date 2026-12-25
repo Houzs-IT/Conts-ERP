@@ -1,3 +1,4 @@
+import { mayOpenFile } from '../../_lib/fileAccess';
 import { type Env, all, one, json, fail, mytToday } from '../../_lib/db';
 import { purposeReady } from '../../_lib/unitPurpose';
 import { requireSession } from '../../_lib/auth';
@@ -275,7 +276,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     })),
     // The unit's cover: its newest photo added on the Units screen, not a photo from a cleaning or repair job.
     coverPhotoId: documents.find(d => d.kind === 'photo' && !d.maintenance_id && !d.task_id && String(d.mime_type).startsWith('image/'))?.id ?? null,
-    documents: documents.map(d => ({
+    // Only what this person can open (the download applies the same rule).
+    documents: documents.filter(d => session.role === 'owner' || session.role === 'management' || mayOpenFile(session.levels ?? {}, { ...d, unit_id: unitId })).map(d => ({
       id: d.id, name: d.file_name, kind: d.kind, sizeLabel: sizeLabel(d.file_name, Number(d.byte_size)), updatedAt: d.created_at,
       mimeType: d.mime_type, byteSize: Number(d.byte_size),
     })),

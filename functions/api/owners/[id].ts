@@ -1,5 +1,6 @@
 import { type Env, one, run, json, fail, audit, nowIso } from '../../_lib/db';
-import { requireSession } from '../../_lib/auth';
+import { requireSession, cancelResetLinks, revokeSessions } from '../../_lib/auth';
+import { notify } from '../../_lib/notify';
 import { MASK } from '../../_lib/properties';
 import { checkEmail, checkPhone } from '../../_lib/validate';
 import { DETAIL_TEXT, cleanText, ownerDetailsReady } from '../../_lib/ownerDetails';
@@ -90,6 +91,8 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
       if (v === null) fields.email = 'Email does not look right. Check it, or leave it blank.';
       else if (!fields.email && v.toLowerCase() !== String(owner.email ?? '').toLowerCase()) {
         if (v && await one(env, 'SELECT 1 AS x FROM owners WHERE lower(email) = lower(?) AND id <> ?', v, id)) fields.email = 'Another owner already uses that email address.';
+        // With a portal login this is also the sign-in email, where a reset link goes: management only.
+        else if (owner.user_id && session.role !== 'management') fields.email = 'This owner signs in to the portal with this email. Ask management to change it.';
         // The portal sign-in follows the owner's email (below), so it must be free among the logins too.
         else if (v && owner.user_id && await one(env, 'SELECT 1 AS x FROM users WHERE lower(email) = lower(?) AND id <> ?', v, owner.user_id)) fields.email = 'Another account already signs in with that email address.';
         // email is NOT NULL on owners: no email is stored as ''.
@@ -122,6 +125,16 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (typeof after.email === 'string' && after.email && owner.user_id) {
     await run(env, "UPDATE users SET email = ? WHERE id = ? AND role = 'owner'", after.email, owner.user_id);
     await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'user.email_follows_owner', entityTable: 'users', entityId: owner.user_id, before: { email: before.email ?? null }, after: { email: after.email } });
+    // Whoever held the old address is out, and is told: links sent there and open sessions end.
+    await cancelResetLinks(env, owner.user_id);
+    await revokeSessions(env, owner.user_id);
+    if (before.email) {
+      await notify(env, {
+        template: 'account.email_changed', recipient: String(before.email), channel: 'email', subject: 'Your owner portal sign-in email was changed',
+        body: 'The email you use to sign in to the owner portal of The Conts was changed just now, and this address no longer opens it. If you did not ask for this, contact The Conts.',
+        entityTable: 'users', entityId: owner.user_id, idempotencyKey: crypto.randomUUID(), urgent: true,
+      }).catch(() => {});
+    }
   }
   return json({ ok: true, changed: true, ...(ignored.length ? { ignored } : {}), ...('defaultManagementFeePct' in after ? { defaultManagementFeePct: after.defaultManagementFeePct } : {}) });
 };

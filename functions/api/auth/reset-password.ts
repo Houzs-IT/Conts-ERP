@@ -1,6 +1,6 @@
-import { type Env, one, run, json, fail, nowIso, audit } from '../../_lib/db';
+import { type Env, one, run, json, fail, nowIso, audit, transaction } from '../../_lib/db';
 import { endEngineAccess } from '../../_lib/engineAccessEnd';
-import { signSession, cookie, hashPassword, sessionLimits, securitySettings, revokeSessions, startSession } from '../../_lib/auth';
+import { signSession, cookie, hashPassword, sessionLimits, securitySettings, revokeSessions, startSession, cancelResetLinks } from '../../_lib/auth';
 import { logLogin, signChallenge, twoFactorAvailable, twoFactorTables } from '../../_lib/twoFactor';
 import { doorFor, doorRefusal, hasViewAsHere, homeFor } from '../../_lib/door';
 import { placeOf } from '../../_lib/userSide';
@@ -81,16 +81,22 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (problem) return fail('VALIDATION', isPinAccount ? 'The PIN does not meet the rules.' : 'Password does not meet the requirements.', 422, { password: problem });
 
   const newHash = await hashPassword(password);
-  await run(env,
-    'UPDATE users SET password_hash = ?, must_change_password = 0, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?',
-    newHash, nowIso(), user.id);
+  // The link is marked used in the same step that checks it is not, before the password changes: opened twice at once,
+  // it works once. Marked rather than deleted, so a repeat click gets the same clear answer, not a confusing 404.
+  const isMine = await transaction(env, async tx => {
+    const claimed = await one(tx, 'UPDATE password_reset_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL RETURNING token_hash', nowIso(), hash);
+    if (!claimed) return false;
+    await run(tx,
+      'UPDATE users SET password_hash = ?, must_change_password = 0, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?',
+      newHash, nowIso(), user.id);
+    await cancelResetLinks(tx, user.id);
+    return true;
+  });
+  if (!isMine) return fail('INVALID_TOKEN', 'This reset link is invalid or has expired. Request a new one.', 400);
   // Every session from before the reset ends; the one issued below is newer, so it is kept.
   await revokeSessions(env, user.id);
   // And the supply chain engine's (DC-02): the reset may be someone locking out whoever had the old password.
   await endEngineAccess(env, user.id);
-  // Marked spent rather than deleted: a repeat click of the same link then gets the
-  // same clear "expired, request a new one" answer instead of a confusing 404.
-  await run(env, 'UPDATE password_reset_tokens SET used_at = ? WHERE token_hash = ?', nowIso(), hash);
   await clearPinRequest(env, user.id);
 
   await audit(env, {

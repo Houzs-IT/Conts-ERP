@@ -1,5 +1,5 @@
 import { type Env, one, run, json, fail, audit, nowIso, transaction } from './db';
-import { type Session, hashPassword, revokeSessions } from './auth';
+import { type Session, cancelResetLinks, hashPassword, revokeSessions } from './auth';
 import { can, roleForKind } from './access';
 import { NO_EMAIL_DOMAIN, PIN_ROLES, RENOVATION_WORKER_POSITION, employeeIdFor, hasEmployeeIds, hasRealEmail, tempPin } from './fieldPin';
 import { clearPinRequest } from './pinRequests';
@@ -59,6 +59,7 @@ async function grantFieldLogin(env: Env, session: Session, list: WorkerList, id:
     employeeId = u.employee_id ?? await nextId();
     await run(env, 'UPDATE users SET employee_id = ?, password_hash = ?, must_change_password = 1, failed_attempts = 0, locked_until = NULL, is_active = 1, updated_at = ? WHERE id = ?',
       employeeId, hash, now, userId);
+    await cancelResetLinks(env, userId);
     await revokeSessions(env, userId);
     await clearPinRequest(env, userId);
   } else {
@@ -109,7 +110,8 @@ const ROSTER_OF_KIND: Record<FieldKind, 'cleaners' | 'technicians'> = { cleaning
 export interface NewFieldPerson { kind: FieldKind; fullName: string; phone: string | null; positionId: string; positionName: string; managerId: string | null }
 
 class FieldGrantRefused extends Error {
-  constructor(readonly refusal: Response) { super('field login refused'); }
+  readonly refusal: Response;
+  constructor(refusal: Response) { super('field login refused'); this.refusal = refusal; }
 }
 
 export async function addFieldPerson(env: Env, session: Session, person: NewFieldPerson): Promise<Response> {

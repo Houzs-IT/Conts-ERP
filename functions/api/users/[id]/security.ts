@@ -1,5 +1,5 @@
 import { type Env, one, run, json, fail, audit, nowIso } from '../../../_lib/db';
-import { requireSession, revokeSessions, sendPasswordReset, hashPassword } from '../../../_lib/auth';
+import { requireSession, revokeSessions, sendPasswordReset, hashPassword, cancelResetLinks } from '../../../_lib/auth';
 import { doorFor } from '../../../_lib/door';
 import { twoFactorTables } from '../../../_lib/twoFactor';
 import { signsInWithPin, tempPin } from '../../../_lib/fieldPin';
@@ -35,6 +35,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const user = await one<{ id: string; email: string; full_name: string; role: string; is_active: number }>(
     env, 'SELECT id, email, full_name, role, is_active FROM users WHERE id = ?', id);
   if (!user) return fail('NOT_FOUND', 'That account no longer exists.', 404);
+  // A temporary password is a way into the account, so management never sets one for another management account, as with
+  // a reset link (reset-link.ts; owner, 24 Nov 2026). The emailed link goes to the person themselves.
+  if (action === 'temp_password' && user.role === 'management') {
+    return fail('FORBIDDEN', 'You cannot reset the password of another management account. Email them a reset link instead.', 403);
+  }
   if (!user.is_active && action !== 'revoke_sessions') return fail('VALIDATION', 'Reactivate the account first.', 422);
 
   let result: Record<string, unknown> = { ok: true };
@@ -50,6 +55,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     const temp = (await signsInWithPin(env, id)) ? tempPin() : tempPassword();
     await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 1, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?',
       await hashPassword(temp), nowIso(), id);
+    await cancelResetLinks(env, id);
     await clearPinRequest(env, id);
     const revoked = await revokeSessions(env, id);
     result = { tempPassword: temp, signedOut: revoked };

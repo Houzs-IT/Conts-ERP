@@ -119,6 +119,23 @@ export const MUST_NEVER_OPEN: ReadonlyArray<readonly [string, string]> = [
   ['/api/guests/:id/reveal', 'It reveals a full identity number: the AI Connector never carries an ID, card or bank number.'],
 ];
 
+/**
+ * The red line for one FIELD of a route that is otherwise open: the address an account signs in with. Whoever holds that
+ * address can choose a new password for the account, so it is as closed as the password itself. The rest of the route
+ * stays open. Taken out of the entry's field list when the catalog loads and refused on the request itself
+ * (mcpCatalog.ts bodyAllowed), so no data file, rule, switch or approval brings it back.
+ */
+export const SIGN_IN_FIELD_REASON = 'The email a person signs in with is never changed through an AI app, whatever the settings say. A manager changes it in the ERP, on Users and roles.';
+export const NEVER_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  'PATCH /api/users/:id': ['email'],
+  // An owner's portal sign-in follows the email on the owner's record.
+  'PATCH /api/owners/:id': ['email'],
+  // A field worker's sign-in email is saved with their employee record.
+  'PUT /api/employees': ['email'],
+};
+/** The fields of a route no AI app may send (none for most). */
+export const neverFields = (method: string, path: string): readonly string[] => NEVER_FIELDS[`${method.toUpperCase()} ${path}`] ?? [];
+
 const under = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
 
 /** Why `path` is on the red line, or null. Takes a route pattern or a real address. */

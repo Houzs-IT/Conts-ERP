@@ -48,6 +48,27 @@ test('the red line can never be opened, by a rule, an override or a permit', () 
   for (const e of C.CATALOG) if (O.mustNeverOpen(e.path)) assert.equal(e.tier, 'excluded', `${e.method} ${e.path}`);
 });
 
+test('the email a person signs in with is on the red line, on every route that saves one', async () => {
+  for (const [key, fields] of Object.entries(O.NEVER_FIELDS)) {
+    const [method, path] = key.split(' ');
+    // Whatever the data file lists, "any" included, the field is out and the request itself is refused.
+    for (const body of [[...fields, 'fullName'], 'any']) {
+      const e = C.applyWriteRules({ id: 'zz_never', module: 'system', tier: 'high', summary: 'ZZTEST', need: [], read: '/api/users', method, path, body });
+      for (const f of fields) {
+        if (Array.isArray(e.body)) assert.ok(!e.body.includes(f), `${key} ${f}`);
+        assert.equal(C.bodyAllowed({ ...e, body }, { [f]: 'zztest@example.test' }), false, `${key} ${f}`);
+      }
+    }
+  }
+  const e = C.catalogEntry('users_update');
+  assert.equal(e.tier, 'high', 'the rest of the account stays open');
+  assert.ok(e.body.includes('fullName') && !e.body.includes('email'));
+  const deps = { ready: async () => true, switches: async () => ALL_ON, can: async () => true, read: async () => { throw new Error('refused before any read'); } };
+  const r = await X.proposeChange(deps, { action_id: 'users_update', target: { id: 'ZZTEST-U1' }, changes: { fullName: 'ZZTEST', email: 'zztest@example.test' } });
+  assert.equal(r.ok, false);
+  assert.ok(r.message.includes(O.SIGN_IN_FIELD_REASON), r.message);
+});
+
 test('every opened route says why, is high, and is never on one confirm from the chat', () => {
   const open = C.CATALOG.filter(e => e.open);
   assert.ok(open.length >= 100, `only ${open.length} opened`);

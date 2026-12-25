@@ -1,7 +1,7 @@
 import { type Env, one, run, fail } from '../../_lib/db';
 import { securitySettings } from '../../_lib/auth';
 import { addressRefusal, decryptSecret, logLogin, matchTotp, readChallenge, twoFactorTables, useBackupCode } from '../../_lib/twoFactor';
-import { completeSignIn, countFailure, lockedMessage, type SignInUser } from '../../_lib/signIn';
+import { completeSignIn, takeTry, tryFailed, tryReleased, lockedMessage, type SignInUser } from '../../_lib/signIn';
 
 /**
  * POST /api/auth/login-2fa { challenge, code }
@@ -24,9 +24,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
      FROM users WHERE id = ?`, userId);
   if (!user || !user.is_active || !user.totp_enabled_at) return fail('CHALLENGE_EXPIRED', 'This sign-in took too long. Enter your email and password again.', 401);
 
-  if (user.locked_until && new Date(user.locked_until) > new Date()) {
+  const turn = await takeTry(env, request, settings, user);
+  if (turn.refusal) {
     await logLogin(env, request, { userId: user.id, email: user.email, result: 'locked', method: 'totp' });
-    return fail('ACCOUNT_LOCKED', lockedMessage(settings, user.locked_until), 423);
+    return fail('ACCOUNT_LOCKED', turn.refusal, 423);
   }
 
   const digits = code.replace(/\s+/g, '');
@@ -39,6 +40,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
     if (!secret) {
       // The server key is missing or changed: no authenticator code can be checked, only backup codes.
+      await tryReleased(env, user.id);
       await logLogin(env, request, { userId: user.id, email: user.email, result: '2fa_failed', method: 'totp' });
       return fail('TOTP_UNAVAILABLE', 'Authenticator codes cannot be checked right now. Use one of your backup codes, or ask management to reset your two-step sign-in.', 503);
     }
@@ -46,7 +48,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return completeSignIn(env, request, user, settings, 'backup_code');
   }
 
-  const locked = await countFailure(env, settings, user);
+  const locked = await tryFailed(env, settings, user.id, turn);
   await logLogin(env, request, { userId: user.id, email: user.email, result: locked ? 'locked' : '2fa_failed', method: /^\d{6}$/.test(digits) ? 'totp' : 'backup_code' });
   if (locked) return fail('ACCOUNT_LOCKED', `Too many wrong codes. ${lockedMessage(settings, new Date(Date.now() + settings.lockoutMinutes * 60000).toISOString())}`, 423);
   return fail('INVALID_CODE', 'That code is not right. Codes change every 30 seconds; enter the one showing now, or a backup code.', 401);

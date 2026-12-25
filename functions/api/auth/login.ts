@@ -2,7 +2,7 @@ import { type Env, one, json, fail } from '../../_lib/db';
 import { verifyPassword, securitySettings } from '../../_lib/auth';
 import { doorFor, doorRefusal } from '../../_lib/door';
 import { addressRefusal, logLogin, signChallenge, twoFactorAvailable, twoFactorTables } from '../../_lib/twoFactor';
-import { completeSignIn, countFailure, lockedMessage, type SignInUser } from '../../_lib/signIn';
+import { completeSignIn, takeTry, tryFailed, tryReleased, type SignInUser } from '../../_lib/signIn';
 import { PIN_ROLES } from '../../_lib/fieldPin';
 
 /**
@@ -24,38 +24,45 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     `SELECT id, email, full_name, password_hash, role, must_change_password, failed_attempts, locked_until, is_active${totp ? ', totp_enabled_at' : ''}
      FROM users WHERE email = ? LIMIT 1`, address);
 
-  // Same response shape and timing whether or not the account exists.
-  const ok = user ? await verifyPassword(password, user.password_hash) : false;
+  const turn = user ? await takeTry(env, request, settings, user) : null;
+  // The same answer and the same work whether or not the account exists: verifyPassword does its rounds for null too.
+  const ok = await verifyPassword(password, user?.password_hash);
 
-  if (user?.locked_until && new Date(user.locked_until) > new Date()) {
+  if (user && turn?.refusal) {
     await logLogin(env, request, { userId: user.id, email: address, result: 'locked', method: 'password' });
-    return fail('ACCOUNT_LOCKED', lockedMessage(settings, user.locked_until), 423);
+    return fail('ACCOUNT_LOCKED', turn.refusal, 423);
   }
 
   // The PIN sits in password_hash, so without this a field worker's real email plus their PIN would open this door too.
   if (user && ok && PIN_ROLES.includes(user.role)) {
+    await tryReleased(env, user.id);
     await logLogin(env, request, { userId: user.id, email: address, result: 'wrong_password', method: 'password' });
     return fail('PIN_SIGN_IN', 'This account signs in with an employee ID and PIN. Open /portal on your phone to sign in.', 403);
   }
 
   if (!user || !ok) {
-    if (user) await countFailure(env, settings, user);
+    if (user && turn) await tryFailed(env, settings, user.id, turn);
     await logLogin(env, request, { userId: user?.id ?? null, email: address, result: 'wrong_password', method: 'password' });
     return fail('INVALID_CREDENTIALS', `Invalid email or password. ${settings.maxAttempts} failed attempts lock the account for ${settings.lockoutMinutes} minutes.`, 401);
   }
 
   if (!user.is_active) {
+    await tryReleased(env, user.id);
     await logLogin(env, request, { userId: user.id, email: address, result: 'inactive', method: 'password' });
     return fail('ACCOUNT_INACTIVE', 'This account is inactive. Ask an administrator to reactivate it.', 403);
   }
 
   // Checked after the password, so a wrong door never reveals which accounts exist.
   const refusal = doorRefusal(doorFor(request), user.role);
-  if (refusal) return fail('WRONG_DOOR', refusal, 403);
+  if (refusal) {
+    await tryReleased(env, user.id);
+    return fail('WRONG_DOOR', refusal, 403);
+  }
 
   // Failed attempts are not cleared here: the code step counts towards the same lock, so a known password
   // does not buy unlimited guesses at the code.
   if (user.totp_enabled_at) {
+    await tryReleased(env, user.id);
     return json({
       twoStep: true,
       challenge: await signChallenge(env, user.id),

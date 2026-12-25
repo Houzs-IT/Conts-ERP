@@ -1,7 +1,8 @@
 import { type Env, one, run, json, fail, nowIso } from '../../_lib/db';
 import { securitySettings, timingSafeEqualStr, verifyPassword } from '../../_lib/auth';
-import { addressRefusal, decryptSecret, logLogin, matchTotp, readChallenge, signChallenge, twoFactorTables, useBackupCode } from '../../_lib/twoFactor';
-import { countFailure, lockedMessage } from '../../_lib/signIn';
+import { CONNECT_FAILURE_LIMIT, addressRefusal, decryptSecret, logLogin, matchTotp, readChallenge, signChallenge, twoFactorTables, useBackupCode } from '../../_lib/twoFactor';
+import { takeTry, tryFailed, tryReleased } from '../../_lib/signIn';
+import { PIN_ROLES } from '../../_lib/fieldPin';
 
 /**
  * POST /api/connect/verify-login — Houzs Connect (the company chat) checks a Conts account here, so Conts staff
@@ -13,15 +14,24 @@ import { countFailure, lockedMessage } from '../../_lib/signIn';
  *
  * The same rules as signing in here: wrong passwords and codes count towards the same lock, a locked or inactive
  * account is refused, two-step sign-in is asked for, and every attempt is in login_events. No Conts session is
- * made; Connect keeps its own.
+ * made; Connect keeps its own. Office staff only: an owner is a customer, a field worker signs in with a PIN, and a
+ * temporary password is changed here first (notForConnect).
  */
 type Account = {
   id: string; email: string; full_name: string; password_hash: string; role: string;
-  failed_attempts: number; locked_until: string | null; is_active: number;
+  failed_attempts: number; locked_until: string | null; is_active: number; must_change_password: number;
   totp_enabled_at?: string | null; totp_secret?: string | null; totp_last_step?: number | null;
 };
 
 const person = (u: Account) => ({ ok: true, user: { email: u.email, name: u.full_name, role: u.role } });
+
+/** Why this account does not open the company chat, though its password is right. */
+function notForConnect(u: Account): Response | null {
+  if (u.role === 'owner') return fail('FORBIDDEN', 'An owner portal account cannot sign in to Houzs Connect.', 403);
+  if (PIN_ROLES.includes(u.role)) return fail('PIN_SIGN_IN', 'This Conts account signs in with an employee ID and PIN, and cannot be used here.', 403);
+  if (u.must_change_password) return fail('PASSWORD_CHANGE_REQUIRED', 'Sign in to Conts ERP first and choose your own password. Then sign in here with it.', 403);
+  return null;
+}
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   // The key is checked before anything about an account is said.
@@ -29,12 +39,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const given = (request.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
   if (!key || !given || !timingSafeEqualStr(given, key)) return fail('UNAUTHENTICATED', 'Not allowed.', 401);
 
-  const busy = await addressRefusal(env, request);
+  const busy = await addressRefusal(env, request, CONNECT_FAILURE_LIMIT);
   if (busy) return fail('TOO_MANY_ATTEMPTS', busy, 429);
   const body = await request.json<{ email?: string; password?: string; challenge?: string; code?: string }>().catch(() => null);
   const settings = await securitySettings(env);
   const totp = await twoFactorTables(env);
-  const columns = `id, email, full_name, password_hash, role, failed_attempts, locked_until, is_active${totp ? ', totp_enabled_at, totp_secret, totp_last_step' : ''}`;
+  const columns = `id, email, full_name, password_hash, role, failed_attempts, locked_until, is_active, must_change_password${totp ? ', totp_enabled_at, totp_secret, totp_last_step' : ''}`;
 
   const passed = async (u: Account, method: 'password' | 'totp' | 'backup_code') => {
     await run(env, 'UPDATE users SET failed_attempts = 0, locked_until = NULL, last_login_at = ? WHERE id = ?', nowIso(), u.id);
@@ -47,9 +57,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const userId = await readChallenge(env, body.challenge);
     const u = userId && totp ? await one<Account>(env, `SELECT ${columns} FROM users WHERE id = ?`, userId) : null;
     if (!u || !u.is_active || !u.totp_enabled_at) return fail('CHALLENGE_EXPIRED', 'This sign-in took too long. Enter your email and password again.', 401);
-    if (u.locked_until && new Date(u.locked_until) > new Date()) return fail('ACCOUNT_LOCKED', lockedMessage(settings, u.locked_until), 423);
+    const refusedHere = notForConnect(u);
+    if (refusedHere) return refusedHere;
     const code = String(body.code ?? '').trim();
     if (!code) return fail('VALIDATION', 'Enter the code from your authenticator app, or a backup code.', 422);
+    const turn = await takeTry(env, request, settings, u);
+    if (turn.refusal) return fail('ACCOUNT_LOCKED', turn.refusal, 423);
     const digits = code.replace(/\s+/g, '');
     if (/^\d{6}$/.test(digits)) {
       const secret = await decryptSecret(env, u.totp_secret ?? null);
@@ -61,7 +74,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     } else if (await useBackupCode(env, u.id, code)) {
       return passed(u, 'backup_code');
     }
-    const locked = await countFailure(env, settings, u);
+    const locked = await tryFailed(env, settings, u.id, turn);
     await logLogin(env, request, { userId: u.id, email: u.email, result: locked ? 'locked' : '2fa_failed', method: /^\d{6}$/.test(digits) ? 'totp' : 'backup_code' });
     return fail('INVALID_CODE', 'That code is not right. Enter the one showing now in your authenticator app, or a backup code.', 401);
   }
@@ -71,20 +84,25 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const password = String(body?.password ?? '');
   if (!address || !password) return fail('VALIDATION', 'Enter your email and password.', 422);
   const u = await one<Account>(env, `SELECT ${columns} FROM users WHERE email = ? LIMIT 1`, address);
-  const ok = u ? await verifyPassword(password, u.password_hash) : false;
-  if (u?.locked_until && new Date(u.locked_until) > new Date()) {
+  const turn = u ? await takeTry(env, request, settings, u) : null;
+  const ok = await verifyPassword(password, u?.password_hash); // the same work with no such account
+  if (u && turn?.refusal) {
     await logLogin(env, request, { userId: u.id, email: address, result: 'locked', method: 'password' });
-    return fail('ACCOUNT_LOCKED', lockedMessage(settings, u.locked_until), 423);
+    return fail('ACCOUNT_LOCKED', turn.refusal, 423);
   }
   if (!u || !ok) {
-    if (u) await countFailure(env, settings, u);
+    if (u && turn) await tryFailed(env, settings, u.id, turn);
     await logLogin(env, request, { userId: u?.id ?? null, email: address, result: 'wrong_password', method: 'password' });
     return fail('INVALID_CREDENTIALS', 'Wrong email or password.', 401);
   }
   if (!u.is_active) {
+    await tryReleased(env, u.id);
     await logLogin(env, request, { userId: u.id, email: address, result: 'inactive', method: 'password' });
     return fail('ACCOUNT_INACTIVE', 'This Conts account is inactive.', 403);
   }
+  const refusedHere = notForConnect(u);
+  if (refusedHere || u.totp_enabled_at) await tryReleased(env, u.id);
+  if (refusedHere) return refusedHere;
   if (u.totp_enabled_at) return json({ twoStep: true, challenge: await signChallenge(env, u.id) }, 200, { 'cache-control': 'no-store' });
   return passed(u, 'password');
 };

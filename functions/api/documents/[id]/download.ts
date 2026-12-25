@@ -2,17 +2,18 @@ import { type Env, one, fail } from '../../../_lib/db';
 import { isOnTask } from '../../../_lib/taskCleaners';
 import { requireSession, isFieldRole } from '../../../_lib/auth';
 import { levelsFor, type Actor } from '../../../_lib/access';
+import { hasJobInvoices } from '../../../_lib/jobProfit';
 import { isAssignee, pickableFor } from '../../../_lib/maintenance';
 import { VISIBLE } from '../../../_lib/ownerScope';
+import { mayOpenFile } from '../../../_lib/fileAccess';
 
 const INLINE_TYPES = /^(?:image\/(?:png|jpe?g|gif|webp|heic|heif|avif)|video\/(?:mp4|quicktime|webm)|application\/pdf)$/;
 
-interface Doc { storage_key: string; mime_type: string; file_name: string; unit_id: string | null; owner_id: string | null; task_id: string | null; maintenance_id: string | null; visible_to_owner: number | boolean; uploaded_by: string | null }
+interface Doc { kind: string; storage_key: string; mime_type: string; file_name: string; unit_id: string | null; owner_id: string | null; task_id: string | null; maintenance_id: string | null; visible_to_owner: number | boolean; uploaded_by: string | null }
 
 /** Whether this person may open the file: the file's own record decides, not knowing its id. An owner gets only
  *  files staff marked visible to them and the receipts of bills on their own final statements; a housekeeper or technician only files on their own jobs (and a technician the photos of a repair nobody has yet); desk roles need
- *  access to the area the file belongs to (a unit's or a job's files: Properties or Operations; an owner's own
- *  papers and receipts: Owners or Finance). */
+ *  an area that opens that kind of file (functions/_lib/fileAccess.ts), or to have added it themselves. */
 async function mayOpen(env: Env, s: Actor, d: Doc, id: string): Promise<boolean> {
   if (s.role === 'management') return true;
   if (s.role === 'owner') {
@@ -39,13 +40,16 @@ async function mayOpen(env: Env, s: Actor, d: Doc, id: string): Promise<boolean>
     return false;
   }
   const lv = await levelsFor(env, s);
-  if (d.unit_id || d.task_id || d.maintenance_id) {
-    if (lv.properties !== 'none' || lv.operations !== 'none') return true;
-    // A listed unit's photo stays readable with Performance, which sales staff have (it was the Owner Showcase's card).
-    return lv.performance !== 'none' && !!d.unit_id && !d.task_id && !d.maintenance_id && d.mime_type.startsWith('image/')
-      && !!(await one(env, "SELECT 1 AS x FROM documents WHERE id = ? AND kind = 'photo'", id));
-  }
-  return lv.owners !== 'none' || lv.finance !== 'none';
+  if (d.uploaded_by === s.userId || mayOpenFile(lv, d)) return true;
+  if (!d.unit_id || d.task_id || d.maintenance_id) return false;
+  // A listed unit's photo stays readable with Performance, which sales staff have (it was the Owner Showcase's card).
+  if (d.kind === 'photo') return lv.performance !== 'none' && d.mime_type.startsWith('image/');
+  // An invoice handed in on a job (Operations > the job's money) is stored as a unit receipt: whoever sees the job opens it.
+  if (d.kind !== 'receipt' || !(await hasJobInvoices(env))) return false;
+  const job = await one<{ repair: string | null; clean: string | null }>(env, `
+    SELECT invoice_maintenance_id AS repair, invoice_task_id AS clean FROM expenses
+    WHERE receipt_document_id = ? AND (invoice_maintenance_id IS NOT NULL OR invoice_task_id IS NOT NULL) LIMIT 1`, id);
+  return !!job && mayOpenFile(lv, { kind: 'receipt', maintenance_id: job.repair, task_id: job.clean });
 }
 
 /** GET /api/documents/:id/download — stream a stored file (R2, binding MEDIA): job photos, unit contracts and
@@ -57,7 +61,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
 
   const id = String(params.id);
   const doc = await one<Doc>(env,
-    'SELECT storage_key, mime_type, file_name, unit_id, owner_id, task_id, maintenance_id, visible_to_owner, uploaded_by FROM documents WHERE id = ?', id);
+    'SELECT kind, storage_key, mime_type, file_name, unit_id, owner_id, task_id, maintenance_id, visible_to_owner, uploaded_by FROM documents WHERE id = ?', id);
   // Refused and missing answer alike, so an id cannot be used to learn that a file exists.
   if (!doc || !(await mayOpen(env, session, doc, id))) return fail('NOT_FOUND', 'That file no longer exists.', 404);
   if (!env.MEDIA) return fail('NOT_CONFIGURED', 'File download is not set up yet. Ask an administrator to enable media storage.', 501);

@@ -39,7 +39,7 @@
 import { CATALOG as RAW_CATALOG } from './mcpCatalogData';
 import { DELETE_SCAN } from './mcpDeleteScanData';
 import { WRITE_OVERRIDES, type OwnLines } from './mcpWriteOverrides';
-import { ANY_FIELDS_REASON, NO_RECORD_PAGE_REASON, UNCARDED_DELETE_REASON, isAccountRule, mustNeverOpen, openRuleFor, type RemovalRule, type SecretRule } from './mcpOpenActions';
+import { ANY_FIELDS_REASON, NO_RECORD_PAGE_REASON, UNCARDED_DELETE_REASON, isAccountRule, mustNeverOpen, neverFields, openRuleFor, type RemovalRule, type SecretRule } from './mcpOpenActions';
 import { classifyPath, pathIsCanonical } from './mcpAccess';
 
 export type Tier = 'normal' | 'high' | 'excluded';
@@ -220,7 +220,9 @@ export function deletesRowsUnallowed(method: string, path: string): boolean {
  *      override is excluded (never), with the reason, and no named tool may use it inside its own step (`internal`
  *      dropped).
  */
-export function applyWriteRules(e: CatalogEntry): CatalogEntry {
+export function applyWriteRules(raw: CatalogEntry): CatalogEntry {
+  const shut = neverFields(raw.method, raw.path);
+  const e: CatalogEntry = shut.length && Array.isArray(raw.body) ? { ...raw, body: raw.body.filter(k => !shut.includes(k)) } : raw;
   const { internal: _internal, ...rest } = e;
   const key = `${e.method} ${e.path}`;
   const never = mustNeverOpen(e.path);
@@ -373,6 +375,7 @@ export function bodyAllowed(e: CatalogEntry, body: unknown): boolean {
   if (body === undefined) return true;
   if (e.body === 'list') return Array.isArray(body);
   if (!isObj(body)) return false;
+  if (neverFields(e.method, e.path).some(k => k in body)) return false;
   if (e.body === 'any') return true;
   const keys = e.body;
   return Object.keys(body).every(k => keys.includes(k));
