@@ -537,6 +537,7 @@ export const alreadyBookedHandler = async (c: Ctx): Promise<Response> => {
 export function myClaimsRouter(source: 'session' | 'forward') {
   const r = new Hono<{ Variables: Record<string, unknown> }>();
   r.use('*', async (c, next) => { c.set('claimsSource', source); await next(); });
+  // eslint-disable-next-line no-restricted-syntax -- this router's variables are untyped; the middleware reads them by name
   r.use('*', auditWrites('claims') as never);
   r.get('/me', meHandler);
   r.get('/my-bank', myBankHandler);

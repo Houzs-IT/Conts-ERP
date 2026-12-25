@@ -64,7 +64,8 @@ export function auditWrites(area: string): MiddlewareHandler<{ Bindings: Env }> 
       const body = await bodyOf(c);
       let meta: Record<string, unknown> = { route, params, body, status };
       if (JSON.stringify(meta).length > MAX_META_CHARS) meta = { route, params, status, body: "[too large]" };
-      const entityId = params.id ?? Object.values(params)[0] ?? null;
+      const ids = Object.values(params);
+      const entityId = "id" in params ? params.id : ids.length > 0 ? ids[0] : null;
       // writeAudit, not audit(): audit() takes a missing actor from `user`, which is not the person on these routes.
       await writeAudit(c.env, {
         ...actorOf(c),
@@ -74,7 +75,7 @@ export function auditWrites(area: string): MiddlewareHandler<{ Bindings: Env }> 
         summary: `${c.req.method} ${route}`,
         meta,
         ip: clientIp(c),
-        requestId: c.get("requestId") ?? null,
+        requestId: c.get("requestId"),
       });
     } catch (e) {
       console.warn("[audit] write row skipped", e);

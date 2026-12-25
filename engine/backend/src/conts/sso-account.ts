@@ -73,7 +73,7 @@ export async function endContsAccess(env: Env, email: string): Promise<boolean> 
     )
       .bind(CONTS_ACCESS_ENDED, user.id)
       .run();
-    if (off.meta?.changes) await ssoAudit(env, "user.disable", "user", user.id, "Property OS ended this person's access", null);
+    if (off.meta.changes) await ssoAudit(env, "user.disable", "user", user.id, "Property OS ended this person's access", null);
   }
   // Cached users and signed passes first (it reads the live tokens), then the rows themselves.
   await bustUserSessions(env, user.id);
