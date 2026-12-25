@@ -39,11 +39,13 @@
  * module_overview, glossary, explain_error, onboarding, tailored to The Conts or Dream Crafter; canDo is the ERP's own
  * gate. Unanswered questions are logged (note no-guide) and listed on System > AI Connector.
  */
-import { type Env } from './db';
+import { type Env, one } from './db';
 import { MCP_INNER_HEADER, mcpInnerSecret, recallVerified, rememberVerified } from './mcpInner';
 import { SEES_NOTHING, finishResult, redactForRole, seesFrom, stripQuoted, type Sees } from './mcpRedact';
 import { classifyPath, moduleCatalog, readablePaths, redactSecrets, withholdSignInLinks, type RouteInfo } from './mcpAccess';
-import { logCall, reserveCall, type McpIdentity } from './mcpStore';
+import { feedbackReady, feedbackStore, logCall, reserveCall, type McpIdentity } from './mcpStore';
+import { clientVersionOf, errorClassOf, questionOf, reportWrongAnswer, WRONG_ANSWER_TOOL, type HubConfig, type Reporter } from './mcpWrongAnswer';
+import { companyOf } from './meetingsHub';
 import { dispatchGet } from './mcpDispatch';
 import { apiRoutes } from './apiRoutes.generated';
 import { originOf } from './mcpDiscovery';
@@ -102,7 +104,8 @@ Only when no quick answer fits: list_modules, then list_endpoints for a module, 
 Quick answers give money in RM. In erp_get replies money is in sen (RM x 100) where a field ends in Sen or is an amount. Dates are YYYY-MM-DD, Malaysia time.
 If a call says "not available to your role" or names a missing access, tell the person their account does not have access to that data.
 HELP ("how do I...", "where is...", "what does X mean", an error message): how_to {question} gives click-by-click steps with ERP links for the person's own company (The Conts' short-stay rental, or Dream Crafter's renovation); end-to-end chains (a reservation to the owner's payout, a renovation project from quotation to handover) come back as one flow. module_overview {module} explains a module; glossary {term} explains a term or abbreviation; explain_error {text} explains an ERP error message (read it off a screenshot if needed); onboarding {role} gives a new starter's first-week reading path. "Where do I open X?": where_is {thing} (sidebar path + a link that outlines the button). What a screen or button does: explain_screen. "Show me where": show_me {guide_id, step} or {path, label} returns a screenshot of The Conts' screen (test data: say so) with the button's box, the same picture with a red box drawn on it (as an attached SVG file), and the live-page link that outlines the button.
-SCREENSHOTS: when the person sends a screenshot or photo of the ERP, read the address bar (the path after the domain, e.g. /owners/payouts) and the visible button, tab and heading labels, then call explain_screen {path, visible_text: [labels]}. Explain the page from its answer, not from guesses; point at buttons by their exact label and give the link. Follow the guide's steps and labels exactly; if canDo is false, tell the person to ask their supervisor or management for the permission. Guides are in English; answer in the person's language.`;
+SCREENSHOTS: when the person sends a screenshot or photo of the ERP, read the address bar (the path after the domain, e.g. /owners/payouts) and the visible button, tab and heading labels, then call explain_screen {path, visible_text: [labels]}. Explain the page from its answer, not from guesses; point at buttons by their exact label and give the link. Follow the guide's steps and labels exactly; if canDo is false, tell the person to ask their supervisor or management for the permission. Guides are in English; answer in the person's language.
+WRONG NUMBER: when the person says a number they see in the ERP disagrees with a number you gave, call report_wrong_answer {question, mcp_value, staff_value, metric_id?, call_id?, note?} once. It files an IT request (no confirmation needed, nothing in the ERP changes); tell them the IT request number it returns. If it says IT must set the hub key, tell them exactly that.`;
 
 const RO = { readOnlyHint: true, openWorldHint: false };
 const NO_ARGS = { type: 'object', properties: {}, additionalProperties: false };
@@ -162,6 +165,7 @@ const TOOLS = [
   ...CHANGE_TOOLS,
   ...GET_DOCUMENT_TOOLS,
   ...AUDIT_TRAIL_TOOLS,
+  WRONG_ANSWER_TOOL,
   {
     name: 'search', title: 'Search the ERP',
     description: 'Find reservations (by reference, guest name or phone), guests, units, buildings, owners, maintenance and cleaning jobs, expenses and utility bills, and supply chain records, by number or name. Returns ids to open with fetch.',
@@ -382,6 +386,7 @@ function structured(name: string, r: ToolResult, origin: string): ToolResult {
 async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unknown>) => void, id: McpIdentity, token: string, name: string, args: Record<string, unknown>): Promise<ToolResult> {
   const t0 = Date.now();
   let status = 200, note = '', target = '';
+  let question: string | null = null, metricIds: string[] | null = null;
   let logId: string | null = null;
   let result: ToolResult;
   const read = (path: string, q?: Record<string, unknown>) => readValue(request, env, waitUntil, token, path, q);
@@ -423,6 +428,13 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
       note = cached.note ? `cached,${cached.note}` : 'cached';
     } else if (acted) {
       ({ result, status, note, target } = acted);
+    } else if (name === WRONG_ANSWER_TOOL.name) {
+      // Phase 2: files one hub ticket with Conts's own hub key; writes nothing in the ERP but mcp_feedback.
+      const o = await wrongAnswer(env, id, args);
+      ({ status, note, target } = o);
+      question = o.questionRedacted;
+      metricIds = o.metricIds;
+      result = o.ok && o.structured ? text(JSON.stringify({ message: o.text, ...o.structured })) : text(o.text, !o.ok);
     } else if (name === 'whoami') {
       const actions = (await mcpActionsReady(env)) && (await actionsEnabled(env));
       const sw = actions && (await writeKindsReady(env)) ? await writeSwitches(env) : null;
@@ -532,9 +544,33 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
   if (ckey && !note.startsWith('cached') && !result.isError && status === 200) answerCache.set(ckey, { result, target, note });
   if (STRUCTURED_TOOLS.has(name) && !result.isError) result = structured(name, result, originOf(request));
   result = finishResult(name, result, await seesForToken(env, token));
-  waitUntil(logCall(env, { logId, tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note, ms: Date.now() - t0, size: sizeOf(result.content) })
+  waitUntil(logCall(env, { logId, tokenId: id.tokenId, userId: id.user.id, clientId: id.clientId, tool: name, target, status, ok: !result.isError, note, ms: Date.now() - t0, size: sizeOf(result.content),
+    questionRedacted: question ?? (questionOf(args) || null), metricIds, errorClass: errorClassOf(status, !result.isError, note),
+    clientVersion: clientVersionOf(request.headers.get('user-agent')) })
     .then(() => checkReadAlarm(env, { id: id.user.id, fullName: id.user.fullName })));
   return result;
+}
+
+/** report_wrong_answer for the signed-in person: the reporter from the ERP's own user row (as meetingsHub.ts), the hub
+ *  key IT Support already uses, mcp_feedback as the local record. */
+async function wrongAnswer(env: Env, id: McpIdentity, args: Record<string, unknown>) {
+  if (!(await feedbackReady(env))) {
+    return { ok: false, status: 503, text: 'Wrong-answer reports are not set up on this ERP yet (database update 0536 is pending). Tell IT directly for now.', note: 'mcp_feedback missing', target: WRONG_ANSWER_TOOL.name, questionRedacted: questionOf(args), metricIds: null, structured: undefined };
+  }
+  const me = await one<{ email: string | null; full_name: string | null; side: string | null; department: string | null }>(env,
+    `SELECT u.email, u.full_name, CASE WHEN d.side IN ('conts','dream_crafter') THEN d.side ELSE u.side END AS side, d.name AS department
+       FROM users u LEFT JOIN departments d ON d.id = u.department_id WHERE u.id = ?`, id.user.id);
+  const reporter: Reporter = {
+    id: id.user.id, reporterId: id.user.id, name: me?.full_name || id.user.fullName || id.user.email, email: me?.email || id.user.email,
+    company: companyOf(me?.side), department: me?.department ?? null,
+  };
+  const base = (env.IT_HUB_URL ?? '').trim().replace(/\/+$/, '');
+  const key = (env.IT_HUB_API_KEY ?? '').trim();
+  const hub: HubConfig | null = base && key ? { base, key } : null;
+  return reportWrongAnswer({
+    reporter, hub, store: feedbackStore(env), fetch: (input, init) => fetch(input, init), now: new Date(), mcpVersion: SERVER_INFO.version,
+    newId: () => `mcpf_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`,
+  }, args);
 }
 
 export interface RpcReq { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> }
