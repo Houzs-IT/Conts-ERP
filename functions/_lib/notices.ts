@@ -1,7 +1,7 @@
-import { type Env, one } from './db';
+import { type Env, all, one, mytToday } from './db';
 import { numericDay, rmText } from './format';
 import { peopleWithAccess } from './access';
-import { notifyUsers, taskPeople, technicianFor } from './notify';
+import { notifyUsers, taskPeople, technicianFor, type UserNotice } from './notify';
 import { fieldVisibleSql, hasJobType, jobPlaceJoin, BUILDING_JOB_LABEL } from './maintenance';
 
 /** The notices staff get when something happens to a booking, a clean or a repair job. Every function here
@@ -14,12 +14,12 @@ export const day = (d: string) => numericDay(d.slice(0, 10));
 export const when = (iso: string) => { const t = new Date(Date.parse(iso) + 8 * 3600e3).toISOString(); return `${day(t)} ${t.slice(11, 16)}`; };
 const stay = (a: string, b: string) => `${day(a)} – ${day(b)} ${b.slice(0, 4)}`;
 
-interface Booking { id: string; channel: string; check_in: string; check_out: string; guest: string | null; unit: string }
+interface Booking { id: string; channel: string; check_in: string; check_out: string; guest: string | null; unit: string; unit_id: string }
 
 async function booking(env: Env, id: string): Promise<Booking | null> {
   try {
     return await one<Booking>(env, `
-      SELECT r.id, r.channel, r.check_in, r.check_out, g.full_name AS guest, trim(coalesce(p.name, '') || ' ' || COALESCE(NULLIF(u.unit_code, ''), u.unit_number)) AS unit
+      SELECT r.id, r.unit_id, r.channel, r.check_in, r.check_out, g.full_name AS guest, trim(coalesce(p.name, '') || ' ' || COALESCE(NULLIF(u.unit_code, ''), u.unit_number)) AS unit
       FROM reservations r JOIN units u ON u.id = r.unit_id LEFT JOIN properties p ON p.id = u.property_id LEFT JOIN guests g ON g.id = r.guest_id
       WHERE r.id = ?`, id);
   } catch { return null; }
@@ -27,8 +27,52 @@ async function booking(env: Env, id: string): Promise<Booking | null> {
 
 export type BookingEvent = 'created' | 'cancelled' | 'dates' | 'checked_out' | 'no_show';
 
+/** Those of the ids whose account is still on. */
+async function activeIds(env: Env, ids: (string | null | undefined)[]): Promise<string[]> {
+  const wanted = ids.filter((x): x is string => !!x);
+  if (!wanted.length) return [];
+  try {
+    const rows = await all<{ id: string }>(env, 'SELECT id FROM users WHERE is_active = 1 AND id IN (SELECT jsonb_array_elements_text(?::text::jsonb))', JSON.stringify(wanted));
+    return rows.map(r => r.id);
+  } catch { return wanted; }
+}
+
+/** The people on this stay's own open cleaning and repair jobs, each led to their job. */
+async function tellStayJobs(env: Env, reservationId: string, notice: UserNotice) {
+  try {
+    const cleans = await all<{ id: string }>(env, `SELECT id FROM tasks WHERE reservation_id = ? AND kind IN ('turnover','light_clean','deep_clean') AND state <> 'resolved'`, reservationId);
+    for (const t of cleans) {
+      await notifyUsers(env, await taskPeople(env, t.id), { ...notice, link: `/operations/cleaning?task=${encodeURIComponent(t.id)}`, entityTable: 'tasks', entityId: t.id });
+    }
+  } catch { /* the office is still told below */ }
+  try {
+    const repairs = await all<{ id: string; assignee_user_id: string | null; vendor_name: string | null }>(env,
+      `SELECT id, assignee_user_id, vendor_name FROM maintenance_issues WHERE reservation_id = ? AND state <> 'resolved'`, reservationId);
+    for (const m of repairs) {
+      const tech = m.assignee_user_id ? [m.assignee_user_id] : await technicianFor(env, m.vendor_name);
+      await notifyUsers(env, tech, { ...notice, link: `/operations/maintenance?id=${encodeURIComponent(m.id)}`, entityTable: 'maintenance_issues', entityId: m.id });
+    }
+  } catch { /* a database without pass key jobs has none */ }
+}
+
+/** Operations, only for a stay that starts or ends today or tomorrow. Someone who may not open Reservations is led to
+ *  Operations Today instead. */
+async function tellOffice(env: Env, days: (string | undefined)[], notice: UserNotice) {
+  const today = mytToday();
+  const tomorrow = new Date(Date.parse(today) + 864e5).toISOString().slice(0, 10);
+  if (!days.some(d => d?.slice(0, 10) === today || d?.slice(0, 10) === tomorrow)) return;
+  try {
+    const [ops, readers] = await Promise.all([peopleWithAccess(env, 'operations', 'edit'), peopleWithAccess(env, 'reservations', 'view')]);
+    const mayRead = new Set(readers.map(p => p.id));
+    await notifyUsers(env, ops.filter(p => p.kind === 'staff' && mayRead.has(p.id)).map(p => p.id), notice);
+  } catch { /* the notice below still goes */ }
+  // The same key, so whoever got the one above is not told twice.
+  await notifyUsers(env, 'ops', { ...notice, link: '/operations/today' });
+}
+
 /** A new booking, a cancellation, a date change, a no-show or a check-out. `by` is left out of the recipients.
- *  A check-out also tells whoever has the turnover clean that the unit can be cleaned now. */
+ *  A booking change goes to whoever is on that stay's jobs, and to operations only when it touches today or tomorrow.
+ *  A check-out tells the assigned cleaners that the unit can be cleaned now, and operations only when there is none. */
 export async function bookingNotice(env: Env, id: string, event: BookingEvent, by: string | null, extra: { from?: { checkIn: string; checkOut: string } } = {}) {
   const b = await booking(env, id);
   if (!b) return;
@@ -38,27 +82,36 @@ export async function bookingNotice(env: Env, id: string, event: BookingEvent, b
   const link = `/reservations/bookings?open=${encodeURIComponent(id)}`;
   const base = { link, entityTable: 'reservations', entityId: id, except: by };
   const via = CHANNEL[b.channel] ?? b.channel;
+  const change = async (notice: UserNotice) => {
+    await tellStayJobs(env, id, notice);
+    await tellOffice(env, [b.check_in, b.check_out, extra.from?.checkIn, extra.from?.checkOut], notice);
+  };
 
   if (event === 'created') {
-    await notifyUsers(env, 'ops', { ...base, kind: 'booking.created', title: `New reservation: ${b.unit}`, body: `${who}, ${stay(b.check_in, b.check_out)} (${via}).`, dedupeKey: `booking-created-${id}` });
+    await change({ ...base, kind: 'booking.created', title: `New reservation: ${b.unit}`, body: `${who}, ${stay(b.check_in, b.check_out)} (${via}).`, dedupeKey: `booking-created-${id}` });
   } else if (event === 'cancelled') {
-    await notifyUsers(env, 'ops', { ...base, kind: 'booking.cancelled', title: `Reservation cancelled: ${b.unit}`, body: `${who}, ${stay(b.check_in, b.check_out)} (${via}). The nights are open again.`, dedupeKey: `booking-cancelled-${id}-${b.check_in}` });
+    await change({ ...base, kind: 'booking.cancelled', title: `Reservation cancelled: ${b.unit}`, body: `${who}, ${stay(b.check_in, b.check_out)} (${via}). The nights are open again.`, dedupeKey: `booking-cancelled-${id}-${b.check_in}` });
   } else if (event === 'no_show') {
-    await notifyUsers(env, 'ops', { ...base, kind: 'booking.no_show', title: `No-show: ${b.unit}`, body: `${who} did not arrive (${stay(b.check_in, b.check_out)}).`, dedupeKey: `booking-noshow-${id}` });
+    await change({ ...base, kind: 'booking.no_show', title: `No-show: ${b.unit}`, body: `${who} did not arrive (${stay(b.check_in, b.check_out)}).`, dedupeKey: `booking-noshow-${id}` });
   } else if (event === 'dates') {
     const from = extra.from ? `${stay(extra.from.checkIn, extra.from.checkOut)} to ` : '';
-    await notifyUsers(env, 'ops', { ...base, kind: 'booking.dates_changed', title: `Reservation dates changed: ${b.unit}`, body: `${who} moved from ${from}${stay(b.check_in, b.check_out)}.`, dedupeKey: `booking-dates-${id}-${b.check_in}-${b.check_out}` });
+    await change({ ...base, kind: 'booking.dates_changed', title: `Reservation dates changed: ${b.unit}`, body: `${who} moved from ${from}${stay(b.check_in, b.check_out)}.`, dedupeKey: `booking-dates-${id}-${b.check_in}-${b.check_out}` });
   } else if (event === 'checked_out') {
     let cleaners: string[] = [];
     let taskId: string | null = null;
     let type = '';
     try {
-      const t = await one<{ id: string; kind: string }>(env, `SELECT id, kind FROM tasks WHERE reservation_id = ? AND kind IN ('turnover','light_clean','deep_clean') AND state <> 'resolved' ORDER BY scheduled_for NULLS LAST, created_at LIMIT 1`, id);
-      if (t) { taskId = t.id; type = t.kind === 'deep_clean' ? ' (DC)' : t.kind === 'turnover' ? ' (BC)' : ''; cleaners = await taskPeople(env, t.id); }
+      // The stay's own clean, else the one on this unit that day (the same choice as "Guest has left").
+      const t = await one<{ id: string; kind: string }>(env, `
+        SELECT id, kind FROM tasks WHERE kind IN ('turnover','light_clean','deep_clean') AND state <> 'resolved'
+          AND (reservation_id = ? OR (unit_id = ? AND to_char((COALESCE(scheduled_for, due_at, created_at))::timestamptz AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD') = ?))
+        ORDER BY (reservation_id = ?) DESC NULLS LAST, scheduled_for NULLS LAST, created_at LIMIT 1`, id, b.unit_id, b.check_out, id);
+      if (t) { taskId = t.id; type = t.kind === 'deep_clean' ? ' (DC)' : t.kind === 'turnover' ? ' (BC)' : ''; cleaners = await activeIds(env, await taskPeople(env, t.id)); }
     } catch { /* no clean found: ops are still told */ }
     const cleanLink = taskId ? `/operations/cleaning?task=${encodeURIComponent(taskId)}` : '/operations/cleaning';
-    const notice = { kind: 'booking.checked_out', title: `Guest checked out: ${b.unit}`, body: `${who} has left. Cleaning can start${type}.`, link: cleanLink, entityTable: 'reservations', entityId: id, except: by, dedupeKey: `checked-out-${id}` };
-    await notifyUsers(env, { roles: ['ops'], userIds: cleaners }, notice);
+    // Named after the clean, so a cleaner's tap on the phone opens it.
+    const notice = { kind: 'booking.checked_out', title: `Guest checked out: ${b.unit}`, body: `${who} has left. Cleaning can start${type}.`, link: cleanLink, entityTable: taskId ? 'tasks' : 'reservations', entityId: taskId ?? id, except: by, dedupeKey: `checked-out-${id}` };
+    await notifyUsers(env, cleaners.length ? cleaners : 'ops', notice);
   }
 }
 

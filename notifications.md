@@ -53,6 +53,15 @@ Rules that apply to all of them:
 | `finance.statements_unsent` | Finalised statements unsent 3 days after period close | In-app + email | Owner statements, filtered to Not sent |
 | `finance.payout_failed` | `payout.state → failed` | In-app + email | Payouts |
 
+### Who is told
+
+Never the person who did it, never an account that is switched off, one notice per person per event.
+
+| What happened | Who gets the notice on the bell |
+| --- | --- |
+| New, cancelled, moved or no-show reservation | Whoever is on that stay's open cleaning or repair jobs. Operations as well only when the check-in or check-out is today or tomorrow. Further away: nobody, it is on the calendar and in the morning brief |
+| Guest checked out | The assigned cleaners. Operations only when no cleaner can be told |
+
 ## 4. Field app notifications
 
 | Key | Trigger | Channel | Notes |
