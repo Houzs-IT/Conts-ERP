@@ -810,6 +810,16 @@ export function SalesInvoiceDetailV2() {
   // transition; both were skipped on draft create. Mirrors the SO/DO Confirm.
   const doConfirm = async () => {
     if (!salesInvoice) return;
+    /* Confirm posts revenue with the SAVED invoice date: with the details still open, a typed date was ignored. */
+    if (editingHeader) {
+      void notify({
+        title: "Save your changes first",
+        body: "You changed the invoice details. Press Save (or Cancel to drop the changes), then Confirm, so the invoice is issued with the date you see.",
+        tone: "info",
+      });
+      headerSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
     if (
       await askConfirm({
         title: `Confirm ${salesInvoice.invoice_number}?`,

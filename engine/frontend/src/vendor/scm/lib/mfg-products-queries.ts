@@ -316,9 +316,15 @@ export function useMfgProductSearch(opts: { search: string; category?: string; e
    cache key and never stale, so the SO/PO pickers' lean list is untouched. */
 export const SKU_MASTER_PAGE_SIZE = 100;
 export type RenovationSkuPage = { products: MfgProductRow[]; total: number };
-export function useRenovationSkus(opts: { group?: string | null; sub?: string | null; search?: string; page?: number }) {
+export type SkuBranding = 'conts' | 'dream_crafter';
+/** The SKU Master's branding filter: one brand, the unbranded ones ('none'), or every SKU (null). */
+export type SkuBrandingFilter = SkuBranding | 'none' | null;
+export const skuBrandingLabel = (side: SkuBranding | null | undefined): string =>
+  side === 'conts' ? 'The Conts' : side === 'dream_crafter' ? 'Dream Crafter' : 'All (open to everyone)';
+
+export function useRenovationSkus(opts: { group?: string | null; sub?: string | null; search?: string; page?: number; branding?: SkuBrandingFilter }) {
   return useQuery({
-    queryKey: ['mfg-products', activeCompanyKey(), 'renovation', opts.group ?? 'all', opts.sub ?? 'all', opts.search ?? '', opts.page ?? 'all'],
+    queryKey: ['mfg-products', activeCompanyKey(), 'renovation', opts.group ?? 'all', opts.sub ?? 'all', opts.search ?? '', opts.page ?? 'all', opts.branding ?? 'any'],
     queryFn: async ({ signal }): Promise<RenovationSkuPage> => {
       const params = new URLSearchParams({ status: 'all', withPhotos: '1', withMain: '1' });
       if (opts.page != null) {
@@ -329,6 +335,7 @@ export function useRenovationSkus(opts: { group?: string | null; sub?: string | 
       if (opts.group) params.set('group', opts.group);
       if (opts.sub) params.set('sub', opts.sub);
       if (opts.search) params.set('search', opts.search);
+      if (opts.branding) params.set('branding', opts.branding);
       const res = await authedFetch<{ products: MfgProductRow[]; total?: number }>(`/mfg-products?${params.toString()}`, { signal });
       return { products: res.products, total: res.total ?? res.products.length };
     },
@@ -833,6 +840,8 @@ export function useMfgProductSupplierPriceHistory(id: string | null) {
 
 /** Body shape for POST /mfg-products. id + status default server-side. */
 export type NewMfgProductInput = {
+  /** Branding: null or absent = open to everyone. */
+  companySide?: 'conts' | 'dream_crafter' | null;
   code: string;
   name: string;
   category: MfgCategory;
@@ -853,6 +862,26 @@ export type NewMfgProductInput = {
   subCategory?: string;
   uom?: string;
 };
+
+/** Groups and sub-categories with at least one SKU the caller is offered; limited=false means show them all. */
+export function useVisibleSkuCategories() {
+  return useQuery({
+    queryKey: ['mfg-products', activeCompanyKey(), 'visible-categories'],
+    queryFn: ({ signal }) => authedFetch<{ limited: boolean; groups: string[]; subs: string[] }>(`/mfg-products/visible-categories`, { signal }),
+    staleTime: 60_000,
+    retry: retryUnlessClientError,
+  });
+}
+
+/** Sets the branding of many SKUs at once. */
+export function useSetSkuBranding() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { ids: string[]; companySide: SkuBranding | null }) =>
+      authedFetch<{ ok: boolean; changed: number }>(`/mfg-products/branding`, { method: 'POST', body: JSON.stringify(body) }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['mfg-products'] }); },
+  });
+}
 
 export function useCreateMfgProduct() {
   const qc = useQueryClient();

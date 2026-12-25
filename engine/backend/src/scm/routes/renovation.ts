@@ -10,6 +10,7 @@
 // write is one PostgreSQL transaction (lib/renovation-db.ts); revenue and
 // credit-note journals post after commit and never fail the bill.
 // ----------------------------------------------------------------------------
+import { callerCompanySide } from '../lib/sku-company-side';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';
@@ -333,9 +334,10 @@ renovation.get('/lookups/products', handle(null, async (c, { sqlRead }) => {
        left join scm.suppliers s on s.id = b.supplier_id
       where p.company_id = $1 and p.status = 'ACTIVE' and p.code not like 'RENO-%'
         and ($2 = '' or p.code ilike '%' || $2 || '%' or p.name ilike '%' || $2 || '%')
+        and ($3::text is null or p.company_side is null or p.company_side = $3::text)
       order by lower(p.code) = lower($2) desc, (p.code ilike 'RN-%') desc, p.code
       limit 50`,
-    [actorOf(c).companyId, q],
+    [actorOf(c).companyId, q, await callerCompanySide(c).catch(() => null)],
   );
   return c.json({
     products: rows.map((r) => ({

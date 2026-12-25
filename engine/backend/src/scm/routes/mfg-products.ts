@@ -22,7 +22,7 @@ import { escapeForOr } from '../lib/postgrest-search';
 import { paginateAll } from '../lib/paginate-all';
 import { findSkuUsage, usageCheckFailedBody } from '../lib/sku-usage';
 import { SKU_NEVER_DELETED, skusAreNeverDeleted } from '../lib/sku-never-deleted';
-import { applyCompanySides, parseCompanySide, writeCompanySide } from '../lib/sku-company-side';
+import { callerCompanySide, parseCompanySide, parseBrandingFilter, writeCompanySide, writeCompanySides } from '../lib/sku-company-side';
 import { productToBindingPatch, type ProductSeatCost } from '../lib/cost-anchor-sync';
 import { autoDeriveEnabled, mergeRetailOntoDerivedSeatGrid } from '../lib/auto-derive-cost';
 import { resolveProductCostAnchor, comparableCostSen, type SupplierBindingCost } from '../lib/derive-product-cost-from-suppliers';
@@ -182,6 +182,10 @@ export const listMfgProductsHandler = async (c: AppContext) => {
   const pickOffset = pickLimit != null && Number.isFinite(offsetRaw) && offsetRaw > 0 ? offsetRaw : 0;
   const wantTotal = pickLimit != null && c.req.query('withTotal') === '1';
   const supabase = c.get('supabase');
+  /* Branding (lib/sku-company-side): a salesperson on one brand is offered that brand's SKUs and the unbranded ones;
+     ?branding= is the SKU Master's own filter (conts, dream_crafter or none). */
+  const mySide = await callerCompanySide(c).catch(() => null);
+  const brandingFilter = parseBrandingFilter(c.req.query('branding'));
 
   // PR #104 — Commander 2026-05-26: dropped fabric_usage_sen /
   // production_time_minutes / fabric_color from the public shape. The
@@ -216,7 +220,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
         'id, code, name, category, description, base_model, size_code, size_label, base_price_sen, price1_sen, sell_price_sen, pwp_price_sen, ' +
           'unit_m3_milli, status, pos_active, one_shot, source_doc_no, included_addons, sku_code, model_id, ' +
           'branding, barcode, sub_assemblies, pieces, seat_height_prices, default_variants, updated_at, ' +
-          'category_group, sub_category, uom, ' +
+          'category_group, sub_category, uom, company_side, ' +
           // Commander 2026-05-29 — surface the Model's allowed_options so the SO
           // line editor can hide variant choices the SKU doesn't allow, which
           // heads off SOME variant_not_allowed refusals on save. NOT all of
@@ -234,6 +238,9 @@ export const listMfgProductsHandler = async (c: AppContext) => {
     if (category) q = q.in('category', categoriesInGroup(category));
     if (group) q = q.eq('category_group', group);
     if (sub) q = q.eq('sub_category', sub);
+    if (mySide) q = q.or(`company_side.is.null,company_side.eq.${mySide}`);
+    if (brandingFilter === 'none') q = q.is('company_side', null);
+    else if (brandingFilter) q = q.eq('company_side', brandingFilter);
     // 0166 — barcode rides the same OR-chain so a scanner blast into the SKU
     // Master search box finds the row (escapeForOr keeps the grammar safe).
     if (s) q = q.or(`code.ilike.%${s}%,name.ilike.%${s}%,description.ilike.%${s}%,barcode.ilike.%${s}%`);
@@ -336,8 +343,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
   // The SKU Master's all-status view changes as people edit it: never cached.
   /* SKUs by company (lib/sku-company-side): each row says its company, and a caller on one company does not see the
      other company's. A read that fails leaves the list as it is: the limit is about what is offered, not a secret. */
-  let shown: Array<Record<string, unknown>> = products;
-  try { shown = await applyCompanySides(c, activeCompanyId(c) ?? null, products); } catch (e) { console.error('[mfg-products] company side', e); }
+  const shown: Array<Record<string, unknown>> = products.map(({ company_side, ...p }) => ({ ...p, companySide: company_side ?? null }));
   c.header('cache-control', allStatuses ? 'no-store' : 'private, max-age=60');
   /* Multi-company (fix/so-product-company-scope): the 60s PRIVATE cache is keyed
      by URL only, but the ACTIVE company travels in the X-Company-Id REQUEST header
@@ -350,7 +356,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
      stale one. Vary partitions the private cache per active company so a switch
      misses and refetches the correct list. See BUG-HISTORY.md 2026-07-19. */
   c.header('vary', 'X-Company-Id');
-  return c.json(pickLimit != null ? { products: shown, more, ...(wantTotal ? { total: (count ?? products.length) - (products.length - shown.length) } : {}) } : { products: shown });
+  return c.json(pickLimit != null ? { products: shown, more, ...(wantTotal ? { total: count ?? products.length } : {}) } : { products: shown });
 };
 mfgProducts.get('/', listMfgProductsHandler);
 
@@ -360,6 +366,24 @@ mfgProducts.get('/', listMfgProductsHandler);
 // can find SKUs still missing a supplier and fill them one by one. Read-only,
 // selects only item_code (cheap) and paginates so >1000 bindings are not
 // silently truncated. Declared before GET /:id so the static path wins.
+/* The groups and sub-categories that hold at least one SKU this caller is offered. A salesperson on one brand sees
+   only those (owner, 25 Dec 2026: "only see their brand's products and categories"); everyone else is not limited. */
+mfgProducts.get('/visible-categories', async (c) => {
+  const mySide = await callerCompanySide(c).catch(() => null);
+  if (!mySide) return c.json({ limited: false, groups: [], subs: [] });
+  const { data, error } = await scopeToCompany(
+    c.get('supabase').from('mfg_products').select('category_group, sub_category').eq('status', 'ACTIVE').or(`company_side.is.null,company_side.eq.${mySide}`),
+    c,
+  ).limit(5000);
+  if (error) return c.json({ limited: false, groups: [], subs: [] });
+  const rows = (data as unknown as Array<{ category_group: string | null; sub_category: string | null }> | null) ?? [];
+  return c.json({
+    limited: true,
+    groups: [...new Set(rows.map((r) => r.category_group).filter((g): g is string => Boolean(g)))],
+    subs: [...new Set(rows.map((r) => r.sub_category).filter((s2): s2 is string => Boolean(s2)))],
+  });
+});
+
 mfgProducts.get('/bound-codes', async (c) => {
   const supabase = c.get('supabase');
   const { data, error } = await paginateAll((from, to) =>
@@ -517,6 +541,11 @@ export const createMfgProductHandler = async (c: AppContext) => {
   };
   if (subCategory) row.sub_category = subCategory;
   if (uom) row.uom = uom;
+  if (body.companySide !== undefined) {
+    const side = parseCompanySide(body.companySide);
+    if (side === 'invalid') return c.json({ error: 'invalid_branding', reason: 'Branding must be The Conts, Dream Crafter or left open to everyone.' }, 400);
+    if (side) row.company_side = side;
+  }
 
   // Every SKU belongs to a Model (owner 2026-09-18) — find-or-create it and
   // stamp model_id so this bare create is uniform with the New-SKU/Model dialog
@@ -1307,9 +1336,9 @@ export const patchMfgProductHandler = async (c: AppContext) => {
 
   if (body.companySide !== undefined) {
     const side = parseCompanySide(body.companySide);
-    if (side === 'invalid') return c.json({ error: 'invalid_company', reason: 'Company must be The Conts, Dream Crafter or both.' }, 400);
+    if (side === 'invalid') return c.json({ error: 'invalid_branding', reason: 'Branding must be The Conts, Dream Crafter or left open to everyone.' }, 400);
     if (!(await writeCompanySide(c, co.companyId, String(id), side))) {
-      return c.json({ error: 'company_not_ready', reason: 'Choosing a company for a SKU is not switched on yet: the database update for it has not been applied.' }, 409);
+      return c.json({ error: 'branding_not_ready', reason: 'Branding for a SKU is not switched on yet: the database update for it has not been applied.' }, 409);
     }
     if (Object.keys(updates).length === 1) return c.json({ ok: true, changed: 1 });
   }
@@ -1485,6 +1514,22 @@ export const patchMfgProductHandler = async (c: AppContext) => {
     ...(Object.keys(cascadeCounts).length > 0 ? { renamed: cascadeCounts } : {}),
   });
 };
+/* Set the branding of many SKUs at once (owner, 25 Dec 2026: every product gets a branding choice). */
+mfgProducts.post('/branding', async (c) => {
+  if (!canEditSku(c)) return c.json({ error: 'forbidden', reason: 'Only people who may edit SKUs can change their branding.' }, 403);
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  let body: { ids?: unknown; companySide?: unknown };
+  try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json', reason: 'The request could not be read. Please try again.' }, 400); }
+  const ids = Array.isArray(body.ids) ? [...new Set(body.ids.filter((x): x is string => typeof x === 'string' && x.length > 0))] : [];
+  if (ids.length === 0) return c.json({ error: 'ids_required', reason: 'Tick at least one SKU first.' }, 400);
+  if (ids.length > 500) return c.json({ error: 'too_many', reason: 'Change at most 500 SKUs at a time.' }, 400);
+  const side = parseCompanySide(body.companySide ?? null);
+  if (side === 'invalid') return c.json({ error: 'invalid_branding', reason: 'Branding must be The Conts, Dream Crafter or left open to everyone.' }, 400);
+  const changed = await writeCompanySides(c, co.companyId, ids, side);
+  if (changed == null) return c.json({ error: 'branding_not_ready', reason: 'Branding for a SKU is not switched on yet: the database update for it has not been applied.' }, 409);
+  return c.json({ ok: true, changed });
+});
 mfgProducts.patch('/:id', patchMfgProductHandler);
 
 // ── POST /:id/activate-one-shot ───────────────────────────────────────────────

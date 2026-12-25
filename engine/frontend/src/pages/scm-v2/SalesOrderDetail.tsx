@@ -996,6 +996,19 @@ export const SalesOrderDetail = () => {
     const removed = Object.keys(originalDraftsRef.current).filter((id) => !(id in editingDrafts));
     return { drafts: editingDrafts, adds: addingDrafts, removed };
   }, [editingDrafts, addingDrafts]);
+  /* Print and Save as package read the SAVED order: while editing they printed or packaged the old lines, so the
+     sheet did not match the screen (staff list, 25 Dec 2026). Ask for a save first, as the VO screen does. */
+  const askSaveFirst = (what: 'print' | 'package'): boolean => {
+    if (!isEditing) return false;
+    void notify({
+      title: 'Save your changes first',
+      body: what === 'print'
+        ? 'The PDF prints the saved order. Press Save (or Cancel to drop the changes), then Print PDF, so the paper matches the screen.'
+        : 'A package is made from the saved order. Press Save (or Cancel to drop the changes), then Save as package.',
+      tone: 'info',
+    });
+    return true;
+  };
   const lineDraftDirty = isEditing && (
     addingDrafts.length > 0
     || lineDraftValue.removed.length > 0
@@ -2517,14 +2530,14 @@ export const SalesOrderDetail = () => {
           <>
             <Button variant="ghost" icon={<History size={14} />} onClick={() => setHistoryOpen(true)}>History</Button>
             <Button variant="ghost" icon={<Share2 size={14} />} onClick={() => setRelMapOpen(true)}>Relationship Map</Button>
-            <Button variant="secondary" icon={<Printer size={14} />} onClick={print.openPreview}>Print PDF</Button>
+            <Button variant="secondary" icon={<Printer size={14} />} onClick={() => { if (!askSaveFirst('print')) print.openPreview(); }}>Print PDF</Button>
             {!isEditing && (
               <TurnOrderButton docNo={header.doc_no} soKind={header.so_kind} status={header.status}
                 turned={(auditQ.data ?? []).some((e) => e.action === 'turned_into_contract')} />
             )}
             {header.so_kind === 'RENOVATION' && contractQ.data && can('scm.renovation.quote') && (
               <>
-                <Button variant="secondary" icon={<FileDown size={14} />} onClick={() => setIsSavingPackage(true)}>Save as package</Button>
+                <Button variant="secondary" icon={<FileDown size={14} />} onClick={() => { if (!askSaveFirst('package')) setIsSavingPackage(true); }}>Save as package</Button>
                 <SaveAsPackageDialog docNo={contractQ.data.docNo} defaultName={`${contractQ.data.header.building || contractQ.data.debtorName} ${contractQ.data.header.unitNo}`.trim()}
                   sections={contractQ.data.sections} open={isSavingPackage} onClose={() => setIsSavingPackage(false)}
                   onSaved={(id, code, openIt, replaced) => { setIsSavingPackage(false); if (openIt) navigate(`/scm/renovation/packages/${id}`); else void notify({ title: replaced ? `Lines in ${code} replaced` : `${code} saved as a package, ready to use`, tone: 'info' }); }} />
