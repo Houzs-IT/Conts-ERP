@@ -1,7 +1,7 @@
 import { mayRun } from '../../../_lib/access';
 import { type Env, one, json, fail, audit } from '../../../_lib/db';
 import { requireSession, sendPasswordReset } from '../../../_lib/auth';
-import { doorFor } from '../../../_lib/door';
+import { accountOrigin } from '../../../_lib/door';
 
 /**
  * POST /api/owners/:id/reset-email — email the owner a one-hour password reset link, for an owner whose portal
@@ -21,10 +21,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   if (!user) return fail('NOT_FOUND', 'This owner\'s portal login no longer exists.', 404);
   if (!user.is_active) return fail('VALIDATION', 'This owner\'s portal login is switched off.', 422);
 
-  // An owner's link must open the owner door (reset-password.ts refuses the wrong one).
-  const url = new URL(request.url);
-  if (doorFor(request) === 'ops') url.hostname = url.hostname.replace(/^[^.]+/, 'owner');
-  const delivery = await sendPasswordReset(env, url.origin, user);
+  const delivery = await sendPasswordReset(env, accountOrigin(request, 'owner'), user);
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'owner.reset_email', entityTable: 'owners', entityId: id, after: { userId: user.id, delivery: delivery.state } });
   return json({ id, delivery: delivery.state, reason: delivery.reason });
 };

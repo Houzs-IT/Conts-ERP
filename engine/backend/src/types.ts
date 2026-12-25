@@ -146,6 +146,8 @@ export type Env = {
   // Public origin for building email links (portal survey URLs etc.).
   // Falls back to the worker URL if unset.
   PUBLIC_APP_URL?: string;
+  /** Conts: the supply chain screens' own site, where the invitation and password reset pages are. */
+  SIGN_IN_SITE_URL?: string;
   // Commit this Worker build was deployed from. Stamped ONLY by deploy.yml
   // (`wrangler deploy --var GIT_SHA:<sha>`); absent on any bare local deploy.
   // Read by GET /health and compared against main by the deploy-watchdog

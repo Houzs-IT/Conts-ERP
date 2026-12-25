@@ -4,6 +4,7 @@ import { addressRefusal, hasReachedPinRequestLimit, logLogin } from '../../_lib/
 import { PIN_ROLES, employeeIdOf, hasEmployeeIds, hasRealEmail } from '../../_lib/fieldPin';
 import { listEmployees } from '../../_lib/hr';
 import { hasPinRequests, maskedEmail, openPinRequest } from '../../_lib/pinRequests';
+import { accountOrigin } from '../../_lib/door';
 import { parsePhone } from '../../../src/lib/phone';
 
 interface PinAccount { id: string; email: string; is_active: number }
@@ -44,7 +45,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (await hasReachedResetLinkLimit(env, account.id)) {
       return fail('TOO_MANY', 'Three links were sent in the last 15 minutes. Use the newest email, or try again later.', 429);
     }
-    const sent = await sendPasswordReset(env, new URL(request.url).origin, account);
+    const sent = await sendPasswordReset(env, accountOrigin(request, 'staff'), account);
     if (sent.state !== 'failed') return json({ outcome: 'emailed', email: maskedEmail(account.email) }, 200, NO_STORE);
   }
   return askOffice(env, account, person.phone);

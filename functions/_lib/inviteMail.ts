@@ -1,3 +1,4 @@
+import { accountOrigin } from './door';
 import { C, escapeHtml, shell } from './mcpProactive';
 
 export type InviteAudience = 'staff' | 'owner';
@@ -11,16 +12,13 @@ export interface InviteEmailInputs {
   audience: InviteAudience;
 }
 
-const STAFF_DOOR_ORIGIN = /^(https?:\/\/)(erp|ops)\./i;
 const BUTTON_LABEL: Record<InviteAudience, string> = { staff: 'Sign in to Conts ERP', owner: 'Open the owner portal' };
 const FIRST_SIGN_IN_NOTE = 'You will be asked to choose a new password when you first sign in.';
 const FOOTER = 'You got this because someone at The Conts gave you an account. If you were not expecting it, ignore this email.';
 
-// The address the inviter used, so staging invites open staging. The staff door refuses owners (door.ts), so an
-// owner's link moves from erp./ops. to owner.
+// Staging invites open staging; on the live addresses the role decides (door.ts accountOrigin).
 export function signInUrlFor(request: Request, audience: InviteAudience): string {
-  const origin = new URL(request.url).origin;
-  return `${audience === 'owner' ? origin.replace(STAFF_DOOR_ORIGIN, '$1owner.') : origin}/`;
+  return `${accountOrigin(request, audience === 'owner' ? 'owner' : 'staff')}/`;
 }
 
 export function buildInviteEmail(invite: InviteEmailInputs): { subject: string; body: string; html: string } {
