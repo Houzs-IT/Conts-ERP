@@ -48,6 +48,7 @@
  "DELETE /api/threepl-companies/[id]": "AFFFFFFU",
  "DELETE /api/units/[id]": "AAFFFFFU",
  "DELETE /api/units/[id]/channels/[rowId]": "AAFFFFFU",
+ "DELETE /api/users/[id]": "AFFFFFFU",
  "DELETE /api/vehicles/[id]": "AFFFFFFU",
  "GET /api/[[path]]": "AAAAFFFA",
  "GET /api/access-credentials": "AAAAFFFU",

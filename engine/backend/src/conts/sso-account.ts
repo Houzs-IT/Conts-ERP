@@ -79,3 +79,22 @@ export async function endContsAccess(env: Env, email: string): Promise<boolean> 
     .run();
   return true;
 }
+
+/** Property OS changed this person's sign-in email: the engine account is renamed, so it is not left behind with their
+ *  records while the next sign-on makes an empty one. Open invitations and reset links for the old address are voided.
+ *  Sessions stay; only the cached copy of the user is dropped. Never merges two accounts. */
+export async function renameContsAccount(env: Env, email: string, newEmail: string): Promise<"renamed" | "none" | "taken"> {
+  const from = email.toLowerCase().trim();
+  const to = newEmail.toLowerCase().trim();
+  const find = (e: string) => env.DB.prepare(`SELECT id FROM users WHERE email = ?`).bind(e).first<{ id: number }>();
+  const user = await find(from);
+  if (!user || from === to) return "none";
+  if (await find(to)) return "taken";
+  await env.DB.prepare(`UPDATE users SET email = ? WHERE id = ?`).bind(to, user.id).run();
+  await env.DB.prepare(`DELETE FROM invitations WHERE email = ? AND accepted_at IS NULL`).bind(from).run();
+  await env.DB.prepare(
+    `UPDATE password_resets SET consumed_at = datetime('now') WHERE user_id = ? AND consumed_at IS NULL`,
+  ).bind(user.id).run();
+  await bustUserSessions(env, user.id);
+  return "renamed";
+}

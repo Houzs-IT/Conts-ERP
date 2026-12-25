@@ -211,6 +211,8 @@ async function requestOnce<T>(path: string, init: RequestInit | undefined, isRea
     const code = e.error?.code ?? (res.status >= 500 ? 'INTERNAL' : 'UNKNOWN');
     // The account is on a temporary password: the session re-reads itself and the app shows "Set a new password".
     if (code === 'PASSWORD_CHANGE_REQUIRED') window.dispatchEvent(new Event('conts:password-change-required'));
+    // The sign-in ended while the app was open: the session re-reads itself and the sign-in screen shows.
+    if (res.status === 401 && code === 'UNAUTHENTICATED' && !path.startsWith('/auth/')) window.dispatchEvent(new Event('conts:signed-out'));
     // A gateway error on a write: the platform's answer, not our server's, so it says nothing about whether it saved.
     if (!isRead && RETRY_STATUS.has(res.status) && !e.error?.message) throw new ApiFailure(res.status, code, MAYBE_SAVED, undefined, body);
     throw new ApiFailure(res.status, code, friendlyMessage(res.status, code, e.error?.message), e.error?.fields, body);

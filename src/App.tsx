@@ -9,7 +9,7 @@ import AppShell from './components/AppShell';
 import UpdateNotice from './components/UpdateNotice';
 // Signed-in visits (nearly all of them) never show it, so it stays out of the entry script.
 const LoginPage = lazy(() => import('./pages/LoginPage'));
-import { HOME, homeFor, screenClosed, switchedOff } from './lib/navigation';
+import { HOME, firstOpenPath, homeFor, screenClosed, switchedOff } from './lib/navigation';
 import { setNavigate } from './lib/go';
 import { BootScreen, PageShown, PageSkeleton } from './components/Loading';
 import { isQuoteAddress, rememberAiConnect } from './lib/aiConnectReturn';
@@ -154,6 +154,9 @@ function AppLayout() {
   useEffect(() => { armEngineSignIn(engine.data?.enabled && user ? user.id : null); }, [engine.data?.enabled, user?.id]);
   if (switchedOff(screenPath)) return <Navigate to={user ? homeFor(user) : '/'} replace />;
   const engineShown = viaEngine && !closed;
+  if (closed && location.pathname === '/' && user) {
+    return !engine.data && engine.loading ? <Fallback /> : <Navigate to={firstOpenPath(user, !!engine.data?.enabled)} replace />;
+  }
   return (
     <AppShell path={screenPath} navigate={(p: string) => navigate(p)} flush={viaEngine}>
       {/* ?highlight=<label> from the AI Connector's links outlines that button for a few seconds (read-only). */}

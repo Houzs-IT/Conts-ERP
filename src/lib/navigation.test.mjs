@@ -6,7 +6,7 @@ import { register } from 'node:module';
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
-const { navFor, workspaceOf } = await import('./navigation.ts');
+const { firstOpenPath, navFor, screenClosed: closedTo, workspaceOf } = await import('./navigation.ts');
 
 const systemPaths = side => navFor('management', true)
   .filter(group => group.workspace === side && group.label === 'SYSTEM')
@@ -159,4 +159,13 @@ test('The pages moved out of Reports open for the same people as before, and sta
   const moved = navFor('management', true).flatMap(g => g.items).filter(i => /\/(commission|ai-usage)$/.test(i.path ?? ''));
   assert.equal(moved.length, 4);
   for (const item of moved) assert.equal(item.phone, false, item.path);
+});
+
+test('with the dashboard closed, "/" opens a screen the person can open', () => {
+  const access = { dashboard: 'none' };
+  const who = { role: 'management', access };
+  assert.equal(closedTo('/', access), true);
+  const path = firstOpenPath(who, true);
+  assert.notEqual(path, '/');
+  assert.equal(closedTo(path, access), false);
 });

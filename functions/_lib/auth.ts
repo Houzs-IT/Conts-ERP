@@ -108,7 +108,7 @@ export function twoStepRequired(settings: SecuritySettings, who: { role: string;
  *  once that browser has signed out. */
 export async function sessionState(env: Env, userId: string, sid?: string): Promise<{
   settings: SecuritySettings;
-  user: { role: string; side: Side; departmentId: string | null; positionId: string | null; extraDepartmentIds: string[]; kind: DepartmentKind | null; active: boolean; fullName: string; revokedAt: number; twoFactorOn: boolean; sessionLive: boolean; mustChangePassword: boolean } | null;
+  user: { role: string; side: Side; departmentId: string | null; positionId: string | null; extraDepartmentIds: string[]; kind: DepartmentKind | null; active: boolean; fullName: string; email: string; revokedAt: number; twoFactorOn: boolean; sessionLive: boolean; mustChangePassword: boolean } | null;
 }> {
   const [revokedCol, totpCol, sessions, sideCol, withRoles] = await Promise.all([
     hasColumn(env, 'users', 'sessions_revoked_at'), hasColumn(env, 'users', 'totp_enabled_at'), sid ? sessionTable(env) : false,
@@ -123,12 +123,12 @@ export async function sessionState(env: Env, userId: string, sid?: string): Prom
       || '|' || users.must_change_password::text || '|' || ${sideCol ? (withRoles ? sideWithRolesSql('users', 'd') : sideSql('users', 'd')) : "COALESCE(d.side, 'both')"}
       || '|' || COALESCE(users.department_id, '') || '|' || COALESCE(users.position_id, '') || '|' || COALESCE(d.kind, '')
       || '|' || ${withRoles ? "COALESCE((SELECT string_agg(DISTINCT p.department_id, ',') FROM user_roles r JOIN positions p ON p.id = r.position_id WHERE r.user_id = users.id), '')" : "''"}
-      || '|' || users.full_name FROM users LEFT JOIN departments d ON d.id = users.department_id WHERE users.id = ?`, ...(sessions ? [sid, userId] : [userId]));
+      || '|' || users.email || '|' || users.full_name FROM users LEFT JOIN departments d ON d.id = users.department_id WHERE users.id = ?`, ...(sessions ? [sid, userId] : [userId]));
   const u = rows.find(r => r.key === '~user');
-  const [role, active, revoked, totp, live, mustChange, side, departmentId, positionId, kind, extra, ...name] = (u?.value ?? '').split('|');
+  const [role, active, revoked, totp, live, mustChange, side, departmentId, positionId, kind, extra, email, ...name] = (u?.value ?? '').split('|');
   return {
     settings: parseSecurity(rows.filter(r => r.key !== '~user')),
-    user: u ? { role, side: isSide(side) ? side : 'both', departmentId: departmentId || null, positionId: positionId || null, extraDepartmentIds: extra ? extra.split(',') : [], kind: isKind(kind) ? kind : null, active: active === '1', fullName: name.join('|'), revokedAt: revoked ? Date.parse(revoked) : 0, twoFactorOn: totp === '1', sessionLive: live !== '0', mustChangePassword: mustChange !== '0' } : null,
+    user: u ? { role, side: isSide(side) ? side : 'both', departmentId: departmentId || null, positionId: positionId || null, extraDepartmentIds: extra ? extra.split(',') : [], kind: isKind(kind) ? kind : null, active: active === '1', fullName: name.join('|'), email: email ?? '', revokedAt: revoked ? Date.parse(revoked) : 0, twoFactorOn: totp === '1', sessionLive: live !== '0', mustChangePassword: mustChange !== '0' } : null,
   };
 }
 

@@ -115,6 +115,8 @@ function accountsBreakdown(rows: Row[]) {
   return ([['Active', 'active'], ['Invited', 'invited'], ['Locked', 'locked'], ['Inactive', 'switched off'], ['Portal only', 'owner logins']] as const)
     .map(([label, word]) => [by(label), word] as const).filter(([n]) => n > 0).map(([n, word]) => `${count(n)} ${word}`).join(', ');
 }
+/** An account that was invited and never signed in, so the invitation can still be cancelled. */
+const neverSignedIn = (u: Row): boolean => u.mustChangePassword && !u.lastLoginAt;
 const SIGNED_OUT_NOTE = 'They have been signed out on every device. When they sign in with this, they must choose their own password before they can do anything else.';
 const FIRST_PIN_NOTE = 'Give this to them in person. On the field app they sign in with the employee ID and this PIN, then choose their own PIN.';
 const NO_MAIL_INVITE = 'To get them in now, use Reset password in their row menu and pass the temporary password on yourself.';
@@ -535,8 +537,14 @@ export default function UsersPage() {
       confirmLabel: 'Switch on', busyLabel: 'Saving…',
       onConfirm: () => act(u, setActive(u, true), `${personName(u.fullName)}'s account is switched back on.`),
     }) });
+    if (!self && neverSignedIn(u) && !field) items.push({ key: 'cancel', label: 'Cancel invitation', icon: 'Trash2', danger: true, run: () => setConfirm({
+      title: `Cancel ${personName(u.fullName)}'s invitation?`,
+      body: 'The account is removed and the email is free to invite again. Use this when the wrong person or the wrong address was invited.',
+      meta: u.email, confirmLabel: 'Cancel invitation', busyLabel: 'Removing…', danger: true,
+      onConfirm: () => act(u, () => api.del(`/users/${u.id}`), `${personName(u.fullName)}'s invitation is cancelled.`),
+    }) });
     // Grouped like the menu reads: account first, then sign-in security, then what locks the person out.
-    const groupOf = (a: RowAction): string => (a.key === 'off' ? 'Danger zone' : ACCOUNT_KEYS.has(a.key) ? 'Account' : 'Security');
+    const groupOf = (a: RowAction): string => (a.key === 'off' || a.key === 'cancel' ? 'Danger zone' : ACCOUNT_KEYS.has(a.key) ? 'Account' : 'Security');
     const order = ['Account', 'Security', 'Danger zone'];
     return items.map(a => ({ ...a, group: groupOf(a) })).sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
   }
@@ -570,7 +578,7 @@ export default function UsersPage() {
       ? { managerId: editManager || null, isActive: editActive, fullName: editName.trim(), phone: editPhone.trim() || null, positionId: editPositionId || null }
       : {
         managerId: editManager || null, isActive: editActive,
-        fullName: editName.trim(), email: editEmail.trim().toLowerCase(),
+        fullName: editName.trim(), ...(isOwner ? {} : { email: editEmail.trim().toLowerCase() }),
         ...(isOwner ? { phone: editPhone.trim() || null } : { side: editSide, departmentId: editDepartmentId, positionId: editPositionId || null }),
         ...(!isOwner && data?.rolesField ? { extraPositionIds } : {}),
       };
@@ -578,7 +586,7 @@ export default function UsersPage() {
       await api.patch(`/users/${editing.id}`, patch);
       setEdits(m => ({ ...m, [editing.id]: {
         ...m[editing.id], managerId: patch.managerId, isActive: patch.isActive, fullName: patch.fullName,
-        ...(editingField ? {} : { email: editEmail.trim().toLowerCase() }),
+        ...(editingField || isOwner ? {} : { email: editEmail.trim().toLowerCase() }),
         ...(isOwner || editingField ? { phone: editPhone.trim() || null } : {}),
         ...(isOwner ? {} : { side: editSide, departmentId: editDepartmentId, positionId: editPositionId || null, department: editedDept?.name ?? null, position: editedPosition?.name ?? null }),
         ...(!isOwner && data?.rolesField ? { extraRoles: extraPositionIds.flatMap(id => { const hit = positionById.get(id); return hit ? [{ positionId: id, departmentId: hit.department.id }] : []; }) } : {}),
@@ -810,7 +818,8 @@ export default function UsersPage() {
           <form id="edit-form" onSubmit={submitEdit} className="flex flex-col gap-4">
             <Field label="Full name" value={editName} onChange={e => setEditName(e.target.value)} error={editErrors.fullName} />
             {!isFieldLogin(editing) && <Field label="Email" type="email" value={editEmail} onChange={e => setEditEmail(e.target.value)} error={editErrors.email}
-              disabled={editing.role === 'management' && editing.id !== me?.id} help={editing.role === 'management' && editing.id !== me?.id ? 'Only they can change this email.' : undefined} />}
+              disabled={editing.role === 'owner' || (editing.role === 'management' && editing.id !== me?.id)}
+              help={editing.role === 'owner' ? 'Change it on their profile under Owners.' : editing.role === 'management' && editing.id !== me?.id ? 'Only they can change this email.' : undefined} />}
             {(editing.role === 'owner' || isFieldLogin(editing)) && <PhoneInput label="Phone" value={editPhone} onChange={setEditPhone} error={editErrors.phone} />}
             {editing.role !== 'owner' && <PlaceFields departments={editDepartmentsOf(editing)} side={editSide} onSide={setEditSide} departmentId={editDepartmentId} positionId={editPositionId}
               onDepartment={v => { setEditDepartmentId(v); setEditPositionId(''); }} onPosition={setEditPositionId}

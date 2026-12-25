@@ -221,10 +221,10 @@ const handle: PagesFunction<Env> = async ({ request: asked, env, next, waitUntil
   }
   // The side (migration 0143) and the department, position and kind (migration 0145) are read the same way, so moving
   // someone to another department applies at once.
-  const { role, side, departmentId, positionId, kind, fullName } = live.user;
-  const same = role === signed.role && fullName === signed.fullName && side === signed.side && departmentId === (signed.departmentId ?? null)
+  const { role, side, departmentId, positionId, kind, fullName, email } = live.user;
+  const same = role === signed.role && email === signed.email && fullName === signed.fullName && side === signed.side && departmentId === (signed.departmentId ?? null)
     && positionId === (signed.positionId ?? null) && kind === (signed.kind ?? null);
-  const session = same ? signed : { ...signed, role, side, departmentId, positionId, kind, fullName };
+  const session = same ? signed : { ...signed, role, side, departmentId, positionId, kind, fullName, email };
   const limits = sessionLimits(live.settings, session.role);
   // Endpoints read the session from the cookie themselves (requireSession), so they are handed a cookie
   // carrying the current role rather than the one signed at sign-in.

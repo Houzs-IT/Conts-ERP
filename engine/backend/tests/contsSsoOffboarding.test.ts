@@ -207,3 +207,25 @@ describe("DC-02: engine access follows Property OS", () => {
     expect(statusReasonPatch(undefined, undefined)).toBeUndefined();
   });
 });
+
+describe("an account follows the person", () => {
+  it("someone invited here first still comes in from Property OS, and the invitation is cleared", async () => {
+    raw.prepare("INSERT INTO users (email, name, role_id, status) VALUES (?, 'ZZTEST Clerk', 1, 'invited')").run(EMAIL);
+    raw.prepare("INSERT INTO invitations (email, role_id, token) VALUES (?, 1, 'zztest-invite')").run(EMAIL);
+    expect((await signOn()).status).toBe(200);
+    expect(user()).toMatchObject({ status: "active", sso_source: "conts" });
+    expect(count("SELECT COUNT(*) AS n FROM invitations")).toBe(0);
+  });
+
+  it("a new sign-in email renames the same account, and never takes another account's email", async () => {
+    await signOn();
+    const id = user().id;
+    const rename = async (from: string, to: string) =>
+      post(sso, "/rename", { statement: await sign({ aud: "rename-account", email: from, new_email: to, exp: Date.now() + 45_000 }) });
+    expect((await post(sso, "/rename", { statement: await signOnStatement() })).status).toBe(401);
+    raw.prepare("INSERT INTO users (email, name, role_id, status) VALUES ('zztest.other@zztest.invalid', 'ZZTEST Other', 1, 'active')").run();
+    expect((await rename(EMAIL, "zztest.other@zztest.invalid")).status).toBe(409);
+    expect((await rename(EMAIL, "zztest.new@zztest.invalid")).status).toBe(200);
+    expect(raw.prepare("SELECT email FROM users WHERE id = ?").get(id)).toEqual({ email: "zztest.new@zztest.invalid" });
+  });
+});

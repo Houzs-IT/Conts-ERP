@@ -18,7 +18,7 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 }`));
 const { endEngineAccess } = await import('../../functions/_lib/engineAccessEnd.ts');
 const { signSession } = await import('../../functions/_lib/auth.ts');
-const { onRequestPatch } = await import('../../functions/api/users/[id].ts');
+const { onRequestPatch, onRequestDelete } = await import('../../functions/api/users/[id].ts');
 const departments = await import('../../functions/api/departments/[id].ts');
 
 const SECRET = 'zztest-sso-secret-0123456789abcdef0123456789';
@@ -29,6 +29,7 @@ const ENGINE = 'https://engine.zztest.invalid';
 let log = [];
 const USERS = {
   'u-office': { role: 'operations_staff', is_active: 1, email: 'ZZTest.Clerk@zztest.invalid' },
+  'u-owner': { role: 'owner', is_active: 1, email: 'zztest.owner@zztest.invalid' },
   'u-field': { role: 'housekeeper', is_active: 1, email: 'zztest.field@zztest.invalid' },
 };
 const env = {
@@ -50,6 +51,10 @@ const env = {
         return args[0] === 'd-clean'
           ? [{ id: 'u-office', email: USERS['u-office'].email, role: 'operations_staff', is_active: 1 }, { id: 'u-field', email: USERS['u-field'].email, role: 'housekeeper', is_active: 1 }]
           : [{ id: 'u-office', email: USERS['u-office'].email, role: 'operations_staff', is_active: 1 }];
+      }
+      if (/SELECT email, full_name, role, must_change_password, last_login_at FROM users/.test(sql)) {
+        const invited = { 'u-invited': { must_change_password: 1, last_login_at: null }, 'u-office': { must_change_password: 0, last_login_at: '2026-01-01' } }[args[0]];
+        return invited ? [{ email: 'zztest.invited@zztest.invalid', full_name: 'ZZTEST Invited', role: 'operations_staff', ...invited }] : [];
       }
       if (/SELECT role, is_active, manager_id, full_name, email/.test(sql)) {
         const u = USERS[args[0]];
@@ -158,4 +163,28 @@ test('a department save that keeps people on office roles leaves the engine alon
     assert.equal(res.status, 200);
   });
   assert.equal(calls.length, 0);
+});
+
+test('a changed sign-in email renames the engine account', async () => {
+  const calls = await withEngine(async () => { assert.equal((await patch('u-office', { email: 'zztest.new@zztest.invalid' })).status, 200); });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, `${ENGINE}/api/conts-sso/rename`);
+  const claims = JSON.parse(new TextDecoder().decode(fromB64url(JSON.parse(calls[0].init.body).statement.split('.')[0])));
+  assert.deepEqual([claims.aud, claims.email, claims.new_email], ['rename-account', 'zztest.clerk@zztest.invalid', 'zztest.new@zztest.invalid']);
+});
+
+test("an owner's email is not changed on Users", async () => {
+  log = [];
+  const res = await patch('u-owner', { email: 'zztest.other@zztest.invalid' });
+  assert.equal(res.status, 422);
+  assert.ok(!log.some(s => /^UPDATE users/.test(s)));
+});
+
+test('an invitation is cancelled only for an account that has never signed in', async () => {
+  const cancel = async id => onRequestDelete({ request: await asBoss(`https://erp.zztest.invalid/api/users/${id}`, 'DELETE', {}), env, params: { id } });
+  log = [];
+  assert.equal((await cancel('u-office')).status, 409);
+  assert.ok(!log.some(s => /^DELETE FROM users/.test(s)));
+  assert.equal((await cancel('u-invited')).status, 200);
+  assert.ok(log.some(s => /^DELETE FROM users/.test(s)));
 });
