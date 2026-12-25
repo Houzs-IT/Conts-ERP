@@ -442,7 +442,7 @@ test('a change that signs someone out says so on the card, and nothing of theirs
   assert.equal(r.ok, true, r.message);
   const card = [...st.pending.values()][0].payload.removal;
   assert.match(card.takes, /every sign-in this person has open/i);
-  assert.match(card.takes, /extra desk roles/i, 'and the roles a move to another position drops');
+  assert.match(card.takes, /extra desk roles/i, 'and the roles that go when this makes them Management');
   assert.equal(card.part, true);
   assert.equal(card.permanent, false, 'they can sign in again');
   assert.match(card.afterwards, /record itself stays/i);
