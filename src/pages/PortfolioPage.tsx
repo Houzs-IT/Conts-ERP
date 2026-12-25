@@ -206,7 +206,7 @@ export default function PortfolioPage() {
         ))}
       </div>
 
-      {view === 'buildings' && error && !data && <StaleBanner message={`Some information could not be loaded. ${error}`} onRetry={reload} />}
+      {view === 'buildings' && error && !data && <StaleBanner message="Some information could not be loaded. What you see may not be complete." onRetry={reload} />}
 
       {view === 'buildings' && (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
