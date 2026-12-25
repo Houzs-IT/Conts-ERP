@@ -3,7 +3,8 @@
 Every message the system sends, who receives it, what triggers it and which
 data it needs. The frontend surfaces these as Automations (`/communication/automations`);
 the backend owns delivery. Channels: transactional email, WhatsApp Business
-(already in use operationally), in-app notification, push for the field app.
+(already in use operationally) and in-app notification. There is no phone push: the field app shows its notices
+when the person opens it.
 
 Rules that apply to all of them:
 
@@ -77,9 +78,9 @@ Never the person who did it, never an account that is switched off, one notice p
 
 | Key | Trigger | Channel | Notes |
 | --- | --- | --- | --- |
-| `field.task_assigned` | `task.assignee_id` set | Push | Unit, due time, address. No financials |
-| `field.task_reassigned` | Assignee changed away | Push | Removes it from their list |
-| `field.schedule_changed` | `task.due_at` moved | Push | Old and new time stated |
+| `field.task_assigned` | `task.assignee_id` set | In-app | Unit, due time, address. No financials |
+| `field.task_reassigned` | Assignee changed away | In-app | Removes it from their list |
+| `field.schedule_changed` | `task.due_at` moved | In-app | Old and new time stated |
 | `field.sync_failed` | Offline mutation rejected | In-app, persistent | Stays visible as Failed to sync until resolved |
 
 ## 5. Authentication and account

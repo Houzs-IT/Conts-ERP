@@ -10,6 +10,7 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 }`));
 const N = await import('../../functions/_lib/notices.ts');
 const D = await import('../../functions/_lib/db.ts');
+const { deliver } = await import('../../functions/_lib/notify.ts');
 
 const DAY = D.mytToday();
 const plus = n => new Date(Date.parse(DAY) + n * 864e5).toISOString().slice(0, 10);
@@ -128,4 +129,8 @@ test('pass key today: the technician of the visit, else the operations leads', a
   await job('k2', { vendor_name: null, assignee_user_id: null });
   assert.deepEqual(await who(() => N.repairNotice(env, 'k1', 'pass_key_today', null)), ['tech']);
   assert.deepEqual(await who(() => N.repairNotice(env, 'k2', 'pass_key_today', null)), ['lead']);
+});
+
+test('a phone push is never reported as sent: there is no push service', async () => {
+  await assert.rejects(deliver(env, { channel: 'push', template: 'ZZTEST', recipient: 'x', body: 'x' }), /open the app/);
 });

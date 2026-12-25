@@ -135,7 +135,10 @@ export function retryAt(attempts: number, now = Date.now()) {
  *  (worker/scheduled.ts) resending a queued row later — the drainer must never just flip a
  *  row's state to 'sent' without going through this, or the message never really goes out. */
 export async function deliver(env: Env, s: Send): Promise<string> {
-  if (s.channel === 'in_app' || s.channel === 'push') {
+  // No phone push service exists, so a push is never reported as sent.
+  if (s.channel === 'push') throw new Error('Phone alerts are not set up. The person sees it when they open the app.');
+
+  if (s.channel === 'in_app') {
     // In-app lands in notification_log itself; the client polls /api/notifications.
     return 'internal';
   }

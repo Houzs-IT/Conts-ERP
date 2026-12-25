@@ -446,7 +446,7 @@ export default function DashboardPage() {
     if (!cleaner) return;
     const ex = assign.ex;
     resolve(ex.id);
-    toast({ tone: 'success', title: 'Cleaner assigned.', body: `${cleaner.name} has been notified.` });
+    toast({ tone: 'success', title: 'Cleaner assigned.', body: `${cleaner.name} sees it when they open the app.` });
     setAssign(null);
     if (ex.action.taskId) api.post(`/housekeeping/tasks/${ex.action.taskId}/assign`, { assigneeId: cleaner.id }).catch(notifyFailure);
   }
@@ -702,7 +702,7 @@ export default function DashboardPage() {
       {assign && (
         <Modal
           title={`Assign a cleaner to ${assign.ex.unitLabel ?? 'this unit'}?`}
-          sub="They are notified immediately. The unit stays in its current state until they mark it ready with a photo."
+          sub="They see it when they open the app. The unit stays in its current state until they mark it ready with a photo."
           onClose={() => setAssign(null)}
           footer={<>
             <Button variant="secondary" size="sm" onClick={() => setAssign(null)}>Cancel</Button>
