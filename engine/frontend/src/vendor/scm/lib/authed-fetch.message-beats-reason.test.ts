@@ -29,6 +29,7 @@
 // so a `message` that is itself a blob or a code cannot sail past it; it simply
 // falls through to `reason` and then to the status line, exactly as before.
 // ----------------------------------------------------------------------------
+import { sentenceForCode } from '../../../lib/error-sentences';
 import { describe, expect, test } from "vitest";
 import { humanApiError } from "./authed-fetch";
 
@@ -90,7 +91,7 @@ describe("a refusal that carries both halves shows the operator's half", () => {
       error: "insert_failed",
       message: "relation scm.purchase_invoices does not exist",
       reason: "relation scm.purchase_invoices does not exist",
-    }))).toBe(GENERIC_500);
+    }))).toBe(sentenceForCode("insert_failed")); // the written sentence for the code, never the relation text
   });
 });
 
@@ -127,6 +128,6 @@ describe("a bracketed diagnostic tail costs the bracket, not the sentence", () =
     expect(humanApiError(500, body({
       error: "insert_failed",
       message: 'null value in column "material_kind" (23502).',
-    }))).toBe(GENERIC_500);
+    }))).toBe(sentenceForCode("insert_failed")); // the written sentence for the code, never the column text
   });
 });

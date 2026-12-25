@@ -285,7 +285,9 @@ export function refusalOf(err: unknown): { code: string | null; message: string;
   const e = err as { message?: string; body?: string } | null | undefined;
   let detail: Record<string, unknown> = {};
   try { detail = JSON.parse(e?.body ?? '{}'); } catch { /* not JSON */ }
-  return { code: typeof detail.error === 'string' ? detail.error : null, message: (typeof detail.message === 'string' ? detail.message : e?.message) ?? 'Something went wrong.', detail };
+  /* e.message is already the screen sentence (authedFetch prefers the server's own when it is plain words); the raw
+     body message could be internals, so it is only the fallback. */
+  return { code: typeof detail.error === 'string' ? detail.error : null, message: e?.message || (typeof detail.message === 'string' ? detail.message : 'Something went wrong. Please try again.'), detail };
 }
 
 export const qk = {

@@ -9,6 +9,7 @@
 // Model layer. The plain SKU list lives on /products (SkuMasterTab).
 // ----------------------------------------------------------------------------
 
+import { sentenceForCode } from '../../lib/error-sentences';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ProductModelDetail } from './ProductModelDetail';
 import { DataGridCompat, type GridColumn } from '../../components/DataGridCompat';
@@ -934,12 +935,17 @@ export function NewModelDialog({
         // treated as fatal, and the real reason was hidden).
         const failed = results.filter((r) => r.error != null || (r.generated === 0 && r.skipped === 0));
         if (failed.length > 0) {
-          await Promise.all(failed.map((r) => deleteMut.mutateAsync(r.model.id).catch(() => {})));
+          /* Say "removed" only for the models that really were: a failed clean-up used to be swallowed and still
+             reported as removed, so staff were told nothing was left when an empty model was. */
+          const removed = await Promise.all(failed.map((r) => deleteMut.mutateAsync(r.model.id).then(() => true, () => false)));
           const codesFailed = failed.map((r) => r.model.model_code).join(', ');
-          const why = failed.map((r) => r.reason || r.error).filter(Boolean).join(' ');
+          const why = failed.map((r) => sentenceForCode(String(r.reason || r.error || '')) ?? (r.reason || r.error)).filter(Boolean).join(' ');
+          const left = failed.filter((_, i) => !removed[i]).map((r) => r.model.model_code);
           throw new Error(
-            `Couldn't create the SKUs for ${codesFailed}. ${why ? `${why} ` : ''}` +
-            `The empty model${failed.length === 1 ? ' was' : 's were'} removed so nothing was left behind.`,
+            `Couldn't create the products for ${codesFailed}. ${why ? `${why} ` : ''}` +
+            (left.length === 0
+              ? `The empty model${failed.length === 1 ? ' was' : 's were'} removed so nothing was left behind.`
+              : `The empty model${left.length === 1 ? '' : 's'} ${left.join(', ')} could not be removed: delete ${left.length === 1 ? 'it' : 'them'} from Models before trying again.`),
           );
         }
 

@@ -40,7 +40,8 @@ export function refusalOf(err: unknown): { status?: number; error?: string; mess
   const e = err as Error & { status?: number; body?: string };
   try {
     const body = e.body ? (JSON.parse(e.body) as { error?: string; message?: string }) : {};
-    return { status: e.status, ...body };
+    // The screen sentence (authedFetch already chose the server's own when it is plain words), never raw internals.
+    return { status: e.status, ...body, message: e.message || body.message };
   } catch {
     return { status: e.status, message: e.message };
   }
