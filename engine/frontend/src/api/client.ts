@@ -131,15 +131,6 @@ function emitTelemetry(event: RequestTelemetry): void {
   }
 }
 
-function extractErrorMessage(body: string): string {
-  if (!body) return "";
-  try {
-    const parsed = JSON.parse(body);
-    if (parsed && typeof parsed.error === "string") return parsed.error;
-  } catch {}
-  return "";
-}
-
 /** Thrown when the server returns a non-OK HTTP status. Distinct from a
  *  network/timeout failure so request() knows NOT to retry it — a 403/404/500
  *  is a real answer, not a transient hang. Message keeps the historic
@@ -397,7 +388,7 @@ async function handleResponse<T>(
       body = await res.text();
     } catch {}
     if (res.status === 403) {
-      const msg = extractErrorMessage(body) || "You don't have permission to do that";
+      const msg = humanHttpMessage(403, body);
       /* "Off, not hide": a 403 on a background GET read is a query the UI
          shouldn't have fired for this user — it must NEVER surface as a toast
          (that was the "Forbidden: missing …" storm). Only a user-initiated

@@ -37,6 +37,7 @@ import { formatPhone } from "../vendor/shared/phone";
 import type { TeamMember, Invitation, Role, Department, Position } from "../types";
 import { MemberOrgPerformance } from "./team/MemberOrgPerformance";
 import { TeamDirectory } from "./team/TeamDirectory";
+import { useMemberSignIn } from "./team/useMemberSignIn";
 import { TeamOrgChartV2 } from "./team/TeamOrgChartV2";
 import { TeamDepartmentsV2 } from "./team/TeamDepartmentsV2";
 import { TeamMailboxesV2 } from "./team/TeamMailboxesV2";
@@ -678,6 +679,7 @@ function MembersTab({
   const { user: me, can } = useAuth();
   const toast = useToast();
   const dialog = useDialog();
+  const { sendReset, resetTwoStep } = useMemberSignIn(() => reload());
 
   // NOTE: unbounded fetch — pulls ALL users in one request; the grid below is
   // DOM-windowed, but fetch pagination is a separate follow-up.
@@ -829,50 +831,6 @@ function MembersTab({
   // /:id/reset-password). The old copy promised a logout that the old handler
   // really did perform; both are gone. The link is never shown here — it is a
   // live credential and it belongs only in the member's mailbox.
-  async function sendReset(u: TeamMember) {
-    if (
-      !(await dialog.confirm(
-        `Send a password reset link to ${u.email}?\n\nNothing changes until they click it — their current password and any active sessions keep working. The link expires in 1 hour and can be used once.`
-      ))
-    )
-      return;
-    try {
-      const res = await api.post<{
-        ok: boolean;
-        expires_at: string;
-        email: string;
-        email_sent?: boolean;
-        email_status?: string;
-      }>(`/api/users/${u.id}/reset-password`);
-      if (res.email_sent) {
-        toast.success(`Reset link emailed to ${u.email} — expires in 1 hour`);
-      } else {
-        toast.error(
-          `Email not sent (${res.email_status || "check Settings, Email"}) — nothing was changed on the account`
-        );
-      }
-    } catch (e: any) {
-      toast.error(e?.message || "Failed to send reset");
-    }
-  }
-
-  // For a lost authenticator: two-step sign-in goes off and they sign in with the password alone.
-  async function resetTwoStep(u: TeamMember) {
-    if (
-      !(await dialog.confirm(
-        `Reset two-step sign-in for ${u.email}?\n\nUse this when they lost their phone. Their authenticator code and backup codes stop working, and they sign in with their password alone until they set it up again.`
-      ))
-    )
-      return;
-    try {
-      await api.post(`/api/users/${u.id}/totp/disable`);
-      toast.success(`Two-step sign-in is off for ${u.email}.`);
-      reload();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not reset two-step sign-in. Try again.");
-    }
-  }
-
   // Admin set / clear a member's POS PIN (backend /api/pos/admin-*-pin/:userId,
   // users.manage-gated). The admin TYPES the 6-digit PIN — a login credential is
   // entered into the tool by the person, not stored or defaulted by us. The

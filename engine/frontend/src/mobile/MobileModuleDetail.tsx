@@ -37,6 +37,7 @@ import { PAYMENT_METHOD_CODES, PAYMENT_METHOD_DEFAULT_LABELS } from "../vendor/s
 import { PrintPreviewModal, usePrintPreview } from "../components/scm-v2/PrintPreviewModal";
 import type { PdfAction } from "../vendor/scm/lib/pdf-common";
 import { humaniseStatusKey, statusLabel, type StatusDocType } from "../vendor/scm/lib/status-pill";
+import { PROPERTY_OS_SIGN_IN, signsInThroughPropertyOs } from "../pages/team/useMemberSignIn";
 import "./mobile.css";
 
 // ---------------------------------------------------------------------------
@@ -1833,6 +1834,8 @@ function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
           <button className="btn" disabled={busy !== null} onClick={resendInvite} style={{ opacity: busy !== null ? 0.6 : 1 }}>
             {busy === "resend" ? "Working…" : "Resend invitation"}
           </button>
+        ) : signsInThroughPropertyOs(row ?? {}) ? (
+          <div style={{ fontSize: 12.5, color: "var(--mut)" }}>{PROPERTY_OS_SIGN_IN}</div>
         ) : (
           <button className="btn" disabled={busy !== null} onClick={resetPassword} style={{ opacity: busy !== null ? 0.6 : 1 }}>
             {busy === "reset" ? "Working…" : "Reset password"}

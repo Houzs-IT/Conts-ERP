@@ -229,6 +229,8 @@ app.get("/", requirePermissionOrSalesDirector("users.read"), async (c) => {
       profile_pic_r2_key: users.profile_pic_r2_key,
       // 1 when two-step sign-in is on, so an admin is offered "Reset two-step sign-in".
       totp_enabled: sql<number | null>`(SELECT t.totp_enabled FROM users t WHERE t.id = ${users.id})`,
+      // "conts" when Property OS owns the account: its password is reset there, so no reset link is offered here.
+      sso_source: users.sso_source,
       phone: users.phone,
       email_alias: users.email_alias,
       // GROUP_CONCAT joins the user's brand allow-list in one round-trip.
