@@ -63,6 +63,13 @@ Never the person who did it, never an account that is switched off, one notice p
 | Guest checked out | The assigned cleaners. Operations only when no cleaner can be told |
 | Cleaning job picked up | Nobody: the board shows it |
 | Cleaning job done | Operations only when another guest checks in to that unit that day |
+| Repair assigned | The technician |
+| Repair picked up | Nobody |
+| Repair dropped | Operations leads |
+| Repair finished, waiting for the office to close it | Operations leads and the person who reported it |
+| Repair done | The person who reported it |
+| Visit scheduled, owner's decision | The technician and the person who reported it; operations when there is no technician to tell |
+| Pass key today | The technician of the visit; operations leads when there is none |
 
 ## 4. Field app notifications
 

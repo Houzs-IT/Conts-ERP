@@ -166,7 +166,7 @@ async function issue(env: Env, id: string): Promise<Issue | null> {
   } catch { return null; }
 }
 
-export type RepairEvent = 'reported' | 'waiting_office' | 'assigned' | 'picked' | 'dropped' | 'ended' | 'window' | 'done' | 'overdue' | 'approval_requested' | 'approval_decided' | 'support' | 'pass_key_today';
+export type RepairEvent = 'reported' | 'waiting_office' | 'assigned' | 'dropped' | 'ended' | 'window' | 'done' | 'overdue' | 'approval_requested' | 'approval_decided' | 'support' | 'pass_key_today';
 
 /** A repair job was reported, given to someone, given a time to enter the unit, finished, ran late, or needs /
  *  got the owner's approval. `detail` adds a line (the window's time, the decision). */
@@ -176,8 +176,10 @@ export async function repairNotice(env: Env, id: string, event: RepairEvent, by:
   const link = `/operations/maintenance?id=${encodeURIComponent(id)}`;
   const base = { link, entityTable: 'maintenance_issues', entityId: id, except: by };
   // The login the job is given to; older jobs without one are matched by the technician's name.
-  const tech = m.assignee_user_id ? [m.assignee_user_id] : await technicianFor(env, m.vendor_name);
+  const tech = await activeIds(env, m.assignee_user_id ? [m.assignee_user_id] : await technicianFor(env, m.vendor_name));
   const urgent = m.urgency === 'urgent' ? 'Urgent maintenance job' : 'Maintenance job';
+  // The technician and whoever reported it; operations stands in when no technician can be told.
+  const visitPeople = () => ({ roles: tech.length ? [] : ['ops'], userIds: [...tech, m.reported_by] });
   switch (event) {
     case 'reported':
       await notifyUsers(env, 'ops', { ...base, kind: 'maintenance.reported', title: `${urgent} reported: ${m.unit}`, body: m.title, dedupeKey: `repair-reported-${id}` });
@@ -192,12 +194,9 @@ export async function repairNotice(env: Env, id: string, event: RepairEvent, by:
     case 'assigned': {
       // A job held for the owner (or its parts) is not in the technician's app yet, so they are not told about it yet.
       const shown = await one(env, `SELECT 1 AS x FROM maintenance_issues m WHERE m.id = ? AND ${fieldVisibleSql(await hasJobType(env).catch(() => false))}`, id).catch(() => ({ x: 1 }));
-      await notifyUsers(env, { roles: ['ops_managers'], userIds: shown ? tech : [] }, { ...base, kind: 'maintenance.assigned', title: `Maintenance job assigned: ${m.unit}`, body: `${m.title}${m.vendor_name ? ` – ${m.vendor_name}` : ''}.`, dedupeKey: `repair-assigned-${id}-${(m.vendor_name ?? '').toLowerCase()}` });
+      await notifyUsers(env, shown ? tech : [], { ...base, kind: 'maintenance.assigned', title: `Maintenance job assigned: ${m.unit}`, body: `${m.title}${m.vendor_name ? ` – ${m.vendor_name}` : ''}.`, dedupeKey: `repair-assigned-${id}-${(m.vendor_name ?? '').toLowerCase()}` });
       break;
     }
-    case 'picked':
-      await notifyUsers(env, { roles: ['ops_managers'] }, { ...base, kind: 'maintenance.assigned', title: `Maintenance job picked up: ${m.unit}`, body: `${m.title} – ${m.vendor_name ?? 'a technician'} took it on the phone.`, dedupeKey: `repair-picked-${id}-${Date.now()}` });
-      break;
     case 'dropped':
       await notifyUsers(env, { roles: ['ops_managers'] }, { ...base, kind: 'maintenance.assigned', title: `Maintenance job dropped: ${m.unit}`, body: `${m.title} – ${detail ?? 'a technician'} gave it back before starting. It is open to pick up again.`, dedupeKey: `repair-dropped-${id}-${Date.now()}` });
       break;
@@ -205,10 +204,10 @@ export async function repairNotice(env: Env, id: string, event: RepairEvent, by:
       await notifyUsers(env, { roles: ['ops_managers'], userIds: [m.reported_by] }, { ...base, kind: 'maintenance.done', title: `Repair finished, ready to close: ${m.unit}`, body: `${m.title}${m.vendor_name ? ` – ${m.vendor_name}` : ''}.`, dedupeKey: `repair-ended-${id}` });
       break;
     case 'window':
-      await notifyUsers(env, { roles: ['ops'], userIds: tech }, { ...base, kind: 'maintenance.window', title: `Maintenance visit scheduled: ${m.unit}`, body: `${m.title}${detail ? `. ${detail}` : ''}.` });
+      await notifyUsers(env, visitPeople(), { ...base, kind: 'maintenance.window', title: `Maintenance visit scheduled: ${m.unit}`, body: `${m.title}${detail ? `. ${detail}` : ''}.` });
       break;
     case 'done':
-      await notifyUsers(env, { roles: ['ops'], userIds: [m.reported_by] }, { ...base, kind: 'maintenance.done', title: `Maintenance job done: ${m.unit}`, body: m.title, dedupeKey: `repair-done-${id}` });
+      await notifyUsers(env, [m.reported_by ?? ''], { ...base, kind: 'maintenance.done', title: `Maintenance job done: ${m.unit}`, body: m.title, dedupeKey: `repair-done-${id}` });
       break;
     case 'overdue':
       await notifyUsers(env, { roles: ['ops_managers'], userIds: tech }, { ...base, kind: 'maintenance.overdue', title: `Maintenance job overdue: ${m.unit}`, body: `${m.title} is still open.`, dedupeKey: `repair-overdue-${id}`, except: null });
@@ -225,10 +224,10 @@ export async function repairNotice(env: Env, id: string, event: RepairEvent, by:
       await notifyUsers(env, 'ops', { ...base, kind: 'maintenance.support', title: `Technician needs support: ${m.unit}`, body: `${m.title} – ${m.vendor_name ?? 'the technician'} tried: ${detail ?? ''}`, dedupeKey: `repair-support-${id}-${Date.now()}` });
       break;
     case 'pass_key_today':
-      await notifyUsers(env, { roles: ['technician', 'ops_managers'] }, { ...base, kind: 'maintenance.pass_key_today', title: `Pass key today: ${m.unit}`, body: `${m.title}${detail ? `. ${detail}` : ''}.`, dedupeKey: `repair-pass-key-today-${id}` });
+      await notifyUsers(env, tech.length ? tech : 'ops_managers', { ...base, kind: 'maintenance.pass_key_today', title: `Pass key today: ${m.unit}`, body: `${m.title}${detail ? `. ${detail}` : ''}.`, dedupeKey: `repair-pass-key-today-${id}` });
       break;
     case 'approval_decided':
-      await notifyUsers(env, { roles: ['ops'], userIds: tech }, { ...base, kind: 'approval.decided', title: `Maintenance job ${detail ?? 'decided'}: ${m.unit}`, body: m.title });
+      await notifyUsers(env, visitPeople(), { ...base, kind: 'approval.decided', title: `Maintenance job ${detail ?? 'decided'}: ${m.unit}`, body: m.title });
       break;
   }
 }

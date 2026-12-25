@@ -104,3 +104,28 @@ test('cleaning done: operations only when another guest checks in that day', asy
   assert.deepEqual(await who(() => N.cleaningNotice(env, 'cDone', 'completed', 'ops')), ['lead', 'noReservations']);
 });
 
+test('repairs: assigned tells the technician, done tells the reporter', async () => {
+  await db.exec(`delete from maintenance_issues`);
+  await job('j1');
+  assert.deepEqual(await who(() => N.repairNotice(env, 'j1', 'assigned', 'ops')), ['tech']);
+  assert.deepEqual(await who(() => N.repairNotice(env, 'j1', 'done', 'tech')), ['reporter']);
+  assert.deepEqual(await who(() => N.repairNotice(env, 'j1', 'done', 'reporter')), []);
+});
+
+test('a visit or the owner\'s decision: technician and reporter, operations when there is no technician', async () => {
+  await db.exec(`delete from maintenance_issues`);
+  await job('j1');
+  await job('j2', { vendor_name: null, assignee_user_id: null });
+  for (const event of ['window', 'approval_decided']) {
+    assert.deepEqual(await who(() => N.repairNotice(env, 'j1', event, 'ops')), ['reporter', 'tech']);
+    assert.deepEqual(await who(() => N.repairNotice(env, 'j2', event, 'ops')), ['lead', 'noReservations', 'reporter']);
+  }
+});
+
+test('pass key today: the technician of the visit, else the operations leads', async () => {
+  await db.exec(`delete from maintenance_issues`);
+  await job('k1');
+  await job('k2', { vendor_name: null, assignee_user_id: null });
+  assert.deepEqual(await who(() => N.repairNotice(env, 'k1', 'pass_key_today', null)), ['tech']);
+  assert.deepEqual(await who(() => N.repairNotice(env, 'k2', 'pass_key_today', null)), ['lead']);
+});
