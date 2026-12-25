@@ -17,6 +17,7 @@
 // ----------------------------------------------------------------------------
 
 import { useEffect, useMemo, useState } from 'react';
+import { isString, useListMemory } from '../../hooks/useListMemory';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@2990s/design-system';
 import { Download } from 'lucide-react';
@@ -168,7 +169,8 @@ export const JournalTab = () => {
   const rangeOk = p.from <= p.to;
   /* ?entry=JE-… : a link to one entry. It is searched for by its number, and its card opens once it has loaded. */
   const askedEntry = params.get('entry') ?? '';
-  const [search, setSearch] = useState(askedEntry);
+  const [search, setSearch] = useListMemory('journal-entries', 'search', askedEntry, isString);
+  useEffect(() => { if (askedEntry) setSearch(askedEntry); }, [askedEntry, setSearch]);
   const { requestTerm } = useDebouncedSearchTerm(search);
   const [pageIndex, setPageIndex] = useState(0);
   const [pageSize, setPageSize] = useLocalStorage<number>('scm:perpage:journal-entries', 50);

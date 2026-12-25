@@ -10,6 +10,7 @@
 // ----------------------------------------------------------------------------
 
 import { useState } from 'react';
+import { isString, oneOf, useListMemory } from '../../hooks/useListMemory';
 import { Button } from '@2990s/design-system';
 import { PageHeader } from '../../components/Layout';
 import { Modal } from '../../vendor/scm/components/Modal';
@@ -72,8 +73,8 @@ const DEPOSIT_COLUMNS: Column<DepositInvoice>[] = [
 ];
 
 export const DepositInvoices = () => {
-  const [status, setStatus] = useState<DepositInvoiceStatus | 'ALL'>('ALL');
-  const [so, setSo] = useState('');
+  const [status, setStatus] = useListMemory<DepositInvoiceStatus | 'ALL'>('deposit-invoices', 'status', 'ALL', oneOf('ALL', 'ISSUED', 'CANCELLED'));
+  const [so, setSo] = useListMemory('deposit-invoices', 'so', '', isString);
   const [openId, setOpenId] = useState<string | null>(null);
   const listQ = useDepositInvoices(status, so.trim());
   const rows = listQ.data?.rows ?? [];

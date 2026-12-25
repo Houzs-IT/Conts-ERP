@@ -26,6 +26,7 @@
 // ----------------------------------------------------------------------------
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { isMonthOrEmpty, useListMemory } from '../../hooks/useListMemory';
 import { DEPARTMENT_OPTIONS, type Department } from '../../conts/department';
 import { nextLineSub, SubDepartmentSelect } from '../../conts/SubDepartmentSelect';
 import { ProjectPicker, UnitPicker } from '../../conts/Pickers';
@@ -214,7 +215,7 @@ export const Receipts = () => {
 
   /* Every month by default; the month is a FILTER (owner 2026-09-08: 月份只是
      筛选 — the page used to open on this month alone). '' = all. */
-  const [month, setMonth] = useState<string>('');
+  const [month, setMonth] = useListMemory<string>('receipts', 'month', '', isMonthOrEmpty);
   const listQ = useReceipts(month || undefined);
   const accountsQ = useAccounts();
   /* The whole chart goes in: a header whose children are all retired is still

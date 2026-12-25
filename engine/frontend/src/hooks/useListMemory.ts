@@ -34,6 +34,11 @@ export function useListMemory<T>(list: string, field: string, initial: T, accept
 export const isString = (v: unknown): v is string => typeof v === 'string';
 export const isBoolean = (v: unknown): v is boolean => typeof v === 'boolean';
 export const oneOf = <T extends string>(...options: readonly T[]) => (v: unknown): v is T => typeof v === 'string' && (options as readonly string[]).includes(v);
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+/** A YYYY-MM month. */
+export const isMonth = (v: unknown): v is string => typeof v === 'string' && MONTH.test(v);
+/** A YYYY-MM month, or '' for every month. */
+export const isMonthOrEmpty = (v: unknown): v is string => v === '' || isMonth(v);
 
 /** Forget every list's remembered state (tests start each case clean). */
 export function forgetListMemory(): void {

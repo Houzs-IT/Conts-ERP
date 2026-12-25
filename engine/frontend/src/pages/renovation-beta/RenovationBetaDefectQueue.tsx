@@ -3,7 +3,8 @@
    To check (fixed, waiting for someone to check and close), Overdue, No one named. A row opens the project's Defects
    tab, where the ticket is worked as before. */
 
-import { useMemo, useState, type ReactElement } from "react";
+import { useMemo, type ReactElement } from "react";
+import { isString, oneOf, useListMemory } from "../../hooks/useListMemory";
 import { Link } from "react-router-dom";
 import { CalendarDays, ChevronRight, ClipboardCheck, MapPin, Search, User } from "lucide-react";
 import { useQuery } from "../../hooks/useQuery";
@@ -28,8 +29,8 @@ export function RenovationBetaDefectQueue(): ReactElement {
 
 function QueueScreen(): ReactElement {
   const q = useQuery(["renovation-beta", "defect-queue"], () => handoverApi.queue(), []);
-  const [tab, setTab] = useState<QueueTab>("all");
-  const [search, setSearch] = useState("");
+  const [tab, setTab] = useListMemory<QueueTab>("defect-queue", "tab", "all", oneOf("all", "to_fix", "check", "overdue", "unassigned"));
+  const [search, setSearch] = useListMemory("defect-queue", "search", "", isString);
   const today = mytDay(new Date().toISOString());
   const defects = useMemo(() => q.data?.defects ?? [], [q.data]);
   const counts = useMemo(() => tabCounts(defects, today), [defects, today]);

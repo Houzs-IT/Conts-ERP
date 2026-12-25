@@ -8,6 +8,7 @@
 // Payouts: every payment, taken back but never deleted. Settings: one scheme per brand.
 // The math is the backend's (scm/shared/renovation-commission.ts); this page only sums for display.
 import { Fragment, useMemo, useState } from "react";
+import { isMonth, isString, oneOf, useListMemory } from "../hooks/useListMemory";
 import { Link } from "react-router-dom";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { PageHeader } from "../components/Layout";
@@ -69,7 +70,7 @@ const ORDER_COLUMNS: Column<CommissionRow>[] = [
 
 export function ContsCommission() {
   const q = useCommission();
-  const [tabPicked, setTab] = useState<Tab | null>(null);
+  const [tabPicked, setTab] = useListMemory<Tab | null>("commission", "tab", null, (v): v is Tab | null => v === null || oneOf("settle", "overview", "payouts", "settings")(v));
   const [open, setOpen] = useState<string | null>(null);
   const data = q.data;
   const people = useMemo(() => personTotals(data?.rows ?? []), [data]);
@@ -352,9 +353,9 @@ function Settle({ claims, onOpen }: { claims: Claim[]; onOpen: (soDocNo: string)
   const settle = useSettle();
   const dialog = useDialog();
   const people = [...new Map(claims.map((c) => [c.share.staffId, c.share.staffName])).entries()].sort((x, y) => x[1].localeCompare(y[1]));
-  const [role, setRole] = useState("");
-  const [brand, setBrand] = useState("");
-  const [query, setQuery] = useState("");
+  const [role, setRole] = useListMemory("commission-settle", "role", "", isString);
+  const [brand, setBrand] = useListMemory("commission-settle", "brand", "", isString);
+  const [query, setQuery] = useListMemory("commission-settle", "query", "", isString);
   const [sort, setSort] = useState<{ key: SettleSortKey; desc: boolean }>({ key: "date", desc: false });
   const brands = [...new Set(claims.map((c) => c.row.branding ?? ""))].sort();
   const q = query.trim().toLowerCase();
@@ -657,7 +658,7 @@ function Payouts({ data, claims, onOpen }: { data: CommissionData; claims: Claim
   const thisMonth = today().slice(0, 7);
   const live = data.payouts.filter((p) => !p.voidedAt);
   const monthList = [...new Set([thisMonth, ...live.map((p) => p.paidOn.slice(0, 7))])].sort().reverse();
-  const [month, setMonth] = useState(thisMonth);
+  const [month, setMonth] = useListMemory("commission-payouts", "month", thisMonth, isMonth);
   const [openPerson, setOpenPerson] = useState<string | null>(null);
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const [paidOn, setPaidOn] = useState(today());

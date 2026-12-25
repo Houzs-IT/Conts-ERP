@@ -14,6 +14,7 @@
 // under the claims ("在这边做tab， 别做在claim 表下面"). One line a payment, with a word for where it stands with the
 // owners; a double-click opens it, where the owners are charged ("做好看整齐，要可以双击点开").
 import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent } from "react";
+import { isMonth, oneOf, useListMemory } from "../hooks/useListMemory";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader } from "../components/Layout";
 import { Badge } from "../components/Badge";
@@ -316,7 +317,7 @@ function FinanceOwnerCell({ r }: { r: FinanceRow }) {
 
 export function MaintenanceSpend() {
   const latest = thisMonth();
-  const [month, setMonth] = useState(shiftMonth(latest, -1));
+  const [month, setMonth] = useListMemory("maintenance-spend", "month", shiftMonth(latest, -1), isMonth);
   const [problem, setProblem] = useState<string | null>(null);
   const qc = useQueryClient();
   const choose = useChoice();
@@ -336,7 +337,7 @@ export function MaintenanceSpend() {
   const finance = d?.finance;
   const mayCharge = !!d?.mayChargeOwner && !!finance?.ready;
   const [charging, setCharging] = useState<FinanceRow | null>(null);
-  const [tab, setTab] = useState<Tab>("claims");
+  const [tab, setTab] = useListMemory<Tab>("maintenance-spend", "tab", "claims", oneOf("claims", "finance"));
   /* The receipt line open in its dialog, by its id: the dialog shows the line as the list now has it, so a job chosen
      there shows at once. */
   const [openLine, setOpenLine] = useState<string | null>(null);
@@ -483,13 +484,13 @@ export function MaintenanceSpend() {
           : `${monthName(month)}. What finance paid itself on ${finance?.account ?? "650-0120"}, one line per ledger line, by the day in the ledger. Double-click a payment to open it and charge its owners.`}
         actions={(
           <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
-            <button type="button" style={button} aria-label="Previous month" onClick={() => setMonth((m) => shiftMonth(m, -1))}>‹</button>
+            <button type="button" style={button} aria-label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))}>‹</button>
             <label className={styles.field} style={{ minWidth: 160 }}>
               <span className={styles.fieldLabel}>Month</span>
               <input type="month" value={month} max={latest} aria-label="Month" className={styles.fieldInput}
                 onChange={(e) => { if (/^\d{4}-\d{2}$/.test(e.target.value)) setMonth(e.target.value); }} />
             </label>
-            <button type="button" style={button} aria-label="Next month" disabled={month >= latest} onClick={() => setMonth((m) => shiftMonth(m, 1))}>›</button>
+            <button type="button" style={button} aria-label="Next month" disabled={month >= latest} onClick={() => setMonth(shiftMonth(month, 1))}>›</button>
           </div>
         )}
       />
