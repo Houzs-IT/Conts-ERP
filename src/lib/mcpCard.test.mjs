@@ -39,7 +39,7 @@ function erp(edit = () => {}) {
 test('an owner is named, with the current value, and no bank or IC detail', async () => {
   const t = erp();
   assert.equal((await t.propose('owners_update', { id: 'ZZTEST-O1' }, { displayName: 'ZZTEST New' })).ok, true);
-  assert.match(t.card().summary, /: ZZTEST Tan\n[\s\S]*Name: ZZTEST Tan -> ZZTEST New/);
+  assert.match(t.card().summary, /owner ZZTEST Tan\n[\s\S]*Name: ZZTEST Tan -> ZZTEST New/);
   assert.equal((await t.propose('owners_delete', { id: 'ZZTEST-O1' }, {})).ok, true);
   assert.equal(t.card().payload.label, 'ZZTEST Tan');
   assert.equal(t.card().payload.before.email, 'zztest@example.invalid');

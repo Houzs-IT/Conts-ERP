@@ -33,6 +33,8 @@ import { cardRecord, shownChanges } from './mcpCard';
 import { SIGN_IN_FIELD_REASON, neverFields, type RemovalRule } from './mcpOpenActions';
 import { removalCard, removalGoneRefusal, removalRefusal, removalSetCard, removalSummaryLines, type RemovalCard } from './mcpRemoval';
 import { secretBodyRefusal, secretNoun, typedSecretRefusal, withTypedSecret } from './mcpTypedSecret';
+import { alsoHappens } from './mcpAlsoHappens';
+import { titleLine } from './mcpTitles';
 import {
   CATALOG, MODULE_LABELS, WRITE_MODULES, bodyAllowed, catalogEntry, fillPath, isWriteModule,
   approvalReplyText, hasBeforeRead, hasUnsafeText, isDeleteAction, normaliseBreaks, ownLinesRefusal, paramNames, payloadTextRefusal, switchRefusal, tierFor, tierWatchKeys, tierWithBefore, valueRefusal, type CatalogEntry, type Tier,
@@ -95,6 +97,10 @@ export interface ChangePayload {
   removal?: RemovalCard | null;
   /** The route sets a password, PIN or door code: the person types it on the approval card, never the AI. */
   secret?: { kind: 'password' | 'pin' | 'code'; label: string; min: number; optional?: true } | null;
+  /** The card's first line, as the approval page shows it too. */
+  title?: string;
+  /** What else the change does by itself, as the card says it. */
+  also?: string[];
   /** A `preview` entry: the key of the records the person saw, compared with a new dry run at approval, and those
    *  records as the approval page's rows. `planNote`: why there is no list. */
   planKey?: string; planFields?: { field: string; now: unknown; after: unknown }[]; planNote?: string;
@@ -256,9 +262,13 @@ async function planOf(d: ChangeDeps, e: CatalogEntry, path: string, body: unknow
   return { changes: r.changes, key: r.key };
 }
 
+/** The first line of the card and of the approval page (mcpTitles.ts). */
+const cardTitle = (e: CatalogEntry, label: string, before: Obj | null, body: unknown, path: string) =>
+  titleLine(e, { record: label === NEW_RECORD || label === e.removal?.set?.label ? '' : label, before, body, path });
+
 export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown; before: Obj | null; label: string; tier: Tier; goes?: Obj[] | null; saves?: RemovalCard['saves']; plan?: Planned | null; records?: { rows: RecordLine[]; total: string } | null }): string {
   // The first line: what is done, and to which record by the name staff use.
-  const lines = [x.label === NEW_RECORD || x.label === e.removal?.set?.label ? e.summary : `${e.summary}: ${x.label}`, `Company: ${COMPANY}`];
+  const lines = [cardTitle(e, x.label, x.before, x.body, x.path), `Company: ${COMPANY}`];
   const card = e.removal?.set && x.goes ? removalSetCard(e.removal, x.goes, x.saves) : removalCard(e.removal, x.before, x.body);
   const list = (items: unknown[]) => valueWords('list', withRm(e.id, items));
   if (card) {
@@ -285,6 +295,7 @@ export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown;
     lines.push(`The ${secretNoun(e.secret.kind)} ("${e.secret.label}") is not sent by the AI: you type it yourself on the approval card in The Conts.`);
     if (e.secret.optional) lines.push(`Leave that box empty and the ${secretNoun(e.secret.kind)} this record has now is kept.`);
   }
+  lines.push(...alsoHappens(e.id, { body: x.body, before: x.before, path: x.path }));
   lines.push(x.tier === 'high' ? SAY_YES_THEN_APPROVE : SAY_YES);
   return lines.join('\n');
 }
@@ -527,6 +538,8 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     secret: e.secret ? { kind: e.secret.kind, label: e.secret.label, min: e.secret.min, ...(e.secret.optional ? { optional: true as const } : {}) } : null,
     ...(planned?.changes ? { planKey: planned.key, planFields: planFields(planned.changes) } : planned?.note ? { planNote: planned.note } : {}),
     records,
+    title: cardTitle(e, label, cardBefore, sendBody, path),
+    also: alsoHappens(e.id, { body: sendBody, before: cardBefore, path }),
   };
   const row = await d.createPending({ tier: tier as 'normal' | 'high', actionId: e.id, payload, summary });
   // A high-risk proposal is in the audit trail from the start: proposed (here), sent for approval, approved or

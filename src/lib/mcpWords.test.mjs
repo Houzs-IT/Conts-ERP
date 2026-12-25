@@ -60,3 +60,38 @@ test('a refusal that is only a code becomes a sentence', () => {
   assert.equal(W.plainError('OVERLAP', 409), 'somebody else changed it. Read it again first');
   assert.equal(W.plainError('November is closed.', 409), 'November is closed.');
 });
+
+const T = await import('../../functions/_lib/mcpTitles.ts');
+const A = await import('../../functions/_lib/mcpAlsoHappens.ts');
+const P = await import('./aiApprovalRules.ts');
+
+test('the first line says this change on this record, and a new record shows no id', () => {
+  const say = (id, body, before, record) => T.titleLine(C.catalogEntry(id), { record, body, before, path: '/api/x' });
+  assert.equal(say('reservation_status', { state: 'checked_in' }, { guestName: 'ZZ Guest', unitName: 'ZZ-01' }, 'HMABC123'), 'Check in reservation HMABC123 (ZZ Guest, ZZ-01)');
+  assert.equal(say('reservation_status', { state: 'pending' }, null, 'HMABC123'), 'Change the status of reservation HMABC123');
+  assert.equal(say('suppliers_create', {}, null, ''), 'Add a supplier');
+});
+
+test('no open action has a first line that lists everything it could do', () => {
+  for (const e of C.CATALOG.filter(x => x.tier !== 'excluded')) {
+    const line = T.titleLine(e, { record: '', body: {}, before: null, path: e.path });
+    assert.ok(!/[():{}]/.test(line), `${e.id}: ${line}`);
+  }
+});
+
+test('what else happens is said only for actions that are offered, and only when this change causes it', () => {
+  for (const id of Object.keys(A.EFFECTS)) assert.ok(C.catalogEntry(id) && C.catalogEntry(id).tier !== 'excluded', id);
+  const also = (id, body, before) => A.alsoHappens(id, { body, before, path: '/api/x' });
+  assert.ok(also('reservation_status', { state: 'checked_out' }, { state: 'checked_in' }).some(l => /cleaning job is added/.test(l)));
+  assert.deepEqual(also('reservation_status', { state: 'checked_in' }, { state: 'checked_in' }), []);
+  assert.deepEqual(also('users_update', { isActive: true }, { email: 'a@zz' }), []);
+  assert.deepEqual(also('users_update', { isActive: false }, { email: 'a@zz' }), ['It signs them out everywhere.']);
+});
+
+test('a decided card says what became of it, with the reason when it was refused', () => {
+  assert.equal(P.decidedLine('rejected', null), 'Rejected, nothing was changed');
+  assert.equal(P.decidedLine('expired', null), 'Expired, nothing was changed');
+  assert.equal(P.decidedLine('failed', 'November is closed.'), 'Approved, but not done');
+  assert.match(P.afterRefusal('November is closed.'), /^Why: November is closed\. What to do:/);
+  assert.match(P.decidedLine('failed', 'it is not known whether it was done.'), /Check the record/);
+});

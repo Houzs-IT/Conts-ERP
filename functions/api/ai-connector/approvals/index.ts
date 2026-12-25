@@ -89,7 +89,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     data: rows.map(r => {
       const e = catalogEntry(r.actionId ?? '');
       const p = obj(r.payload) as {
-        method?: string; path?: string; body?: unknown; shown?: unknown; before?: unknown; label?: string;
+        method?: string; path?: string; body?: unknown; shown?: unknown; before?: unknown; label?: string; title?: string; also?: string[];
         removal?: { takes: string; permanent: boolean; part?: boolean; set?: true; afterwards: string; rows?: CardRow[]; saves?: CardRow[] } | null;
         secret?: { kind: string; label: string; min: number; optional?: true } | null;
         planFields?: { field: string; now: unknown; after: unknown }[]; planNote?: string;
@@ -100,8 +100,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       const message = named ? namedMessage(r.kind, r.payload) : null;
       const method = s(p.method);
       return {
-        id: r.id, kind: r.kind, status, action: named ?? e?.summary ?? r.actionId ?? 'Unknown action', actionId: r.actionId,
-        target: named ? '' : s(p.label), request: `Company: ${COMPANY}`,
+        id: r.id, kind: r.kind, status, action: named ?? p.title ?? e?.summary ?? 'Unknown action', actionId: r.actionId,
+        target: named || p.title ? '' : s(p.label), request: `Company: ${COMPANY}`,
+        also: named ? [] : p.also ?? [],
         message, outside: message ? outsideAddresses(message.to, 'cc' in message ? message.cc : [], 'bcc' in message ? message.bcc : []) : [],
         // A removal's rows come from the card stored at the proposal, so this page says exactly what the chat said:
         // what each field becomes, including the values this action sends (the guest kept, the reason written down).

@@ -33,3 +33,21 @@ export function secretNotReady(need: WaitingAction['needsSecret'], typed: string
  *  row away as surely as a DELETE does, and the method alone does not say so). */
 export const bulkApprovable = (a: WaitingAction): boolean =>
   a.status === 'waiting' && !a.unsafe && !a.removes && !a.removal && !a.needsSecret;
+
+/** What became of a card, in the words shown on it (one component, so the same on a computer and on a phone). A card
+ *  that was decided says so and nothing about waiting, saving or expiry. */
+export const DECIDED: Record<string, string> = {
+  waiting: 'Waiting for you', running: 'Running', approved: 'Approved and done', rejected: 'Rejected, nothing was changed',
+  expired: 'Expired, nothing was changed', failed: 'Approved, but not done',
+};
+
+const UNSURE = /not known whether/i;
+/** The heading of a decided card: a failure whose outcome is not known is never called "not done". */
+export const decidedLine = (status: string, result: string | null): string =>
+  status === 'failed' && UNSURE.test(result ?? '') ? 'Approved. Check the record to see whether it was done' : DECIDED[status] ?? status;
+
+/** Under a change refused after the yes: why, and what to do next. */
+export function afterRefusal(result: string | null): string {
+  const why = (result ?? '').trim() || 'The ERP refused it without giving a reason.';
+  return UNSURE.test(why) ? why : `Why: ${why} What to do: put that right, then ask your AI app to propose it again.`;
+}

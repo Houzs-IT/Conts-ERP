@@ -18,7 +18,6 @@ interface FieldChange {
 interface Waiting {
   id: string;
   action: string;
-  record: string;
   changes: FieldChange[];
   proposedVia: string;
   proposedAt: string;
@@ -41,7 +40,7 @@ function useApprovals() {
     setBusy(id);
     try {
       await api.post(`${PATH}/${encodeURIComponent(id)}/${decision}`);
-      toast.success(decision === "approve" ? "Approved: the change was made." : "Rejected: nothing was changed.");
+      toast.success(decision === "approve" ? "Approved: the change was made." : "Rejected, nothing was changed.");
     } catch (e: unknown) {
       toast.error(e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.");
     } finally {
@@ -58,11 +57,11 @@ function ApprovalCard({ w, busy, decide }: { w: Waiting; busy: string | null; de
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="text-[13px] font-semibold text-ink">{w.action}</div>
         <div className="text-[11px] text-ink-muted">
-          {w.expired ? "Expired" : `Expires ${when(w.expiresAt)}`}
+          {w.expired ? "Expired, nothing was changed" : `Expires ${when(w.expiresAt)}`}
         </div>
       </div>
       <div className="text-[11px] text-ink-muted">
-        {w.record ? `On ${w.record}. ` : ""}Proposed via {w.proposedVia} on {when(w.proposedAt)}.
+        Proposed via {w.proposedVia} on {when(w.proposedAt)}.
       </div>
       <table className="w-full table-fixed border-collapse text-[11px]">
         <thead>

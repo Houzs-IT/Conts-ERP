@@ -4,7 +4,7 @@ import { PasswordField } from '../components/Field';
 import { useToast } from '../components/Toast';
 import { ApiFailure, api, errorMessage } from '../lib/api';
 import { dateTimeShort } from '../lib/format';
-import { bulkApprovable, secretNotReady } from '../lib/aiApprovalRules';
+import { afterRefusal, decidedLine, bulkApprovable, secretNotReady } from '../lib/aiApprovalRules';
 import { refreshNavCounts } from '../lib/navBadges';
 
 /**
@@ -18,6 +18,8 @@ type Message = { from?: string; to: string[]; cc?: string[]; bcc?: string[]; sub
 type Approval = {
   id: string; kind: string; status: 'waiting' | 'expired' | 'approved' | 'rejected' | 'failed' | 'running';
   action: string; actionId: string | null; target: string; request: string;
+  /** What else it does by itself, one sentence each. */
+  also?: string[];
   /** An email, invitation or reply, field by field (never a free-text summary: independent review of 4ec5f9a7). */
   message: Message | null; outside: string[];
   /** A change: one row per field, as it is now and as it would be. */
@@ -37,10 +39,7 @@ type Approval = {
 
 const when = (iso: string | null | undefined) => (iso ? dateTimeShort(iso) : '-');
 const show = (v: unknown) => (v === undefined ? '(not shown)' : v === null || v === '' ? '(empty)' : typeof v === 'string' ? v : JSON.stringify(v, null, 1));
-const STATUS: Record<Approval['status'], string> = {
-  waiting: 'Waiting for you', expired: 'Expired: it can no longer run', approved: 'Approved and done', rejected: 'Rejected: nothing was changed',
-  failed: 'Approved, but the ERP refused it', running: 'Running',
-};
+
 
 /** The rules the button follows, shared with src/lib/aiApprovalRules.ts so they are tested as themselves. */
 export { secretNotReady, bulkApprovable };
@@ -183,7 +182,7 @@ export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {})
         <div className="min-w-0">
           <div className="text-copy font-medium text-ink break-words">{a.action}{a.target ? `: ${a.target}` : ''}</div>
           <div className="text-meta text-muted-ink">
-            Proposed by you through {a.app} on {when(a.proposedAt)} · sent for approval {when(a.sentAt)} · {a.status === 'waiting' ? `expires ${when(a.expiresAt)}` : STATUS[a.status]}
+            Proposed by you through {a.app} on {when(a.proposedAt)} · sent for approval {when(a.sentAt)} · {a.status === 'waiting' ? `expires ${when(a.expiresAt)}` : decidedLine(a.status, a.result)}
             {a.decidedAt && a.status !== 'waiting' && a.status !== 'expired' ? ` (${when(a.decidedAt)})` : ''}
           </div>
           {a.request && <div className="text-meta text-muted-ink">{a.request}</div>}
@@ -206,16 +205,22 @@ export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {})
       {a.unsafe && <div role="alert" className="rounded-control border border-solid border-danger-line bg-danger-bg text-danger text-copy p-2">Some text in this action contains a hidden or control character that can make it look like something else. It cannot be approved here: Reject it, and do it in the ERP yourself.</div>}
       {a.removal && (
         <div className="rounded-control border border-solid border-danger-line bg-danger-bg p-3 flex flex-col gap-1">
-          <div className="text-copy font-semibold text-danger">This takes away: {a.removal.takes}</div>
-          <div className="text-copy text-ink">{a.removal.afterwards}</div>
-          <div className="text-meta text-muted-ink">Every field of the row as it is now is below. It is read again when you click Approve: if it has changed or gone, nothing is done.</div>
+          <div className="text-copy font-semibold text-danger">{a.status === 'waiting' ? 'This takes away' : a.status === 'approved' ? 'This took away' : 'This would have taken away'}: {a.removal.takes}</div>
+          {a.status === 'waiting' && <div className="text-copy text-ink">{a.removal.afterwards}</div>}
+          {a.status === 'waiting' && <div className="text-meta text-muted-ink">The record as it is now is below. It is read again when you click Approve: if it has changed or gone, nothing is done.</div>}
         </div>
       )}
       <Details a={a} />
+      {a.status === 'waiting' && !!a.also?.length && (
+        <div className="flex flex-col gap-0.5">
+          <div className="text-copy font-semibold text-ink">What else happens</div>
+          <ul className="m-0 pl-5 text-copy text-ink">{a.also.map(l => <li key={l}>{l}</li>)}</ul>
+        </div>
+      )}
       {!!a.records?.length && (
         <div className="flex flex-col gap-1 min-w-0">
           <div className="text-copy font-semibold text-ink">Records it changes</div>
-          <div className="text-meta text-muted-ink">Worked out by a trial run that saved nothing. It is worked out again when you click Approve: if anything differs, nothing is done.</div>
+          {a.status === 'waiting' && <div className="text-meta text-muted-ink">Worked out by a trial run that saved nothing. It is worked out again when you click Approve: if anything differs, nothing is done.</div>}
           <FieldRows rows={a.records} />
         </div>
       )}
@@ -233,7 +238,8 @@ export function AiApprovals({ showEmpty = false }: { showEmpty?: boolean } = {})
           <p className="m-0 text-meta text-muted-ink">The AI app never sent this and never sees it. It is not kept on the waiting action, in the activity trail, or anywhere else.</p>
         </div>
       )}
-      {a.result && a.status !== 'waiting' && <p className="m-0 text-meta text-muted-ink whitespace-pre-wrap break-words">{a.result}</p>}
+      {a.status === 'failed' && <p className="m-0 text-copy text-ink whitespace-pre-wrap break-words">{afterRefusal(a.result)}</p>}
+      {a.result && a.status === 'approved' && <p className="m-0 text-meta text-muted-ink whitespace-pre-wrap break-words">{a.result}</p>}
     </div>
     );
   };

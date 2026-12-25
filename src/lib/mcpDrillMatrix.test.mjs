@@ -131,7 +131,7 @@ const SITUATIONS = {
     run: async e => {
       const w = await ready(e);
       const card = w.p.body.summary;
-      assert.ok(card.includes(e.summary), 'the card says what it does');
+      assert.equal(card.split('\n')[0], w.st.rows.get(w.id).payload.title, 'the card says what it does');
       if (isObj(w.changes)) for (const k of Object.keys(w.changes)) if (!e.removal?.set) assert.ok(card.includes(fieldLabel(k)), `the card leaves out ${k}`);
       if (e.removal?.set) assert.match(card, /ZZTEST Labour Day|ZZTEST Siti|Finance/, 'the card does not name what goes');
       if (e.id === 'working_hours_set') assert.match(card, /And this saves:\nZZTEST Siti, 2026-12-21, cleaning: \(no hours yet\) -> hours: 7/);

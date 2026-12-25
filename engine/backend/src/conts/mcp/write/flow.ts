@@ -21,7 +21,7 @@ import { entriesMatching, catalogCounts, checkBody, fillByPosition, fillPattern,
 import { beforeFingerprint, comparedKeys, fieldChanges, fieldOf, namedChanges, wholeFingerprint, type ChangeKind, type FieldChange } from "./diff";
 import { NO_DELETE_REASON, isDeleteAction, isDeleteRoute, keepLinesRefusal } from "./classify";
 import { grantWritePermit, sha256Hex } from "./permit";
-import { cardText, fieldLabel, plainError, recordName, worded, type WordedChange } from "./words";
+import { cardText, fieldLabel, headline, plainError, worded, type WordedChange } from "./words";
 import {
   APPROVAL_TTL_MS,
   cancelPending,
@@ -216,7 +216,7 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
       ? `Nothing is saved yet. To do it, say yes here. Then open ${ad.approvalPlace}, and click Approve within 24 hours.`
       : "Nothing is saved yet. To save it, say yes here.";
   return answer(true, 200, {
-    card: cardText({ summary: e.summary, record: recordName(before ?? body, filled.params), company: companyName(ad, before), isNew: kind === "create", changes, next }),
+    card: cardText({ title: headline({ route: `${e.method} ${e.path}`, before, body, params: filled.params, isNew: kind === "create", fallback: e.summary }), company: companyName(ad, before), isNew: kind === "create", changes, next }),
     proposal: e.summary,
     action_id: e.id,
     route: `${e.method} ${filled.path}`,
@@ -597,8 +597,6 @@ export interface AwaitingView {
   route: string;
   target: string[];
   changes: WordedChange[];
-  /** The number or name staff know the record by. */
-  record: string;
   proposedVia: string;
   proposedAt: string;
   expiresAt: string;
@@ -615,11 +613,10 @@ export async function listAwaitingApprovals<P extends WritePerson>(ad: WriteAdap
     const body = row.body ? (safeJson(row.body) as Record<string, unknown> | null) : null;
     return {
       id: row.id,
-      action: row.summary,
+      action: e ? headline({ route: `${e.method} ${e.path}`, before: row.before ? safeJson(row.before) : null, body, params: decodeParams(row.path, e.path), isNew: kind === "create", fallback: row.summary }) : row.summary,
       actionId: row.actionId,
       route: `${row.method} ${row.path}`,
       target: e ? decodeParams(row.path, e.path) : [],
-      record: recordName(row.before ? safeJson(row.before) : null, e ? decodeParams(row.path, e.path) : []),
       changes: worded(e ? changesFor(kind, e, row.before ? safeJson(row.before) : null, body && typeof body === "object" ? body : null) : fieldChanges(kind, row.before ? safeJson(row.before) : null, body && typeof body === "object" ? body : null)),
       proposedVia: row.appName ?? "an AI app",
       proposedAt: row.createdAt,
@@ -647,7 +644,10 @@ export async function approveInApp<P extends WritePerson>(ad: WriteAdapter<P>, p
   if (!(await decideAwaiting(ad.db, row.id, person.id, now, "running"))) return refuse("This change was already approved, rejected or has expired.", 409, tgt, "claim lost");
   const at = new Date(now).toISOString();
   await auditEvent(ad, person, row, e, "approved", `approved in the app by ${person.name}`);
-  return runClaimed(ad, person, row, e, { at });
+  const done = await runClaimed(ad, person, row, e, { at });
+  // Said as it happened: the yes was given, and the change then did not go through.
+  if (done.ok || done.status >= 500) return done;
+  return { ...done, value: { ...done.value, refused: `Approved, but not done. ${String(done.value.refused)} Put that right, then ask the AI app to propose it again.` } };
 }
 
 /** In app: the proposer's Reject. Nothing runs. */

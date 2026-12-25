@@ -1,6 +1,7 @@
 // What a person reads about a write: field names, values and the card, in the screens' own words. Pure. Field keys,
 // action ids and routes stay in the answer's own fields for the AI app; they never go on a card.
 import type { FieldChange } from "./diff";
+import { SWITCH_TITLES, TITLES } from "./titles";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
@@ -102,12 +103,41 @@ export function recordName(before: unknown, params: readonly string[]): string {
   return /^\d+$/.test(id) || UUID.test(id) || id.length > 24 ? `ID ${shortId(id)}` : id;
 }
 
-/** The card: what, which record, which company, each field, then what to do. */
-export function cardText(a: { summary: string; record: string; company: string; isNew: boolean; changes: readonly FieldChange[]; next: string }): string {
+/** Who the record is for or about, as the record that was read names them. */
+const WHO = ["supplier_name", "supplierName", "customer_name", "customerName", "debtor_name", "debtorName", "creditor_name", "creditorName", "owner_name", "ownerName", "guest_name", "guestName", "payee_name", "payeeName", "project_name", "projectName", "unit_name", "unitName", "employee_name", "staff_name"];
+function partyName(record: unknown, not: string): string {
+  for (const k of [...WHO, "supplier", "customer"]) {
+    const f = fieldOf(record, k);
+    const v = isObj(f.value) ? (f.value as Obj).name : f.value;
+    if (f.found && typeof v === "string" && v.trim()) {
+      const said = valueWords("name", v.trim());
+      if (said !== not) return said;
+    }
+  }
+  return "";
+}
+
+/** The first line of a card: THIS change on THIS record, in the screen's words. A new record has no number yet, so
+ *  only a name it was given is shown, never an id. */
+export function headline(a: { route: string; before: unknown; body: unknown; params: readonly string[]; isNew: boolean; fallback: string }): string {
+  const either = SWITCH_TITLES[a.route];
+  const sent = either?.keys.map((k) => fieldOf(a.body, k)).find((f) => f.found)?.value;
+  const title = either && sent !== undefined ? ((sent === false || sent === 0 || sent === "false" ? either.off : either.on)) : (TITLES[a.route] ?? a.fallback);
+  const source = a.before ?? a.body;
+  const record = recordName(source, a.isNew ? a.params.slice(0, 1) : a.params);
+  const party = partyName(source, record);
+  const named = [record, party ? (record ? `(${party})` : party) : ""].filter(Boolean).join(" ");
+  const slot = /\{an? ([^}]*)\}/;
+  if (slot.test(title)) return title.replace(slot, (all, noun: string) => (named ? `${noun} ${named}` : all.slice(1, -1)));
+  return named ? `${title}: ${named}` : title;
+}
+
+/** The card: what on which record, which company, each field, then what to do. */
+export function cardText(a: { title: string; company: string; isNew: boolean; changes: readonly FieldChange[]; next: string }): string {
   const lines = worded(a.changes).map((c) =>
     a.isNew ? `${c.label}: ${c.afterText}` : c.beforeText ? `${c.label}: ${c.beforeText} -> ${c.afterText}` : `${c.label}: ${c.afterText}`,
   );
-  return [`${a.summary}${a.record ? `: ${a.record}` : ""}`, `Company: ${a.company}`, ...lines, a.next].join("\n");
+  return [a.title, `Company: ${a.company}`, ...lines, a.next].join("\n");
 }
 
 /** A route's own answer to a refusal, as a sentence: a bare code or status is not one. */

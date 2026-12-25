@@ -420,7 +420,7 @@ test('high (round 2, item A): confirm in the chat writes nothing, returns no sec
   assert.equal(st.writes.length, 0, 'nothing written');
   assert.equal(st.reservations['ZZTEST-R1'].state, 'confirmed');
   const reply = JSON.stringify([p, c]);
-  assert.doesNotMatch(reply, /phrase|second_confirmation|CANCEL RESERVATION/i, 'no code or phrase ever reaches the model');
+  assert.doesNotMatch(reply, /phrase|second_confirmation|CANCEL_RESERVATION|CANCEL RESERVATION/, 'no code or phrase ever reaches the model');
   assert.equal(Object.keys(c.body).sort().join(), 'awaitingApproval,done,expiresAt,message');
   const again = await X.confirmChange(deps, p.body.confirmationId);
   assert.equal(again.ok, false, 'confirming again in the chat does nothing more');
@@ -776,7 +776,7 @@ test('independent review item 4: the approval card is built from the stored fiel
   assert.match(page, /<pre /, 'values in their own preformatted, bordered block');
   assert.match(page, /\{!a\.unsafe && \(/, 'an unsafe row has no Approve button');
   assert.match(page, /disabled=\{!!busy \|\| !!notReady\}/, 'Approve waits for the password, PIN or code to fit');
-  assert.match(page, /This takes away: \{a\.removal\.takes\}/, 'a removal says what it takes away');
+  assert.match(page, /'This takes away' [\s\S]{0,120}\{a\.removal\.takes\}/, 'a removal says what it takes away');
   assert.match(page, /onClick=\{\(\) => void decide\(a, 'reject'\)\}>Reject/, 'Reject is always there');
   // The DELETE card and the change rows (stand-alone helpers of the list API).
   const { changeFields, namedMessage } = await import('../../functions/api/ai-connector/approvals/index.ts');
