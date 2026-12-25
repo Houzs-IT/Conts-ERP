@@ -868,8 +868,8 @@ function MembersTab({
       await api.post(`/api/users/${u.id}/totp/disable`);
       toast.success(`Two-step sign-in is off for ${u.email}.`);
       reload();
-    } catch (e: any) {
-      toast.error(e?.message || "Could not reset two-step sign-in. Try again.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not reset two-step sign-in. Try again.");
     }
   }
 

@@ -1,4 +1,4 @@
-// Settings > AI Connector: the one page layout every system shares (owner, 14 Dec 2026): the four sections in order,
+// Settings > AI Connector: the one page layout every system shares (owner, 14 Dec 2026): the page's sections in order,
 // Turn all on with the exact list it sends as `expected`, and the single switches disabled while it runs.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -41,6 +41,7 @@ function seed() {
   apiGet.mockImplementation(async (path: string) => {
     if (path === "/api/settings/ai-connector") return { actions: ACTIONS };
     if (path === "/api/ai-actions") return { items: [] };
+    if (path === "/api/ai-actions/apps") return { items: [] };
     if (path.startsWith("/api/settings/ai-connector/switch-history")) {
       return { page: 1, pageSize: 25, total: 1, changes: [{ id: "1", at: "2026-12-14T02:00:00Z", by: "ZZTEST Admin", key: "mcp.write.sales", name: "Sales", before: false, after: true, note: "Turn all on" }] };
     }
@@ -56,12 +57,12 @@ afterEach(() => {
 });
 
 describe("AiConnectorTab", () => {
-  it("renders the four sections in order", async () => {
+  it("renders its sections in order", async () => {
     seed();
     render(<AiConnectorTab />);
     await screen.findByText("Allow AI actions", { selector: "h2" });
     const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(titles).toEqual(["Allow AI actions", "AI write actions", "AI actions waiting for your approval", "Change history"]);
+    expect(titles).toEqual(["Allow AI actions", "AI write actions", "AI actions waiting for your approval", "Your connected AI apps", "Change history"]);
     expect(screen.getByText("Nothing is waiting for your approval.")).toBeTruthy();
     expect(screen.getByText("High risk")).toBeTruthy();
     expect(screen.getAllByText("Needs permission: projects.write")).toHaveLength(3);
