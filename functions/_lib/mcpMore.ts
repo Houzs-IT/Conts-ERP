@@ -550,7 +550,7 @@ export function cellValue(v: unknown, money: boolean): string | number | null {
 export const RATE_PER_MINUTE = 60;
 /** The status a refused call is logged with; such rows do not count toward the limit. */
 export const RATE_LIMITED_STATUS = 429;
-/** Round 4d: the morning brief / test brief run daily_brief + data_gaps as the person under this client (mcpProactiveRun.ts).
+/** Round 4d: the morning brief runs daily_brief + data_gaps as the person under this client (mcpProactiveRun.ts).
  *  Its calls are logged in mcp_calls like any other, but never counted toward the person's own rate limit. */
 export const BRIEF_CLIENT_ID = 'mcpc_morning_brief';
 

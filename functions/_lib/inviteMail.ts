@@ -1,7 +1,24 @@
 import { accountOrigin } from './door';
-import { C, escapeHtml, shell } from './mcpProactive';
 
 export type InviteAudience = 'staff' | 'owner';
+
+const FONT = 'font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif';
+// Email clients ignore the app's theme, so the email carries its own fixed colours (The Conts' ink and accent).
+const C = { page: '#F5F5F3', card: '#FFFFFF', line: '#E6E6E1', ink: '#1F1F1C', muted: '#5F5F5A', accent: '#2F5D50' };
+
+export function escapeHtml(s: unknown): string {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function shell(title: string, introHtml: string, body: string, footer: string): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title></head><body style="margin:0;padding:0;background:${C.page}">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${C.page};${FONT}"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;background:${C.card};border:1px solid ${C.line};border-radius:12px;${FONT}">
+<tr><td style="padding:20px 20px 8px 20px"><h2 style="margin:0;font-size:19px;color:${C.ink}">${escapeHtml(title)}</h2><p style="margin:6px 0 0 0;font-size:14px;color:${C.muted}">${introHtml}</p></td></tr>
+${body}
+<tr><td style="padding:16px 20px;border-top:1px solid ${C.line};font-size:12px;color:${C.muted}">${footer}</td></tr>
+</table></td></tr></table></body></html>`;
+}
 
 export interface InviteEmailInputs {
   subject: string;

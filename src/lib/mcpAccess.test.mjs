@@ -336,10 +336,7 @@ test("the connector's own links and paths are never withheld", () => {
     for (const m of src.matchAll(/(['`])((?:\$\{[^}]*\}|[^'`\s\\])*?\/(?:[A-Za-z0-9._~:%\-/?=&]|\$\{[^}]*\})+)\1/g)) if (/^(\/|\$\{)/.test(m[2])) found.add(m[2]);
   }
   assert.ok(found.size > 300, `found ${found.size}`);
-  // Sent only in the morning brief email, never in a tool reply: an unsubscribe link carries its token.
-  const emailOnly = new Set(['${origin}/api/mcp/proactive/unsubscribe?t=${encodeURIComponent(token)}']);
   for (const raw of found) {
-    if (emailOnly.has(raw)) continue;
     const s = raw.replace(/\$\{[^}]*\}/g, 'X1');
     const link = s.startsWith('/') ? `https://os.theconts.com${s}` : `https://os.theconts.com/${s}`;
     assert.equal(withholdLinksInText(link).text, link, raw);

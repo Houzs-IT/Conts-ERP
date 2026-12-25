@@ -1,7 +1,7 @@
-// node --test src/lib/mcpProactive.test.mjs. AI Connector round 4d for The Conts: the morning brief email (D1), urgent
+// node --test src/lib/mcpProactive.test.mjs. AI Connector round 4d for The Conts: the morning brief (D1), urgent
 // alerts (D2) and the Monday data gaps (D4). The pure logic in functions/_lib/mcpProactive.ts (opt-in, when a brief is
-// due, the alert rules, the debounce, the HTML builder), plus source checks that every run is AS THE PERSON, bounded,
-// idempotent and logged without the email body.
+// due, the alert rules, the debounce, the brief shown in the app), plus source checks that every run is AS THE PERSON, bounded,
+// idempotent and logged without the text.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
@@ -84,7 +84,7 @@ test('pickTickWork: skips people briefed today, caps per tick; alerts only 07-20
 /* ---------- alerts ---------- */
 
 const inputs = (o = {}) => ({
-  today: TODAY, origin: O, canSeeFinance: true,
+  today: TODAY, canSeeFinance: true,
   exceptions: { exceptions: [
     { id: 'risk-t1', tone: 'critical', unitLabel: 'Tower A 12-3', nextGuestAt: '15:00', minutesLeft: 90, readiness: 'dirty', assigned: true, action: { taskId: 't1' } },
     { id: 'risk-t2', unitLabel: 'Tower A 12-4', minutesLeft: 120, readiness: 'ready', assigned: false, action: { taskId: 't2' } },
@@ -116,10 +116,10 @@ test('computeAlerts: check-in within 3 h not ready / no cleaner; maintenance new
   assert.deepEqual(a.map(x => x.key), ['checkin:t1', 'checkin:t2', 'maintenance:m1', 'arrears:res:r1', 'arrears:si:si1']);
   assert.match(a[0].detail, /unit dirty/);
   assert.match(a[1].detail, /no cleaner assigned/);
-  assert.equal(a[0].link, `${O}/operations/cleaning?task=t1`);
-  assert.equal(a[2].link, `${O}/operations/maintenance?id=m1`);
+  assert.equal(a[0].link, '/operations/cleaning?task=t1');
+  assert.equal(a[2].link, `/operations/maintenance?id=m1`);
   assert.match(a[3].title, /RM 1,500\.00/);
-  assert.equal(a[3].link, `${O}/reservations/bookings?view=all&open=r1`);
+  assert.equal(a[3].link, `/reservations/bookings?view=all&open=r1`);
 });
 
 test('computeAlerts: older exceptions without minutesLeft still work from "Due in N min" and the detail', () => {
@@ -143,7 +143,7 @@ test('computeAlerts RBAC: an amount the ERP hid from the person never passes the
 });
 
 test('computeAlerts: a list the person cannot read (null) yields nothing', () => {
-  assert.deepEqual(P.computeAlerts({ today: TODAY, origin: O, canSeeFinance: true, exceptions: null, maintenance: null, guestsOwing: null, invoices: null }), []);
+  assert.deepEqual(P.computeAlerts({ today: TODAY, canSeeFinance: true, exceptions: null, maintenance: null, guestsOwing: null, invoices: null }), []);
 });
 
 /* ---------- debounce ---------- */
@@ -181,49 +181,27 @@ const brief = {
   noAccess: 'Your account does not have access to: Purchase orders. Those are left out.',
 };
 
-test('buildBriefEmail: sections with counts, top 5 linked, "and N more", escaped, unsubscribe + settings links', () => {
-  const m = P.buildBriefEmail({ brief, name: 'Lim Ah Kow', date: TODAY, settingsUrl: `${O}/system/ai-connector`, unsubscribeUrl: `${O}/api/mcp/proactive/unsubscribe?t=abc` });
-  assert.equal(m.subject, 'Your Conts morning brief: 9 items · 2026-11-27');
+test('buildBriefView: sections with counts, top 5 linked as app paths, "and N more", other schemes never links', () => {
+  const m = P.buildBriefView({ brief, origin: O });
+  assert.equal(m.title, 'Your morning brief: 9 items');
   assert.equal(m.items, 9);
-  assert.match(m.html, /Good morning, Lim\./);
-  assert.match(m.html, /My jobs overdue or due in 3 days/);
-  assert.match(m.html, /href="https:\/\/erp\.example\/operations\/tasks"/);
-  assert.match(m.html, /\.\.\.and 2 more\./);
-  assert.match(m.html, /Clean &lt;1&gt;/);
-  assert.ok(!m.html.includes('<1>'), 'escaped');
-  assert.ok(!m.html.includes('javascript:'), 'non-http links are never rendered');
-  assert.match(m.html, /Purchase orders\. Those are left out\./);
-  assert.match(m.html, /href="https:\/\/erp\.example\/api\/mcp\/proactive\/unsubscribe\?t=abc"[^>]*>Unsubscribe<\/a>/);
-  assert.match(m.html, /system\/ai-connector/);
-  assert.ok(!/Data gaps to fill/.test(m.html), 'no gaps section unless given');
-  assert.match(m.text, /My jobs overdue or due in 3 days: 7/);
-  assert.match(m.text, /Unsubscribe: https:\/\/erp\.example/);
+  assert.match(m.summary, /My jobs overdue or due in 3 days: 7/);
+  assert.equal(m.sections[0].lines[0].link, '/operations/tasks');
+  assert.equal(m.sections[0].more, 2);
+  assert.ok(m.sections.every(s => s.lines.every(l => !/^javascript:/i.test(l.link))));
+  assert.match(m.notes.join(' '), /Purchase orders\. Those are left out\./);
+  assert.equal(m.gaps, null);
+  assert.equal(P.appPath('//elsewhere.example/x', O), '');
+  assert.equal(P.appPath(`${O}.elsewhere.example/x`, O), `${O}.elsewhere.example/x`);
 });
 
-test('buildBriefEmail: data gaps section (Monday / test), [Test] in the subject, an empty brief says so', () => {
+test('buildBriefView: data gaps when given (an empty one left out); an empty brief says so', () => {
   const gaps = { gaps: [{ gap: 'Units without an owner', count: 6, examples: ['Tower A 1-1', 'Tower A 1-2', 'a', 'b', 'c', 'd'], link: `${O}/properties/units` }, { gap: 'Nothing here', count: 0, examples: [] }] };
-  const m = P.buildBriefEmail({ brief, gaps, name: '', date: TODAY, settingsUrl: `${O}/s`, unsubscribeUrl: `${O}/u`, test: true });
-  assert.match(m.subject, /^\[Test\] /);
-  assert.match(m.html, /Data gaps to fill/);
-  assert.match(m.html, /Units without an owner/);
-  assert.ok(!m.html.includes('Nothing here'), 'a gap with nothing missing is left out');
-  assert.match(m.html, /\.\.\.and 1 more\./);
-  assert.match(m.html, /Good morning, there\./);
-  const e = P.buildBriefEmail({ brief: { sections: [] }, name: 'A', date: TODAY, settingsUrl: '', unsubscribeUrl: '' });
-  assert.match(e.subject, /0 items/);
-  assert.match(e.html, /nothing needs a look today/);
-});
-
-test('buildAlertEmail: grouped by kind, capped lines with "and N more", escaped', () => {
-  const alerts = Array.from({ length: 12 }, (_, i) => ({ key: `maintenance:${i}`, kind: 'maintenance', title: `Job ${i}`, detail: '<b>x</b>', link: `${O}/operations/maintenance?id=${i}` }));
-  const m = P.buildAlertEmail({ alerts, date: TODAY, settingsUrl: `${O}/s`, unsubscribeUrl: `${O}/u` });
-  assert.equal(m.subject, 'Conts alert: 12 new items need attention');
-  assert.match(m.html, /Maintenance newly overdue/);
-  assert.equal((m.html.match(/<li /g) || []).length, P.PROACTIVE_CONFIG.alerts.maxLinesPerEmail);
-  assert.match(m.html, /\.\.\.and 2 more\./);
-  assert.ok(!m.html.includes('<b>x</b>'));
-  assert.match(m.html, />Unsubscribe</);
-  assert.equal(P.escapeHtml(`<a href="x">'&`), '&lt;a href=&quot;x&quot;&gt;&#39;&amp;');
+  const m = P.buildBriefView({ brief, gaps, origin: O });
+  assert.deepEqual(m.gaps.map(g => [g.title, g.more, g.lines[0].link]), [['Units without an owner', 1, '/properties/units']]);
+  const e = P.buildBriefView({ brief: { sections: [] }, origin: O });
+  assert.equal(e.title, 'Your morning brief: 0 items');
+  assert.equal(e.summary, 'Nothing needs a look today.');
 });
 
 test('thresholds: one config, shown read-only in words (RM, not sen); money thresholds are integer sen', () => {
@@ -245,10 +223,10 @@ test('run: brief = daily_brief (+ data_gaps) via runToolAs on the person\'s own 
   assert.match(r, /level\('finance'\)\) !== 'none'/, 'arrears only for Finance access');
   assert.match(r, /finance \? read\('\/api\/sales-invoices'\)/);
   assert.match(r, /claimKeys\(c\.env, s\.userId, \['brief'\], now\.day\)/, 'brief claimed before it is built');
-  assert.match(r, /claimKeys\(c\.env, s\.userId, fresh\.map/, 'alert keys claimed before sending');
-  assert.match(r, /notify\(env, \{/, 'the ERP\'s existing outbox');
-  assert.ok(!/fetch\(\s*['"`]https?:/.test(r), 'no direct mail-provider call');
-  for (const l of r.match(/logSend\([^;]+;/g) || []) assert.ok(!/html|text:|subject/.test(l), l);
+  assert.match(r, /claimKeys\(c\.env, s\.userId, fresh\.map/, 'alert keys claimed before the notice');
+  assert.match(r, /notifyUsers\(c\.env, \[s\.userId\]/, 'in-app notices to the person only');
+  assert.ok(!/\bnotify\(|channel: 'email'|email: true/.test(r), 'no report by email');
+  for (const l of r.match(/logSend\([^;]+;/g) || []) assert.ok(!/summary|title|body/.test(l), l);
   const srv = read('functions/_lib/mcpServer.ts');
   assert.match(srv, /export function runToolAs[\s\S]{0,200}return callTool\(request, env, waitUntil, id, token, name, args\)/);
   assert.match(srv, /export async function readAsPerson[\s\S]{0,200}readValue\(request, env, waitUntil, token, path, query\)/);
@@ -277,21 +255,9 @@ test('tick: knocked every 15 minutes by the cron worker with the IT Hub key; pub
   assert.ok(read('functions/_lib/mcpAccess.ts').includes("'/api/mcp', // the connector itself"), 'an AI app can never read the tick or the brief routes');
 });
 
-test('unsubscribe: GET only shows a button (link scanners), POST with the token does it', () => {
-  const r = read('functions/api/mcp/proactive/unsubscribe.ts');
-  const get = r.slice(r.indexOf('export const onRequestGet'), r.indexOf('export const onRequestPost'));
-  assert.ok(!/unsubscribeWithToken/.test(get), 'GET never unsubscribes');
-  assert.match(get, /<form method="post"/);
-  assert.match(r.slice(r.indexOf('export const onRequestPost')), /unsubscribeWithToken\(env, t\)/);
-});
-
-test('settings: own row only; test brief to the own address only, rate-limited; the rate limit ignores the brief client', () => {
+test('settings: own row only; the rate limit ignores the brief client', () => {
   const b = read('functions/api/ai-connector/brief.ts');
   assert.match(b, /parseSubscriptionInput\(await request\.json\(\)\.catch\(\(\) => null\), person\.session\.userId\)/);
-  const t = read('functions/api/ai-connector/brief/test.ts');
-  assert.match(t, /to: person\.email/);
-  assert.match(t, /TEST_GAP_MS = 10 \* 60_000/);
-  assert.match(t, /429/);
   assert.match(read('functions/_lib/mcpMore.ts'), /client_id IS DISTINCT FROM '\$\{BRIEF_CLIENT_ID\}'/);
   assert.match(read('src/pages/AiConnectorPage.tsx'), /<AiBriefSettings/);
 });

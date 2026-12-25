@@ -151,7 +151,7 @@ export function markQuoted(v: unknown, tool = 'erp_get'): unknown {
 }
 
 /** The marks taken back off every string an AI app passes in (it may copy a quoted value into a proposal), and off an
- *  answer this system reads itself (the morning brief's email). Field names too. */
+ *  answer this system reads itself (the morning brief). Field names too. */
 export function stripQuoted<T>(v: T): T {
   const bare = (s: string) => s.split(QUOTED_PREFIX).join('').replace(QUOTE_MARKS, '');
   const walk = (x: unknown, depth: number): unknown => {

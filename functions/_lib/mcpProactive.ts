@@ -1,17 +1,17 @@
 /**
- * AI Connector round 4d (owner, 26 Nov 2026, "加 全部一起做"): the morning brief email (D1), urgent alerts (D2), and the
+ * AI Connector round 4d (owner, 26 Nov 2026, "加 全部一起做"): the morning brief (D1), urgent alerts (D2), and the
  * weekly data gaps list inside the Monday brief (D4, the data_gaps tool that already exists). PURE: no database, no
  * network. mcpProactiveRun.ts reads AS THE PERSON (their own short-lived connector token, the same readValue path as a
  * question from Claude) and hands the replies here; mcpProactiveStore.ts keeps the opt-ins, the debounce ledger and
  * the send log.
  *
  *   D1  isBriefDue / pickTickWork   whose brief is due on this tick (opt-in time, Malaysia time, 15-minute ticks)
- *       buildBriefEmail             clean English HTML + plain text: each daily_brief section with its count and
- *                                   top 5, every line a link into the ERP; Monday adds the data gaps
+ *       buildBriefView              each daily_brief section with its count and top 5, every line a link into the
+ *                                   ERP; Monday adds the data gaps. Shown in the app, told by a notice; no email
  *   D2  computeAlerts               check-in within 3 hours with the unit not ready or no cleaner, maintenance newly
  *                                   overdue by more than N days, arrears newly past 30 days above a value (finance only)
- *       alertsToSend                the debounce: a key is never sent twice in a day, nor again inside its window
- *       buildAlertEmail             one email per tick with every new alert
+ *       alertsToSend                the debounce: a key is never shown twice in a day, nor again inside its window
+ *                                   each new alert is one in-app notice
  *
  * Every threshold lives in PROACTIVE_CONFIG (the AI Connector page shows it read-only). Money is integer sen; RM only
  * appears in words.
@@ -42,8 +42,8 @@ export const PROACTIVE_CONFIG = {
     newlyWindowDays: 2,
     /** Alerts are checked between these Malaysia hours (from inclusive, to exclusive). */
     hoursMyt: { from: 7, to: 20 },
-    /** At most this many alert lines per email (the rest are counted). */
-    maxLinesPerEmail: 10,
+    /** At most this many new alert notices per check for one person (the rest come on the next check). */
+    maxPerCheck: 10,
     /** At most this many people are checked on one tick (least recently checked first). */
     maxPeoplePerTick: 15,
     /** A person's alerts are not re-checked within this many minutes. */
@@ -57,7 +57,7 @@ const alertCfg = (cfg: Partial<AlertCfg> = {}): AlertCfg => ({ ...PROACTIVE_CONF
 export type BriefDays = 'weekdays' | 'daily';
 export interface Subscription { userId: string; briefEnabled: boolean; briefTime: string; briefDays: BriefDays; alertsEnabled: boolean }
 
-/** Off by default: nobody gets an email until they turn it on themselves. */
+/** Off by default: nobody gets a brief or alert until they turn it on themselves. */
 export const DEFAULT_SUBSCRIPTION: Omit<Subscription, 'userId'> = {
   briefEnabled: false, briefTime: PROACTIVE_CONFIG.briefDefaultTime, briefDays: 'weekdays', alertsEnabled: false,
 };
@@ -184,7 +184,6 @@ function minutesLeft(e: Obj): number | null {
 
 export interface AlertInputs {
   today: string;
-  origin: string;
   /** GET /api/dashboard/exceptions as the person (null = no access). Its "Check-in at risk" rows. */
   exceptions: unknown;
   /** GET /api/maintenance/issues?view=open as the person. */
@@ -227,7 +226,7 @@ export function computeAlerts(x: AlertInputs): Alert[] {
       key: `checkin:${taskId}`, kind: 'checkin',
       title: `Check-in at risk: ${str(e.unitLabel) || 'a unit'}`,
       detail: `guest arrives ${str(e.nextGuestAt) || `in ${mins} min`} · ${why}`,
-      link: `${x.origin}/operations/cleaning?task=${enc(taskId)}`,
+      link: `/operations/cleaning?task=${enc(taskId)}`,
     });
   }
 
@@ -240,7 +239,7 @@ export function computeAlerts(x: AlertInputs): Alert[] {
       key: `maintenance:${str(r.id)}`, kind: 'maintenance',
       title: `Maintenance ${late} days overdue: ${str(r.title) || '(no title)'}`,
       detail: [`${str(r.propertyName)} ${str(r.unitNumber)}`.trim(), `due ${ymd(r.dueOn)}`, str(r.state).replace(/_/g, ' ')].filter(Boolean).join(' · '),
-      link: `${x.origin}/operations/maintenance?id=${enc(str(r.id))}`,
+      link: `/operations/maintenance?id=${enc(str(r.id))}`,
     });
   }
 
@@ -254,7 +253,7 @@ export function computeAlerts(x: AlertInputs): Alert[] {
         key: `arrears:res:${str(r.id)}`, kind: 'arrears',
         title: `Guest owes ${rmWords(sen)}: ${str(r.guestName) || str(r.externalRef) || 'a reservation'}`,
         detail: [`${str(r.propertyName)} ${str(r.unitNumber)}`.trim(), `checked in ${ymd(r.checkIn)} (${late} days ago)`, str(r.externalRef)].filter(Boolean).join(' · '),
-        link: `${x.origin}/reservations/bookings?view=all&open=${enc(str(r.id))}`,
+        link: `/reservations/bookings?view=all&open=${enc(str(r.id))}`,
       });
     }
     for (const r of rowsOf(x.invoices)) {
@@ -266,7 +265,7 @@ export function computeAlerts(x: AlertInputs): Alert[] {
         key: `arrears:si:${str(r.id) || str(r.invoiceNumber)}`, kind: 'arrears',
         title: `Invoice ${str(r.invoiceNumber)} owes ${rmWords(sen)}: ${str(r.customerName) || '(no customer)'}`,
         detail: `due ${ymd(r.dueDate)} (${late} days overdue)`,
-        link: `${x.origin}/sales/invoices`,
+        link: `/sales/invoices`,
       });
     }
   }
@@ -293,143 +292,62 @@ export function alertsToSend(alerts: Alert[], sent: Map<string, string>, today: 
 /** The earliest day the debounce must look back to. */
 export const debounceSince = (today: string, cfg: Partial<AlertCfg> = {}): string => plusDays(today, -Math.max(1, alertCfg(cfg).newlyWindowDays));
 
-/* ---------- email HTML ---------- */
+/* ---------- what the person reads in the app ---------- */
 
-export function escapeHtml(s: unknown): string {
-  return str(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
+export interface BriefSection { title: string; count: number; lines: { text: string; link: string }[]; more: number }
 
-/** Only http(s) links are rendered as links; anything else becomes plain text. */
-export const safeLink = (v: unknown): string => { const s = str(v); return /^https?:\/\/[^\s"'<>]+$/i.test(s) ? s : ''; };
-
-interface Section { title: string; count: number; note?: string; lines: { text: string; link: string }[]; more: number }
-
-export const FONT = 'font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif';
-// Email clients ignore the app's theme, so the email carries its own fixed colours (The Conts' ink and accent).
-export const C = { page: '#F5F5F3', card: '#FFFFFF', line: '#E6E6E1', ink: '#1F1F1C', muted: '#5F5F5A', accent: '#2F5D50', warnBg: '#FBF1DF', warnInk: '#7A5212', okBg: '#E8F3EC', okInk: '#1E6B3F' };
-
-function sectionHtml(s: Section): string {
-  const items = s.lines.map(l => {
-    const href = safeLink(l.link);
-    const t = escapeHtml(l.text);
-    return `<li style="margin:0 0 6px 0">${href ? `<a href="${escapeHtml(href)}" style="color:${C.accent};text-decoration:underline">${t}</a>` : t}</li>`;
-  }).join('');
-  const more = s.more > 0 ? `<p style="margin:4px 0 0 0;color:${C.muted};font-size:13px">...and ${s.more} more.</p>` : '';
-  const note = s.note ? `<p style="margin:2px 0 6px 0;color:${C.muted};font-size:12px">${escapeHtml(s.note)}</p>` : '';
-  return `<tr><td style="padding:14px 20px;border-top:1px solid ${C.line}">
-<h3 style="margin:0 0 4px 0;font-size:15px;color:${C.ink}">${escapeHtml(s.title)} <span style="display:inline-block;min-width:22px;padding:1px 8px;border-radius:10px;background:${s.count ? C.warnBg : C.okBg};color:${s.count ? C.warnInk : C.okInk};font-size:13px;text-align:center">${s.count}</span></h3>
-${note}${s.lines.length ? `<ul style="margin:6px 0 0 18px;padding:0;font-size:14px;color:${C.ink}">${items}</ul>` : ''}${more}
-</td></tr>`;
-}
-
-export function shell(title: string, introHtml: string, body: string, footer: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title></head><body style="margin:0;padding:0;background:${C.page}">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${C.page};${FONT}"><tr><td align="center" style="padding:24px 12px">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;background:${C.card};border:1px solid ${C.line};border-radius:12px;${FONT}">
-<tr><td style="padding:20px 20px 8px 20px"><h2 style="margin:0;font-size:19px;color:${C.ink}">${escapeHtml(title)}</h2><p style="margin:6px 0 0 0;font-size:14px;color:${C.muted}">${introHtml}</p></td></tr>
-${body}
-<tr><td style="padding:16px 20px;border-top:1px solid ${C.line};font-size:12px;color:${C.muted}">${footer}</td></tr>
-</table></td></tr></table></body></html>`;
-}
-
-function footerHtml(settingsUrl: string, unsubscribeUrl: string, why: string): string {
-  const s = safeLink(settingsUrl), u = safeLink(unsubscribeUrl);
-  return `${escapeHtml(why)} It shows only what your own ERP access lets you see.<br>${s ? `<a href="${escapeHtml(s)}" style="color:${C.accent}">Change the time or what you get</a> · ` : ''}${u ? `<a href="${escapeHtml(u)}" style="color:${C.accent}">Unsubscribe</a>` : ''}`;
-}
-
-function sectionsText(sections: Section[]): string {
-  return sections.map(s => [`${s.title}: ${s.count}`, ...s.lines.map(l => `  - ${l.text}${safeLink(l.link) ? ` <${safeLink(l.link)}>` : ''}`), ...(s.more > 0 ? [`  ...and ${s.more} more.`] : [])].join('\n')).join('\n\n');
+/** A link as the app follows it: the ERP's own addresses become paths, another https address stays whole, anything
+ *  else is no link. */
+export function appPath(v: unknown, origin: string): string {
+  const s = str(v);
+  if (origin && s.startsWith(`${origin}/`)) return s.slice(origin.length);
+  if (/^\/(?!\/)[^\s"'<>\\]*$/.test(s)) return s;
+  return /^https?:\/\/[^\s"'<>]+$/i.test(s) ? s : '';
 }
 
 /** One daily_brief line in words: "title · detail · due". */
 const briefLine = (l: Obj): string => [str(l.title), str(l.detail), str(l.due)].filter(Boolean).join(' · ');
 
-/** daily_brief's sections (an array of { section, count, top, more }) as email sections. */
-function briefSections(brief: Obj): Section[] {
+/** daily_brief's sections (an array of { section, count, top, more }), the top 5 of each. */
+function briefSections(brief: Obj, origin: string): BriefSection[] {
   return arr(brief.sections).map(s => {
     const top = arr(s.top);
     const count = num(s.count);
-    return { title: str(s.section) || 'Section', count, lines: top.slice(0, 5).map(l => ({ text: briefLine(l), link: str(l.link ?? l.url) })), more: Math.max(0, count - Math.min(top.length, 5)) };
+    return { title: str(s.section) || 'Section', count, lines: top.slice(0, 5).map(l => ({ text: briefLine(l), link: appPath(l.link ?? l.url, origin) })), more: Math.max(0, count - Math.min(top.length, 5)) };
   });
 }
 
-/** data_gaps' gaps (an array of { gap, count, examples, link }) as email sections; the examples link to the gap's page. */
-function gapSections(gaps: Obj | null | undefined): Section[] {
-  return arr(obj(gaps).gaps).map(g => {
+/** data_gaps' gaps (an array of { gap, count, examples, link }); the examples link to the gap's page. */
+function gapSections(gaps: Obj, origin: string): BriefSection[] {
+  return arr(gaps.gaps).map(g => {
     const ex = Array.isArray(g.examples) ? (g.examples as unknown[]).map(str).filter(Boolean) : [];
     const count = num(g.count);
-    return { title: str(g.gap) || 'Gap', count, lines: ex.slice(0, 5).map(t => ({ text: t, link: str(g.link) })), more: Math.max(0, count - Math.min(ex.length, 5)) };
+    return { title: str(g.gap) || 'Gap', count, lines: ex.slice(0, 5).map(t => ({ text: t, link: appPath(g.link, origin) })), more: Math.max(0, count - Math.min(ex.length, 5)) };
   }).filter(s => s.count > 0);
 }
 
-export interface BriefEmailInputs {
-  /** daily_brief's answer, as the person. */
-  brief: Obj;
-  /** data_gaps' answer: Monday, the test brief, or a preview that asks for it. */
-  gaps?: Obj | null;
-  name: string;
-  date: string;
-  settingsUrl: string;
-  unsubscribeUrl: string;
-  test?: boolean;
+export interface Brief {
+  /** The notice's title. */
+  title: string;
+  /** The notice's text: each section that has something, with its count. */
+  summary: string;
+  items: number;
+  sections: BriefSection[];
+  /** Null when the brief carries no data gaps list (D4: Monday, or asked for). */
+  gaps: BriefSection[] | null;
+  notes: string[];
 }
 
-/** D1: the morning brief email. Clean English HTML + a plain-text part. */
-export function buildBriefEmail(x: BriefEmailInputs): { subject: string; html: string; text: string; items: number } {
-  const sections = briefSections(x.brief);
+/** D1: the morning brief, from daily_brief's (and data_gaps') answers as the person. */
+export function buildBriefView(x: { brief: Obj; gaps?: Obj | null; origin: string }): Brief {
+  const sections = briefSections(x.brief, x.origin);
   const items = sections.reduce((t, s) => t + s.count, 0);
   const notes = [x.brief.noAccess, x.brief.notCovered, x.brief.mailCenter].map(str).filter(Boolean);
   if (Array.isArray(x.brief.couldNotRead) && x.brief.couldNotRead.length) notes.push(`Could not be read just now: ${(x.brief.couldNotRead as unknown[]).map(str).join(', ')}.`);
-  const gaps = x.gaps ? gapSections(x.gaps) : [];
-  const first = (x.name || '').trim().split(/\s+/)[0] || 'there';
-  const dayWords = new Date(`${x.date}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-  const s = items === 1 ? '' : 's';
-  const subject = `${x.test ? '[Test] ' : ''}Your Conts morning brief: ${items} item${s} · ${x.date}`;
-  const intro = `Good morning, ${escapeHtml(first)}. ${escapeHtml(dayWords)}: ${items ? `<b>${items}</b> item${s} need${items === 1 ? 's' : ''} a look.` : 'nothing needs a look today.'}`;
-  let body = sections.length ? sections.map(sectionHtml).join('\n')
-    : `<tr><td style="padding:14px 20px;border-top:1px solid ${C.line};font-size:14px;color:${C.muted}">Nothing overdue or due in the next 3 days, and nothing waiting for you.</td></tr>`;
-  if (notes.length) body += `\n<tr><td style="padding:10px 20px;border-top:1px solid ${C.line};font-size:12px;color:${C.muted}">${notes.map(escapeHtml).join('<br>')}</td></tr>`;
-  if (x.gaps) {
-    body += `\n<tr><td style="padding:18px 20px 4px 20px;border-top:2px solid ${C.line}"><h2 style="margin:0;font-size:17px;color:${C.ink}">Data gaps to fill</h2><p style="margin:4px 0 0 0;font-size:13px;color:${C.muted}">Records missing something the ERP needs to work out money or plan work.</p></td></tr>\n`
-      + (gaps.length ? gaps.map(sectionHtml).join('\n') : `<tr><td style="padding:10px 20px;font-size:14px;color:${C.muted}">Nothing missing in the lists you can open.</td></tr>`);
-  }
-  const why = x.test ? 'A test brief you asked for on System > AI Connector.' : 'You get this because you turned on the morning brief on System > AI Connector.';
-  const html = shell(`${x.test ? '[Test] ' : ''}Morning brief`, intro, body, footerHtml(x.settingsUrl, x.unsubscribeUrl, why));
-  const text = [
-    `Good morning, ${first}. ${dayWords}: ${items} item${s} need${items === 1 ? 's' : ''} a look.`, '',
-    sections.length ? sectionsText(sections) : 'Nothing overdue or due in the next 3 days, and nothing waiting for you.',
-    notes.length ? `\n${notes.join('\n')}` : '',
-    x.gaps ? `\nDATA GAPS TO FILL\n\n${gaps.length ? sectionsText(gaps) : 'Nothing missing in the lists you can open.'}` : '',
-    '', `Change the time or what you get: ${safeLink(x.settingsUrl)}`, `Unsubscribe: ${safeLink(x.unsubscribeUrl)}`,
-  ].join('\n');
-  return { subject, html, text, items };
-}
-
-const ALERT_TITLES: Record<AlertKind, string> = {
-  checkin: 'Check-ins at risk (next 3 hours)',
-  maintenance: 'Maintenance newly overdue',
-  arrears: 'Money owed newly past 30 days',
-};
-
-/** D2: one email with every new alert of this tick, grouped by kind, at most maxLinesPerEmail lines. */
-export function buildAlertEmail(x: { alerts: Alert[]; date: string; settingsUrl: string; unsubscribeUrl: string; maxLines?: number }): { subject: string; html: string; text: string } {
-  let budget = x.maxLines ?? PROACTIVE_CONFIG.alerts.maxLinesPerEmail;
-  const sections: Section[] = [];
-  for (const k of ['checkin', 'maintenance', 'arrears'] as AlertKind[]) {
-    const list = x.alerts.filter(a => a.kind === k);
-    if (!list.length) continue;
-    const shown = list.slice(0, Math.max(0, budget));
-    budget -= shown.length;
-    sections.push({ title: ALERT_TITLES[k], count: list.length, lines: shown.map(a => ({ text: `${a.title} (${a.detail})`, link: a.link })), more: list.length - shown.length });
-  }
-  const n = x.alerts.length;
-  const subject = `Conts alert: ${n} new item${n === 1 ? '' : 's'} need${n === 1 ? 's' : ''} attention`;
-  const intro = `These became urgent since the last check (${escapeHtml(x.date)}). Each one is sent to you once.`;
-  const footer = footerHtml(x.settingsUrl, x.unsubscribeUrl, 'You get this because you turned on urgent alerts on System > AI Connector.');
   return {
-    subject,
-    html: shell('Urgent alerts', intro, sections.map(sectionHtml).join('\n'), footer),
-    text: [`These became urgent since the last check (${x.date}). Each one is sent to you once.`, '', sectionsText(sections), '', `Settings: ${safeLink(x.settingsUrl)}`, `Unsubscribe: ${safeLink(x.unsubscribeUrl)}`].join('\n'),
+    title: `Your morning brief: ${items} item${items === 1 ? '' : 's'}`,
+    summary: sections.filter(s => s.count).map(s => `${s.title}: ${s.count}`).join('. ') || 'Nothing needs a look today.',
+    items, sections, gaps: x.gaps ? gapSections(x.gaps, x.origin) : null, notes,
   };
 }
 
@@ -441,7 +359,7 @@ export function thresholdsForDisplay(): { label: string; value: string }[] {
     { label: 'Maintenance newly overdue', value: `more than ${a.maintenanceOverdueDays} days past its due date (alerted once, up to ${a.newlyWindowDays} days after that)` },
     { label: 'Money owed newly past 30 days', value: `${rmWords(a.arrearsMinSen)} or more, more than ${a.arrearsDays} days since check-in (guests) or past the due date (invoices); only for people with Finance access` },
     { label: 'When alerts are checked', value: `every 15 minutes, ${a.hoursMyt.from}:00 to ${a.hoursMyt.to}:00 Malaysia time; each person at most every ${a.minGapMinutes + 5} minutes` },
-    { label: 'Each alert', value: 'emailed to you once (never twice in a day)' },
+    { label: 'Each alert', value: 'shown to you once (never twice in a day)' },
     { label: 'Amounts you cannot see', value: 'an amount your access hides is never alerted on' },
   ];
 }
