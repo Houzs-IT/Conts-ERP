@@ -142,6 +142,9 @@ const BREAKDOWN: StatementDetail = {
   ],
 };
 
+/** Units listed on a phone before "Show all". */
+const UNITS_SHOWN = 3;
+
 /** Finished jobs shown before "Show more" in Unit health. */
 const DONE_SHOWN = 3;
 
@@ -191,6 +194,7 @@ export default function OwnerPortalPage({ source }: { source?: PortalSource } = 
   const [approved, setApproved] = useState<Record<string, true>>({});
   const [approve, setApprove] = useState<HealthIssue | null>(null);
   const [showAllDone, setShowAllDone] = useState(false);
+  const [showAllUnits, setShowAllUnits] = useState(false);
 
   const st = summary.data ?? (import.meta.env.DEV && !source ? SUMMARY : null);
   const points = trend.data?.points ?? [];
@@ -220,6 +224,7 @@ export default function OwnerPortalPage({ source }: { source?: PortalSource } = 
     return <div className="p-6 text-copy text-muted-ink">{summary.error ?? 'Loading your account…'}</div>;
   }
   const multiUnit = st.units.length > 1;
+  const waitingQuotes = openJobs.filter(i => i.state === 'waiting' && i.quotedAmount != null);
 
   async function doApprove() {
     const issue = approve;
@@ -271,36 +276,57 @@ export default function OwnerPortalPage({ source }: { source?: PortalSource } = 
         </div>
       )}
       {/* A calm website for owners (v2 prototype, screens/portals.js): display title, then their units as cards. */}
-      <header className="flex flex-col gap-1">
+      {/* On a phone the money comes first (order-*): payout, a quote waiting for them, then their units. */}
+      <header className="flex flex-col gap-1 max-md:order-3">
         <span className="ds-eyebrow">Owner portal</span>
         <h1 className="m-0 font-[Manrope,var(--font-sans)] font-extrabold text-[40px] max-[760px]:text-[26px] leading-[1.08] tracking-[-0.035em] text-ink">Your units</h1>
         <span className="text-heading text-ink-2">{st.units.length ? `${plural(st.units.length, 'unit')} managed by The Conts` : 'No units are on your account yet.'}</span>
       </header>
       {st.units.length > 0 && (
-        <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr))]">
-          {st.units.map(u => {
+        <div className="grid gap-3 max-md:gap-2 max-md:order-4 [grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr))]">
+          {st.units.map((u, i) => {
             const card = (
               <>
-                <UnitPhoto label={u.label} />
-                <span className="px-1.5 pb-1 text-copy font-semibold text-ink [overflow-wrap:anywhere]">{buildingName(u.label)}</span>
+                <span className="max-md:hidden"><UnitPhoto label={u.label} /></span>
+                <span className="px-1.5 pb-1 max-md:py-2 text-copy font-semibold text-ink [overflow-wrap:anywhere]">{buildingName(u.label)}</span>
               </>
             );
-            return st.sample
-              ? <div key={u.id} className={cx(CARD, 'p-2 flex flex-col gap-2.5 min-w-0')}>{card}</div>
-              : <Link key={u.id} to={`/properties/units/${encodeURIComponent(u.id)}`} className={cx(CARD, 'p-2 flex flex-col gap-2.5 min-w-0 no-underline hover:border-line')}>{card}</Link>;
+            const folded = i >= UNITS_SHOWN && !showAllUnits && 'max-md:hidden';
+            // The owner has no unit page of their own, so for them a unit is a name, not a link.
+            return !source || st.sample
+              ? <div key={u.id} className={cx(CARD, 'p-2 flex flex-col gap-2.5 min-w-0', folded)}>{card}</div>
+              : <Link key={u.id} to={`/properties/units/${encodeURIComponent(u.id)}`} className={cx(CARD, 'p-2 flex flex-col gap-2.5 min-w-0 no-underline hover:border-line', folded)}>{card}</Link>;
           })}
+          {st.units.length > UNITS_SHOWN && (
+            <Button variant="secondary" size="touch" className="md:!hidden" onClick={() => setShowAllUnits(v => !v)}>
+              {showAllUnits ? 'Show fewer units' : `Show all ${st.units.length} units`}
+            </Button>
+          )}
         </div>
+      )}
+
+      {waitingQuotes.length > 0 && !readOnly && (
+        <section className={cx(CARD, 'md:hidden max-md:order-2 p-4 flex flex-col gap-2')}>
+          <b className="text-heading">Waiting for your approval</b>
+          {waitingQuotes.map(i => (
+            <div key={i.id} className="flex flex-col gap-1">
+              <span className="text-copy font-medium">{i.title} · {moneyString(i.quotedAmount ?? 0, 'exact')}</span>
+              <span className="text-meta text-muted-ink">{buildingName(i.unitLabel)}</span>
+              <Button variant="brand" size="touch" onClick={() => setApprove(i)}>Approve quote</Button>
+            </div>
+          ))}
+        </section>
       )}
 
       {/* Statement summary — the gross → fees → expenses → net chain. Owners see only Final owner statements
           (the API sends no other); should a draft ever arrive, its figures are not shown. */}
       {!st.isFinal ? (
-        <section className={cx(CARD, 'p-6 flex items-center gap-3')}>
+        <section className={cx(CARD, 'p-6 flex items-center gap-3 max-md:order-1')}>
           <Icon name="Hourglass" size="base" color="var(--color-gold-ink)" />
           <span className="flex flex-col gap-0.5"><b className="text-heading">Your {monthLabel(st.period)} owner statement is being prepared.</b><span className="text-copy text-muted-ink">It appears here as soon as it is Final.</span></span>
         </section>
       ) : (
-      <section className="relative text-white rounded-[18px] p-5 sm:p-7 flex justify-between gap-6 flex-wrap overflow-hidden border border-solid border-transparent [:root[data-theme=theconts-dark]_&]:border-line [:root[data-theme=dark]_&]:border-line [background:radial-gradient(circle_at_100%_0,rgba(200,164,106,.22),transparent_320px),var(--color-black)]">
+      <section className="max-md:order-1 relative text-white rounded-[18px] p-5 sm:p-7 flex justify-between gap-6 flex-wrap overflow-hidden border border-solid border-transparent [:root[data-theme=theconts-dark]_&]:border-line [:root[data-theme=dark]_&]:border-line [background:radial-gradient(circle_at_100%_0,rgba(200,164,106,.22),transparent_320px),var(--color-black)]">
         <div className="flex flex-col gap-2.5 min-w-[220px]">
           <Eyebrow className="text-gold!">Net Payout to Owner · {monthLabel(st.period)}</Eyebrow>
           <MoneyText sen={st.payout.amount} mode="exact" className="font-[Manrope,var(--font-sans)] font-extrabold text-[56px] max-[760px]:text-[40px] leading-none tracking-[-0.045em] text-white [overflow-wrap:anywhere]" />
@@ -308,6 +334,10 @@ export default function OwnerPortalPage({ source }: { source?: PortalSource } = 
             <StatusBadge entity="payout" value={st.payout.state} size="sm" />
             {payoutLine && <span className="text-meta text-[var(--color-text-on-dark)]">{payoutLine}</span>}
           </div>
+          <Button variant="brand" size="touch" className="md:!hidden" style={{ color: 'var(--color-gold)' }}
+            icon={<Icon name="Download" size="sm" />} onClick={() => downloadStatement(st.statementId)}>
+            Download statement (PDF)
+          </Button>
           <span className="mt-1 text-meta text-[var(--color-text-on-dark-muted)]">Final owner statement.</span>
         </div>
 
@@ -326,7 +356,7 @@ export default function OwnerPortalPage({ source }: { source?: PortalSource } = 
             );
           })}
           <span className="text-meta text-[var(--color-text-on-dark-muted)] text-pretty">Gross Income is the total before the operator's share and deductions.</span>
-          <Button variant="brand" size="md" className="self-start mt-1" style={{ color: 'var(--color-gold)' }}
+          <Button variant="brand" size="md" className="self-start mt-1 max-md:!hidden" style={{ color: 'var(--color-gold)' }}
             icon={<Icon name="Download" size="sm" />} onClick={() => downloadStatement(st.statementId)}>
             Download statement
           </Button>
@@ -335,14 +365,16 @@ export default function OwnerPortalPage({ source }: { source?: PortalSource } = 
       )}
 
       {/* Report drill-down — combined statement → per-unit → per-line */}
-      {st.statementId && st.isFinal && <StatementBreakdown statementId={st.statementId} source={source} />}
+      {st.statementId && st.isFinal && <div className="contents max-md:[&>*]:order-5"><StatementBreakdown statementId={st.statementId} source={source} /></div>}
 
       {/* Performance stats */}
-      <StatRow cols={4}>
-        {statsCards.map(s => <StatTile key={s.label} label={s.label} value={s.value} hint={s.note} />)}
-      </StatRow>
+      <div className="max-md:order-6 min-w-0">
+        <StatRow cols={4}>
+          {statsCards.map(s => <StatTile key={s.label} label={s.label} value={s.value} hint={s.note} />)}
+        </StatRow>
+      </div>
 
-      <div className="grid gap-5 [grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))]">
+      <div className="max-md:order-7 grid gap-5 [grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))]">
         {/* Earnings trend — inline SVG */}
         <section className={cx(CARD, 'p-5 flex flex-col gap-1')}>
           <span className="text-heading font-semibold tracking-[-0.01em]">Earnings over time</span>
@@ -386,7 +418,7 @@ export default function OwnerPortalPage({ source }: { source?: PortalSource } = 
       </div>
 
       {/* Documents */}
-      <section className={cx(CARD, 'overflow-hidden')}>
+      <section className={cx(CARD, 'overflow-hidden max-md:order-8')}>
         <div className="px-5 py-4 text-heading font-semibold tracking-[-0.01em] [border-bottom:1px_solid_var(--color-line-soft)]">Documents</div>
         {docs.data && documents.length === 0 && <EmptyState bare icon="FileText" title="No documents yet" body="Your statements and contract will appear here." />}
         {docYears.map(([year, list], yi) => (
@@ -446,7 +478,7 @@ function StatementBreakdown({ statementId, source }: { statementId: string; sour
       <div className="px-5 py-4 flex items-center justify-between gap-3 flex-wrap [border-bottom:1px_solid_var(--color-line-soft)]">
         <span className="text-heading font-semibold tracking-[-0.01em]">Statement breakdown</span>
         <span className="text-meta text-muted-ink">
-          {monthLabel(data.period)} · {multi ? `${plural(data.units.length, 'unit')} · tap a unit to open` : data.unitsLabel}
+          {monthLabel(data.period)} · {multi ? plural(data.units.length, 'unit') : data.unitsLabel}
         </span>
       </div>
 
