@@ -92,6 +92,7 @@ export async function notify(env: Env, s: Send): Promise<{ state: 'sent' | 'queu
     const providerId = await deliver(env, s);
     await run(env, `UPDATE notification_log SET state = 'sent', sent_at = ?, provider_message_id = ?${lease ? ', sending_until = NULL' : ''} WHERE id = ?`,
       nowIso(), providerId, id);
+    if (SECRET_TEMPLATES.includes(s.template)) await forgetSecretText(env, id);
     return { state: 'sent', id };
   } catch (e) {
     const reason = e instanceof Error ? e.message : 'Unknown delivery error';
@@ -101,6 +102,20 @@ export async function notify(env: Env, s: Send): Promise<{ state: 'sent' | 'queu
     await run(env, 'UPDATE notification_log SET attempts = 1, next_attempt_at = ? WHERE id = ?', retryAt(1), id).catch(() => {});
     return { state: 'failed', reason, id };
   }
+}
+
+/** Messages that carry a way into an account. Their text is needed only until they are sent. */
+const SECRET_TEMPLATES = ['account.password_reset', 'account.invited'];
+export const SECRET_TEXT_REMOVED = 'Removed after sending: it held a sign-in link or a temporary password.';
+
+/** Takes the text out of messages that carried a sign-in link or a temporary password, once sent or given up on. One
+ *  message, or every one of them for the scheduled job. Never fails the send. */
+export async function forgetSecretText(env: Env, id?: string): Promise<void> {
+  try {
+    await run(env, `UPDATE notification_log SET body = ? WHERE template IN (?, ?) AND body IS DISTINCT FROM ?
+      AND (state = 'sent' OR (state = 'failed' AND next_attempt_at IS NULL))${id ? ' AND id = ?' : ''}`,
+      SECRET_TEXT_REMOVED, ...SECRET_TEMPLATES, SECRET_TEXT_REMOVED, ...(id ? [id] : []));
+  } catch { /* a database without migration 0095: the next run after it is applied does this */ }
 }
 
 /** How long a run holds a message it is sending (migration 0103, notification_log.sending_until). Longer than any

@@ -1,5 +1,5 @@
 import { type Env, all, one, run, json, fail, audit, nowIso, transaction } from '../../_lib/db';
-import { requireSession, isFieldRole } from '../../_lib/auth';
+import { requireSession, isFieldRole, cancelResetLinks } from '../../_lib/auth';
 import { isRenovationWorkerPosition } from '../../_lib/fieldPin';
 import { checkPhone } from '../../_lib/validate';
 import { forgetRules, isFieldKind, isSide, roleForKind, sideFits, userRolesReady } from '../../_lib/access';
@@ -36,6 +36,12 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
 
   const before = await one<Before>(env, 'SELECT role, is_active, manager_id, full_name, email, phone, department_id, position_id, department, position, side FROM users WHERE id = ?', id);
   if (!before) return fail('NOT_FOUND', 'That account no longer exists.', 404);
+  const isEmailChange = b.email !== undefined && b.email.trim().toLowerCase() !== before.email.toLowerCase();
+  // The sign-in email receives the reset link, so changing it is a way into the account: never on another management
+  // account, as with a reset link (users/[id]/reset-link.ts; owner, 24 Nov 2026).
+  if (isEmailChange && before.role === 'management' && id !== session.userId) {
+    return fail('FORBIDDEN', 'You cannot change the sign-in email of another management account.', 403, { email: 'Only they can change this.' });
+  }
   const isFieldLogin = isFieldRole(before.role);
   if (isFieldLogin && (b.email !== undefined || b.side !== undefined || b.extraPositionIds !== undefined
       || (b.departmentId !== undefined && b.departmentId !== before.department_id))) {
@@ -145,6 +151,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     });
   });
   if (job || extraRoles) forgetRules();
+  if (isEmailChange) await cancelResetLinks(env, id);
   // Switched off, or moved to a role with no supply chain: their engine sessions end now (DC-02), after the commit
   // because it waits on the engine. The email and role as they were name the engine account.
   const hadEngine = !!before.is_active && roleMayUseEngine(before.role);

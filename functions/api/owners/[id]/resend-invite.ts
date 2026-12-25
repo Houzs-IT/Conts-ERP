@@ -1,6 +1,6 @@
 import { mayRun } from '../../../_lib/access';
 import { type Env, one, run, json, fail, audit, nowIso } from '../../../_lib/db';
-import { requireSession, hashPassword } from '../../../_lib/auth';
+import { requireSession, hashPassword, cancelResetLinks } from '../../../_lib/auth';
 import { notify } from '../../../_lib/notify';
 import { buildInviteEmail, signInUrlFor } from '../../../_lib/inviteMail';
 
@@ -30,6 +30,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const temp = crypto.randomUUID().slice(0, 12) + 'A1';
   await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?',
     await hashPassword(temp), nowIso(), user.id);
+  await cancelResetLinks(env, user.id);
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'owner.resend_invite', entityTable: 'owners', entityId: id, after: { userId: user.id, email: user.email } });
 
   // The temporary password leaves the server here and nowhere else.

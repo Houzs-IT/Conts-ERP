@@ -1,5 +1,6 @@
 import { type Env, one, json, fail } from '../../_lib/db';
 import { hasReachedResetLinkLimit, sendPasswordReset } from '../../_lib/auth';
+import { hasReachedPinRequestLimit, logLogin } from '../../_lib/twoFactor';
 import { PIN_ROLES, signsInWithPin } from '../../_lib/fieldPin';
 
 /** Tells the person what happened: no account, account switched off, too many requests, the email could not be
@@ -9,7 +10,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { email } = await request.json<{ email: string }>();
   const address = (email ?? '').toLowerCase().trim();
   if (!address) return fail('VALIDATION', 'Enter the email you sign in with.', 422);
+  // Shared with a worker's request for a PIN (forgot-pin.ts). Every request is on the sign-in record, so it is counted.
+  if (await hasReachedPinRequestLimit(env, request)) return fail('TOO_MANY', 'Too many reset requests from this connection. Wait 15 minutes, or ask a manager.', 429);
   const user = await one<{ id: string; email: string; is_active: number; role: string }>(env, 'SELECT id, email, is_active, role FROM users WHERE lower(email) = ?', address);
+  await logLogin(env, request, { userId: user?.id ?? null, email: address, result: 'pin_requested', method: 'reset_link' });
   if (!user) return fail('NO_ACCOUNT', 'No account uses this email. Check the spelling, or ask a manager to add you in Users and roles.', 404);
   const isWorkerWithoutEmployeeId = PIN_ROLES.includes(user.role) && !(await signsInWithPin(env, user.id));
   if (isWorkerWithoutEmployeeId) return fail('PIN_SIGN_IN', 'This account signs in with an employee ID and PIN. Ask your manager for them.', 403);

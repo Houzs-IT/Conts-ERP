@@ -7,7 +7,7 @@ import { hostplatformConfigured, hostplatformProperties, hostplatformReservation
 import { mapApiReservations } from './hostplatformImport';
 import { type Db, importReservations } from './hostplatformImportDb';
 import { peopleWithAccess } from './access';
-import { deliver, notifyUsers, retryAt, MAX_SEND_ATTEMPTS, hasSendLease, sendLeaseUntil } from './notify';
+import { deliver, forgetSecretText, notifyUsers, retryAt, MAX_SEND_ATTEMPTS, hasSendLease, sendLeaseUntil } from './notify';
 import { flushWhenQuiet } from './channexQueue';
 import { channexConfigured } from './channex';
 import { cleaningNotice, repairNotice } from './notices';
@@ -183,6 +183,7 @@ export async function drainOutbox(env: Env, o: RunOptions = {}): Promise<JobRepo
       await run(env, 'UPDATE notification_log SET attempts = ?, next_attempt_at = ? WHERE id = ?', attempts, attempts >= MAX_SEND_ATTEMPTS ? null : retryAt(attempts, now.getTime()), q.id).catch(() => {});
     }
   }
+  await forgetSecretText(env);
   return { job: 'notification-outbox', summary: `${lead}Sent ${sent}; ${failedAgain} failed and will be retried while under ${MAX_SEND_ATTEMPTS} tries.`, items };
 }
 

@@ -7,6 +7,7 @@ import { PhoneInput, phoneProblem } from '../../components/inputs';
 import { PhoneText } from '../../components/PhoneText';
 import { useToast } from '../../components/Toast';
 import { api, ApiFailure, errorMessage } from '../../lib/api';
+import { useSession } from '../../lib/session';
 import { masked, personName } from '../../lib/format';
 import { DetailRow, useReveal } from './PayoutDetails';
 import { Modal, addressLines, type Owner } from './shared';
@@ -74,6 +75,9 @@ function EditDetails({ owner, ready, onClose, onSaved }: { owner: Owner; ready: 
     address: a?.lines ?? '', postcode: a?.postcode ?? '', city: a?.city ?? '', stateOrRegion: a?.state ?? '', country: a?.country ?? 'Malaysia',
     alternateContact: c?.name ?? '', alternateContactRelation: c?.relation ?? '', alternateContactPhone: c?.phone ?? '', notes: owner.notes ?? '',
   });
+  const { user } = useSession();
+  // The server refuses it too (functions/api/owners/[id].ts): this email receives the portal's reset link.
+  const emailLocked = !!owner.portalInvited && user?.role !== 'management';
   const [fields, setFields] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF(s => ({ ...s, [k]: e.target.value }));
@@ -119,7 +123,9 @@ function EditDetails({ owner, ready, onClose, onSaved }: { owner: Owner; ready: 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <PhoneInput label="Phone" value={f.phone} onChange={v => setF(s => ({ ...s, phone: v }))} error={err('phone')} />
         <Field label="Email" type="email" placeholder="owner@email.com" maxLength={160} value={f.email} onChange={set('email')} error={err('email')}
-          help={owner.portalInvited ? 'Their owner portal sign-in email does not change with this.' : undefined} />
+          disabled={emailLocked}
+          help={emailLocked ? 'They sign in to the owner portal with this email. Only management can change it.'
+            : owner.portalInvited ? 'They sign in to the owner portal with this email. Changing it signs them out, and the old address is told.' : undefined} />
       </div>
       {ready && <>
         <TextArea label="Mailing address" placeholder={'Unit, building, street\nArea'} rows={3} maxLength={300} value={f.address} onChange={set('address')} error={err('address')} />

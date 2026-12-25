@@ -1,5 +1,5 @@
 import { type Env, all, one, run, json, fail, audit, nowIso } from '../../_lib/db';
-import { requireSession, securitySettings, twoStepRequired, verifyPassword, hashPassword, keepOnlyThisSession, sessionTable, endSession } from '../../_lib/auth';
+import { requireSession, securitySettings, twoStepRequired, verifyPassword, hashPassword, keepOnlyThisSession, cancelResetLinks, sessionTable, endSession } from '../../_lib/auth';
 import { notify } from '../../_lib/notify';
 import { placeOf } from '../../_lib/userSide';
 import { secretProblem, signsInWithPin } from '../../_lib/fieldPin';
@@ -78,6 +78,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     }
     await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', await hashPassword(password), nowIso(), session.userId);
     // Whoever else was signed in with the old password is out, as after a reset (functions/api/auth/reset-password.ts).
+    await cancelResetLinks(env, session.userId);
     const kept = await keepOnlyThisSession(env, request, session);
     await endEngineAccess(env, session.userId);
     await audit(env, { ...me, action: 'account.password_changed' });

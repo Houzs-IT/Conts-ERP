@@ -2,7 +2,7 @@ import { type Env, one, json, fail } from '../../_lib/db';
 import { verifyPassword, securitySettings } from '../../_lib/auth';
 import { doorFor, doorRefusal } from '../../_lib/door';
 import { addressRefusal, logLogin, signChallenge, twoFactorAvailable, twoFactorTables } from '../../_lib/twoFactor';
-import { completeSignIn, countWrongSecret, lockRefusal, type SignInUser } from '../../_lib/signIn';
+import { completeSignIn, takeTry, tryFailed, tryReleased, type SignInUser } from '../../_lib/signIn';
 import { PIN_ROLES, employeeIdOf, hasEmployeeIds } from '../../_lib/fieldPin';
 
 /**
@@ -29,31 +29,36 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
        FROM users WHERE employee_id = ? AND role IN (${PIN_ROLES.map(() => '?').join(', ')}) LIMIT 1`, employeeId, ...PIN_ROLES)
     : null;
 
+  const turn = user ? await takeTry(env, request, settings, user) : null;
   // The same answer and the same work whether or not the account exists: verifyPassword does its rounds for null too.
   const ok = await verifyPassword(pin, user?.password_hash);
   const wrong = `Wrong employee ID or PIN. ${settings.maxAttempts} wrong tries stop sign-in from this connection for ${settings.lockoutMinutes} minutes.`;
 
-  const locked = user ? await lockRefusal(env, request, settings, user) : null;
-  if (user && locked) {
+  if (user && turn?.refusal) {
     await logLogin(env, request, { userId: user.id, email: tried, result: 'locked', method: 'pin' });
-    return fail('ACCOUNT_LOCKED', locked, 423);
+    return fail('ACCOUNT_LOCKED', turn.refusal, 423);
   }
 
   if (!user || !ok) {
-    if (user) await countWrongSecret(env, request, settings, user);
+    if (user && turn) await tryFailed(env, settings, user.id, turn);
     await logLogin(env, request, { userId: user?.id ?? null, email: tried, result: 'wrong_password', method: 'pin' });
     return fail('INVALID_CREDENTIALS', wrong, 401);
   }
 
   if (!user.is_active) {
+    await tryReleased(env, user.id);
     await logLogin(env, request, { userId: user.id, email: tried, result: 'inactive', method: 'pin' });
     return fail('ACCOUNT_INACTIVE', 'This account is switched off. Ask the office to switch it back on.', 403);
   }
 
   const refusal = doorRefusal(doorFor(request), user.role);
-  if (refusal) return fail('WRONG_DOOR', refusal, 403);
+  if (refusal) {
+    await tryReleased(env, user.id);
+    return fail('WRONG_DOOR', refusal, 403);
+  }
 
   if (user.totp_enabled_at) {
+    await tryReleased(env, user.id);
     return json({ twoStep: true, challenge: await signChallenge(env, user.id), backupOnly: !twoFactorAvailable(env) },
       200, { 'cache-control': 'no-store' });
   }

@@ -8,6 +8,7 @@ export const DELETE_SCAN: Readonly<Record<string, DeleteScan>> = {
   "PATCH /api/expenses/utilities/bills/:id": {file: "api/expenses/utilities/bills/[id].ts",tables: ["owner_adjustments"],inserts: ["owner_adjustments"],soft: false,via: []},
   "PATCH /api/housekeeping/cleaners/:id": {file: "api/housekeeping/cleaners/[id].ts",tables: ["user_sessions"],inserts: [],soft: false,via: ["_lib/auth.ts#revokeSessions"]},
   "PATCH /api/maintenance/technicians/:id": {file: "api/maintenance/technicians/[id].ts",tables: ["user_sessions"],inserts: [],soft: false,via: ["_lib/auth.ts#revokeSessions"]},
+  "PATCH /api/owners/:id": {file: "api/owners/[id].ts",tables: ["user_sessions"],inserts: [],soft: false,via: ["_lib/auth.ts#revokeSessions"]},
   "PATCH /api/properties/:id": {file: "api/properties/[id].ts",tables: ["maintenance_issues"],inserts: ["maintenance_issues"],soft: false,via: ["_lib/passKeyJobs.ts#syncPassKeyJobs"]},
   "PATCH /api/rate-cards/:id": {file: "api/rate-cards/[id].ts",tables: ["delivery_rate_rules"],inserts: ["delivery_rate_rules"],soft: false,via: []},
   "PATCH /api/reservations/:id": {file: "api/reservations/[id].ts",tables: ["maintenance_issues","tasks"],inserts: ["maintenance_issues","tasks"],soft: false,via: ["_lib/bookingLifecycle.ts#removeUntouchedTasks","_lib/cleaning.ts#replanTurnover","_lib/passKeyJobs.ts#syncPassKeyJobs"]},

@@ -113,3 +113,48 @@ test('after a password change the browser that made it gets a cookie signed afte
   const stamp = ran.find(r => /sessions_revoked_at = /.test(r.sql));
   assert.ok(stamp && s.iat > Date.parse(stamp.params[0]), 'signed after the stamp');
 });
+
+/** One account's lock columns behind the one statement takeTry runs, applied in the order they arrive as a database does. */
+function lockEnv(row) {
+  const unsafe = async (sql, p) => {
+    if (/failed_attempts = CASE/.test(sql)) {
+      const [now, , limit, until] = p;
+      const over = row.locked_until && row.locked_until <= now;
+      if (over) { row.failed_attempts = 1; row.locked_until = null; } else {
+        if (!row.locked_until && row.failed_attempts >= limit) row.locked_until = until;
+        row.failed_attempts += 1;
+      }
+      return [{ ...row }];
+    }
+    if (/GREATEST\(failed_attempts - 1/.test(sql)) { row.failed_attempts = Math.max(row.failed_attempts - 1, 0); return []; }
+    if (/SET locked_until = \?|SET locked_until = \$1/.test(sql)) { row.locked_until = p[0]; return []; }
+    return /information_schema|to_regclass|pg_attribute/.test(sql) ? [{ x: 1, n: 1, ok: 1, there: 1 }] : [];
+  };
+  return { TX: { unsafe }, SESSION_SECRET: 'zztest-secret' };
+}
+
+test('tries sent together are counted one by one, and only the allowed number go ahead', async () => {
+  const row = { failed_attempts: 0, locked_until: null };
+  const env = lockEnv(row);
+  const seen = { id: 'ZZ1', role: 'operations_staff', ...row };
+  const tries = await Promise.all(Array.from({ length: 40 }, () => S.takeTry(env, from('203.0.113.7'), RULES, seen)));
+  assert.equal(tries.filter(t => !t.refusal).length, 5);
+  assert.match(tries[39].refusal, /Account locked/);
+});
+
+test('the last allowed wrong try locks; a right one waiting for its code is given back; the count starts again after a lock', async () => {
+  const row = { failed_attempts: 3, locked_until: null };
+  const env = lockEnv(row);
+  const me = () => ({ id: 'ZZ1', role: 'operations_staff', ...row });
+  let t = await S.takeTry(env, from('203.0.113.7'), RULES, me());
+  await S.tryReleased(env, 'ZZ1');
+  assert.equal(row.failed_attempts, 3);
+  t = await S.takeTry(env, from('203.0.113.7'), RULES, me());
+  assert.equal(await S.tryFailed(env, RULES, 'ZZ1', t), false);
+  t = await S.takeTry(env, from('203.0.113.7'), RULES, me());
+  assert.equal(await S.tryFailed(env, RULES, 'ZZ1', t), true);
+  assert.match((await S.takeTry(env, from('203.0.113.7'), RULES, me())).refusal, /Account locked/);
+  row.locked_until = new Date(Date.now() - 1000).toISOString();
+  t = await S.takeTry(env, from('203.0.113.7'), RULES, me());
+  assert.deepEqual([t.refusal, t.count], [null, 1]);
+});

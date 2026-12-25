@@ -1,4 +1,4 @@
-import { type Env, all, json, run, nowIso } from './db';
+import { type Env, all, json, one, run, nowIso } from './db';
 import { levelsFor } from './access';
 import { signSession, cookie, sessionLimits, startSession, twoStepRequired, type SecuritySettings } from './auth';
 import { hasViewAsHere, homeFor } from './door';
@@ -71,20 +71,44 @@ async function pinTries(env: Env, settings: SecuritySettings, userId: string): P
   } catch { return { wrongFrom: null, goodFrom: [] }; }
 }
 
-/** A wrong password or PIN at a sign-in door. A PIN account's own lock takes more of them, when the sign-in record can
- *  tell which connection they came from. */
-export async function countWrongSecret(env: Env, request: Request, settings: SecuritySettings, user: Lockable) {
+/** One try at a password, PIN or code, counted before it is checked. */
+export interface Try { refusal: string | null; count: number; limit: number }
+
+/** Counts a try on the account and says whether it may go ahead. Asked before the secret is looked at, and added up by
+ *  the database, so tries sent together are each counted. A lock that has run out starts the count again. Follow it
+ *  with tryFailed (a wrong secret), tryReleased (a right one that did not sign them in) or completeSignIn. */
+export async function takeTry(env: Env, request: Request, settings: SecuritySettings, user: Lockable): Promise<Try> {
+  // A PIN account's own lock takes more tries, when the sign-in record can tell which connection they came from.
   const isByConnection = PIN_ROLES.includes(user.role) && !!clientIp(request) && await twoFactorTables(env);
-  return countFailure(env, settings, user, isByConnection ? settings.maxAttempts * ACCOUNT_LOCK_FACTOR : settings.maxAttempts);
+  const limit = isByConnection ? settings.maxAttempts * ACCOUNT_LOCK_FACTOR : settings.maxAttempts;
+  const already = await lockRefusal(env, request, settings, user);
+  if (already) return { refusal: already, count: user.failed_attempts, limit };
+  const now = nowIso();
+  const row = await one<{ failed_attempts: number; locked_until: string | null }>(env, `
+    UPDATE users SET
+      failed_attempts = CASE WHEN locked_until <= ? THEN 1 ELSE failed_attempts + 1 END,
+      locked_until = CASE WHEN locked_until <= ? THEN NULL
+        WHEN locked_until IS NULL AND failed_attempts >= ? THEN ? ELSE locked_until END
+    WHERE id = ? RETURNING failed_attempts, locked_until`, now, now, limit, lockUntil(settings), user.id);
+  const count = Number(row?.failed_attempts ?? user.failed_attempts + 1);
+  if (count <= limit && !row?.locked_until) return { refusal: null, count, limit };
+  return { refusal: await lockRefusal(env, request, settings, { ...user, failed_attempts: count, locked_until: row?.locked_until ?? null }), count, limit };
 }
 
-/** One wrong password or code: counts towards the lock, and says how it ended for the sign-in record. */
-export async function countFailure(env: Env, settings: SecuritySettings, user: { id: string; failed_attempts: number }, limit = settings.maxAttempts) {
-  const attempts = user.failed_attempts + 1;
-  const lock = attempts >= limit ? new Date(Date.now() + settings.lockoutMinutes * 60000).toISOString() : null;
-  await run(env, 'UPDATE users SET failed_attempts = ?, locked_until = ? WHERE id = ?', attempts, lock, user.id);
-  return !!lock;
+/** The secret was wrong. The try is already counted; the last one allowed locks the account. True when it did. */
+export async function tryFailed(env: Env, settings: SecuritySettings, userId: string, t: Try): Promise<boolean> {
+  if (t.count < t.limit) return false;
+  await run(env, 'UPDATE users SET locked_until = ? WHERE id = ?', lockUntil(settings), userId);
+  return true;
 }
+
+/** The secret was right but nobody is signed in yet (a code is asked for next, or the account may not use this door):
+ *  the try is given back. Earlier wrong ones stay counted. */
+export async function tryReleased(env: Env, userId: string): Promise<void> {
+  await run(env, 'UPDATE users SET failed_attempts = GREATEST(failed_attempts - 1, 0) WHERE id = ?', userId);
+}
+
+const lockUntil = (settings: SecuritySettings) => new Date(Date.now() + settings.lockoutMinutes * 60000).toISOString();
 
 export function lockedMessage(settings: SecuritySettings, lockedUntil: string) {
   return `Account locked for ${settings.lockoutMinutes} minutes after ${settings.maxAttempts} failed attempts. Try again at ${new Date(lockedUntil).toLocaleTimeString('en-MY', { timeZone: 'Asia/Kuala_Lumpur', hour: '2-digit', minute: '2-digit', hour12: false })} or ask an administrator to reset it.`;

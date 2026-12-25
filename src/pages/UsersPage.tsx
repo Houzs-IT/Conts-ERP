@@ -495,7 +495,8 @@ export default function UsersPage() {
     }) });
     // Never for another management account (owner, 24 Nov 2026; reset-link.ts refuses it too).
     if (u.isActive && !invited && !field && u.role !== 'management') items.push({ key: 'link', label: 'Get a reset link to pass on', icon: 'Link', run: () => makeResetLink(u) });
-    if (u.isActive && !self) items.push({ key: 'temp', label: field ? 'Reset PIN' : 'Reset password', icon: 'KeyRound', run: () => setConfirm({
+    // Nor a temporary password (users/[id]/security.ts refuses it): they use the emailed link.
+    if (u.isActive && !self && u.role !== 'management') items.push({ key: 'temp', label: field ? 'Reset PIN' : 'Reset password', icon: 'KeyRound', run: () => setConfirm({
       title: `Reset ${personName(u.fullName)}'s ${field ? 'PIN' : 'password'}?`,
       body: 'Their current password stops working and they are signed out on every device now, connected AI apps included. You get a temporary password to give them; when they sign in with it, they must choose their own before they can do anything else.',
       confirmLabel: 'Reset and sign out', busyLabel: 'Resetting…', danger: true,
@@ -808,7 +809,8 @@ export default function UsersPage() {
         >
           <form id="edit-form" onSubmit={submitEdit} className="flex flex-col gap-4">
             <Field label="Full name" value={editName} onChange={e => setEditName(e.target.value)} error={editErrors.fullName} />
-            {!isFieldLogin(editing) && <Field label="Email" type="email" value={editEmail} onChange={e => setEditEmail(e.target.value)} error={editErrors.email} />}
+            {!isFieldLogin(editing) && <Field label="Email" type="email" value={editEmail} onChange={e => setEditEmail(e.target.value)} error={editErrors.email}
+              disabled={editing.role === 'management' && editing.id !== me?.id} help={editing.role === 'management' && editing.id !== me?.id ? 'Only they can change this email.' : undefined} />}
             {(editing.role === 'owner' || isFieldLogin(editing)) && <PhoneInput label="Phone" value={editPhone} onChange={setEditPhone} error={editErrors.phone} />}
             {editing.role !== 'owner' && <PlaceFields departments={editDepartmentsOf(editing)} side={editSide} onSide={setEditSide} departmentId={editDepartmentId} positionId={editPositionId}
               onDepartment={v => { setEditDepartmentId(v); setEditPositionId(''); }} onPosition={setEditPositionId}

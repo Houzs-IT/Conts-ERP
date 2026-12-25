@@ -164,6 +164,12 @@ export async function keepOnlyThisSession(env: Env, request: Request, session: S
   return cookie(request, token, ttlHours * 3600);
 }
 
+/** Every reset link sent before stops working. Called wherever a password is set or a sign-in email changes: a link in
+ *  an old inbox must not open the account afterwards. */
+export async function cancelResetLinks(env: Env, userId: string): Promise<void> {
+  await run(env, 'UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL', nowIso(), userId);
+}
+
 const RESET_LINKS_PER_WINDOW = 3;
 const RESET_LINK_WINDOW_MS = 15 * 60_000;
 
