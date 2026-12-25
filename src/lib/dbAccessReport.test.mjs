@@ -57,3 +57,21 @@ test('a database with none of our tables is refused, not reported clean', async 
     assert.match(nothingChecked(await check(pg)), /no tables or views/);
   } finally { await pg.close(); }
 });
+
+test('a login role is shown with what decides whether it can go: expiry, use, and what depends on it', async () => {
+  const pg = new PGlite();
+  try {
+    await pg.exec(`create role anon nologin; create role authenticated nologin; create schema shop; create table shop.t (a int);
+      create role old_tool login valid until '2020-01-01'; create role lasting login; create role helper nologin; grant lasting to helper;
+      grant usage on schema shop to lasting; create schema owned authorization lasting;
+      create schema auth; grant usage on schema auth to anon; create table auth.open_one (a int); grant select on auth.open_one to anon;`);
+    const found = await check(pg);
+    const role = (name) => found.login_roles.find((r) => r.role === name);
+    assert.equal(role('old_tool').password_expired, true);
+    assert.deepEqual([role('old_tool').open_connections, role('old_tool').objects_owned, role('old_tool').other_dependencies, role('old_tool').members], [0, 0, 0, null]);
+    assert.equal(role('lasting').password_expires, null);
+    assert.equal(role('lasting').password_expired, false);
+    assert.deepEqual([role('lasting').objects_owned, role('lasting').other_dependencies, role('lasting').members], [1, 1, ['helper']]);
+    assert.deepEqual(found.supabase_own_tables.rls_off_reachable_names, ['auth.open_one']);
+  } finally { await pg.close(); }
+});
