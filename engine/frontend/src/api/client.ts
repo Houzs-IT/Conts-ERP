@@ -11,6 +11,7 @@ import {
 // Multi-company (Phase 0c): stamp the active company on every request. Returns
 // {} when no company is selected (single-company / pre-activation), so the
 // backend falls back to its hostname default and nothing changes.
+import { sentenceForCode, wordsAndNextStep } from "../lib/error-sentences";
 import { companyHeader } from "../lib/activeCompany";
 // The token's storage key + the read that knows about BOTH backing stores.
 // Shared with the vendored SCM fetch layer — see lib/authToken.
@@ -221,13 +222,18 @@ export function humanHttpMessage(status: number, body: string): string {
       // A code-shaped `error` is looked up, never shown raw; a sentence-shaped
       // `error` keeps the historic behaviour of being surfaced as-is.
       if (typeof j?.error === "string" && isErrorCode(j.error.trim())) {
-        const mapped = ERROR_CODE_MESSAGES[j.error.trim()];
+        const code = j.error.trim();
+        const mapped = ERROR_CODE_MESSAGES[code];
         if (mapped) return mapped;
         const fallback = j?.message ?? j?.detail ?? j?.reason;
         if (typeof fallback === "string") {
           const safe = presentable(fallback);
           if (safe) return safe;
         }
+        // No sentence from the server: the written list, then the code's own words with what to do (lib/error-sentences).
+        const written = sentenceForCode(code);
+        if (written) return written;
+        if ((status === 400 || status === 404 || status === 409 || status === 422) && code.length >= 3) return wordsAndNextStep(status, code);
       } else {
         const m = j?.error ?? j?.message ?? j?.detail ?? j?.reason;
         if (typeof m === "string") {
@@ -303,6 +309,13 @@ async function binaryFetch(
     if (!caller && e instanceof DOMException && (e.name === "TimeoutError" || e.name === "AbortError")) {
       throw correlateError(
         new Error("The server took too long to respond. Please check your connection and try again."),
+        requestId,
+      );
+    }
+    /* The browser's own "Failed to fetch" (no connection, or the connection dropped mid-upload) is not a sentence. */
+    if (!caller && e instanceof TypeError) {
+      throw correlateError(
+        new Error("The connection dropped before this got through. Check your internet connection and try again."),
         requestId,
       );
     }

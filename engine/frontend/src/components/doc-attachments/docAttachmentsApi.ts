@@ -2,6 +2,7 @@
    server side is engine/backend/src/scm/routes/doc-attachments.ts: each document answers on its own prefix, so the
    document's own access rules decide who may look and who may add or remove. */
 
+import { humanApiError } from '../../vendor/scm/lib/authed-fetch';
 import { fmtDateTime } from '@2990s/shared';
 import { authedFetch, API_URL } from '../../vendor/scm/lib/authed-fetch';
 import { readAuthPass, readAuthToken } from '../../lib/authToken';
@@ -111,7 +112,7 @@ export async function fetchDocFileBlob(type: DocType, id: string, fileId: string
   const res = await correlatedFetch(`${API_URL}${base(type, id)}/${encodeURIComponent(fileId)}`, {
     headers: { authorization: `Bearer ${readAuthToken()}`, ...(pass ? { 'x-session-pass': pass } : {}), ...companyHeader() },
   });
-  if (!res.ok) throw new Error(`attachment ${res.status}`);
+  if (!res.ok) throw new Error(humanApiError(res.status, await res.text().catch(() => '')));
   return res.blob();
 }
 
@@ -179,7 +180,7 @@ export async function uploadDocFile(
       let json: Record<string, unknown> = {};
       try { json = JSON.parse(xhr.responseText) as Record<string, unknown>; } catch { /* plain text answer */ }
       if (xhr.status >= 200 && xhr.status < 300) resolve(json as unknown as UploadResult);
-      else reject(new Error(String(json.message ?? json.error ?? `Upload failed (${xhr.status}).`)));
+      else reject(new Error(humanApiError(xhr.status, xhr.responseText)));
     };
     xhr.onerror = () => reject(new Error('The upload did not reach the server. Check the connection and try again.'));
     xhr.send(body);

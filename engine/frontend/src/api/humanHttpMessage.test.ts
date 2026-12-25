@@ -1,3 +1,4 @@
+import { wordsAndNextStep } from "../lib/error-sentences";
 import { describe, expect, test } from "vitest";
 import { humanHttpMessage } from "./client";
 
@@ -72,10 +73,10 @@ describe("humanHttpMessage", () => {
     ).toMatch(/upload the file separately/i);
   });
 
-  test("an uncurated code with no message falls through to the status map", () => {
+  test("an uncurated code with no message reads as its words and what to do, never the raw code", () => {
     const msg = humanHttpMessage(409, JSON.stringify({ error: "some_unmapped_code" }));
     expect(msg).not.toContain("some_unmapped_code");
-    expect(msg).toBe("That conflicts with existing data. Please refresh and try again.");
+    expect(msg).toBe(wordsAndNextStep(409, "some_unmapped_code"));
   });
 
   test("a sentence-shaped `error` is still surfaced as-is (historic behaviour)", () => {

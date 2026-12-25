@@ -17,6 +17,8 @@
 // so every add / update / delete failure arrives at SalesOrderDetail with the
 // body already destroyed. A renderer at the page level cannot work.
 // ----------------------------------------------------------------------------
+import { sentenceForCode } from '../../../lib/error-sentences';
+import { wordsAndNextStep } from '../../../lib/error-sentences';
 import { describe, expect, test } from "vitest";
 import { humanApiError } from "./authed-fetch";
 
@@ -156,7 +158,7 @@ describe("variant_not_allowed — fields that are NOT on the line at all", () =>
 describe("the generic sentence still covers genuinely unknown shapes", () => {
   test("a body with no allowed set reads as the code's words", () => {
     // Since 20 Nov 2026 an uncurated code reads as its own words rather than the generic line.
-    expect(humanApiError(400, body({ error: "item_code_required" }))).toBe("Item code required");
+    expect(humanApiError(400, body({ error: "item_code_required" }))).toBe(sentenceForCode("item_code_required"));
   });
 
   test("a body carrying `allowed` but no field/value pair never prints the wire keys", () => {
@@ -166,13 +168,13 @@ describe("the generic sentence still covers genuinely unknown shapes", () => {
       error: "invalid_variant_key",
       key: "divanHeightt",
       allowed: ["divanHeight", "legHeight"],
-    }))).toBe("Invalid variant key");
+    }))).toBe(sentenceForCode("invalid_variant_key"));
   });
 
   test("an empty allowed pool reads as the code's words rather than promising an empty list", () => {
     expect(humanApiError(400, body({
       error: "variant_not_allowed", field: "gap", value: '9"', allowed: [],
-    }))).toBe("Variant not allowed");
+    }))).toBe(wordsAndNextStep(400, "variant_not_allowed"));
   });
 
   test("a curated code still wins — the detail renderer never overrides one", () => {

@@ -6,7 +6,7 @@
 import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useDocByRef, useDocNumberInAddress, type DocRefSpec } from '../docRef';
-import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
+import { authedFetch, humanApiError } from '../../vendor/scm/lib/authed-fetch';
 import type { RenoLineKind } from '../../vendor/shared/renovation-money';
 import type { PrintFormat } from './print-formats';
 import { setDocLetterhead } from './renovation-doc-theme';
@@ -282,10 +282,13 @@ export async function loadDocLetterhead(): Promise<void> {
 
 /** The server's machine code and detail on a refusal (authedFetch keeps the raw body on the error). */
 export function refusalOf(err: unknown): { code: string | null; message: string; detail: Record<string, unknown> } {
-  const e = err as { message?: string; body?: string } | null | undefined;
+  const e = err as { message?: string; body?: string; status?: number } | null | undefined;
   let detail: Record<string, unknown> = {};
   try { detail = JSON.parse(e?.body ?? '{}'); } catch { /* not JSON */ }
-  return { code: typeof detail.error === 'string' ? detail.error : null, message: (typeof detail.message === 'string' ? detail.message : e?.message) ?? 'Something went wrong.', detail };
+  /* The body read by the same rules as every screen (humanApiError): the server's own sentence when it is plain words,
+     otherwise the written sentence for its code; never raw internals. */
+  const message = e?.body ? humanApiError(e.status ?? 400, e.body) : (e?.message || 'Something went wrong. Please try again.');
+  return { code: typeof detail.error === 'string' ? detail.error : null, message, detail };
 }
 
 export const qk = {
