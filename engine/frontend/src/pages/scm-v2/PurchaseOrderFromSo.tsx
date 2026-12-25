@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Save, X, CheckSquare, Square, Filter, ChevronRight } from 'lucide-react';
@@ -503,16 +504,14 @@ ${e.message}` : ''}`,
         const locked = isRowLocked(r);
         const cap = effectiveRemaining(r);
         return (
-          <input
-            type="number"
-            min={0}
-            max={cap}
-            value={on ? p!.qty : ''}
+          <NumberInput
+            sign="unsigned"
+            decimal={false}
+            value={on ? p!.qty : null}
             placeholder={String(cap)}
             disabled={locked}
             onClick={(e) => e.stopPropagation()}
-            onChange={(e) =>
-              setQty(r.soItemId, Math.min(cap, Math.max(0, Number(e.target.value) || 0)))}
+            onValueChange={(n) => setQty(r.soItemId, Math.min(cap, Math.max(0, n ?? 0)))}
             style={{ ...FILTER_INPUT, width: 64, textAlign: 'right', ...(locked ? { cursor: 'not-allowed', background: 'var(--c-cream)' } : null) }}
           />
         );

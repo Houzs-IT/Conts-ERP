@@ -306,13 +306,7 @@ function LineRow(p: LineProps) {
           </div>
         </td>
         <td className="w-[112px] py-1">{priced && <ProductPicker value={line.itemCode} onPick={pick} disabled={disabled} onPickPackage={p.onPickPackage} />}</td>
-        <td className="w-[52px] py-1">{priced && <input aria-label="Qty" inputMode="numeric" className={cn(cellInputCls, 'text-center tabular-nums')} disabled={disabled || Boolean(line.measure)} value={line.qty} onFocus={selectAllOnFocus}
-          onKeyDown={(e) => {
-            if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-            e.preventDefault();
-            p.onChange({ qty: e.key === 'ArrowUp' ? line.qty + 1 : Math.max(1, line.qty - 1) });
-          }}
-          onChange={(e) => p.onChange({ qty: Math.max(0, Math.trunc(Number(e.target.value) || 0)) })} />}</td>
+        <td className="w-[52px] py-1">{priced && <WholeQtyInput className={cn(cellInputCls, 'text-center tabular-nums')} disabled={disabled || Boolean(line.measure)} value={line.qty} onChange={(qty) => p.onChange({ qty })} arrows />}</td>
         <td className="w-[128px] py-1">{priced && <MeasureInput line={line} onChange={p.onChange} disabled={disabled} />}</td>
         <td className="w-[92px] py-1">{priced && !inLumpSum && <MoneyInput blankZero className={cellInputCls} ariaLabel="Unit price" value={line.unitPriceSen} disabled={disabled} onChange={(v) => p.onChange({ unitPriceSen: v ?? 0 })} />}</td>
         <td className="w-[56px] py-1">{priced && !inLumpSum && <PercentInput className={cellInputCls} ariaLabel="Discount %" value={line.discountBp} disabled={disabled} onChange={(bp) => p.onChange({ discountBp: bp })} />}</td>
@@ -368,7 +362,7 @@ function LineCard(p: LineProps) {
               <button type="button" aria-label="Decrease qty" className="w-8 flex-none rounded border border-border text-base font-bold disabled:opacity-40"
                 disabled={disabled || Boolean(line.measure) || line.qty <= 1}
                 onClick={() => p.onChange({ qty: Math.max(1, line.qty - 1) })}>{'−'}</button>
-              <input aria-label="Qty" inputMode="numeric" className={cn(inputCls, 'min-w-0 flex-1 text-center')} disabled={disabled || Boolean(line.measure)} value={line.qty} onFocus={selectAllOnFocus} onChange={(e) => p.onChange({ qty: Math.max(0, Math.trunc(Number(e.target.value) || 0)) })} />
+              <WholeQtyInput className={cn(inputCls, 'min-w-0 flex-1 text-center')} disabled={disabled || Boolean(line.measure)} value={line.qty} onChange={(qty) => p.onChange({ qty })} />
               <button type="button" aria-label="Increase qty" className="w-8 flex-none rounded border border-border text-base font-bold disabled:opacity-40"
                 disabled={disabled || Boolean(line.measure)}
                 onClick={() => p.onChange({ qty: line.qty + 1 })}>{'+'}</button>
@@ -548,5 +542,32 @@ export function DocEditor({ sections, onChange, disabled, showCost: showCostAske
         </button>
       )}
     </div>
+  );
+}
+
+/** Whole-piece qty box. It keeps its own typed text so a cleared box stays empty instead of
+ *  showing a 0 that cannot be deleted, and it stops at a dot so "2.5" is never read as 25
+ *  (CONTS-0149). A measured size goes in the Measure box, not here. */
+function WholeQtyInput(props: { value: number; onChange: (qty: number) => void; className: string; disabled?: boolean; arrows?: boolean }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [refused, setRefused] = useState(false);
+  return (
+    <input aria-label="Qty" inputMode="numeric" className={props.className} disabled={props.disabled}
+      value={draft ?? String(props.value)} onFocus={selectAllOnFocus}
+      title={refused ? 'Whole numbers only. For a size like 2.5 FT, type it in the Measure box.' : undefined}
+      onKeyDown={(e) => {
+        if (!props.arrows || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+        e.preventDefault();
+        setDraft(null);
+        props.onChange(e.key === 'ArrowUp' ? props.value + 1 : Math.max(1, props.value - 1));
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setRefused(raw.includes('.'));
+        const text = raw.split('.')[0].replace(/\D/g, '');
+        setDraft(text);
+        if (text !== '') props.onChange(Number(text));
+      }}
+      onBlur={() => { setDraft(null); setRefused(false); }} />
   );
 }

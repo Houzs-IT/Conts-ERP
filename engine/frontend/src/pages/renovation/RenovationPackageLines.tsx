@@ -3,6 +3,7 @@
    be dropped into another area. Products and kits are added through the same SKU search as the sales order. A package
    holds no price, so nothing here is typed as money, and no cost or margin is shown. */
 
+import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { Fragment, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, GripVertical, Plus, Search, X } from 'lucide-react';
 import { searchProducts, type DocLine, type ProductPick } from '../../lib/renovation/api';
@@ -228,8 +229,8 @@ export function PackageLinesTable({ sections, onChange, disabled, showAreas, sho
                     <span className={cn(l.kind === 'CHILD' && 'pl-3')}>{l.description || l.skuName || (isBlankLine(l) ? <span className="text-ink-muted">Pick a product or kit</span> : null)}</span>
                     {l.skuActive === false && <span className="ml-1 text-[11px] text-err">not in SKU Master</span>}
                   </td>
-                  <td className="text-right">{priced(l) && <input aria-label="Qty" type="number" min={1} inputMode="numeric" disabled={disabled} className={dayCell}
-                    value={l.qty} onChange={(e) => setLine(a, i, { qty: Math.max(1, Math.trunc(Number(e.target.value) || 1)) })} />}</td>
+                  <td className="text-right">{priced(l) && <NumberInput aria-label="Qty" sign="unsigned" decimal={false} disabled={disabled} className={dayCell}
+                    value={l.qty} onValueChange={(n) => { if (n != null && n >= 1) setLine(a, i, { qty: n }); }} />}</td>
                   <td className="text-right tabular-nums text-ink-muted">{priced(l) ? rm(l.skuPriceSen ?? null) : ''}</td>
                   <td className="text-right tabular-nums">{priced(l) ? rm((l.skuPriceSen ?? 0) * l.qty) : ''}</td>
                   {showSla && <td className="text-right">{priced(l) && <DaysInput label="Order after days" disabled={disabled} value={l.processingAfterDays} onChange={(v) => setLine(a, i, { processingAfterDays: v })} />}</td>}

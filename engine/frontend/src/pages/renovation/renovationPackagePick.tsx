@@ -7,6 +7,7 @@
    - SaveAsPackageDialog: on the sales order page, tick areas and lines and save them as a new package (quantities and
      SLA days copied, prices not). */
 
+import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { useEffect, useMemo, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
@@ -178,7 +179,7 @@ export function PackageConfirmDialog({ packageId, defaultArea, initial, onClose,
                           <td className="pl-2"><input type="checkbox" aria-label={`Include ${l.itemCode}`} checked={p.on} onChange={(e) => setPicks({ ...picks, [k]: { ...p, on: e.target.checked } })} /></td>
                           <td className="py-1.5 font-mono text-[12px] font-semibold">{l.itemCode}</td>
                           <td>{l.description}{l.skuActive === false && <span className="ml-1 text-[11px] text-err">not in SKU Master</span>}</td>
-                          <td className="text-right"><input aria-label="Qty" type="number" min={1} className={dayCell} value={p.qty} onChange={(e) => setPicks({ ...picks, [k]: { ...p, qty: Math.max(1, Math.trunc(Number(e.target.value) || 1)) } })} /></td>
+                          <td className="text-right"><NumberInput aria-label="Qty" sign="unsigned" decimal={false} className={dayCell} value={p.qty} onValueChange={(n) => { if (n != null && n >= 1) setPicks({ ...picks, [k]: { ...p, qty: n } }); }} /></td>
                           <td className="text-right tabular-nums">{rm(l.unitPriceSen)}</td>
                           <td className="text-right text-ink-secondary">{l.processingAfterDays != null ? `${l.processingAfterDays} days` : '-'}</td>
                           <td className="pr-2 text-right text-ink-secondary">{l.deliveryAfterDays != null ? `${l.deliveryAfterDays} days` : '-'}</td>

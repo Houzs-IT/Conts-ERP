@@ -122,8 +122,8 @@ export function supplierBlock(input: SupplierInput, opts?: { title?: string }): 
   return {
     title: opts?.title ?? 'SUPPLIER',
     rows: [
-      // The typed customer name, a person as often as a company: "Company" read as the wrong name (staff, 24 Dec 2026).
-      ['Customer', input.name ?? null],
+      // A supplier block names the supplier; the 24 Dec "Customer" rename is for the customer blocks only.
+      ['Supplier', input.name ?? null],
       ['Code', input.code ?? null],
       ['Address', input.address ?? null],
       ['Tel', input.phone ?? null],

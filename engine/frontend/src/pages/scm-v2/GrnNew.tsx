@@ -26,6 +26,7 @@
 // ./GrnFromPo); nav repointed to /scm/grns.
 // ----------------------------------------------------------------------------
 
+import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { afterCreatePath, sourceDocPath } from "../../lib/returnToSource";
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -1327,9 +1328,9 @@ export const GrnNew = () => {
                     </label>
                     <label className={styles.field}>
                       <span className={styles.fieldLabel}>Received</span>
-                      <input type="number" min={0} max={cap ?? undefined} value={l.qtyReceived}
-                        onChange={(e) => {
-                          let v = Math.max(0, Number(e.target.value) || 0);
+                      <NumberInput sign="unsigned" decimal={false} value={l.qtyReceived}
+                        onValueChange={(n) => {
+                          let v = Math.max(0, n ?? 0);
                           if (cap != null) v = Math.min(cap, v);
                           // Accepted follows received (rejected 0) — kept in sync so
                           // the create payload + inventory rollup stay correct.

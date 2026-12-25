@@ -407,7 +407,7 @@ const SoLineCardInner = ({
      keeps it quiet until the query is real; enabled only while the picker is open. */
   const trimmedSearch = search.trim();
   const debouncedSearch = useDebouncedValue(trimmedSearch, 250);
-  const productsQuery = useMfgProductSearch({ search: debouncedSearch, enabled: showPicker && trimmedSearch.length >= 2, withMain: true });
+  const productsQuery = useMfgProductSearch({ search: debouncedSearch, enabled: showPicker && trimmedSearch.length >= 2 });
   const settled = debouncedSearch === trimmedSearch && !productsQuery.isPlaceholderData;
   const candidates = useMemo(
     () => (trimmedSearch.length >= 2 && settled ? (productsQuery.data?.products ?? []).filter((product) => !SYSTEM_WRITTEN_ITEM_CODES.has(product.code)) : []),
@@ -1215,6 +1215,8 @@ const SoLineCardInner = ({
 
         {/* 4. Qty: a small count, so it gets up/down arrows; the Unit Price
              beside it is typed (Houzs DEV-62). */}
+        {/* The unit sits beside the qty so "2.5" reads as 2.5 FT, not 2.5 pieces (staff list, 24 Dec 2026). */}
+        <span style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
         <NumberInput
           sign="unsigned"
           decimal={qtyTakesDecimal}
@@ -1234,6 +1236,8 @@ const SoLineCardInner = ({
             tone: 'info',
           })}
         />
+        <span title="Unit" style={{ flex: 'none', fontSize: 11, fontWeight: 600, color: 'var(--c-ink-muted, #6b7280)' }}>{(draft.uom || skuUomNow || '').toUpperCase()}</span>
+        </span>
 
         {/* 5. Unit Price — D4: locked to the SKU Master sell price below admin.
              Uses a distinctive brass-tinted `.priceInput` (2026-07-09) so the
