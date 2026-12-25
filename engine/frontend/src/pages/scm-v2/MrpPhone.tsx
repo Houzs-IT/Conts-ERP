@@ -87,7 +87,7 @@ function OrderLine({ sku, line, isSofa, controls }: { sku: MrpSku; line: MrpLine
           </select>
         </label>
       )}
-      {short && <div className="mt-1.5 [&_select]:min-h-11 [&_select]:w-full">{controls.renderSupplier(sku, line)}</div>}
+      {short && <div className="mt-1.5 [&_select]:min-h-11 [&_select]:w-full [&_select]:!max-w-none">{controls.renderSupplier(sku, line)}</div>}
     </div>
   );
 }
@@ -160,7 +160,7 @@ export function MrpPhoneCard({ group: g, isSofa, today, controls, open, onToggle
       )}
       {where && <p className="text-[12.5px] text-ink-secondary">In stock at {where}</p>}
       {onlyShort
-        ? <div className="mt-1.5 [&_select]:min-h-11 [&_select]:w-full">{controls.renderSupplier(onlyShort.sku, onlyShort.line)}</div>
+        ? <div className="mt-1.5 [&_select]:min-h-11 [&_select]:w-full [&_select]:!max-w-none">{controls.renderSupplier(onlyShort.sku, onlyShort.line)}</div>
         : supplier && <p className="mt-1 text-[13px] text-ink-secondary">Supplier: {supplier}</p>}
       <button type="button" className={`${BTN} mt-2 w-full`} aria-expanded={open} onClick={onToggleOpen}>
         {open ? 'Hide details' : 'Show all details'}

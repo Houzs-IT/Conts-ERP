@@ -15,8 +15,8 @@ export function MobileMenuSheet({ groups, onOpen, onClose }: {
         <div className="grab" />
         <div className="sheet-head">
           <div>
-            <div className="ey" style={{ color: "#a16a2e" }}>Menu</div>
-            <div style={{ fontSize: 16, fontWeight: 800, color: "#11140f", marginTop: 2 }}>Where to next?</div>
+            <div className="ey" style={{ color: "var(--gold)" }}>Menu</div>
+            <div style={{ fontSize: 16, fontWeight: 800, color: "var(--ink)", marginTop: 2 }}>Where to next?</div>
           </div>
           <button className="sheet-x" onClick={onClose} aria-label="Close menu">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
@@ -30,7 +30,7 @@ export function MobileMenuSheet({ groups, onOpen, onClose }: {
               onChange={(e) => setTyped(e.target.value)}
               placeholder="Find a page"
               aria-label="Find a page"
-              style={{ width: "100%", height: 42, borderRadius: 10, border: "1px solid var(--line)", background: "#fff", padding: "0 12px", fontFamily: "inherit", color: "#11140f" }}
+              style={{ width: "100%", height: 42, borderRadius: 10, border: "1px solid var(--line)", background: "var(--card)", padding: "0 12px", fontFamily: "inherit", color: "var(--ink)" }}
             />
           </div>
         )}
@@ -48,7 +48,7 @@ export function MobileMenuSheet({ groups, onOpen, onClose }: {
             </div>
           ))}
           {shown.length === 0 && (
-            <div style={{ textAlign: "center", color: "#9aa093", fontSize: 12, padding: "24px 0" }}>
+            <div style={{ textAlign: "center", color: "var(--mut2)", fontSize: 12, padding: "24px 0" }}>
               {groups.length === 0 ? "No modules available for your position." : `No page called "${typed.trim()}". Try another word.`}
             </div>
           )}
