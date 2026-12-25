@@ -133,11 +133,11 @@ export function headline(a: { route: string; before: unknown; body: unknown; par
 }
 
 /** The card: what on which record, which company, each field, then what to do. */
-export function cardText(a: { title: string; company: string; isNew: boolean; changes: readonly FieldChange[]; next: string }): string {
+export function cardText(a: { title: string; company: string; isNew: boolean; changes: readonly FieldChange[]; also: readonly string[]; next: string }): string {
   const lines = worded(a.changes).map((c) =>
     a.isNew ? `${c.label}: ${c.afterText}` : c.beforeText ? `${c.label}: ${c.beforeText} -> ${c.afterText}` : `${c.label}: ${c.afterText}`,
   );
-  return [a.title, `Company: ${a.company}`, ...lines, a.next].join("\n");
+  return [a.title, `Company: ${a.company}`, ...lines, ...a.also, a.next].join("\n");
 }
 
 /** A route's own answer to a refusal, as a sentence: a bare code or status is not one. */

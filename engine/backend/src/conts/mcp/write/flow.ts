@@ -21,6 +21,7 @@ import { entriesMatching, catalogCounts, checkBody, fillByPosition, fillPattern,
 import { beforeFingerprint, comparedKeys, fieldChanges, fieldOf, namedChanges, wholeFingerprint, type ChangeKind, type FieldChange } from "./diff";
 import { NO_DELETE_REASON, isDeleteAction, isDeleteRoute, keepLinesRefusal } from "./classify";
 import { grantWritePermit, sha256Hex } from "./permit";
+import { alsoHappens } from "./also";
 import { cardText, fieldLabel, headline, plainError, worded, type WordedChange } from "./words";
 import {
   APPROVAL_TTL_MS,
@@ -216,7 +217,7 @@ export async function proposeChange<P extends WritePerson>(ad: WriteAdapter<P>, 
       ? `Nothing is saved yet. To do it, say yes here. Then open ${ad.approvalPlace}, and click Approve within 24 hours.`
       : "Nothing is saved yet. To save it, say yes here.";
   return answer(true, 200, {
-    card: cardText({ title: headline({ route: `${e.method} ${e.path}`, before, body, params: filled.params, isNew: kind === "create", fallback: e.summary }), company: companyName(ad, before), isNew: kind === "create", changes, next }),
+    card: cardText({ title: headline({ route: `${e.method} ${e.path}`, before, body, params: filled.params, isNew: kind === "create", fallback: e.summary }), company: companyName(ad, before), isNew: kind === "create", changes, also: alsoHappens(`${e.method} ${e.path}`, body, before), next }),
     proposal: e.summary,
     action_id: e.id,
     route: `${e.method} ${filled.path}`,
@@ -597,6 +598,8 @@ export interface AwaitingView {
   route: string;
   target: string[];
   changes: WordedChange[];
+  /** What else it does by itself. */
+  also: string[];
   proposedVia: string;
   proposedAt: string;
   expiresAt: string;
@@ -618,6 +621,7 @@ export async function listAwaitingApprovals<P extends WritePerson>(ad: WriteAdap
       route: `${row.method} ${row.path}`,
       target: e ? decodeParams(row.path, e.path) : [],
       changes: worded(e ? changesFor(kind, e, row.before ? safeJson(row.before) : null, body && typeof body === "object" ? body : null) : fieldChanges(kind, row.before ? safeJson(row.before) : null, body && typeof body === "object" ? body : null)),
+      also: e ? alsoHappens(`${e.method} ${e.path}`, body, row.before ? safeJson(row.before) : null) : [],
       proposedVia: row.appName ?? "an AI app",
       proposedAt: row.createdAt,
       expiresAt: row.expiresAt,

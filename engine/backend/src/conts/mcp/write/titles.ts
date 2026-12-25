@@ -1,7 +1,7 @@
 // GENERATED ONCE, THEN HAND-KEPT: the name of every change the AI connector offers, in the words of the screen that
 // makes it. Keyed by method and route. A new open route needs a line here (tests/mcpWriteWords.test.ts fails without).
 // {a goods receipt} marks where the card puts the record: "Change a goods receipt" reads "Change goods receipt GRN-1".
-export const TITLES: Readonly<Record<string, string>> = {
+export const TITLES: Readonly<Partial<Record<string, string>>> = {
   "POST /api/claims/already-booked": "Mark a staff claim as already paid",
   "POST /api/claims/extract": "Read receipts to fill in a staff claim",
   "POST /api/claims/requests/:id/withdraw": "Withdraw a staff claim request",
@@ -632,7 +632,7 @@ export const TITLES: Readonly<Record<string, string>> = {
 };
 
 /** Changes that switch something either way: the field that says which way, then the two names. */
-export const SWITCH_TITLES: Readonly<Record<string, { keys: readonly string[]; on: string; off: string }>> = {
+export const SWITCH_TITLES: Readonly<Partial<Record<string, { keys: readonly string[]; on: string; off: string }>>> = {
   "PATCH /api/scm/purchase-invoices/:id/hold": { keys: ["onHold", "on_hold"], on: "Put {a supplier invoice} on hold", off: "Release {a supplier invoice} from hold" },
   "PATCH /api/scm/delivery-orders-mfg/:id/hold": { keys: ["onHold", "on_hold"], on: "Put {a delivery order} on hold", off: "Release {a delivery order} from hold" },
   "PATCH /api/scm/lorry-capacity/lorries/:id/in-house": { keys: ["isInternal"], on: "Mark a lorry as our own", off: "Mark a lorry as an outside lorry" },

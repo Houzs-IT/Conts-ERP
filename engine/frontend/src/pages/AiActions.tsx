@@ -19,6 +19,7 @@ interface Waiting {
   id: string;
   action: string;
   changes: FieldChange[];
+  also?: string[];
   proposedVia: string;
   proposedAt: string;
   expiresAt: string;
@@ -81,6 +82,11 @@ function ApprovalCard({ w, busy, decide }: { w: Waiting; busy: string | null; de
           ))}
         </tbody>
       </table>
+      {!w.expired && !!w.also?.length && (
+        <ul className="list-disc pl-4 text-[11px] text-ink">
+          {w.also.map((l) => <li key={l}>{l}</li>)}
+        </ul>
+      )}
       {!w.expired && (
         <div className="flex gap-2">
           <button type="button" disabled={busy !== null} onClick={() => void decide(w.id, "approve")} className="rounded-md bg-accent px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50">
