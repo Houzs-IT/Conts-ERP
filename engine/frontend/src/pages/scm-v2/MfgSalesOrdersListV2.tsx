@@ -1467,7 +1467,9 @@ export function MfgSalesOrdersListV2() {
     {
       key: "debtor_name",
       group: "Basic",
-      label: SO_LABELS.debtorName,
+      // On screen the owner's word (25 Dec 2026); the file keeps AutoCount's caption.
+      label: "Customer",
+      exportLabel: SO_LABELS.debtorName,
       getValue: (r) => r.debtor_name,
       // Server-filterable: the funnel is pushed into the list query, so seed the
       // checklist with every customer (not just the loaded page's).
@@ -1634,7 +1636,8 @@ export function MfgSalesOrdersListV2() {
     {
       key: "debtor_code",
       group: "Customer",
-      label: SO_LABELS.debtorCode,
+      label: "Customer code",
+      exportLabel: SO_LABELS.debtorCode,
       width: "120px",
       defaultHidden: true,
       disableSort: true,

@@ -100,7 +100,7 @@ export const DeliveryOrderDetailListing = () => {
       searchValue: (r) => r.state ?? '',
     },
     {
-      key: 'expected_delivery_at', label: 'Expected', width: 110, sortable: true,
+      key: 'expected_delivery_at', label: 'Delivery date', width: 110, sortable: true,
       accessor: (r) => fmtDateOrDash(r.expected_delivery_at ?? null),
       searchValue: (r) => r.expected_delivery_at ?? '',
       filterType: 'date', dateValue: (r) => r.expected_delivery_at,

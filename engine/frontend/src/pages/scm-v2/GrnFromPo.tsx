@@ -77,10 +77,10 @@ const FILTER_INPUT: CSSProperties = {
   color: 'var(--c-ink)',
 };
 
-/** Which date field the range filter targets (PO has PO Date + Expected). */
+/** Which date field the range filter targets (PO has PO date + Delivery date). */
 const DATE_FIELD_OPTIONS = [
-  { value: 'poDate',   label: 'PO Date' },
-  { value: 'expected', label: 'Expected Delivery' },
+  { value: 'poDate',   label: 'PO date' },
+  { value: 'expected', label: 'Delivery date' },
 ] as const;
 type DateField = typeof DATE_FIELD_OPTIONS[number]['value'];
 
@@ -463,7 +463,7 @@ export const GrnFromPo = () => {
       },
     },
     {
-      key: 'expectedAt', label: 'Expected', width: 120, sortable: true,
+      key: 'expectedAt', label: 'Delivery date', width: 120, sortable: true,
       accessor: (r) => fmtDate(r.expectedAt),
       searchValue: (r) => r.expectedAt ?? '',
       sortFn: (a, b) => String(a.expectedAt ?? '').localeCompare(String(b.expectedAt ?? '')),

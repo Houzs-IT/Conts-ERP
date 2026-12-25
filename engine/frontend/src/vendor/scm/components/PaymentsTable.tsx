@@ -2011,10 +2011,10 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
           </div>
           </div>
 
-          {/* ── Summary (Deposit Paid + Balance) ────────────────────── */}
+          {/* ── Summary (Paid to date + Balance) ────────────────────── */}
           <div className={paymentsStyles.summary}>
             <span className={paymentsStyles.summaryLabel}>
-              {onInvoicesSen > 0 || beforeGoLiveSen > 0 ? 'Paid' : 'Deposit Paid'} <DollarSign size={12} strokeWidth={1.75} />
+              Paid to date <DollarSign size={12} strokeWidth={1.75} />
             </span>
             <span className={paymentsStyles.summaryValueAccent}>
               {fmtRm(paidSen, currency)}

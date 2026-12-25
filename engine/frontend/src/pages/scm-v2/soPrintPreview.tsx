@@ -55,7 +55,7 @@ export function useSoPrintLayout(docNo: string | null | undefined, items: readon
 
 const COLUMN_CHOICES: ReadonlyArray<{ key: keyof SoPdfColumns; label: string }> = [
   { key: "qty", label: "Qty" },
-  { key: "unit", label: "Unit" },
+  { key: "unit", label: "UOM" },
   { key: "price", label: "Price" },
   { key: "discount", label: "Discount" },
   { key: "amount", label: "Amount" },

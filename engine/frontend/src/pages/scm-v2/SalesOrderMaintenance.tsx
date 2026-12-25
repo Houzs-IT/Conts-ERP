@@ -119,7 +119,7 @@ export const SalesOrderMaintenance = () => {
       <PageHeader
         eyebrow="Reference data"
         title="Sales order maintenance"
-        description="Reference data behind sales orders: venues, warehouses, brands, payment terms, letterheads and dropdowns."
+        description="Reference data behind sales orders: venues, warehouses, brands, payment schedules, letterheads and dropdowns."
         primaryAction={
           <Link
             to="/scm/sales-orders"
@@ -138,7 +138,7 @@ export const SalesOrderMaintenance = () => {
           { value: 'geo', label: 'Geo & warehouses' },
           { value: 'brands', label: 'Brands' },
           { value: 'package-templates', label: 'Package templates' },
-          { value: 'payment-terms', label: 'Payment terms' },
+          { value: 'payment-terms', label: 'Payment schedules' },
           { value: 'letterheads', label: 'Letterheads' },
           { value: 'dropdowns', label: 'Dropdowns' },
           { value: 'handover', label: 'Salesperson handover', show: canAttributeOther },

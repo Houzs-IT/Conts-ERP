@@ -984,7 +984,7 @@ export const PurchaseOrderDetail = () => {
                 {(po.expected_asap || po.expected_at) && (
                   <>
                     <span>·</span>
-                    <span>Expected {po.expected_asap ? 'ASAP' : fmtDmy(po.expected_at)}</span>
+                    <span>Delivery date {po.expected_asap ? 'ASAP' : fmtDmy(po.expected_at)}</span>
                   </>
                 )}
                 <span>·</span>
@@ -1666,7 +1666,7 @@ const SupplierCard = ({
             <InfoCell label="Currency" value={po.currency || null} />
             <div />
             <InfoCell label="PO Date" value={po.po_date || null} />
-            <InfoCell label="Expected Delivery" value={po.expected_asap ? 'ASAP' : (po.expected_at || null)} />
+            <InfoCell label="Delivery date" value={po.expected_asap ? 'ASAP' : (po.expected_at || null)} />
             {/* Mig 0026 — supplier-revised header delivery dates (shown only
                 when the supplier has pushed a revised date). */}
             {po.supplier_delivery_date_2 && <InfoCell label="Supplier Date 2" value={po.supplier_delivery_date_2} />}
@@ -1685,7 +1685,7 @@ const SupplierCard = ({
                 })()} />
             </div>
             <div style={{ gridColumn: 'span 2' }}>
-              <InfoCell label="Notes" value={po.notes || null} />
+              <InfoCell label="Remarks" value={po.notes || null} />
             </div>
           </div>
         ) : (
@@ -1694,7 +1694,7 @@ const SupplierCard = ({
           <div className={styles.bannerWarn} style={{ marginBottom: 'var(--space-3)' }}>
             <span>
               This PO has a Goods Receipt, so its <strong>supplier, currency, purchase location</strong> and
-              line items are locked — a GRN was received against them. Its dates and notes are still editable.
+              line items are locked — a GRN was received against them. Its dates and remarks are still editable.
               To change a locked field, cancel the GRN first, then edit the PO.
             </span>
           </div>
@@ -1746,14 +1746,14 @@ const SupplierCard = ({
             <DateField fullWidth className={styles.fieldInput} value={draft.poDate} disabled={locked} onChange={(iso) => onField('poDate', iso)}/>
           </label>
           <div className={styles.field}>
-            <span className={styles.fieldLabel}>Expected Delivery</span>
+            <span className={styles.fieldLabel}>Delivery date</span>
             {/* Commander 2026-05-29 — changing this cascades to every line's
                 Delivery Date (handled in the page's setHeaderField). */}
             {draft.expectedAsap
-              ? <input type="text" readOnly aria-label="Expected Delivery" value="ASAP" className={styles.fieldInput} />
+              ? <input type="text" readOnly aria-label="Delivery date" value="ASAP" className={styles.fieldInput} />
               : <DateField
                   fullWidth
-                  aria-label="Expected Delivery"
+                  aria-label="Delivery date"
                   className={styles.fieldInput}
                   value={draft.expectedAt}
                   disabled={locked}
@@ -1825,7 +1825,7 @@ const SupplierCard = ({
             </span>
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
-            <span className={styles.fieldLabel}>Notes</span>
+            <span className={styles.fieldLabel}>Remarks</span>
             <input className={styles.fieldInput} value={draft.notes} disabled={locked}
               onChange={(e) => onField('notes', e.target.value)} />
           </label>

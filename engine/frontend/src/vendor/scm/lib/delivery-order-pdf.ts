@@ -309,7 +309,7 @@ function drawInfoPanel(doc: Doc, top: number, header: DoHeader, reno?: RenoDocIn
       font(doc, S.body);
       const noteLines = doc.splitTextToSize(note, Math.min(78, colW)) as string[];
       y += 2.5 + pt(S.body);
-      if (draw) doc.text('Note:', leftX, y);
+      if (draw) doc.text('Remarks:', leftX, y);
       for (const line of noteLines) {
         y += pt(S.body * LINE);
         if (draw) doc.text(line, leftX, y);

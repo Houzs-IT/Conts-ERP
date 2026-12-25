@@ -10,7 +10,7 @@ const FIELD_LABELS: Record<string, string> = {
   name: 'Name',
   category: 'Group',
   sub_category: 'Sub-category',
-  uom: 'Unit',
+  uom: 'UOM',
   status: 'Status',
   description: 'Description',
   base_model: 'Model',

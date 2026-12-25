@@ -20,7 +20,7 @@ function Order({ brandId, canCustomise = true, onRows }: { brandId: number | nul
   onRows?.(rows);
   return <PaymentTermPicker rows={rows} onChange={setRows} canCustomise={canCustomise} totalSen={100_000} brandId={brandId} />;
 }
-const choice = () => screen.getByLabelText<HTMLSelectElement>("Payment term");
+const choice = () => screen.getByLabelText<HTMLSelectElement>("Payment schedule");
 const names = () => [...choice().options].map((o) => o.textContent);
 
 describe("payment terms of a new renovation order", () => {

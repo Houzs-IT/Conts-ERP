@@ -86,7 +86,7 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
   const copyAsNew = async () => {
     if (!(await serviceConfirm({
       title: `Copy ${revision.docNo} as a new quotation?`,
-      body: 'Every line and the payment terms are copied into a new draft. Customer, property and project are left blank for you to fill in.',
+      body: 'Every line and the payment schedule are copied into a new draft. Customer, property and project are left blank for you to fill in.',
       confirmLabel: 'Copy',
     }))) return;
     const r = await act(() => renoSend<{ id: string }>('/quotations', 'POST', {
@@ -163,7 +163,7 @@ export function QuotationCards({ view, canQuote, editable, sections, header, onH
         <Card title="Quotation details">
           <HeaderForm header={header} disabled={!editable} brands={[]} brandId={brandId} partyElsewhere discountAsLine onChange={onHeader} />
         </Card>
-        <Card title="Payment terms">
+        <Card title="Payment schedule">
           <InstalmentEditor rows={instalments} disabled={!editable} terms={(terms.data?.templates ?? []).filter((t) => t.brandId == null || t.brandId === brandId)}
             totalSen={totals.finalSen} onChange={onInstalments} />
         </Card>

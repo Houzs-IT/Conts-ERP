@@ -37,7 +37,7 @@ export function HeaderForm({ header, onChange, disabled, brands, brandId, onBran
       {!hideCustomer && !partyElsewhere && <Field label="Customer (To)"><input className={inputCls} disabled={disabled} value={header.customerName} onChange={set('customerName')} placeholder="Customer name" /></Field>}
       {!hideCustomer && <Field label="Attention"><input className={inputCls} disabled={disabled} value={header.attention} onChange={set('attention')} /></Field>}
       {!hideCustomer && !partyElsewhere && <Field label="Building"><input className={inputCls} disabled={disabled} value={header.building} onChange={set('building')} placeholder="AVA" /></Field>}
-      {!hideCustomer && !partyElsewhere && <Field label="Unit"><input className={inputCls} disabled={disabled} value={header.unitNo} onChange={set('unitNo')} placeholder="B31-09" /></Field>}
+      {!hideCustomer && !partyElsewhere && <Field label="Unit No."><input className={inputCls} disabled={disabled} value={header.unitNo} onChange={set('unitNo')} placeholder="B31-09" /></Field>}
       {!hideCustomer && <Field label="Prepared by"><input className={inputCls} disabled={disabled} value={header.preparedBy} onChange={set('preparedBy')} /></Field>}
       {!hideCustomer && <Field label="Date"><input type="date" className={inputCls} disabled={disabled} value={header.docDate ?? '' /* eslint-disable-line @typescript-eslint/no-unnecessary-condition -- doc_date from the server may be null on a fresh draft */} onChange={set('docDate')} /></Field>}
       {!hideCustomer && <Field label="Last amended"><input type="date" className={inputCls} disabled={disabled} value={header.lastAmended ?? ''} onChange={(e) => onChange({ lastAmended: e.target.value || null })} /></Field>}
@@ -159,7 +159,7 @@ export function TotalsCard({ sections, docDiscountSen, extra }: { sections: DocS
         <div className="flex justify-between"><dt className="text-ink-secondary">List total</dt><dd className="tabular-nums">{rm(t.listSen)}</dd></div>
         <div className="flex justify-between"><dt className="text-ink-secondary">Line discounts / FOC</dt><dd className="tabular-nums">{rm(t.listSen - t.netSen)}</dd></div>
         {t.docDiscountSen > 0 && <div className="flex justify-between"><dt className="text-ink-secondary">Total discount</dt><dd className="tabular-nums">- {rm(t.docDiscountSen)}</dd></div>}
-        <div className="flex justify-between border-t border-border-subtle pt-1.5 text-[15px] font-semibold"><dt>Final total</dt><dd className="tabular-nums">{rm(t.finalSen)}</dd></div>
+        <div className="flex justify-between border-t border-border-subtle pt-1.5 text-[15px] font-semibold"><dt>Total</dt><dd className="tabular-nums">{rm(t.finalSen)}</dd></div>
         {t.overriddenLines > 0 && <div className="rounded bg-warning-bg px-2 py-1 text-[12px] text-warning-text">{t.overriddenLines} line(s) carry a typed amount that differs from measure x rate (marked *).</div>}
         {extra}
       </dl>
