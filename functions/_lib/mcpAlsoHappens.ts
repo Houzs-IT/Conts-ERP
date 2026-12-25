@@ -17,7 +17,6 @@ const JOBS_REMOVED = 'Cleaning and check-in preparation jobs that nobody has pic
 const HOLDERS_TOLD = 'Anyone still holding a job for it is told.';
 const CANCEL: Line[] = [NOT_REFUNDED, OPEN_AGAIN, JOBS_REMOVED, HOLDERS_TOLD];
 const SIGN_OUT = 'It signs them out everywhere.';
-const NEW_PIN: Effect = () => ['The new PIN is not shown here, so make it on the screen instead.', 'Any old PIN stops working, and they are signed out everywhere.'];
 const REACH = 'It is sent if the guest can be reached; otherwise it is only saved.';
 const PENALTY_SAVED: Effect = s => [s.submit === true ? 'It is sent for approval straight away.' : 'It is saved as a draft, and nothing comes off pay yet.'];
 
@@ -108,7 +107,6 @@ export const EFFECTS: Readonly<Record<string, Effect>> = {
   owners_notify: () => ['The owner is emailed that their unit is blocked.'],
   users_create: () => ['An office account is emailed a sign-in. A cleaner or technician gets a PIN that is not shown here.'],
   users_resend_invite: () => ['The person is emailed a sign-in.'],
-  users_reset_link: () => ['The link is not shown here and is not emailed, so make it on the screen instead.'],
   users_update: (s, b) => [
     s.isActive === false && SIGN_OUT,
     s.isActive === false && 'Any cleaner or technician list entry of theirs is switched off too.',
@@ -116,8 +114,6 @@ export const EFFECTS: Readonly<Record<string, Effect>> = {
     ((s.departmentId !== undefined && s.departmentId !== b.departmentId) || (s.positionId !== undefined && s.positionId !== b.positionId))
       && 'What they can open changes with the new department or position, supply chain screens included.',
   ],
-  housekeeping_cleaners_access: NEW_PIN,
-  maintenance_technicians_access: NEW_PIN,
 };
 
 /** The lines for one change; [] when nothing else happens or it is not certain. */

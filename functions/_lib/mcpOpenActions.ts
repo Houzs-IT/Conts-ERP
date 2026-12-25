@@ -342,7 +342,9 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   'PUT /api/users/:id/category-access': action(WHY.accounts),
   'PUT /api/users/org-chart': run(WHY.accounts),
   'POST /api/users/:id/resend-invite': { ...run(WHY.accounts), replySecret: true },
-  'POST /api/users/:id/reset-link': { ...run(WHY.accounts), replySecret: true },
+  // Shut 26 Dec 2026: the new link is masked out of the reply and is not emailed, so it would reach nobody. Same for
+  // the new PIN of a cleaner or technician below, which also stops the old one. On the screen the person sees it.
+  // 'POST /api/users/:id/reset-link'
   // Owner, 23 Dec 2026: SHUT. It clears someone's two-step verification and puts a temporary password on their
   // account, and that password is masked out of the reply, so it reaches nobody: the account is locked and no one can
   // open it again from here. Do it in the ERP. (Reopening it means one line here, and a way to hand the password over.)
@@ -371,9 +373,9 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
     secret: { kind: 'code', key: 'secret', label: 'New door code or pass key', min: 3, optional: true },
   },
   'DELETE /api/access-credentials/:id': { ...removal('this access code for the unit (its code is never shown or sent)', PERMANENT, WHY.accounts), replySecret: true },
-  'POST /api/housekeeping/cleaners/:id/access': { ...signsOut('every sign-in this cleaner has open right now in the phone app'), why: WHY.accounts, replySecret: true },
+  // 'POST /api/housekeeping/cleaners/:id/access': shut, see reset-link above.
   'POST /api/employees/renovators/:id/access': { ...run(WHY.accounts), replySecret: true },
-  'POST /api/maintenance/technicians/:id/access': { ...signsOut('every sign-in this technician has open right now in the phone app'), why: WHY.accounts, replySecret: true },
+  // 'POST /api/maintenance/technicians/:id/access': shut, see reset-link above.
 
   /* ----- 3. messages to guests and owners ----- */
   'POST /api/statements/send': action(WHY.messages),

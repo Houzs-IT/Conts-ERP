@@ -22,7 +22,7 @@ Approve in the ERP:
 | What | Examples |
 | --- | --- |
 | Removals | an expense, a utility bill split, a cleaning job's price, a maintenance job, an owner and their adjustments, a saved reply, a guest merge, a unit, a building, a department, a meeting |
-| Accounts, roles and access | create and change a user, access and category access, the org chart, invites and reset links, a door code or pass key, a cleaner's or technician's field access |
+| Accounts, roles and access | create and change a user, access and category access, the org chart, invites, a door code or pass key |
 | Messages to guests and owners | sending an owner statement, a guest review request, an IT support ticket and its replies, every Meetings write (the hub emails everyone invited) |
 | Job sign-off | completing a maintenance job and setting the items on it |
 | Money | payouts, statements, the Airbnb reconciliation, expenses and utility bills, payables, payment vouchers, purchase invoices, payroll, penalties, holidays, working hours, cleaning prices and invoices, pricing and rates, an owner's payout bank account |
@@ -65,7 +65,8 @@ A route that names ONE record and touches an account, its access, its password o
 page reads that record back, so the person sees whose account it is before they approve. The check is in the catalog
 itself (`applyWriteRules`, `NO_RECORD_PAGE_REASON`), not in the data file, so it cannot be lifted by adding an entry:
 giving a renovation worker app access or a new PIN, and changing a position inside a department, are shut for exactly
-this reason, because no page lists those rows.
+this reason, because no page lists those rows. A cleaner's or technician's new PIN and a user's reset link are shut too:
+they are shown only on the ERP screen, so made through an AI app they would reach nobody.
 
 The same rule decides which row a removal card shows: the one the address names LAST. A visit window on a maintenance
 job is its own row with no page of its own, so that removal is shut too, rather than showing the job above it.

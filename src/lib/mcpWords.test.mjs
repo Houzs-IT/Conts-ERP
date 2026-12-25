@@ -132,8 +132,14 @@ test('one card carries at most four of these sentences, and a new PIN or reset l
       }
     }
   }
+});
+
+test('a new PIN or reset link that would reach nobody is not offered, and the reason says where to make it', async () => {
+  const C = await import('../../functions/_lib/mcpCatalog.ts');
   for (const id of ['housekeeping_cleaners_access', 'maintenance_technicians_access', 'users_reset_link']) {
-    assert.match(A.alsoHappens(id, { body: {}, before: {}, path: '/api/x' })[0], /not shown here/, id);
+    const e = C.catalogEntry(id);
+    assert.equal(e.tier, 'excluded', id);
+    assert.match(e.reason, /shown only on the screen/, id);
   }
 });
 

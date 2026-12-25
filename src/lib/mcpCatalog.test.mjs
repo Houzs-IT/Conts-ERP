@@ -144,7 +144,7 @@ test('owner 22 Dec 2026: accounts, access, PINs, bank details and money are OPEN
   const tierOf = (m, p) => C.CATALOG.find(e => e.method === m && e.path === p)?.tier;
   // Opened: each is high, so it is never done from the chat and waits for the person's own Approve in the ERP.
   for (const [m, p] of [
-    ['POST', '/api/users/:id/reset-link'], ['POST', '/api/users/:id/resend-invite'], ['PUT', '/api/users/org-chart'],
+    ['POST', '/api/users/:id/resend-invite'], ['PUT', '/api/users/org-chart'],
     ['PUT', '/api/maintenance/approval-rules'],
     ['POST', '/api/departments'], ['DELETE', '/api/departments/:id'],
     ['POST', '/api/access-credentials'], ['PATCH', '/api/access-credentials/:id'],
@@ -1030,7 +1030,8 @@ test('security review (14 Dec 2026): where a connector request may land, on the 
     ['POST', '/api/auth/login'], ['PATCH', '/api/reservations/R1;x'], ['DELETE', '/api/reservations/R1']])
     assert.equal(C.connectorLandingOk(m, p), false, `${m} ${p}`);
   // Opened routes land (owner, 22 Dec 2026); the red line never does, whatever the catalog or an override says.
-  assert.equal(C.connectorLandingOk('POST', '/api/users/1/reset-link'), true);
+  assert.equal(C.connectorLandingOk('POST', '/api/users/1/resend-invite'), true);
+  assert.equal(C.connectorLandingOk('POST', '/api/users/1/reset-link'), false);
   assert.equal(C.connectorLandingOk('DELETE', '/api/expenses/E1'), true);
   for (const [m, p] of [['POST', '/api/auth/login'], ['POST', '/api/account/2fa'], ['POST', '/api/mcp/consent'], ['POST', '/api/ai-connector/approvals/1'],
     ['POST', '/api/public/anything'], ['POST', '/api/integrations/channex-webhook'], ['POST', '/api/guests/1/reveal']])
