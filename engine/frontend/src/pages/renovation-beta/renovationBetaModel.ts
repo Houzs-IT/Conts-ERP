@@ -349,8 +349,8 @@ export function taskCodeWords(code: string): string {
 export function plainText(text: string | null): string | null {
   if (text == null) return null;
   return text
-    .replace(/(?<![\w@./-])(?:INTERNAL|CAT):[A-Za-z0-9_]+/g, (m) => taskCodeWords(m))
-    .replace(/(?<![\w@./-])[a-z][a-z0-9]*(?:_[a-z0-9]+)+(?![\w@/-])/g, (m) => m.replace(/_/g, " "));
+    .replace(/(^|[^\w@./-])((?:INTERNAL|CAT):[A-Za-z0-9_]+)/g, (_, before: string, code: string) => before + taskCodeWords(code))
+    .replace(/(^|[^\w@./-])([a-z][a-z0-9]*(?:_[a-z0-9]+)+)(?![\w@/-])/g, (_, before: string, code: string) => before + code.replace(/_/g, " "));
 }
 
 /** A system entry with its words cleaned; a note a person wrote is shown as written. */
