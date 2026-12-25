@@ -103,13 +103,13 @@ export async function endContsSessions(env: Env, email: string, ref: string): Pr
   const rows = await env.DB.prepare(
     `SELECT s.token FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.email = ? AND s.sso_ref = ?`,
   ).bind(email.toLowerCase().trim(), ref).all<{ token: string }>();
-  for (const { token } of rows.results ?? []) {
+  for (const { token } of rows.results) {
     await env.DB.prepare(`DELETE FROM sessions WHERE token = ?`).bind(token).run();
     const sid = sidFromStoredToken(token);
     if (sid) await revokeSession(env, sid, Date.now());
     await bustCachedUser(env, token);
   }
-  return rows.results?.length ?? 0;
+  return rows.results.length;
 }
 
 /** Property OS changed this person's sign-in email: the engine account is renamed, so it is not left behind with their

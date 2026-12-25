@@ -148,9 +148,9 @@ async function moveToRole(env: Env, user: { id: number; role_id: number }, roleI
 export async function applyRights(env: Env, people: unknown): Promise<number> {
   const roles = new Map<string, number | null>();
   let changed = 0;
-  for (const p of Array.isArray(people) ? (people as { email?: unknown; role?: unknown; access?: unknown }[]) : []) {
+  for (const p of Array.isArray(people) ? (people as ({ email?: unknown; role?: unknown; access?: unknown } | null)[]) : []) {
     const access = parseContsAccess(p?.access);
-    if (!access || typeof p.email !== "string" || typeof p.role !== "string") continue;
+    if (!p || !access || typeof p.email !== "string" || typeof p.role !== "string") continue;
     const email = p.email.toLowerCase().trim();
     const user = await env.DB.prepare(`SELECT id, status, role_id, sso_source FROM users WHERE email = ?`).bind(email)
       .first<{ id: number; status: string; role_id: number; sso_source: string | null }>();
