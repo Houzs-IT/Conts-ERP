@@ -17,6 +17,7 @@ import {
   clearBrowserStorageIdentity,
 } from "../lib/storageIdentity";
 import { clearAllScmHandoffs } from "../lib/scmHandoffStorage";
+import { claimTransientStorage } from "../lib/transientOwner";
 import { writeRememberedEmail } from "../lib/rememberedEmail";
 import { hydrateTableLayouts } from "../lib/tableLayouts";
 import { forgetNativeSession, rememberNativeSession } from "../lib/nativeSession";
@@ -120,6 +121,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const res = await api.get<{ user: AuthUser }>("/api/auth/me");
         bindBrowserStorageIdentity(res.user.id);
+        claimTransientStorage(res.user.id);
         setState((prev) => ({ ...prev, user: res.user, loading: false }));
         return;
       } catch (e) {

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { visit, close, pageOf, tabKey, dedupe, MAX_TABS, isFinancePage } = await import('./pageTabs.ts');
+const { visit, close, pageOf, tabKey, dedupe, MAX_TABS, isFinancePage, claimTabs, readTabs, writeTabs } = await import('./pageTabs.ts');
 
 test('a new page goes on the end; the same page with another query keeps its place and takes the query', () => {
   let t = visit([], '/finance/payment-requests', 'Payment requests', 1);
@@ -61,4 +61,22 @@ test('Finance pages, and only they, keep no tabs (finance, 11 Dec 2026)', () => 
   assert.equal(isFinancePage('/finance'), true);
   assert.equal(isFinancePage('/supply/products'), false);
   assert.equal(isFinancePage('/financed-units'), false);
+});
+
+test('the row belongs to the person who opened it: someone else signing in starts with an empty row (walk, 25 Dec 2026)', () => {
+  const kept = new Map();
+  globalThis.sessionStorage = { getItem: (k) => (kept.has(k) ? kept.get(k) : null), setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
+  try {
+    claimTabs('u1|management|a');
+    writeTabs([{ path: '/owners', title: 'Owners', at: 1 }, { path: '/sales/orders', title: 'Sales orders', at: 2 }]);
+    claimTabs('u1|management|a');
+    assert.equal(readTabs().length, 2, "the same person keeps the row");
+    claimTabs('u2|sales|b');
+    assert.deepEqual(readTabs(), [], "another person starts empty");
+    writeTabs([{ path: '/sales/quotations', title: 'Quotations', at: 3 }]);
+    claimTabs('u2|sales|c');
+    assert.deepEqual(readTabs(), [], "the same person with other rights starts empty too");
+  } finally {
+    delete globalThis.sessionStorage;
+  }
 });

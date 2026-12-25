@@ -54,6 +54,20 @@ export function writeTabs(tabs: PageTab[]) {
   try { sessionStorage.setItem(PAGE_TABS_KEY, JSON.stringify(tabs)); } catch { /* storage blocked: the row lives for this page only */ }
 }
 
+/** Whose row this is: snapshotOwner (lib/snapshots.ts), so the person and their rights. */
+export const PAGE_TABS_OWNER_KEY = 'conts.pageTabs.owner.v1';
+
+/** The row belongs to whoever opened it. When someone else signs in on this browser tab, or the same person with other
+ *  rights, the row starts empty, so nobody is handed pages they cannot open (experience walk, 25 Dec 2026: a
+ *  salesperson signing in after management got management's tabs and an "Access denied" page). */
+export function claimTabs(owner: string) {
+  try {
+    if (sessionStorage.getItem(PAGE_TABS_OWNER_KEY) === owner) return;
+    sessionStorage.removeItem(PAGE_TABS_KEY);
+    sessionStorage.setItem(PAGE_TABS_OWNER_KEY, owner);
+  } catch { /* storage blocked: the row lives for this page only */ }
+}
+
 /** The row after visiting `path`: its page's tab takes the new query and title where it stands, or a new tab goes on
  *  the end; past MAX the tab used longest ago (never this one) goes. */
 export function visit(tabs: PageTab[], path: string, title: string, now: number): PageTab[] {
