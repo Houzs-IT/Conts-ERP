@@ -376,7 +376,7 @@ mfgProducts.get('/visible-categories', async (c) => {
     c,
   ).limit(5000);
   if (error) return c.json({ limited: false, groups: [], subs: [] });
-  const rows = (data ?? []) as Array<{ category_group: string | null; sub_category: string | null }>;
+  const rows = (data as unknown as Array<{ category_group: string | null; sub_category: string | null }> | null) ?? [];
   return c.json({
     limited: true,
     groups: [...new Set(rows.map((r) => r.category_group).filter((g): g is string => Boolean(g)))],
