@@ -14,6 +14,7 @@
 // the list say how much of each note's credit has been taken.
 // ----------------------------------------------------------------------------
 
+import { oneOf, useListMemory } from '../../hooks/useListMemory';
 import { useMemo, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
@@ -93,8 +94,8 @@ const StatusPill = ({ status }: { status: NoteStatus }) => (
 );
 
 export const CreditNotes = () => {
-  const [kind, setKind] = useState<NoteKind | 'ALL'>('ALL');
-  const [status, setStatus] = useState<NoteStatus | 'ALL'>('ALL');
+  const [kind, setKind] = useListMemory<NoteKind | 'ALL'>('credit-notes', 'kind', 'ALL', oneOf('ALL', 'CN', 'DN', 'SCN'));
+  const [status, setStatus] = useListMemory<NoteStatus | 'ALL'>('credit-notes', 'status', 'ALL', oneOf('ALL', 'DRAFT', 'POSTED', 'CANCELLED'));
   const [openId, setOpenId] = useState<string | null>(null);
   const [form, setForm] = useState<{ mode: 'new' | 'edit'; id?: string; values: FormValues } | null>(null);
   const [page, setPage] = useState(0);
