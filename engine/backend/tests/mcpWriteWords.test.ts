@@ -4,6 +4,7 @@ import { offered } from "../src/conts/mcp/write/flow";
 import { cardText, headline, plainError, valueWords } from "../src/conts/mcp/write/words";
 import { SWITCH_TITLES, TITLES } from "../src/conts/mcp/write/titles";
 import { alsoHappens, EFFECTS } from "../src/conts/mcp/write/also";
+import { recordName } from "../src/conts/mcp/write/words";
 import { fieldChanges } from "../src/conts/mcp/write/diff";
 
 const CODE = /\/api\/|\b(GET|POST|PUT|PATCH|DELETE) \/|\b[a-z]+_[a-z0-9_]+\b|\b[a-z]+[A-Z][a-z]+\w*\b|HTTP \d|\bnull\b|\bundefined\b|\[object|\b[a-z]+\.(read|write|access)\b|\d{4}-\d{2}-\d{2}T/;
@@ -43,6 +44,10 @@ describe("what a person reads about a write", () => {
     expect(alsoHappens(status, { status: "DISPATCHED" }, { status: "DRAFT" })).toContain("The stock leaves the warehouse.");
     expect(alsoHappens(status, { status: "DELIVERED" }, { status: "DISPATCHED" })).not.toContain("The stock leaves the warehouse.");
     expect(alsoHappens(status, { status: "DRAFT" }, { status: "DRAFT" })).toEqual([]);
+  });
+  test("a document is named by its own number, not by the one it came from", () => {
+    expect(recordName({ so_doc_no: "SO-1", do_number: "DO-7" }, ["42"])).toBe("DO-7");
+    expect(recordName({ po_number: "PO-1", grn_number: "GRN-2" }, ["42"])).toBe("GRN-2");
   });
   test("money, dates, Yes/No, empty and status codes read as the screens write them", () => {
     expect(valueWords("unitPriceSen", 123450)).toBe("RM 1,234.50");

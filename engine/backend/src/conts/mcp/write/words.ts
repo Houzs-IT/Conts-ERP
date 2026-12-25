@@ -94,7 +94,8 @@ export const worded = (changes: readonly FieldChange[]): WordedChange[] =>
 
 /** The number or name staff know the record by; else the end of its id; "" when nothing names it. */
 export function recordName(before: unknown, params: readonly string[]): string {
-  for (const k of ["doc_no", "docNo", "so_doc_no", "assr_no", "po_number", "grn_number", "invoice_number", "code", "name", "title", "plate"]) {
+  // The document's own number first: a delivery order also carries its sales order's, a receipt its purchase order's.
+  for (const k of ["pv_number", "je_no", "transfer_no", "take_no", "trip_no", "return_number", "receive_number", "receipt_number", "note_number", "adjustment_no", "request_no", "pc_number", "bill_number", "do_number", "invoice_number", "grn_number", "doc_no", "docNo", "po_number", "assr_no", "so_doc_no", "code", "name", "title", "plate"]) {
     const f = fieldOf(before, k);
     if (f.found && typeof f.value === "string" && f.value.trim()) return valueWords("name", f.value.trim());
   }
