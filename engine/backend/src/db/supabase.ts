@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import type { Env } from "../types";
+import { readScope } from "../lib/readMeter";
 
 /**
  * supabase-js / PostgREST client for the SCM modules ported from 2990's.
@@ -34,6 +35,19 @@ function requireConfig(env: Env): { url: string; serviceKey: string } {
    connection or a 5xx on a write may mean the write was applied and only its
    answer was lost, so a write is never re-sent. Up to 3 retries with backoff. */
 const REST_RETRIES = 3;
+/* Adds a REST answer to the request's read count as its body passes through, without keeping a copy. */
+export function counted(res: Response): Response {
+  const m = readScope.getStore();
+  if (!m) return res;
+  m.statements += 1;
+  if (!res.body) return res;
+  return new Response(res.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, out) {
+      m.bytes += chunk.byteLength;
+      out.enqueue(chunk);
+    },
+  })), res);
+}
 async function retryingFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const isRead = ["GET", "HEAD"].includes((init?.method ?? "GET").toUpperCase());
   for (let i = 0; ; i++) {
@@ -43,7 +57,7 @@ async function retryingFetch(input: RequestInfo | URL, init?: RequestInit): Prom
         await new Promise((r) => setTimeout(r, 300 + i * 500));
         continue;
       }
-      return res;
+      return counted(res);
     } catch (e) {
       if (isRead && i < REST_RETRIES) {
         await new Promise((r) => setTimeout(r, 300 + i * 500));
