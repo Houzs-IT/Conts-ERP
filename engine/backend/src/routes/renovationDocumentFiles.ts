@@ -17,7 +17,7 @@ import type { Db } from "../services/renovation/load";
 import { expand, readProjectDocuments, GRS, POS, SOS } from "../services/renovation/documents";
 import { docFlowColumnsReady } from "../scm/routes/renovation-doc-flow";
 import {
-  DOC_TYPES, attachmentsReady, carriedFileRow, evidenceFiles, fileRow, isTwinPodFileId, linkedDocFiles, isDocType, listFilesFor, listLines, podFileById, podFiles, isPodFileId, type DocFile, type DocType,
+  DOC_TYPES, attachmentsReady, carriedFileRow, evidenceFiles, fileRow, isTwinPodFileId, linkedDocFiles, evidenceFilesFor, podFilesFor, isDocType, listFilesFor, listLines, podFileById, isPodFileId, type DocFile, type DocType,
 } from "../scm/lib/doc-attachments";
 import { streamObject } from "../scm/routes/doc-attachments";
 
@@ -86,6 +86,13 @@ app.get("/:id/document-files", requirePageAccess("projects.list"), async (c) => 
     if (!(await docFlowColumnsReady(db(c))) || !(await attachmentsReady(db(c)))) return c.json({ ready: false, projectId: id, documents: [] });
     const docs = await projectDocs(db(c), id, companyId);
     const files = await listFilesFor(db(c), docs, companyId);
+    const idsOf = (type: DocType) => docs.filter((d) => d.type === type).map((d) => d.id);
+    const noFiles = () => new Map<string, Array<DocFile & { key: string }>>();
+    const [pods, vouchers, apInvoices] = await Promise.all([
+      podFilesFor(db(c), idsOf("delivery_order")).catch(noFiles),
+      evidenceFilesFor(db(c), "payment_voucher", idsOf("payment_voucher"), companyId).catch(noFiles),
+      evidenceFilesFor(db(c), "ap_invoice", idsOf("ap_invoice"), companyId).catch(noFiles),
+    ]);
     const groups: ProjectDocGroup[] = [];
     for (const d of docs) {
       const all = files.get(`${d.type}:${d.id}`) ?? [];
@@ -94,10 +101,9 @@ app.get("/:id/document-files", requirePageAccess("projects.list"), async (c) => 
       /* A line rewritten since its files were added: its files stay with the document (see readDocFiles). */
       const list = all.filter((f) => !f.lineId || !lineIds.has(f.lineId)).map((f) => (f.lineId ? { ...f, from: "a line since changed" } : f));
       if (d.type === "delivery_order") {
-        const pods = await podFiles(db(c), d.id).catch(() => []);
-        list.unshift(...pods.map(({ key: _key, ...shown }) => shown));
+        list.unshift(...(pods.get(d.id) ?? []).map(({ key: _key, ...shown }) => shown));
       }
-      const ev = await evidenceFiles(db(c), { type: d.type, id: d.id, no: d.no, companyId }).catch(() => []);
+      const ev = (d.type === "payment_voucher" ? vouchers : d.type === "ap_invoice" ? apInvoices : null)?.get(d.id) ?? [];
       list.unshift(...ev.map(({ key: _key, ...f }) => f));
       const onLines = all.filter((f) => f.lineId && lineIds.has(f.lineId));
       const lines: ProjectLineGroup[] = [];
