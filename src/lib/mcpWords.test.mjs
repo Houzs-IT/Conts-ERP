@@ -95,3 +95,14 @@ test('a decided card says what became of it, with the reason when it was refused
   assert.match(P.afterRefusal('November is closed.'), /^Why: November is closed\. What to do:/);
   assert.match(P.decidedLine('failed', 'it is not known whether it was done.'), /Check the record/);
 });
+
+const R = await import('../../functions/_lib/mcpRemoval.ts');
+
+test('a removal card shows what helps recognise the record: in order, nothing empty, nothing twice', () => {
+  const row = { id: 'zz_1', amount: 500, notes: 'x', status: 'paid', name: 'ZZ', full_name: null, paidOn: '2026-12-01', invoiceNo: 'INV-1', unitId: 'u1', createdAt: '2026-01-01T00:00:00Z' };
+  assert.deepEqual(R.readableFields(row).map(f => f.field), ['invoiceNo', 'name', 'paidOn', 'amount', 'status']);
+  const card = R.removalCard({ takes: 'ZZ', permanent: false, part: true }, row, {});
+  const lines = R.removalSummaryLines(card, 'INV-1');
+  assert.equal(lines.filter(l => /stays, apart from/.test(l)).length, 1);
+  assert.ok(lines.every(l => !/-> \(stays\)/.test(l)));
+});

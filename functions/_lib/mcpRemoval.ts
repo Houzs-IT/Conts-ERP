@@ -53,6 +53,32 @@ export function removalFields(before: Obj): { field: string; now: unknown }[] {
     .map(([field, now]) => ({ field, now }));
 }
 
+/** What helps a person recognise a row, in the order it is read: its number, names, dates, amounts, status. */
+const KINDS: readonly RegExp[] = [
+  /^(number|code|reference)$|(No|Number|Code|Ref|Reference)$|_(no|number|code|ref)$/,
+  /name$|title$|^label$/i,
+  /date|^check_?(in|out)$|(On|At)$|_(on|at)$|^(from|to|day)$/i,
+  /amount|total|price|value|fee|cost|balance|salary|sen$/i,
+  /(state|status)$|^is_?active$/i,
+];
+const NOT_NAMED = /^(created|updated)|^id$|Id$|_id$/;
+const empty = (v: unknown) => v === null || v === undefined || v === '';
+
+/** The row's fields a person reads: empty ones left out, none twice. A row with none of those kinds is shown whole
+ *  (ids and the system's own stamps aside), so there is always something to recognise it by. */
+export function readableFields(before: Obj): { field: string; now: unknown }[] {
+  const all = removalFields(before).filter(f => !empty(f.now) && !NOT_NAMED.test(f.field));
+  const kind = (field: string) => KINDS.findIndex(re => re.test(field));
+  const known = all.filter(f => kind(f.field) >= 0).sort((a, b) => kind(a.field) - kind(b.field));
+  const seen = new Set<string>();
+  return (known.length ? known : all).filter(f => {
+    const key = `${fieldLabel(f.field)}: ${valueWords(f.field, f.now)}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /** Null when a removal may be proposed; else why not. It needs a read, and that read must have found the row with at
  *  least one field to show. */
 export function removalRefusal(x: { removal?: RemovalRule; read?: string | null; path: string }, before: unknown): string | null {
@@ -108,7 +134,10 @@ export function removalCard(removal: RemovalRule | undefined, before: unknown, b
   if (!removal) return null;
   const part = !!removal.part;
   const sent = isObj(body) ? body : {};
-  const rows = (isObj(before) ? removalFields(before) : []).map(r => ({
+  // A field this action sends is always shown with what it becomes, whatever its kind and even when it is empty now.
+  const read = isObj(before) ? readableFields(before) : [];
+  const changed = (isObj(before) ? removalFields(before) : []).filter(r => r.field in sent && !read.some(x => x.field === r.field));
+  const rows = [...read, ...changed].map(r => ({
     field: r.field, now: r.now, after: r.field in sent ? sent[r.field] : part ? STAYS : REMOVED,
   }));
   // What the action sends on top of the row: the guest kept on a merge, the reason on a clock-out.
@@ -127,7 +156,9 @@ export function removalSummaryLines(card: RemovalCard, label: string): string[] 
   return [
     `This takes away: ${card.takes} (${label}).`,
     card.afterwards,
-    ...card.rows.map(r => `${card.set ? valueWords('row', r.field) : fieldLabel(r.field)}: ${valueWords(card.set ? 'row' : r.field, r.now)} -> ${valueWords(r.field, r.after)}`),
+    // "Stays" is said once, above the lines it is true of.
+    ...(card.rows.some(r => r.after === STAYS) ? ['What it holds now (all of it stays, apart from the part named above):'] : []),
+    ...card.rows.map(r => `${card.set ? valueWords('row', r.field) : fieldLabel(r.field)}: ${valueWords(card.set ? 'row' : r.field, r.now)}${r.after === STAYS ? '' : ` -> ${valueWords(r.field, r.after)}`}`),
     ...(card.saves?.length ? ['And this saves:', ...card.saves.map(r => `${card.set ? r.field : fieldLabel(r.field)}: ${valueWords(r.field, r.now)} -> ${valueWords(r.field, r.after)}`)] : []),
   ];
 }
