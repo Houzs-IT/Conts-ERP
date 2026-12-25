@@ -8,6 +8,8 @@
  * A path: keys joined by dots, lists passed through, * for any key. src/lib/mcpMoney.test.mjs fails when an offered
  * action has a money-looking field that is neither here nor in its own list of checked non-money fields.
  */
+import { fieldLabel, rmText } from './mcpWords';
+
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -55,9 +57,8 @@ const sameKey = (want: string, have: string) => want === '*' || want === have;
 const rest = (paths: readonly string[][], key: string) => paths.filter(p => p.length && sameKey(p[0], key)).map(p => p.slice(1));
 const amountOf = (v: unknown): number | null => (typeof v === 'number' ? v : typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim()) ? Number(v) : null);
 
-/** 12000 -> "RM 120.00 (12000 sen)". */
-export const rmOf = (sen: number): string =>
-  `${sen < 0 ? '-' : ''}RM ${(Math.abs(sen) / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${sen} sen)`;
+/** 12000 -> "RM 120.00". */
+export const rmOf = (sen: number): string => rmText(sen);
 
 /** Stored columns that hold sen (migrations-pg), for the records a trial run lists; so does any ending in _sen. A column
  *  that can hold something else (rate, share, total) is left as it is stored. */
@@ -85,7 +86,7 @@ export const fieldWithRm = (entryId: string, key: string, value: unknown): unkno
 /** An amount that is not whole sen is ringgit sent by mistake (120.50): some routes would round it. Null when fine. */
 export function moneyRefusal(entryId: string, body: unknown): string | null {
   let bad: string | null = null;
-  walk(body, split(entryId), false, '', (n, name) => { if (!Number.isInteger(n)) bad ??= `${name} is in whole sen (RM 120.50 is 12050), so ${n} cannot be right.`; return n; });
+  walk(body, split(entryId), false, '', (n, name) => { if (!Number.isInteger(n)) bad ??= `${fieldLabel(name)} must be sent in sen (RM 120.50 is 12050), so ${n} cannot be right.`; return n; });
   return bad;
 }
 

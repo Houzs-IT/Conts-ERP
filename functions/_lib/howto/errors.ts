@@ -93,7 +93,7 @@ export const ERRORS: HowToError[] = [
     meaning: "Airbnb's window for reviewing this guest has passed.", cause: 'Airbnb allows reviews only for a few days after checkout.', fix: 'Nothing to do; review earlier next time (Auto rules help).' },
   { id: 'not-airbnb', module: 'Reviews', match: 'Only Airbnb lets hosts review guests.',
     meaning: 'The reservation is not from Airbnb.', cause: 'Booking.com and Agoda do not let hosts review guests.', fix: 'Only Airbnb reservations can be reviewed.' },
-  { id: 'no-screen-access', module: 'System', match: 'Your role does not have access to this screen',
+  { id: 'no-screen-access', module: 'System', match: 'Ask your manager for access. Management sets who can open what',
     meaning: 'Your role cannot open this screen.', cause: 'Management sets what each department and position can open under Users and roles.', fix: 'Ask management for access if you need it.' },
   // ── Dream Crafter (engine) ──────────────────────────────────────────────────
   { id: 'reno-not-accepted', module: 'Sales (Dream Crafter)', match: 'Mark the quotation accepted before converting it.',

@@ -295,3 +295,10 @@ Each line is the class of problem and the rule that closes it. A new route, tool
 
 Taking the release back: a password or PIN set after it cannot be read by the code before it. Those people would need a
 reset; everyone else is unaffected, because old ones are not rewritten at sign-in.
+
+## Words on the card
+
+What a person reads (chat card, approval page, refusals, results) is written in the screens' own words: field labels, status
+words, money as RM, dates as the screens show them, names instead of ids where the record can be read. The words are in
+`functions/_lib/mcpWords.ts`; codes (action ids, field keys) travel in separate fields of the answer.
+`src/lib/mcpWords.test.mjs` walks every open action and fails on a code in a card.

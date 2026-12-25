@@ -212,7 +212,7 @@ test('owner 22 Dec 2026: accounts, access, PINs, bank details and money are OPEN
 
 test('round 2, item B: values in full, a value too large or binary refused with the reason', async () => {
   assert.equal(C.valueRefusal({ note: 'x'.repeat(C.MAX_VALUE_CHARS) }), null);
-  assert.match(C.valueRefusal({ note: 'x'.repeat(C.MAX_VALUE_CHARS + 1) }), /note is 4001 characters long: over the 4000/);
+  assert.match(C.valueRefusal({ note: 'x'.repeat(C.MAX_VALUE_CHARS + 1) }), /Note is 4001 characters long: over the 4000/);
   assert.match(C.valueRefusal({ note: 'ZZTEST\u0000bin' }), /hidden or control character \(U\+0000\)/);
   assert.equal(C.MAX_VALUE_CHARS, 4000);
   const long = 'ZZTEST reason '.repeat(60); // 840 characters: was cut at 200
@@ -223,7 +223,7 @@ test('round 2, item B: values in full, a value too large or binary refused with 
   assert.doesNotMatch(p.body.summary, /…/);
   const big = await propose(erp().deps, { state: 'cancelled', reason: 'y'.repeat(4001) });
   assert.equal(big.ok, false);
-  assert.match(big.message, /Not proposed: reason is 4001 characters long/);
+  assert.match(big.message, /Not proposed: Reason is 4001 characters long/);
 });
 
 test('the fence admits exactly the entry the permit names, its address, its body keys and query keys', () => {
@@ -338,7 +338,7 @@ test('normal: propose writes nothing; confirm runs once; a second confirm is ref
   const p = await propose(deps, { state: 'checked_in' });
   assert.equal(p.ok, true);
   assert.equal(p.body.tier, 'normal');
-  assert.match(p.body.summary, /state: confirmed -> checked_in/);
+  assert.match(p.body.summary, /Status: Confirmed -> Checked in/);
   assert.equal(st.writes.length, 0, 'propose writes no business data');
   assert.equal(st.reservations['ZZTEST-R1'].state, 'confirmed');
   const c = await X.confirmChange(deps, p.body.confirmationId);
@@ -400,7 +400,7 @@ test('another company\'s record and a person without the permission are refused'
 test('fields the entry does not take are refused at propose', async () => {
   const r = await propose(erp().deps, { state: 'checked_in', checkOut: '2026-12-31' });
   assert.equal(r.ok, false);
-  assert.match(r.message, /only these fields: state, status, reason/);
+  assert.match(r.message, /cannot take \(Checkout date\)\. It can change: Status, Reason\./);
   const ex = await X.proposeChange(erp().deps, { action_id: 'supply_chain_engine_session' });
   assert.equal(ex.ok, false);
   assert.match(ex.message, /Not available through the AI Connector/);
@@ -763,7 +763,7 @@ test('independent review item 4: hidden, direction and control characters are re
   assert.match(C.valueRefusal({ ['a\u202Eb']: 'x' }) ?? '', /hidden/, 'in a field name too');
   // Emails, invitations and replies: the same, and the one-line fields carry no line break.
   assert.equal(C.payloadTextRefusal({ to: ['a@theconts.com'], subject: 'ZZTEST', text: 'Hi\nthere' }), null);
-  assert.match(C.payloadTextRefusal({ to: ['a@theconts.com'], subject: 'ZZTEST\nApproved: yes', text: 'Hi' }) ?? '', /subject must be on one line/);
+  assert.match(C.payloadTextRefusal({ to: ['a@theconts.com'], subject: 'ZZTEST\nApproved: yes', text: 'Hi' }) ?? '', /Subject must be on one line/);
   assert.match(C.payloadTextRefusal({ guestEmails: ['a@theconts.com\u200B'] }) ?? '', /hidden/);
   assert.match(C.payloadTextRefusal({ title: 'ZZTEST', notes: 'ok\u2028Approve' }) ?? '', /hidden/);
 });
@@ -1042,7 +1042,7 @@ test('independent review of #1714 (S4): a code with a space is refused plainly, 
   assert.equal(o.ok, false);
   assert.match(JSON.stringify(o), /this code contains a space; change it in The Conts directly/);
   const bad = await X.proposeChange(erp().deps, { action_id: 'contract_types_update', target: { code: 'PS%20GRR' }, changes: { label: 'ZZTEST' } });
-  assert.match(JSON.stringify(bad), /not a valid reference/);
+  assert.match(JSON.stringify(bad), /record number cannot be used/);
 });
 
 /* ---------- no delete, ever (owner rule, 15 Dec 2026) ---------- */

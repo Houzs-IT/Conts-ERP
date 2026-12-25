@@ -22,6 +22,7 @@
  * (src/lib/mcpCatalog.test.mjs).
  */
 import { UNKNOWN, outcomeOf } from './mcpOutcome';
+import { COMPANY, SAY_YES, SAY_YES_THEN_APPROVE, changeLine, codeWord, fieldLabel, idEnding, plainError, valueWords } from './mcpWords';
 import { MONEY_NOTE, fieldWithRm, moneyFields, moneyRefusal, withRm } from './mcpMoney';
 import { type RecordLine, readRecords } from './mcpRecords';
 import { NOT_OPEN_TEXT } from './mcpActions';
@@ -42,7 +43,7 @@ const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.i
 const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
-export const NOT_SET_UP = 'AI write actions are not set up on this system yet (its database update, migration 0475, has not been applied).';
+export const NOT_SET_UP = 'Changes by the AI are not set up on this system yet. Tell IT.';
 const CONFIRM_NOTE = 'Show this summary to the person word for word and ask them to confirm. Only call confirm_action after they explicitly say yes. It lapses in 10 minutes.';
 const HIGH_NOTE = 'High risk: this is never done from the chat. After the person says yes, confirm_action sends it to them for approval in The Conts ERP (System > AI Connector, "AI actions waiting for your approval", or the link given), where they click Approve within 24 hours.';
 const approveText = (origin: string, expiresAt: string) => approvalReplyText(origin, expiresAt);
@@ -170,7 +171,7 @@ const PLAIN_MEETING = ['title', 'start', 'end', 'roomId', 'organizer', 'attendee
 /** A value the route would refuse, said before anything is proposed. */
 function valuesRefusal(e: CatalogEntry, changes: unknown): string | null {
   for (const [k, allowed] of Object.entries(e.values ?? {})) {
-    if (isObj(changes) && changes[k] !== undefined && changes[k] !== null && !allowed.includes(str(changes[k]))) return `Not proposed: ${k} takes only ${allowed.join(', ')}.`;
+    if (isObj(changes) && changes[k] !== undefined && changes[k] !== null && !allowed.includes(str(changes[k]))) return `Not proposed: ${fieldLabel(k)} can only be ${allowed.map(v => codeWord(String(v))).join(', ').replace(/, ([^,]*)$/, ' or $1')}.`;
   }
   return null;
 }
@@ -228,8 +229,7 @@ function rowsLeftOut(rows: Obj[], body: unknown, set: NonNullable<RemovalRule['s
 
 /* ---------- the summary ---------- */
 
-/** Every value in full (security review round 2, item B): a value too large to show is refused at proposal instead. */
-const show = (v: unknown) => (v === undefined ? '(not shown)' : v === null || v === '' ? '(empty)' : typeof v === 'string' ? v : JSON.stringify(v));
+const NEW_RECORD = 'new record';
 
 /** What a dry run gave a proposal: the records with their key, or why they cannot be listed. */
 interface Planned { changes?: PlanChange[]; key?: string; note?: string }
@@ -257,35 +257,60 @@ async function planOf(d: ChangeDeps, e: CatalogEntry, path: string, body: unknow
 }
 
 export function changeSummary(e: CatalogEntry, x: { path: string; body: unknown; before: Obj | null; label: string; tier: Tier; goes?: Obj[] | null; saves?: RemovalCard['saves']; plan?: Planned | null; records?: { rows: RecordLine[]; total: string } | null }): string {
-  const lines = [`${e.summary}: ${x.label}`, `Action: ${e.id} (${e.method} ${x.path})`];
+  // The first line: what is done, and to which record by the name staff use.
+  const lines = [x.label === NEW_RECORD || x.label === e.removal?.set?.label ? e.summary : `${e.summary}: ${x.label}`, `Company: ${COMPANY}`];
   const card = e.removal?.set && x.goes ? removalSetCard(e.removal, x.goes, x.saves) : removalCard(e.removal, x.before, x.body);
+  const list = (items: unknown[]) => valueWords('list', withRm(e.id, items));
   if (card) {
     lines.push(...removalSummaryLines(card, x.label));
     // A whole-set replace also says what the list it sends holds, so the two sides are both on the card.
-    if (e.removal?.set && Array.isArray(x.body)) lines.push(`The list that would be sent holds ${x.body.length} row${x.body.length === 1 ? '' : 's'}: ${show(withRm(e.id, x.body))}`);
+    if (e.removal?.set && Array.isArray(x.body)) lines.push(`The list that would be saved holds ${x.body.length} row${x.body.length === 1 ? '' : 's'}: ${list(x.body)}`);
   }
   else if (e.method === 'DELETE') {
-    lines.push(`${x.label}: will be deleted`);
-    for (const [k, v] of Object.entries(x.before ? scalarsOf(x.before) : {})) lines.push(`${k}: ${show(v)} -> (deleted)`);
+    lines.push('This record will be deleted.');
+    for (const [k, v] of Object.entries(x.before ? scalarsOf(x.before) : {})) lines.push(`${fieldLabel(k)}: ${valueWords(k, fieldWithRm(e.id, k, v))} -> (deleted)`);
   }
-  else if (Array.isArray(x.body)) lines.push(`New list (${x.body.length} item${x.body.length === 1 ? '' : 's'}): ${show(withRm(e.id, x.body))}`);
+  else if (Array.isArray(x.body)) lines.push(`New list (${x.body.length} item${x.body.length === 1 ? '' : 's'}): ${list(x.body)}`);
   else {
     const changes = isObj(x.body) ? x.body : {};
-    if (!Object.keys(changes).length) lines.push('No fields: the action itself.');
     for (const [k, v] of Object.entries(changes)) {
-      const to = show(fieldWithRm(e.id, k, v));
-      lines.push(x.before ? `${k}: ${show(fieldWithRm(e.id, k, fieldOf(x.before, k)))} -> ${to}` : `${k}: none -> ${to}`);
+      const before = x.before ? fieldWithRm(e.id, k, fieldOf(x.before, k)) : undefined;
+      lines.push(changeLine(k, before, fieldWithRm(e.id, k, v), !x.before));
     }
   }
   if (x.plan?.changes) lines.push(`What it changes (worked out just now by a trial run that saved nothing; ${x.plan.changes.length} record${x.plan.changes.length === 1 ? '' : 's'}):`, ...planLines(x.plan.changes), 'It is worked out again when you approve: if anything differs, nothing is done.');
   else if (x.plan?.note) lines.push(x.plan.note);
   if (x.records) lines.push(`The ${x.records.rows.length === 1 ? 'record' : `${x.records.rows.length} records`} as ${x.records.rows.length === 1 ? 'it is' : 'they are'} now, total ${x.records.total}:`, ...x.records.rows.map(r => `${r.field}: ${r.now}`));
   if (e.secret) {
-    lines.push(`The ${secretNoun(e.secret.kind)} ("${e.secret.label}") is not sent by the AI: you type it yourself on the approval card in the ERP.`);
+    lines.push(`The ${secretNoun(e.secret.kind)} ("${e.secret.label}") is not sent by the AI: you type it yourself on the approval card in The Conts.`);
     if (e.secret.optional) lines.push(`Leave that box empty and the ${secretNoun(e.secret.kind)} this record has now is kept.`);
   }
-  if (x.tier === 'high') lines.push(HIGH_NOTE);
+  lines.push(x.tier === 'high' ? SAY_YES_THEN_APPROVE : SAY_YES);
   return lines.join('\n');
+}
+
+/** The names behind the ids a change sends, read as the person through the record's own page. An id that cannot be
+ *  read stays an id (shown as its ending). For showing only: what is sent never changes. */
+const NAMED_BY: Record<string, string> = { unitId: 'units_update', unitIds: 'units_update', unit_id: 'units_update', toUnitId: 'units_update', ownerId: 'owners_update', ownerIds: 'owners_update', guestId: 'guests_update', propertyId: 'properties_update', buildingId: 'properties_update', reservationId: 'reservation_details', reservationIds: 'reservation_details' };
+async function withNames(d: Pick<ChangeDeps, 'read'>, body: unknown): Promise<unknown> {
+  if (!isObj(body)) return body;
+  const out: Obj = { ...body };
+  let reads = 0;
+  for (const [k, v] of Object.entries(body)) {
+    const via = NAMED_BY[k] ? catalogEntry(NAMED_BY[k]) : null;
+    if (!via) continue;
+    const name = async (id: unknown) => {
+      if (typeof id !== 'string' || !id || reads++ >= 20) return id;
+      const plan = readPlan(via, { id });
+      const r = plan ? await readRecord(d, plan) : null;
+      if (!r?.ok || !r.rec) return id;
+      const c = cardRecord(via.path, r.rec);
+      const found = c.name ?? labelOf(c.rec, '');
+      return found && !hasUnsafeText(found) ? found : id;
+    };
+    out[k] = Array.isArray(v) ? await Promise.all(v.map(name)) : await name(v);
+  }
+  return out;
 }
 
 /* ---------- list_write_actions ---------- */
@@ -335,7 +360,7 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   const target0 = `propose_change ${cut(id, 60)}`;
   if (!(await d.ready())) return no(503, target0, NOT_SET_UP);
   const e = catalogEntry(id);
-  if (!e) return no(404, target0, 'Unknown action_id. Call list_write_actions for the actions you can propose.');
+  if (!e) return no(404, target0, 'Not proposed: that is not a change the AI can make. Ask it to look at the list of changes it can make.');
   // One way to book a plain meeting, so the same request never books at once by one tool and waits for Approve by the
   // other. A repeating one, or one with a video link or reminders, only this action can do, and it keeps its Approve.
   if (e.id === 'meeting_book' && isObj(args.changes) && Object.keys(args.changes).every(k => PLAIN_MEETING.includes(k))) {
@@ -346,7 +371,7 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   // \r\n and a lone \r become \n (re-review of 76c24ac4).
   const changes = normaliseBreaks(args.changes === undefined ? {} : args.changes);
   if (e.body === 'list' ? !Array.isArray(changes) : !isObj(changes)) {
-    return no(400, target0, e.body === 'list' ? 'changes must be a list for this action.' : 'changes must be an object of field: new value.');
+    return no(400, target0, e.body === 'list' ? 'Not proposed: this change needs a whole list. Ask the AI to send the full list.' : 'Not proposed: the AI did not say what to change and to what. Ask it to try again.');
   }
   if (!e.open && isDeleteAction(changes)) return no(403, target0, 'Not available through the AI Connector: it never deletes, removes, hides or archives anything (owner rule). Do it in the ERP.');
   // A password, PIN, code or token is never sent by an AI app, on any route (owner, 22 Dec 2026): on the routes that
@@ -361,10 +386,11 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
 
   if (isObj(changes) && neverFields(e.method, e.path).some(k => k in changes)) return no(403, target0, `Not proposed: ${SIGN_IN_FIELD_REASON}`);
   if (!bodyAllowed(e, changes)) {
-    const allowed = Array.isArray(e.body) ? e.body.join(', ') || 'none' : e.body;
-    return no(400, target0, `Not allowed: this action takes only these fields: ${allowed}.`);
+    const allowed = Array.isArray(e.body) ? e.body : [];
+    const extra = isObj(changes) ? Object.keys(changes).filter(k => !allowed.includes(k)) : [];
+    return no(400, target0, `Not proposed: the AI sent something this change cannot take (${extra.map(fieldLabel).join(', ') || 'a list'}). It can change: ${[...new Set(allowed.map(fieldLabel))].join(', ') || 'nothing'}.`);
   }
-  if (e.method === 'PATCH' && isObj(changes) && !Object.keys(changes).length) return no(400, target0, 'Name at least one field to change.');
+  if (e.method === 'PATCH' && isObj(changes) && !Object.keys(changes).length) return no(400, target0, 'Not proposed: nothing to change was given. Say what should change, and to what.');
   const wrong = valuesRefusal(e, changes);
   if (wrong) return no(400, target0, wrong);
   const big = valueRefusal(changes);
@@ -373,29 +399,29 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   if (sen) return no(400, target0, `Not proposed: ${sen}`);
 
   const params = targetParams(e, args.target);
-  if (!params) return no(400, target0, `Give target as {${paramNames(e.path).join(', ')}}.`);
+  if (!params) return no(400, target0, 'Not proposed: the AI did not say which record. Ask it to look the record up and try again.');
   const filled = fillPath(e.path, params);
   // A :param is one plain segment (mcpCatalog.ts SAFE_PARAM; security review, 14 Dec 2026). A code with a space (a
   // contract type such as "PS GRR") cannot be addressed that way: the person changes it in The Conts itself.
   if (!filled) return no(400, target0, Object.values(params).some(v => /\s/.test(String(v ?? '').trim()))
     ? 'Not proposed: this code contains a space; change it in The Conts directly.'
-    : 'That target is not a valid reference.');
+    : 'Not proposed: that record number cannot be used. Ask the AI to look the record up again.');
   const q = isObj(args.query) ? args.query : {};
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(q)) {
-    if (!(e.query ?? []).includes(k)) return no(400, target0, `Not allowed: query ${k}. This action reads only: ${(e.query ?? []).join(', ') || 'none'}.`);
+    if (!(e.query ?? []).includes(k)) return no(400, target0, `Not proposed: this change cannot be narrowed by ${fieldLabel(k)}.`);
     qs.set(k, String(v));
   }
   const path = filled + (qs.toString() ? `?${qs}` : '');
   const target = `propose ${e.id}: ${cut(filled, 100)}`;
 
   // The person's own access to this write, as the session middleware will judge it (the route checks again at confirm).
-  if (!(await d.can(e.method, filled))) return no(403, target, `Not allowed: your ERP account cannot do "${e.summary}". Ask your manager for the access.`);
+  if (!(await d.can(e.method, filled))) return no(403, target, `Not allowed: your account cannot do "${e.summary}". Ask your manager for the access.`);
 
   // Before, read as the person: a record of another company, or one their role cannot open, stops here. An opened run,
   // import or new list has no single record to read: its card shows exactly what will be sent, and nothing else.
   const bodyId = e.row?.body && isObj(changes) ? str(changes[e.row.body]).trim() : '';
-  if (e.row?.body && !bodyId) return no(400, target, `Say which record: give its ${e.row.body} in changes.`);
+  if (e.row?.body && !bodyId) return no(400, target, `Not proposed: the AI did not say which record (${fieldLabel(e.row.body!)}). Ask it to look the record up and try again.`);
   const plan0 = e.showsSentOnly ? null : readPlan(e, params);
   const plan = plan0 && bodyId ? { ...plan0, pickId: bodyId } : plan0;
   let before: Obj | null = null;
@@ -405,7 +431,7 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   let saves: RemovalCard['saves'];
   if (e.removal?.set && plan) {
     const r = await d.read(plan.path, Object.keys(plan.query).length ? plan.query : undefined);
-    if (!r.ok) return no(r.status === 404 || r.status === 403 ? 404 : r.status, target, `The list this would replace could not be read: ${r.message}`);
+    if (!r.ok) return no(r.status === 404 || r.status === 403 ? 404 : r.status, target, `The list this would replace could not be read: ${plainError(r.message, r.status)}.`);
     const rows = setRows(r.value, e.removal.set);
     if (!rows) return no(503, target, 'Not proposed: the list this would replace could not be read, so what goes could not be shown to you. Do it in the ERP.');
     goes = rowsLeftOut(rows, changes, e.removal.set);
@@ -416,7 +442,7 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   }
   if (plan && !e.removal?.set) {
     const r = await readRecord(d, plan);
-    if (!r.ok) return no(r.status === 404 || r.status === 403 ? 404 : r.status, target, r.status === 404 || r.status === 403 ? 'That record was not found, or your account cannot see it.' : `The record could not be read: ${r.message}`);
+    if (!r.ok) return no(r.status === 404 || r.status === 403 ? 404 : r.status, target, r.status === 404 || r.status === 403 ? 'That record was not found, or your account cannot see it.' : `The record could not be read: ${plainError(r.message, r.status)}.`);
     before = r.rec;
     // Not found (a list read that does not hold it included): refused, never proposed blind.
     if (!before) return no(404, target, 'That record was not found, or your account cannot see it (or it is not on the first page of its list). Do it in the ERP.');
@@ -475,14 +501,17 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   const cardBefore = card ? { ...card.rec, ...shown.now } : null;
   const bigBefore = before ? valueRefusal(Object.fromEntries(keys.map(k => [k, fieldOf(before!, k)]))) : null;
   if (bigBefore) return no(400, target, `Not proposed: the current ${bigBefore}`);
-  const fallbackLabel = Object.values(params).join(' / ') || e.removal?.set?.label || 'new record';
+  const fallbackLabel = Object.entries(params).filter(([k]) => k !== 'action').map(([, v]) => idEnding(v)).join(' / ') || e.removal?.set?.label || NEW_RECORD;
   // A label carrying hidden or direction characters is not shown; the record's id is.
   const label0 = card?.name ?? labelOf(before, fallbackLabel);
   // An :action in the address (approve, reject, discard) is what the person decides on, so the card says it in words.
-  const label = (hasUnsafeText(label0) ? fallbackLabel : label0) + (before && params.action ? ` (${params.action})` : '');
+  // A person's or a job's name can be shared by two records: the end of its reference says which one.
+  const shared = !!before && !hasUnsafeText(label0) && ['name', 'fullName', 'title'].some(k => fieldOf(before!, k) === label0) && !!params.id;
+  const label = (hasUnsafeText(label0) ? fallbackLabel : label0) + (shared ? ` (${idEnding(params.id)})` : '') + (before && params.action ? ` (${params.action.replace(/_/g, ' ')})` : '');
   const planned = e.preview ? await planOf(d, e, path, changes) : null;
   if (planned && 'refuse' in planned) return no(planned.status, target, `Not proposed: ${planned.refuse}`);
-  const summary = changeSummary(e, { path, body: shown.body, before: cardBefore, label, tier: tier as 'normal' | 'high', goes, saves, plan: planned, records });
+  const named2 = await withNames(d, shown.body);
+  const summary = changeSummary(e, { path, body: named2, before: cardBefore, label, tier: tier as 'normal' | 'high', goes, saves, plan: planned, records });
   const sendBody = e.method === 'DELETE' && isObj(changes) && !Object.keys(changes).length ? undefined : changes;
   const payload: ChangePayload = {
     entryId: e.id, method: e.method, path, body: sendBody, tier: tier as 'normal' | 'high',
@@ -492,7 +521,7 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
     watch: tier === 'high' ? (rawHash ? { [WHOLE]: rawHash } : null) : before ? watchOf(before, [...keys, ...tierWatchKeys(e)]) : null,
     // A removal's card shows the whole row; a change, the fields it changes.
     before: cardBefore ? (e.removal || e.method === 'DELETE' ? scalarsOf(cardBefore) : Object.fromEntries(keys.map(k => [k, fieldOf(cardBefore, k) ?? null]))) : null, label,
-    ...(shown.body !== changes ? { shown: shown.body } : {}),
+    ...(JSON.stringify(named2) !== JSON.stringify(changes) ? { shown: named2 } : {}),
     entityId: (bodyId || (e.row?.param ? params[e.row.param] : Object.values(params).pop())) ?? null,
     removal: e.removal?.set && goes ? removalSetCard(e.removal, goes, saves) : removalCard(e.removal, cardBefore, sendBody),
     secret: e.secret ? { kind: e.secret.kind, label: e.secret.label, min: e.secret.min, ...(e.secret.optional ? { optional: true as const } : {}) } : null,
@@ -505,7 +534,9 @@ export async function proposeChange(d: ChangeDeps, args: Obj): Promise<ChangeOut
   if (tier === 'high') await d.audit({ action: 'ai_connector.proposed', entityTable: e.path.split('/')[2] ?? e.module, entityId: payload.entityId ?? '-', before: payload.before, after: { confirmationId: row.id, actionId: e.id, tier, label, changes: sendBody ?? null, via: 'ai_connector' } });
   return {
     ok: true, status: 200, target,
-    body: { confirmationId: row.id, tier, summary, expiresAt: row.expiresAt, instruction: tier === 'high' ? `${CONFIRM_NOTE} ${HIGH_NOTE}` : CONFIRM_NOTE },
+    body: { confirmationId: row.id, tier, summary, expiresAt: row.expiresAt,
+      // The codes, for the AI app: never in the words the person reads.
+      actionId: e.id, target: params, fields: isObj(changes) ? Object.keys(changes) : [], instruction: tier === 'high' ? `${CONFIRM_NOTE} ${HIGH_NOTE}` : CONFIRM_NOTE },
   };
 }
 
@@ -516,7 +547,8 @@ const errorText = (b: unknown, status: number) => {
   if (fault) return fault;
   const o = isObj(b) ? b : {};
   const err = isObj(o.error) ? o.error : o;
-  return str(err.message ?? o.error ?? '') || `HTTP ${status}`;
+  const said = err.message ?? o.error;
+  return plainError(typeof said === 'string' ? said : '', status);
 };
 const createdId = (b: unknown): string => {
   const o = isObj(b) ? b : {};
@@ -700,7 +732,7 @@ async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit' | 'previ
     const why = errorText(res.body, res.status);
     // A server error after the change was sent is never "not done" (drill, 25 Dec 2026): part of it may be saved.
     if (res.status >= 500) return no(res.status, target, `${UNKNOWN} (${why})`);
-    return no(res.status, target, res.status === 403 ? `Not done: the ERP refused it for your account (${why}).` : `Not done. The ERP answered: ${why}`);
+    return no(res.status, target, res.status === 403 ? `Not done: the ERP refused it for your account (${why}).` : `Not done: ${why.replace(/\.$/, '')}.`);
   }
   const real = outcomeOf(e.id, res.body, p.body);
   // After: read again (not for a delete), else what the route answered.

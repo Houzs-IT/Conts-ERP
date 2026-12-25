@@ -97,7 +97,7 @@ function Details({ a }: { a: Approval }) {
   if (a.list && a.removal && a.fields?.length) return <div className="grid gap-3"><FieldRows rows={a.fields} />{newList(a.list)}</div>;
   if (a.list) return newList(a.list);
   const rows = a.fields ?? [];
-  if (!rows.length) return <p className="m-0 text-copy text-muted-ink">No fields: the action itself.</p>;
+  if (!rows.length) return <p className="m-0 text-copy text-muted-ink">There is nothing to fill in for this one.</p>;
   return <FieldRows rows={rows} />;
 }
 
@@ -114,7 +114,7 @@ function FieldRows({ rows }: { rows: { field: string; now: unknown; after: unkno
       <tbody>
         {rows.map((r, i) => (
           <tr key={`${i}-${r.field}`} className="align-top">
-            <td className="py-1 break-all"><code className="text-ink">{r.field}</code></td>
+            <td className="py-1 break-words text-ink">{r.field}</td>
             <td className="py-1 pl-2"><Val v={r.now} label={`${r.field} now`} /></td>
             <td className="py-1 pl-2"><Val v={r.after} label={`${r.field} after`} /></td>
           </tr>

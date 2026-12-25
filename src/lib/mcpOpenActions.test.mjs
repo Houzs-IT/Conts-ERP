@@ -101,8 +101,8 @@ test('removal card: the words, what happens afterwards, and the row field by fie
   const lines = R.removalSummaryLines(card, 'ZZTEST-E1');
   assert.equal(lines[0], 'This takes away: the expense (ZZTEST-E1).');
   assert.equal(lines[1], R.PERMANENT_LINE);
-  assert.ok(lines.some(l => l === 'name: ZZTEST taxi -> (removed)'));
-  assert.ok(lines.some(l => l === 'note: (empty) -> (removed)'));
+  assert.ok(lines.some(l => l === 'Name: ZZTEST taxi -> (removed)'));
+  assert.ok(lines.some(l => l === 'Note: (empty) -> (removed)'));
   assert.equal(R.removalCard({ takes: 'x', permanent: false }, { id: 1 }).afterwards, R.KEPT_LINE);
   assert.equal(R.removalCard(undefined, { id: 1 }), null);
 });

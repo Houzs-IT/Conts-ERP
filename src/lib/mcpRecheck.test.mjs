@@ -291,7 +291,7 @@ test('the staff holiday list names every day the sent list would delete, and lea
   assert.match(card.afterwards, /cannot be found again/);
   assert.match(card.afterwards, /one state only/, 'and it says which days it never touches');
   // The chat says the same, including the list that would be sent.
-  assert.match(r.body.summary, /2027-08-31/);
+  assert.match(r.body.summary, /31\/08\/2027/);
   assert.match(r.body.summary, /ZZTEST National Day/);
   assert.match(r.body.summary, /holds 2 rows/);
   assert.doesNotMatch(r.body.summary, /ZZTEST Harvest/, 'a state holiday is never at stake here');
@@ -370,7 +370,7 @@ test('saving the hours grid names each row the "removed" list deletes, and nothi
   const card = [...st.pending.values()][0].payload.removal;
   assert.deepEqual(card.rows.map(x => x.field), ['ZZTEST-W2'], 'only the row on the removed list');
   assert.match(card.rows[0].now, /ZZTEST Ahmad/);
-  assert.match(card.rows[0].now, /2026-12-20/);
+  assert.match(card.rows[0].now, /20\/12\/2026/);
   assert.equal(card.rows[0].after, R.REMOVED);
   assert.match(r.body.summary, /ZZTEST Ahmad/);
   assert.doesNotMatch(card.rows.map(x => x.field).join(), /ZZTEST-W1/, 'a row the save rewrites is not a removal');

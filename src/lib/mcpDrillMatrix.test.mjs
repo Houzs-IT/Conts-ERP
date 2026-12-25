@@ -14,6 +14,7 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 }`));
 const C = await import('../../functions/_lib/mcpCatalog.ts');
 const X = await import('../../functions/_lib/mcpChange.ts');
+const { fieldLabel } = await import('../../functions/_lib/mcpWords.ts');
 const P = await import('../../functions/_lib/mcpPreview.ts');
 const M = await import('../../functions/_lib/mcpMoney.ts');
 const { RECORD_RULES } = await import('../../functions/_lib/mcpRecords.ts');
@@ -131,10 +132,10 @@ const SITUATIONS = {
       const w = await ready(e);
       const card = w.p.body.summary;
       assert.ok(card.includes(e.summary), 'the card says what it does');
-      if (isObj(w.changes)) for (const k of Object.keys(w.changes)) if (!e.removal?.set) assert.ok(card.includes(k), `the card leaves out ${k}`);
+      if (isObj(w.changes)) for (const k of Object.keys(w.changes)) if (!e.removal?.set) assert.ok(card.includes(fieldLabel(k)), `the card leaves out ${k}`);
       if (e.removal?.set) assert.match(card, /ZZTEST Labour Day|ZZTEST Siti|Finance/, 'the card does not name what goes');
       if (e.id === 'working_hours_set') assert.match(card, /And this saves:\nZZTEST Siti, 2026-12-21, cleaning: \(no hours yet\) -> hours: 7/);
-      for (const k of money(e)) if (isObj(w.changes) && k in w.changes) assert.match(card, new RegExp(`${k}: .*RM 120\\.50`), `${k} is not shown as RM`);
+      for (const k of money(e)) if (isObj(w.changes) && k in w.changes) assert.match(card, new RegExp(`${fieldLabel(k)}: .*RM 120\\.50`), `${k} is not shown as RM`);
       assert.equal(w.st.writes.length, 0, 'proposing wrote something');
       const r = await w.finish(w.id);
       assert.equal(r.ok, true, say(r));
@@ -226,7 +227,7 @@ const SITUATIONS = {
   },
   'no record is named': {
     when: e => C.paramNames(e.path).length > 0,
-    run: async e => { const w = erp(e); const p = await w.propose({ target: {} }); assert.equal(p.status, 400); assert.match(say(p), /target/); assert.equal(w.st.rows.size, 0); },
+    run: async e => { const w = erp(e); const p = await w.propose({ target: {} }); assert.equal(p.status, 400); assert.match(say(p), /which record/); assert.equal(w.st.rows.size, 0); },
   },
   'the record reference is an address, not an id': {
     when: e => C.paramNames(e.path).length > 0,
@@ -234,11 +235,11 @@ const SITUATIONS = {
   },
   'a field the action does not take': {
     when: e => Array.isArray(e.body),
-    run: async e => { const w = erp(e); const p = await w.propose({ changes: { ...w.changes, zztestUnknown: 1 } }); assert.equal(p.status, 400); assert.match(say(p), /only these fields|takes no fields|no fields/i); assert.equal(w.st.rows.size, 0); },
+    run: async e => { const w = erp(e); const p = await w.propose({ changes: { ...w.changes, zztestUnknown: 1 } }); assert.equal(p.status, 400); assert.match(say(p), /cannot take|cannot change/i); assert.equal(w.st.rows.size, 0); },
   },
   'a value outside the allowed ones': {
     when: e => !!e.values,
-    run: async e => { for (const k of Object.keys(e.values)) { const w = erp(e); const p = await w.propose({ changes: { ...w.changes, [k]: 'ZZTEST wrong' } }); assert.equal(p.status, 400); assert.match(say(p), /takes only/); assert.equal(w.st.rows.size, 0); } },
+    run: async e => { for (const k of Object.keys(e.values)) { const w = erp(e); const p = await w.propose({ changes: { ...w.changes, [k]: 'ZZTEST wrong' } }); assert.equal(p.status, 400); assert.match(say(p), /can only be/); assert.equal(w.st.rows.size, 0); } },
   },
   'ringgit sent where sen is meant': {
     when: e => money(e).size > 0 && Array.isArray(e.body),
