@@ -96,3 +96,11 @@ test('checked out: the assigned cleaner, operations only when no cleaner can be 
   assert.deepEqual(await who(() => N.bookingNotice(env, 'out', 'checked_out', 'ops')), ['lead', 'noReservations']);
 });
 
+test('cleaning done: operations only when another guest checks in that day', async () => {
+  await db.exec(`delete from reservations; delete from tasks`);
+  await clean('cDone', null, 'cleaner');
+  assert.deepEqual(await who(() => N.cleaningNotice(env, 'cDone', 'completed', 'cleaner')), []);
+  await stay('next', DAY, plus(2));
+  assert.deepEqual(await who(() => N.cleaningNotice(env, 'cDone', 'completed', 'ops')), ['lead', 'noReservations']);
+});
+

@@ -3,6 +3,7 @@ import { numericDay, rmText } from './format';
 import { peopleWithAccess } from './access';
 import { notifyUsers, taskPeople, technicianFor, type UserNotice } from './notify';
 import { fieldVisibleSql, hasJobType, jobPlaceJoin, BUILDING_JOB_LABEL } from './maintenance';
+import { LIVE_STAY_SQL } from './cleaning';
 
 /** The notices staff get when something happens to a booking, a clean or a repair job. Every function here
  *  is safe to await inside a handler: notifyUsers never throws, and the lookups are wrapped the same way. */
@@ -125,8 +126,17 @@ async function task(env: Env, id: string): Promise<Task | null> {
   } catch { return null; }
 }
 
-/** A clean was given to someone, finished, or ran past its time. */
-export async function cleaningNotice(env: Env, id: string, event: 'assigned' | 'picked' | 'completed' | 'overdue', by: string | null, byName?: string) {
+/** Another guest arrives in the unit of this clean today. */
+async function arrivalToday(env: Env, taskId: string): Promise<boolean> {
+  try {
+    return !!await one(env, `SELECT 1 AS x FROM tasks t JOIN reservations r ON r.unit_id = t.unit_id
+      WHERE t.id = ? AND r.check_in = ? AND r.id IS DISTINCT FROM t.reservation_id AND ${LIVE_STAY_SQL('r')} LIMIT 1`, taskId, mytToday());
+  } catch { return true; }
+}
+
+/** A clean was given to someone, finished, or ran past its time. A finished one concerns the office only when another
+ *  guest arrives in that unit today. */
+export async function cleaningNotice(env: Env, id: string, event: 'assigned' | 'completed' | 'overdue', by: string | null) {
   const t = await task(env, id);
   if (!t) return;
   const link = `/operations/cleaning?task=${encodeURIComponent(id)}`;
@@ -135,10 +145,8 @@ export async function cleaningNotice(env: Env, id: string, event: 'assigned' | '
   if (event === 'assigned') {
     const people = await taskPeople(env, id);
     if (people.length) await notifyUsers(env, people, { ...base, kind: 'cleaning.assigned', title: `Cleaning job assigned to you: ${t.unit}`, body: `${t.title}${when}.`, dedupeKey: `clean-assigned-${id}-${people.join('-')}` });
-  } else if (event === 'picked') {
-    await notifyUsers(env, { roles: ['ops_managers'] }, { ...base, kind: 'cleaning.assigned', title: `Cleaning job picked up: ${t.unit}`, body: `${t.title}${when} – ${byName ?? 'a cleaner'} took it on the phone.`, dedupeKey: `clean-picked-${id}-${by ?? ''}` });
   } else if (event === 'completed') {
-    await notifyUsers(env, 'ops', { ...base, kind: 'cleaning.completed', title: `Cleaning job done: ${t.unit}`, body: `${t.title} is finished; the unit is ready.`, dedupeKey: `clean-done-${id}` });
+    if (await arrivalToday(env, id)) await notifyUsers(env, 'ops', { ...base, kind: 'cleaning.completed', title: `Cleaning job done: ${t.unit}`, body: `${t.title} is finished; the unit is ready.`, dedupeKey: `clean-done-${id}` });
   } else {
     const people = await taskPeople(env, id);
     await notifyUsers(env, { roles: ['ops_managers'], userIds: people }, { ...base, kind: 'cleaning.overdue', title: `Cleaning job overdue: ${t.unit}`, body: `${t.title}${when} is not finished: the next guest's check-in time has passed, or, with no check-in, its day is over.`, dedupeKey: `clean-overdue-${id}`, except: null });

@@ -61,6 +61,8 @@ Never the person who did it, never an account that is switched off, one notice p
 | --- | --- |
 | New, cancelled, moved or no-show reservation | Whoever is on that stay's open cleaning or repair jobs. Operations as well only when the check-in or check-out is today or tomorrow. Further away: nobody, it is on the calendar and in the morning brief |
 | Guest checked out | The assigned cleaners. Operations only when no cleaner can be told |
+| Cleaning job picked up | Nobody: the board shows it |
+| Cleaning job done | Operations only when another guest checks in to that unit that day |
 
 ## 4. Field app notifications
 
