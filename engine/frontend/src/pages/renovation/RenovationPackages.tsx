@@ -2,6 +2,7 @@
    company. Search, kind chips, status filter, the engine table (columns saved per user). New package opens the 5-step
    setup; Save from a sales order opens a sales order to save from. No cost and no margin anywhere in this module. */
 
+import { isBoolean, isString, oneOf, useListMemory } from '../../hooks/useListMemory';
 import { useMemo, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileDown, Plus } from 'lucide-react';
@@ -59,10 +60,10 @@ export function RenovationPackages(): ReactElement {
   const navigate = useNavigate();
   const { can } = useAuth();
   const list = usePackages();
-  const [q, setQ] = useState('');
-  const [kind, setKind] = useState<'' | PackageKind>('');
-  const [status, setStatus] = useState<'' | PackageStatus>('ACTIVE');
-  const [fromSo, setFromSo] = useState(false);
+  const [q, setQ] = useListMemory('packages', 'q', '', isString);
+  const [kind, setKind] = useListMemory<'' | PackageKind>('packages', 'kind', '', oneOf('', 'PACKAGE', 'KIT', 'PACKAGE_KIT'));
+  const [status, setStatus] = useListMemory<'' | PackageStatus>('packages', 'status', 'ACTIVE', oneOf('', 'DRAFT', 'ACTIVE', 'INACTIVE'));
+  const [fromSo, setFromSo] = useListMemory('packages', 'fromSo', false, isBoolean);
   const all = useMemo(() => list.data?.packages ?? [], [list.data]);
   const rows = useMemo(() => {
     const words = q.trim().toLowerCase();

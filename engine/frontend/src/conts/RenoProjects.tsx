@@ -3,6 +3,7 @@
 // date: the work (completion %, earned), the money, the cost and the margins, with the alerts in words. The money
 // stands under three merged headers, Invoice, Cost and Margin (owner, 21 Dec 2026). Management only: the books follow
 // the invoices; completion revenue is never posted.
+import { oneOf, useListMemory } from "../hooks/useListMemory";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { PageHeader } from "../components/Layout";
@@ -158,7 +159,7 @@ function Kpi({ label, value, note, tone }: { label: string; value: string; note?
 
 export function RenoProjects() {
   const [asOf, setAsOf] = useState(today());
-  const [tab, setTab] = useState<Tab>("projects");
+  const [tab, setTab] = useListMemory<Tab>("reno-projects", "tab", "projects", oneOf("projects", "review", "changes", "closeout"));
   const [changing, setChanging] = useState<RenoProjectRow | null>(null);
   const { can } = useAuth();
   const canChange = can(CHANGE_KEY);
