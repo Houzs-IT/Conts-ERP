@@ -42,6 +42,7 @@ vi.mock('../../vendor/scm/lib/suppliers-queries', () => ({
 }));
 
 import { Mrp } from './Mrp';
+import { mrpFirstTab } from './mrp-phone';
 
 const codes = () => screen.getAllByTestId('mrp-phone-card').map((c) => within(c).getByText(/^(SOONER|LATER|COVERED)$/).textContent);
 
@@ -56,6 +57,14 @@ describe('MRP on a phone', () => {
     expect(codes()).toEqual(['SOONER', 'LATER']);
     fireEvent.click(screen.getByRole('button', { name: /^All 3/ }));
     expect(codes()).toEqual(['SOONER', 'LATER', 'COVERED']);
+  });
+
+  test('opens on the first tab that has something to order', () => {
+    render(<MemoryRouter><Mrp /></MemoryRouter>);
+    expect(screen.getByRole('tab', { name: /Mattress/ }).getAttribute('aria-selected')).toBe('true');
+    expect(mrpFirstTab([{ value: 'works', toOrder: 0 }, { value: 'furniture', toOrder: 2 }], 'works')).toBe('furniture');
+    expect(mrpFirstTab([{ value: 'works', toOrder: 1 }, { value: 'furniture', toOrder: 2 }], 'works')).toBe('works');
+    expect(mrpFirstTab([{ value: 'works', toOrder: 0 }], 'works')).toBe('works');
   });
 
   test('ticking a card arms the order button, and the details open by tap', () => {

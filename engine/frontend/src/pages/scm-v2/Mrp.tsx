@@ -49,7 +49,7 @@ import { PageHeader } from '../../components/Layout';
 import { useIsMobile } from '../../mobile/useIsMobile';
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { MrpPhone } from './MrpPhone';
-import { mrpPhoneOrder } from './mrp-phone';
+import { mrpFirstTab, mrpPhoneOrder } from './mrp-phone';
 import styles from './Mrp.module.css';
 
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -311,6 +311,7 @@ export const Mrp = () => {
   /* Conts (owner, 1 Nov 2026): the tabs are the product catalog's groups, not Houzs's Sofa / Bedframe / Mattress. */
   const catalog = useRenovationCatalog();
   const serverGroups = catalog.query.data?.groups;
+  const catalogLoading = catalog.query.isLoading;
   const groupViews = useMemo(() => (serverGroups && serverGroups.length > 0 ? mrpGroupViews(serverGroups) : null), [serverGroups]);
   useEffect(() => {
     if (groupViews && !groupViews.some((v) => v.value === view)) setView(groupViews[0]!.value);
@@ -401,6 +402,16 @@ export const Mrp = () => {
   const onlyShort = onlyShortChoice ?? (isPhone && computeTabModels(data, activeView, unfiltered).models.some((m) => m.shortage > 0));
   /* The phone's tabs say how many rows each one has to order, so it reads the full plan as well. */
   const allQ = useMrp({ category: null, warehouseId, includeUndated: showUndated, enabled: isPhone });
+  const tabPicked = useRef(false);
+  useEffect(() => {
+    if (!isPhone || tabPicked.current || !allQ.data || catalogLoading) return;
+    tabPicked.current = true;
+    const first = mrpFirstTab(views.map((v) => ({
+      value: v.value,
+      toOrder: computeTabModels(allQ.data, v, unfiltered).models.filter((m) => m.shortage > 0).length,
+    })), activeView.value);
+    if (first !== activeView.value) setView(first);
+  }, [isPhone, allQ.data, catalogLoading, views, activeView.value]);
   /* The page's live filters — the ONE object the funnel + grouping and the
      workbook export both read (mrp-model-pipeline.ts). */
   const filters: MrpFilters = { dateFrom, dateTo, dateBasis, onlyShort, search };
@@ -951,7 +962,7 @@ export const Mrp = () => {
           toOrder: v.value === view ? toOrder : computeTabModels(allQ.data, v, unfiltered).models.filter((m) => m.shortage > 0).length,
         }))}
         view={view}
-        onView={switchView}
+        onView={(v) => { tabPicked.current = true; switchView(v); }}
         computedAt={data?.computedAt ?? null}
         refreshing={regenerate.isPending || q.isFetching}
         onRefresh={() => regenerate.mutate(undefined, { onSettled: () => { void q.refetch(); } })}

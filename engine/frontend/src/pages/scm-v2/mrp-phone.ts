@@ -56,3 +56,9 @@ export function mrpSupplierText(g: ModelGroup, chosen: Record<string, string>): 
   const distinct = [...new Set(names.filter((n): n is string => Boolean(n)))];
   return distinct.length > 2 ? `${distinct.length} suppliers` : distinct.join(', ');
 }
+
+/** The tab a phone opens on: the one shown if it has something to order, else the first that has. */
+export function mrpFirstTab(tabs: ReadonlyArray<{ value: string; toOrder: number }>, shown: string): string {
+  if (tabs.some((t) => t.value === shown && t.toOrder > 0)) return shown;
+  return tabs.find((t) => t.toOrder > 0)?.value ?? shown;
+}
