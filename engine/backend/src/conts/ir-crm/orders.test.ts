@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byDay, ordersOf, ORDERS_PAGE, parseEmails, parsePeople, salespeople, sideOf } from "./orders";
+import { batchesOf, byDay, ordersOf as read, ORDERS_PAGE, type IrBatch, parseEmails, parsePeople, salespeople, sideOf } from "./orders";
 import { irCrmKeyRoutes } from "./routes";
 
 const KEY = "k".repeat(32);
@@ -29,14 +29,56 @@ function fake(tables: Record<string, Row[]>, failing = "") {
     return q;
   };
   const client = { from, schema: () => ({ from }) };
-  return { asked, scm: client as unknown as Parameters<typeof ordersOf>[0] };
+  return { asked, scm: client as unknown as Parameters<typeof read>[0] };
 }
+const ordersOf = (scm: Parameters<typeof read>[0], people: string[], after: string, batches = new Map<string, IrBatch[]>()) => read(scm, people, after, async () => batches);
 
 const so = (doc_no: string, over: Row = {}): Row => ({ doc_no, so_date: "2026-12-03", status: "RENO_CONFIRMED", on_hold: false, branding: "The Conts", salesperson_id: ADA, company_id: 1,
   debtor_name: "Lim", local_total_sen: 10_000_000, paid_total_sen: 3_000_000, balance_sen_live: 7_000_000, updated_at: "2026-12-04T02:00:00Z",
   phone: "0123456789", address1: "12 Jalan", note: "secret note", total_cost_sen: 777, project_id: null, ...over });
 const BRANDS = [{ id: 1, name: "The Conts", side: "conts", company_id: 1 }, { id: 2, name: "Dream Crafter", side: "dream_crafter", company_id: 1 }, { id: 3, name: "AKEMI", side: null, company_id: 1 }];
 const book = (orders: Row[], more: Record<string, Row[]> = {}) => fake({ mfg_sales_orders_with_payment_totals: orders, mfg_sales_orders: orders, project_brands: BRANDS, ...more });
+
+describe("the payments an order's terms set, as its own page fills them", () => {
+  const TERMS = [3000, 3000, 3500, 500];
+  /** The order page's reads (billingViews, receiptsOf) answered from one order's facts. */
+  function money(of: { contract?: number; terms?: number[]; receipts?: Array<{ sen: number; confirmed?: boolean }>; bills?: Array<{ seq: number; sen: number; paid: number }>; carried?: number }) {
+    const receipts = (of.receipts ?? []).map((r, i) => ({ so_doc_no: "TC-1", paid_on: `2026-12-0${i + 1}`, amount_sen: r.sen, method: "transfer", confirmed: r.confirmed !== false }));
+    const sum = (confirmed: boolean) => receipts.filter((r) => r.confirmed === confirmed).reduce((n, r) => n + r.amount_sen, 0);
+    const answer = (sql: string): Row[] => {
+      if (/to_char\(p\.paid_at/.test(sql)) return receipts;
+      if (/with mine as/.test(sql) || /reno_contract_credits/.test(sql)) return [];
+      if (/group by p\.so_doc_no/.test(sql)) return [{ so_doc_no: "TC-1", paid_sen: sum(true), waiting_sen: sum(false), before_golive_sen: 0 }];
+      if (/from scm\.reno_instalment_bills b/.test(sql)) return (of.bills ?? []).map((b) => ({ so_doc_no: "TC-1", instalment_id: `i${b.seq}`, seq: b.seq, kind: "INVOICE", amount_sen: b.sen, invoice_date: "2026-12-01", invoice_number: `INV-${b.seq}`, sales_invoice_id: `s${b.seq}`, note_number: null, credit_note_id: null, paid_sen: b.paid, waiting_sen: 0, si_status: "SENT", cn_status: null }));
+      if (/from scm\.reno_doc_instalments/.test(sql)) return (of.terms ?? TERMS).map((pct_bp, i) => ({ id: `i${i + 1}`, so_doc_no: "TC-1", seq: i + 1, label: `PAYMENT ${i + 1}`, pct_bp, description: "", stage_code: null, trigger: "manual" }));
+      if (/left join scm\.reno_so_contracts c/.test(sql)) return [{ doc_no: "TC-1", status: "RENO_CONFIRMED", original_contract_sen: 10_000_000, revised_sen: of.contract ?? 10_000_000, billed_before_golive_sen: 0 }];
+      throw new Error(`unexpected read: ${sql.slice(0, 80)}`);
+    };
+    const db = { prepare: (sql: string) => { const stmt = { bind: () => stmt, all: async () => ({ results: answer(sql) }), first: async () => answer(sql)[0] ?? null, run: async () => null }; return stmt; } };
+    const { scm } = fake({ so_autocount_received: of.carried ? [{ so_doc_no: "TC-1", received_sen: of.carried }] : [] });
+    return batchesOf(db as unknown as Parameters<typeof batchesOf>[0], scm, ["TC-1"]).then((m) => m.get("TC-1"));
+  }
+  const first = async (of: Parameters<typeof money>[0]) => { const b = (await money(of))![0]; return [b.sen, b.paidSen, b.waitingSen, b.received]; };
+
+  it("is received once confirmed money covers it, and the rest fills the next", async () => {
+    expect(await money({ receipts: [{ sen: 2_000_000 }, { sen: 1_500_000 }] })).toEqual([
+      { seq: 1, label: "PAYMENT 1", bp: 3000, sen: 3_000_000, paidSen: 3_000_000, waitingSen: 0, received: true }, { seq: 2, label: "PAYMENT 2", bp: 3000, sen: 3_000_000, paidSen: 500_000, waitingSen: 0, received: false },
+      { seq: 3, label: "PAYMENT 3", bp: 3500, sen: 3_500_000, paidSen: 0, waitingSen: 0, received: false }, { seq: 4, label: "PAYMENT 4", bp: 500, sen: 500_000, paidSen: 0, waitingSen: 0, received: false },
+    ]);
+  });
+  it("is not received on part of it, nor before finance confirms the money", async () => {
+    expect([await first({ receipts: [{ sen: 2_900_000 }] }), await first({ receipts: [{ sen: 3_000_000, confirmed: false }] })]).toEqual([[3_000_000, 2_900_000, 0, false], [3_000_000, 0, 3_000_000, false]]);
+  });
+  it("is received when the customer rounded the sen away, and when AutoCount took the money", async () => {
+    expect([await first({ contract: 10_000_117, receipts: [{ sen: 3_000_000 }] }), await first({ carried: 3_000_000 })]).toEqual([[3_000_035, 3_000_000, 0, true], [3_000_000, 3_000_000, 0, true]]);
+  });
+  it("stays received when a variation comes after it was billed and paid", async () => {
+    expect(await first({ contract: 12_000_000, bills: [{ seq: 1, sen: 3_000_000, paid: 3_000_000 }] })).toEqual([3_000_000, 3_000_000, 0, true]);
+  });
+  it("has none while the order has no terms", async () => {
+    expect(await money({ terms: [], receipts: [{ sen: 5_000_000 }] })).toBeUndefined();
+  });
+});
 
 describe("the orders of the people named", () => {
   it("answers nobody else's order, no draft, and says a cancelled one is cancelled", async () => {
@@ -63,12 +105,13 @@ describe("the orders of the people named", () => {
     expect((await ordersOf(scm, [ADA], "")).orders[0].payments).toEqual([{ on: "2026-12-03", sen: 500_000 }, { on: "2026-12-05", sen: 2_500_000 }]);
   });
 
-  it("names the approved variations and the payment plan", async () => {
+  it("names the approved variations and the payments its terms set", async () => {
     const { scm } = book([so("TC-1")], {
       reno_variation_orders: [{ so_doc_no: "TC-1", vo_no: "VO-1", doc_date: "2026-12-10", approved_at: "2026-12-11T00:00:00Z", net_sen: 250_000, status: "APPROVED" }, { so_doc_no: "TC-1", vo_no: "VO-2", doc_date: "2026-12-12", net_sen: 9, status: "DRAFT" }],
-      reno_doc_instalments: [{ so_doc_no: "TC-1", seq: 1, label: "1ST PAYMENT", pct_bp: 3000 }],
     });
-    expect((await ordersOf(scm, [ADA], "")).orders[0]).toMatchObject({ variations: [{ no: "VO-1", on: "2026-12-10", sen: 250_000 }], plan: [{ seq: 1, label: "1ST PAYMENT", bp: 3000 }] });
+    const first: IrBatch = { seq: 1, label: "1ST PAYMENT", bp: 3000, sen: 3_000_000, paidSen: 3_000_000, waitingSen: 0, received: true };
+    expect((await ordersOf(scm, [ADA], "", new Map([["TC-1", [first]]]))).orders[0]).toMatchObject({ variations: [{ no: "VO-1", on: "2026-12-10", sen: 250_000 }], plan: [first] });
+    expect((await ordersOf(scm, [ADA], "")).orders[0].plan).toEqual([]);
   });
 
   it("reads the company from the contract, else the order, else the project, else The Conts", async () => {

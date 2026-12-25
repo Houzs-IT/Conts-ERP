@@ -6,12 +6,19 @@
 //   POST /sales-orders { salespeople, after }  the orders of the people named, 100 at a time, in order of number
 //
 // The portal names the people, so nobody else's orders leave. Of an order go its number, date, status, company, salesperson,
-// customer's name, project, total, what was paid and on which day, its approved variations and its payment plan. Never a
-// phone, an address, a note, a slip, a cost or a margin: every row is built field by field below.
+// customer's name, project, total, what was paid and on which day, its approved variations, and the payments its terms set.
+// Never a phone, an address, a note, a slip, a cost or a margin: every row is built field by field below.
 //
 // Total, paid and balance are the Sales Orders list's own (mfg_sales_orders_with_payment_totals), so both systems show one figure.
+// Whether the 1st payment is in is the order page's own answer (services/renovation/beta paymentsOf over billingViews): the
+// money fills the payments in order, and one is received once finance has confirmed money that covers it.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { chunkIn, paginateAll } from "../../scm/lib/paginate-all";
+import { billingViews } from "../../scm/lib/renovation-billing";
+import { paymentsOf, stepMoneyOf } from "../../services/renovation/beta";
+import { renoDbFromD1 } from "../../services/renovation/dbBridge";
+import type { Db } from "../../services/renovation/load";
+import { receiptsOf } from "../../services/renovation/projectPayments";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the scm schema has no generated types
 type Scm = SupabaseClient<any, any, any>;
@@ -29,6 +36,10 @@ export type Side = "conts" | "dream_crafter";
 /** Where the side was read. `default`: nothing names a company, and the Sales Orders list shows The Conts. */
 export type SideFrom = "contract" | "order" | "project" | "default";
 
+/** One payment of an order's terms: its share in hundredths of a percent, what it comes to, what came in on it (confirmed by
+ *  finance, and recorded but not confirmed yet), and whether it counts as received. */
+export interface IrBatch { seq: number; label: string; bp: number; sen: number; paidSen: number; waitingSen: number; received: boolean }
+
 export interface IrOrder {
   docNo: string; date: string; status: string; onHold: boolean; side: Side; sideFrom: SideFrom; brand: string;
   salespersonId: string; customer: string; projectCode: string; projectName: string;
@@ -37,8 +48,8 @@ export interface IrOrder {
   payments: Array<{ on: string; sen: number }>;
   /** Approved variation orders, already inside totalSen. */
   variations: Array<{ no: string; on: string; sen: number }>;
-  /** The contract's payment plan, in hundredths of a percent. Empty for an order with none. */
-  plan: Array<{ seq: number; label: string; bp: number }>;
+  /** The payments its terms set, in order. Empty while it has no terms. */
+  plan: IrBatch[];
   updatedAt: string | null;
 }
 export interface IrSalesperson { id: string; name: string; active: boolean; orders: number; email: string | null }
@@ -106,10 +117,30 @@ export async function salespeople(scm: Scm, asked: string[]): Promise<{ people: 
   return { people: people.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)), unnamed };
 }
 
+/** Each order's payments as its own page fills them. An order with no terms is absent. */
+export async function batchesOf(db: Db, scm: Scm, docs: string[]): Promise<Map<string, IrBatch[]>> {
+  if (!docs.length) return new Map();
+  const [views, receipts, early] = await Promise.all([
+    billingViews(renoDbFromD1(db), docs, COMPANY), receiptsOf(db, docs),
+    rowsIn(docs, (b, f, t) => scm.from("so_autocount_received").select("so_doc_no, received_sen").in("so_doc_no", b).order("so_doc_no").range(f, t), "collected in AutoCount"),
+  ]);
+  // What AutoCount collected on an order it never made a contract of came before anything recorded here.
+  const before = new Map(early.map((r) => [text(r.so_doc_no), sen(r.received_sen)]));
+  const out = new Map<string, IrBatch[]>();
+  for (const [docNo, view] of views) {
+    const carried = before.get(docNo) ?? 0, share = new Map(view.instalments.map((i) => [i.seq, i.pctBp]));
+    const paid = paymentsOf(view, { docNo, totalSen: view.revisedContractSen, receipts: [...(carried > 0 ? [{ paidOn: "", amountSen: carried, method: "autocount" }] : []), ...(receipts.get(docNo) ?? [])] });
+    if (paid.state === "ok" && paid.instalments.length) out.set(docNo, paid.instalments.map((i) => ({
+      seq: i.seq, label: i.label, bp: share.get(i.seq) ?? 0, sen: i.amountSen, paidSen: i.paidSen, waitingSen: i.waitingSen ?? 0, received: stepMoneyOf(i) === "received",
+    })));
+  }
+  return out;
+}
+
 const ORDER = "doc_no, so_date, status, on_hold, branding, salesperson_id, debtor_name, local_total_sen, paid_total_sen, balance_sen_live, updated_at";
 
 /** One page of the named people's orders after the number `after`; `next` starts the following one. A draft is not a sale yet. */
-export async function ordersOf(scm: Scm, people: string[], after: string): Promise<{ orders: IrOrder[]; next: string | null }> {
+export async function ordersOf(scm: Scm, people: string[], after: string, batches: (docs: string[]) => Promise<Map<string, IrBatch[]>>): Promise<{ orders: IrOrder[]; next: string | null }> {
   let q = scm.from("mfg_sales_orders_with_payment_totals").select(ORDER).eq("company_id", COMPANY).in("salesperson_id", people)
     .neq("status", "DRAFT").order("doc_no", { ascending: true }).limit(ORDERS_PAGE);
   if (after) q = q.gt("doc_no", after);
@@ -118,13 +149,13 @@ export async function ordersOf(scm: Scm, people: string[], after: string): Promi
   const heads = data as unknown as Row[], docs = heads.map((h) => text(h.doc_no));
   if (!docs.length) return { orders: [], next: null };
 
-  const [bases, contracts, paid, invoices, variations, plan, brandRows] = await Promise.all([
+  const [bases, contracts, paid, invoices, variations, planOf, brandRows] = await Promise.all([
     rowsIn(docs, (b, f, t) => scm.from("mfg_sales_orders").select("doc_no, project_id").in("doc_no", b).order("doc_no").range(f, t), "projects of orders"),
     rowsIn(docs, (b, f, t) => scm.from("reno_so_contracts").select("so_doc_no, brand_id").in("so_doc_no", b).order("so_doc_no").range(f, t), "contracts"),
     rowsIn(docs, (b, f, t) => scm.from("mfg_sales_order_payments").select("id, so_doc_no, paid_at, amount_sen").in("so_doc_no", b).order("id").range(f, t), "order payments"),
     rowsIn(docs, (b, f, t) => scm.from("sales_invoices").select("id, so_doc_no, status").in("so_doc_no", b).order("id").range(f, t), "invoices"),
     rowsIn(docs, (b, f, t) => scm.from("reno_variation_orders").select("so_doc_no, vo_no, doc_date, approved_at, net_sen").eq("status", "APPROVED").in("so_doc_no", b).order("vo_no").range(f, t), "variations"),
-    rowsIn(docs, (b, f, t) => scm.from("reno_doc_instalments").select("so_doc_no, seq, label, pct_bp").in("so_doc_no", b).order("so_doc_no").order("seq").range(f, t), "payment plans"),
+    batches(docs),
     scm.schema("public").from("project_brands").select("id, name, side").eq("company_id", COMPANY)
       .then((r: { data: unknown; error: { message: string } | null }) => { if (r.error) throw new Error(`brands: ${r.error.message}`); return (r.data ?? []) as Row[]; }),
   ]);
@@ -136,7 +167,7 @@ export async function ordersOf(scm: Scm, people: string[], after: string): Promi
   ]);
 
   const money = grouped([...paid, ...receipts.map((r) => ({ ...r, so_doc_no: docOfInvoice.get(text(r.sales_invoice_id)) }))], "so_doc_no");
-  const vosOf = grouped(variations, "so_doc_no"), planOf = grouped(plan, "so_doc_no");
+  const vosOf = grouped(variations, "so_doc_no");
   const projectById = new Map(projects.map((p) => [text(p.id), p])), contractOf = new Map(contracts.map((c) => [text(c.so_doc_no), c]));
   const named = brandRows.map((b) => ({ id: text(b.id), name: text(b.name), side: (b.side as string | null) ?? null }));
   const brands = { byId: new Map(named.map((b) => [b.id, b])), byName: new Map(named.map((b) => [key(b.name), b])) };
@@ -150,7 +181,7 @@ export async function ordersOf(scm: Scm, people: string[], after: string): Promi
       totalSen: sen(h.local_total_sen), paidSen: sen(h.paid_total_sen), balanceSen: sen(h.balance_sen_live),
       payments: byDay(money.get(docNo) ?? []),
       variations: (vosOf.get(docNo) ?? []).map((v) => ({ no: text(v.vo_no), on: day(v.doc_date) || day(v.approved_at), sen: sen(v.net_sen) })),
-      plan: (planOf.get(docNo) ?? []).map((p) => ({ seq: sen(p.seq), label: text(p.label), bp: sen(p.pct_bp) })),
+      plan: planOf.get(docNo) ?? [],
       updatedAt: text(h.updated_at) || null,
     };
   });

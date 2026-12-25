@@ -20,7 +20,8 @@ import { readMfgProductBindings } from "../../scm/lib/supplier-bindings";
 import { mfgPhotoUrl } from "../../scm/routes/mfg-product-photos";
 import { PUSH_CODES } from "./push";
 import { parseHandoff, skuToWire, type SkuRow } from "./model";
-import { MAX_EMAILS, MAX_PEOPLE, ordersOf, parseEmails, parsePeople, salespeople } from "./orders";
+import type { Db } from "../../services/renovation/load";
+import { batchesOf, MAX_EMAILS, MAX_PEOPLE, ordersOf, parseEmails, parsePeople, salespeople } from "./orders";
 
 /** Property OS's and the engine's one company (as conts/pnl-rental-split.ts reads the books). */
 const COMPANY = 1;
@@ -134,6 +135,7 @@ irCrmKeyRoutes.post("/sales-orders", async (c) => {
   const body = (await c.req.json().catch(() => null)) as { after?: unknown } | null;
   const people = parsePeople(body);
   if (!people) return c.json({ error: "invalid", message: `Name 1 to ${MAX_PEOPLE} salespeople.` }, 422);
-  try { return c.json(await ordersOf(c.get("scm"), people, typeof body?.after === "string" ? body.after.slice(0, 60) : "")); }
+  const scm = c.get("scm");
+  try { return c.json(await ordersOf(scm, people, typeof body?.after === "string" ? body.after.slice(0, 60) : "", (docs) => batchesOf(c.env.DB as unknown as Db, scm, docs))); }
   catch (e) { console.error("[ir-crm] sales orders", e instanceof Error ? e.message : "failed"); return c.json({ error: "load_failed", message: "The sales orders could not be read." }, 500); }
 });
