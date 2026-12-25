@@ -130,7 +130,7 @@ export function filterDoList<Q>(q: Q, p: DoListParams, c: CompanyScopeCtx, scope
     /* A comma list of raw statuses (the phone convert picker asks for the transferable ones). Only real enum members
        are sent: an unknown label would 22P02 the whole read. */
     else if (status.includes(',')) out = out.in('status', knownDoStatuses(status));
-    else out = out.eq('status', status);
+    else out = out.eq('status', status.toUpperCase());
   }
   if (p.type) out = out.eq('do_list_type', p.type);
   /* free-text search over the columns the list's search matches: customer

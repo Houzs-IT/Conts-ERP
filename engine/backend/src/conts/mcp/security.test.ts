@@ -218,6 +218,10 @@ describe("13: record text is quoted data; server errors are generic", () => {
     expect(five.message).toBe(SERVER_ERROR_TEXT);
     expect(five.message).not.toMatch(/relation|index\.ts/);
     expect(readFailure(404, { error: "Sales order not found" }).message).toContain("Sales order not found");
+    const refused = readFailure(400, { error: "unknown_status", message: '"OUTSTANDING" is not a status on this list.' });
+    expect(refused.message).toBe('Dream Crafter ERP answered: "OUTSTANDING" is not a status on this list.');
+    expect(refused.note).toBe("unknown_status");
+    expect(readFailure(404, { error: "sales_order_not_found" }).message).toBe("Dream Crafter ERP answered: sales order not found");
   });
 });
 
