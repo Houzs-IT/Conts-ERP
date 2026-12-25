@@ -3,6 +3,7 @@
  *  they are numbered ($1, $2, …) here so the rest of the API needed no rewrite. */
 import postgres from 'postgres';
 import { maskSecrets } from './auditMask';
+import { ReadMeter } from './readMeter';
 // @ts-expect-error -- node:async_hooks comes from the nodejs_compat flag (wrangler.toml); the project has no @types/node.
 import { AsyncLocalStorage as ALS } from 'node:async_hooks';
 
@@ -131,12 +132,12 @@ async function onOwnConnection<T>(work: (db: postgres.Sql) => Promise<T>, env: E
 
 /** One client per request, opened on its first statement and closed once the response is ready. A Worker may not use a socket opened by another request, so a client is
  *  never shared across requests: each request gets its own store through `withRequestDb` (functions/api/_middleware.ts). */
-interface RequestDb { db?: postgres.Sql; demoDb?: postgres.Sql; closed: boolean }
+interface RequestDb { db?: postgres.Sql; demoDb?: postgres.Sql; closed: boolean; reads: ReadMeter }
 interface Store<T> { run<R>(store: T, fn: () => R): R; getStore(): T | undefined }
 const requestDb: Store<RequestDb> = new ALS();
 
 export async function withRequestDb<T>(fn: () => Promise<T>, waitUntil: (p: Promise<unknown>) => void): Promise<T> {
-  const store: RequestDb = { closed: false };
+  const store: RequestDb = { closed: false, reads: new ReadMeter() };
   try {
     return await requestDb.run(store, fn);
   } finally {
@@ -163,7 +164,7 @@ export function afterResponse(waitUntil: (p: Promise<unknown>) => void, work: ()
 /** The role `pos_app` has search_path = pos, so table names stay unqualified. In Demo mode each statement runs in a
  *  transaction of its own that puts demo_pos ahead of pos (SET LOCAL, which a pooled connection allows), so the same
  *  SQL reads real plus demo rows and writes only into the demo store (migration 0203). */
-async function query<T>(env: Env, sql: string, args: unknown[]): Promise<T[]> {
+async function send<T>(env: Env, sql: string, args: unknown[]): Promise<T[]> {
   const demo = inDemo();
   if (demo) sql = await demoSql(env, sql);
   if (env.TX) return (await env.TX.unsafe(numbered(sql), args as never[])) as unknown as T[];
@@ -179,6 +180,14 @@ async function query<T>(env: Env, sql: string, args: unknown[]): Promise<T[]> {
   const db = store.db ??= open(env, PER_REQUEST);
   return retryPoolFull(() => plainStatement<T>(db, sql, args, who));
 }
+
+async function query<T>(env: Env, sql: string, args: unknown[]): Promise<T[]> {
+  const rows = await send<T>(env, sql, args);
+  requestDb.getStore()?.reads.add(sql, rows);
+  return rows;
+}
+/** What the current request has read so far; undefined outside a request. */
+export const requestReads = (): ReadMeter | undefined => requestDb.getStore()?.reads;
 
 /* ------------------------------------------------------------------ *
  * Who is acting (migration 0473, the audit trail). The session middleware runs each signed-in request through
