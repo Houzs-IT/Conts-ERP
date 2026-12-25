@@ -22,9 +22,8 @@ SENTRY_ENVIRONMENT = "staging"
 # The Dream Crafter AI Connector (src/conts/mcp): the address it is given out at (this site's /api proxy reaches the
 # Worker). Its Allow screen is PUBLIC_APP_URL's.
 MCP_PUBLIC_URL = "https://theconts-scm.pages.dev"
-# report_wrong_answer (src/conts/mcp/wrong-answer.ts) files IT requests in the Houzs IT Hub. Off until IT sets both:
-# the hub address here (IT_HUB_URL = "https://support.houzscentury.com") and the secret IT_HUB_API_KEY (the CONTS hub
-# key Property OS uses; `wrangler secret put IT_HUB_API_KEY`). Without them the tool answers "IT must set the hub key".
+# report_wrong_answer (src/conts/mcp/wrong-answer.ts) files IT requests. Off until IT sets two secrets here, IT_HUB_URL and
+# IT_HUB_API_KEY (docs/DREAM-CRAFTER-AI-CONNECTOR.md). Without them the tool answers "IT must set the hub key".
 
 # conts-erp-pg-staging: the staging database as its admin role (caching off). The engine's own tables
 # have row level security on with no policies, so the rental app's pos_app role cannot stand in.

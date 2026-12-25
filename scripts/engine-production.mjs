@@ -9,6 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { settingsProblems } from './checks/engine-settings.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SECRETS = 'C:/dev/Conts-ERP-deploy';
@@ -52,12 +53,7 @@ function adminUrl() {
 /** The config must name only Conts's production things. Checked before anything is sent to Cloudflare. */
 function checkConfig({ needIds = true } = {}) {
   const t = fs.readFileSync(CONFIG, 'utf8');
-  const bad = [];
-  if (!new RegExp(`^name = "${WORKER}"$`, 'm').test(t)) bad.push(`the worker is not named ${WORKER}`);
-  for (const b of t.matchAll(/bucket_name = "([^"]+)"/g)) if (b[1] !== BUCKET) bad.push(`storage bucket ${b[1]} is not ${BUCKET}`);
-  if (/^\s*(route|routes|workers_dev\s*=\s*false|\[triggers\]|\[\[queues|\[\[services|\[\[d1_databases|\[\[analytics_engine|\[\[durable_objects|account_id)/m.test(t)) bad.push('it has routes, scheduled jobs, queues or another account, which this instance must not have');
-  if (!/AUTOCOUNT_SYNC_DISABLED = "true"/.test(t) || !/AUTOCOUNT_API_URL = "https:\/\/autocount\.invalid\/"/.test(t)) bad.push('AutoCount is not switched off');
-  if (/houzs(?!_OWNS_2990)/i.test(t.replace(/HOUZS_OWNS_2990/g, ''))) bad.push('it mentions Houzs');
+  const bad = settingsProblems(t);
   if (needIds && /FILL_/.test(t)) bad.push('the storage step has not filled in the ids yet (run: storage)');
   if (bad.length) stop(`engine/backend/wrangler.production.toml is not safe to use: ${bad.join('; ')}.`);
   return t;
