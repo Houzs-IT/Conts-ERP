@@ -34,3 +34,8 @@ export function useListMemory<T>(list: string, field: string, initial: T, accept
 export const isString = (v: unknown): v is string => typeof v === 'string';
 export const isBoolean = (v: unknown): v is boolean => typeof v === 'boolean';
 export const oneOf = <T extends string>(...options: readonly T[]) => (v: unknown): v is T => typeof v === 'string' && (options as readonly string[]).includes(v);
+
+/** Forget every list's remembered state (tests start each case clean). */
+export function forgetListMemory(): void {
+  try { sessionStorage.removeItem(LIST_MEMORY_KEY); } catch { /* no storage */ }
+}
