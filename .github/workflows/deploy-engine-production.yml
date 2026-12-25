@@ -1,6 +1,7 @@
 # Publishes the supply chain engine (engine/) to PRODUCTION from GitHub: by itself when a merge to main
 # changes it (owner, 14 Oct 2026: a merge that left the screens unpublished went unnoticed), or by hand.
-# A merge publishes only the part it changed: engine/backend is the server, engine/frontend the screens.
+# A merge publishes only the part it changed: engine/backend is the server, engine/frontend the screens. The server
+# goes first, and the screens go out only after it succeeded. Nothing is published unless engine-ci.yml passes.
 # Database updates are still applied by hand first (migrate-production.yml). Nothing publishes while any
 # migrations-pg file is pending on production: apply it, then run this workflow by hand.
 # Runs the same steps as `node scripts/engine-production.mjs deploy` / `screens` on the owner's machine,
@@ -27,7 +28,10 @@ on:
         options: [both, screens, server]
 concurrency: deploy-engine-production
 jobs:
+  tests:
+    uses: ./.github/workflows/engine-ci.yml
   deploy:
+    needs: tests
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -83,8 +87,6 @@ jobs:
         working-directory: engine/backend
       - name: Publish engine server
         if: steps.part.outputs.part == 'both' || steps.part.outputs.part == 'server'
-        # A token without Workers permission must not stop the screens from publishing; the run still shows red.
-        continue-on-error: true
         run: node scripts/engine-production.mjs deploy
       - name: Install and build engine screens
         if: steps.part.outputs.part == 'both' || steps.part.outputs.part == 'screens'
