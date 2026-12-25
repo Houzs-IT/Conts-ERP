@@ -119,24 +119,24 @@ describe("switches", () => {
     const r = await proposeChange(adapter(), caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "new" } });
     expect(r.ok).toBe(false);
     expect(String(r.value.refused)).toContain("Allow AI actions");
-    expect(String(r.value.refused)).toContain(MAIN_SWITCH);
+    expect(String(r.value.refused)).toContain("Settings > AI Connector");
   });
   test("module switch off -> propose refused, naming the switch", async () => {
     switches.delete(moduleSwitch("renovation"));
     const r = await proposeChange(adapter(), caller(ALICE), { action_id: "zz_note_patch", target: "ZZTEST1", changes: { note: "new" } });
     expect(r.ok).toBe(false);
-    expect(String(r.value.refused)).toContain("mcp.write.renovation");
+    expect(String(r.value.refused)).toContain('turn on "Renovation projects"');
   });
   test("high tier needs the high switch too", async () => {
     const r = await proposeChange(adapter(), caller(ALICE), { action_id: "zz_note_patch_high", target: "ZZTEST1", changes: { note: "new" } });
     expect(r.ok).toBe(false);
-    expect(String(r.value.refused)).toContain(HIGH_SWITCH);
+    expect(String(r.value.refused)).toContain('"High-risk changes"');
   });
   test("an excluded route is never proposed", async () => {
     switches.add(HIGH_SWITCH);
     const r = await proposeChange(adapter(), caller(ALICE), { action_id: "zz_login", changes: {} });
     expect(r.ok).toBe(false);
-    expect(String(r.value.refused)).toContain("never available");
+    expect(String(r.value.refused)).toContain("never done through the AI");
   });
 });
 

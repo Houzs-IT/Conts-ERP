@@ -272,9 +272,9 @@ describe("whole-set replace: every field sent", () => {
     const r = await proposeChange(adapter(), caller(ALICE), { action_id: "zz_settings_put", changes: { minSen: 200, seller: { tin: "ZZTEST-TIN" } } });
     expect(r.ok).toBe(false);
     expect(r.status).toBe(400);
-    expect(String(r.value.refused)).toContain("hodNotify");
-    expect(String(r.value.refused)).toContain("seller.city");
-    expect(String(r.value.refused)).not.toContain("mayEdit");
+    expect(String(r.value.refused)).toContain("HOD notify");
+    expect(String(r.value.refused)).toContain("Seller, City");
+    expect(String(r.value.refused)).not.toContain("May edit");
     expect(writes).toBe(0);
   });
   test("every field sent: the card shows each one, changed or kept, and the approval runs it", async () => {

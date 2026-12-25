@@ -50,11 +50,11 @@ describe("the card names people and lorries", () => {
   test("an id that is not on the list is refused: the route would save a blank name", async () => {
     const r = await card({ driver1Id: "zz-wrong" });
     expect(r.ok).toBe(false);
-    expect(!r.ok && r.error).toMatch(/No driver in use has the id zz-wrong.*nothing was proposed/);
+    expect(!r.ok && r.error).toMatch(/no such driver in use.*nothing was proposed/);
   });
   test("a list the person may not open: the id, and it says the name could not be read", async () => {
     const r = await card({ driver1Id: "zz-d1" }, {});
-    expect(r.ok && r.changes[0].after).toBe("zz-d1 (its name could not be read)");
+    expect(r.ok && r.changes[0].after).toBe("ID zz-d1 (its name could not be read)");
   });
   test("a crew changed by someone else meanwhile makes the proposal stale", async () => {
     const body = { driver1Id: "zz-d1" };
