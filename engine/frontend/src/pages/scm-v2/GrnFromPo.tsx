@@ -23,6 +23,7 @@
 // repointed to /scm/grns (the New GRN form + the append-to-GRN edit page).
 // ----------------------------------------------------------------------------
 
+import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { readScmHandoff, writeScmHandoff } from '../../lib/scmHandoffStorage';
@@ -448,17 +449,14 @@ export const GrnFromPo = () => {
         const locked = isRowLocked(r);
         const eff = effRemaining(r);
         return (
-          <input
-            type="number"
-            min={0}
-            max={eff}
-            value={on ? p!.qty : ''}
+          <NumberInput
+            sign="unsigned"
+            decimal={false}
+            value={on ? p!.qty : null}
             placeholder={String(eff)}
             disabled={locked}
-            /* Typing a qty auto-selects the row (no need to tick first). */
             onClick={(e) => e.stopPropagation()}
-            onChange={(e) =>
-              setQty(r.poItemId, Math.min(eff, Math.max(0, Number(e.target.value) || 0)))}
+            onValueChange={(n) => setQty(r.poItemId, Math.min(eff, Math.max(0, n ?? 0)))}
             style={{ ...FILTER_INPUT, width: 64, textAlign: 'right', ...(locked ? { cursor: 'not-allowed', background: 'var(--c-cream)' } : null) }}
           />
         );
