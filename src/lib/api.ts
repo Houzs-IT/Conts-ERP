@@ -258,9 +258,11 @@ export const api = {
  */
 export const CONFIRMATION_REQUIRED = 428;
 
-/** Shows a red "Not saved" message for a change the server refused. Used where a screen updates itself first and sends the change after. */
+/** Shows a red "Not saved" message for a change the server refused. Used where a screen updates itself first and sends the change after.
+ *  On a long form the field with the problem can be scrolled away, so its own sentence is said too. */
 export function notifyFailure(e: unknown) {
-  const message = errorMessage(e, 'Try again in a moment.');
+  const field = e instanceof ApiFailure ? Object.values(e.fields ?? {}).find(m => /[a-z]\.$/.test(m)) : undefined;
+  const message = [errorMessage(e, 'Try again in a moment.'), field].filter(Boolean).join(' ');
   window.dispatchEvent(new CustomEvent('conts:save-failed', { detail: message }));
 }
 
