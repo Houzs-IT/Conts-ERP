@@ -478,7 +478,7 @@ function StatementBreakdown({ statementId, source }: { statementId: string; sour
       <div className="px-5 py-4 flex items-center justify-between gap-3 flex-wrap [border-bottom:1px_solid_var(--color-line-soft)]">
         <span className="text-heading font-semibold tracking-[-0.01em]">Statement breakdown</span>
         <span className="text-meta text-muted-ink">
-          {monthLabel(data.period)} · {multi ? `${plural(data.units.length, 'unit')} · tap a unit to open` : data.unitsLabel}
+          {monthLabel(data.period)} · {multi ? plural(data.units.length, 'unit') : data.unitsLabel}
         </span>
       </div>
 

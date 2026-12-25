@@ -1030,6 +1030,8 @@ function AlertLine({ text }: { text: string | null }) {
   return text ? <span className={cx('max-w-full text-meta whitespace-pre-wrap [overflow-wrap:anywhere]', TONE.critical.text)}>{text}</span> : null;
 }
 
+const BARE_TYPES: ReadonlySet<ColumnType> = new Set(['date', 'datetime', 'money', 'number']);
+
 /** A phone card from the columns: at most four facts (who or what, the amount, the state, the date that matters; other
  *  columns fill a missing one), and the rest of the row's columns behind "Show all details". Nothing the table shows is
  *  left out, and an empty value is not written. */
@@ -1059,7 +1061,8 @@ function DefaultCard<R>({ columns, r }: { columns: Column<R>[]; r: R }) {
           {meta.map((c, i) => (
             <span key={c.key} className="inline-flex items-center gap-1 min-w-0 max-w-full">
               {i > 0 && <span aria-hidden>·</span>}
-              <span className="sr-only">{c.label}: </span>
+              {/* A bare date or figure does not say what it is, so those carry their column's name. */}
+              <span className={BARE_TYPES.has(typeOf(c)) ? 'flex-none' : 'sr-only'}>{c.label}: </span>
               <span className="min-w-0 overflow-hidden [&_*]:!text-meta">{face(c)}</span>
             </span>
           ))}

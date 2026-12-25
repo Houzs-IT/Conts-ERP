@@ -251,7 +251,7 @@ export default function SystemHealthPage() {
         )}
         footer={rows.length > 0 && (
           <div className="py-3 px-[22px] max-md:px-4 flex flex-wrap items-center justify-between gap-3 text-meta text-muted-ink [border-top:1px_solid_var(--color-line-soft)]">
-            <span>{count(rows.length)} of {count(feed.data?.total ?? rows.length)} in the last {range} loaded. Click a row to see what changed.</span>
+            <span>{count(rows.length)} of {count(feed.data?.total ?? rows.length)} in the last {range} loaded.</span>
             {rows.length < (feed.data?.total ?? 0) && limit < 1000 && <Button size="sm" variant="secondary" loading={feed.loading} onClick={() => setLimit(l => Math.min(1000, l + 200))}>Show more</Button>}
           </div>
         )} />
