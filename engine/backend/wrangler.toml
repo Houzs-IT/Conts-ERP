@@ -1,6 +1,5 @@
 # Conts's own instance of the supply chain engine (Houzs's server code, unchanged, at commit c20343f5).
-# Houzs's settings are kept beside this file as wrangler.houzs.toml for reference only: never deploy
-# with them. This file names only Conts resources. No scheduled jobs and no AutoCount: both would act
+# Houzs's settings are not kept in this repository. This file names only Conts resources. No scheduled jobs and no AutoCount: both would act
 # on Houzs's systems.
 name = "conts-scm-engine-staging"
 main = "src/index.ts"
