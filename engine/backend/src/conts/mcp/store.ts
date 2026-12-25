@@ -313,7 +313,7 @@ export async function userConnections(db: Db, userId: number): Promise<Connectio
     )
     .bind(userId, new Date().toISOString())
     .all<Record<string, unknown>>();
-  return (r.results ?? []).map((row) => ({
+  return r.results.map((row) => ({
     id: str(row, "id"), clientName: str(row, "client_name"), redirectUri: str(row, "redirect_uri"), connectedAt: str(row, "created_at"),
   }));
 }
