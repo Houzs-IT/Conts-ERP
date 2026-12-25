@@ -309,6 +309,12 @@ describe("what changes in Property OS reaches a supply chain screen already open
     expect(await (await signOut({ session: there, email: "zztest.other@zztest.invalid" })).json()).toEqual({ ok: true, ended: 0 });
   });
 
+  it("a session that cannot be marked is still a sign-on", async () => {
+    raw.exec("ALTER TABLE sessions DROP COLUMN sso_ref");
+    expect((await signOnAs(EMAIL, "a".repeat(64))).token).toBeTruthy();
+    expect(count("SELECT COUNT(*) AS n FROM sessions")).toBe(1);
+  });
+
   it("each message is taken only with its own mark", async () => {
     await signOnAs(EMAIL, "a".repeat(64));
     const claims = { email: EMAIL, exp: Date.now() + 45_000, people: [{ email: EMAIL, role: "operations_staff", access: LOWER }], session: "a".repeat(64) };

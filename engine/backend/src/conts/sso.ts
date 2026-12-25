@@ -251,7 +251,8 @@ app.post("/", async (c) => {
   // About a day, not the 7 days of a password session: a person Property OS switched off loses it within a day even
   // if the end-of-access message below never arrived (DC-02).
   const token = await createSession(c.env, userId, undefined, once ? SSO_ONE_READ_TTL_SECONDS : SSO_SESSION_TTL_SECONDS);
-  if (isSessionRef(a.session)) await markSession(c.env, token, a.session);
+  // Never a reason to refuse the sign-on: an unmarked session only outlives the sign-out by its own day.
+  if (isSessionRef(a.session)) await markSession(c.env, token, a.session).catch((e) => console.error("[conts-sso] marking the session failed:", e));
   routeTimer.lap("session");
   const sessionPass = once ? null : await mintSessionPass(c.env, token, Date.now(), userId);
   routeTimer.lap("pass");
