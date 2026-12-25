@@ -108,7 +108,7 @@ const errorOf = (b: unknown, status: number): string => {
 
 /** Actions are possible only with migration 0380 and the owner's switch on. Null: go ahead. */
 async function actionsBlocked(c: ToolCtx, target: string): Promise<Outcome | null> {
-  if (!(await mcpActionsReady(c.env))) return refuse('AI actions are not set up on this system yet (its database update, migration 0380, has not been applied).', 503, target, 'not set up');
+  if (!(await mcpActionsReady(c.env))) return refuse('AI actions are not set up on this system yet (IT still has a system update to do).', 503, target, 'not set up');
   if (!(await actionsEnabled(c.env))) return refuse(ACTIONS_OFF, 403, target, 'actions off');
   return null;
 }
@@ -148,7 +148,7 @@ async function proposeNamed(c: ToolCtx, kind: 'meeting' | 'email', payload: Meet
   const outside = outsideRecipients(kind, payload);
   const sw = outside.length ? await outsideSendRefusal(c.env, kind) : null;
   if (sw) return refuse(sw, 403, kind, 'switched off');
-  if (outside.length && !(await changeReady(c.env))) return refuse(`Not proposed: ${kind === 'email' ? 'an email' : 'an invitation'} to someone outside the company needs the in-app approval, which is not set up on this system yet (migration 0475). ${kind === 'email' ? 'Send it from Mail Center' : 'Book it on the Meetings page'} instead.`, 503, kind, 'not set up');
+  if (outside.length && !(await changeReady(c.env))) return refuse(`Not proposed: ${kind === 'email' ? 'an email' : 'an invitation'} to someone outside the company needs the in-app approval, which is not set up on this system yet. ${kind === 'email' ? 'Send it from Mail Center' : 'Book it on the Meetings page'} instead.`, 503, kind, 'not set up');
   const summary = outside.length ? `${summary0}\n\nOUTSIDE the company: ${outside.join(', ')}. ${OUTSIDE_APPROVAL_NOTE}` : summary0;
   const row = await createPendingAction(c.env, { tokenId: c.id.tokenId, userId: c.id.user.id, kind, payload, summary, tier: outside.length ? 'high' : undefined });
   if (outside.length) await auditNamed(c.env, c.id.user.id, c.id.user.fullName, 'ai_connector.proposed', row.id, { kind, outside, ...namedFacts(kind, payload) });
@@ -365,7 +365,7 @@ export function changeDeps(c: ToolCtx): ChangeDeps {
 const changeOutcome = (o: ChangeOutcome): Outcome => (o.ok ? done(o.body ?? {}, o.target) : refuse(o.message ?? 'Not done.', o.status, o.target, o.status === 403 ? 'action off' : o.status === 429 ? 'rate limited' : ''));
 
 async function proposeWriteTool(c: ToolCtx, name: 'propose_mail_reply' | 'propose_note', args: Record<string, unknown>): Promise<Outcome> {
-  if (!(await mcpActionsReady(c.env))) return refuse('AI actions are not set up on this system yet (its database update, migration 0380, has not been applied).', 503, name, 'not set up');
+  if (!(await mcpActionsReady(c.env))) return refuse('AI actions are not set up on this system yet (IT still has a system update to do).', 503, name, 'not set up');
   const o = await proposeWrite(writeDeps(c), name, args);
   return o.ok ? done(o.body, o.target) : refuse(o.message, o.status, o.target);
 }

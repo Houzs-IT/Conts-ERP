@@ -195,7 +195,7 @@ describe("acHeadline — the owner's question, answered in one line", () => {
   });
 
   it("distinguishes an empty queue from a healthy one", () => {
-    expect(acHeadline(payload()).text).toContain("nothing has ever been queued");
+    expect(acHeadline(payload()).text).toContain("nothing has ever been sent");
   });
 
   it("counts the not-accepted and held-back together as one plain line", () => {
@@ -270,11 +270,11 @@ describe("acHeadline — the owner's question, answered in one line", () => {
     expect(h.text).toContain("need your attention");
   });
 
-  /* The empty-queue line is a claim too: "nothing has ever been queued" is a
+  /* The empty-queue line is a claim too: "nothing has ever been sent" is a
      fact about the world, and a scan that stopped early cannot establish it. */
   it("does not report an unfinished count as an empty queue", () => {
     const h = acHeadline(payload({ counts_complete: false }));
-    expect(h.text).not.toContain("nothing has ever been queued");
+    expect(h.text).not.toContain("nothing has ever been sent");
   });
 });
 

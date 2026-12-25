@@ -244,7 +244,7 @@ describe("what Test connection says it found", () => {
 
   it("says which field is empty rather than blaming the portal", () => {
     expect(vpProbeNote({ ok: false, status: 0, body: "", reason: "not_configured" }).text)
-      .toMatch(/receiver address or the API key/i);
+      .toMatch(/receiver address or the access key/i);
   });
 
   it("names an HTTP failure it has no specific advice for", () => {

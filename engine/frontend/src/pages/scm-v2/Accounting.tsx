@@ -410,7 +410,7 @@ export const UnbookedPaymentsCard = ({ p }: { p: UnbookedPayments }) => {
         {!clean && (
           <button type="button" onClick={() => dry.mutate()} disabled={dry.isPending}
             style={{ marginLeft: 'auto', border: `1px solid ${bad}`, color: bad, background: 'none', borderRadius: 6, padding: '2px 10px', cursor: 'pointer', fontSize: 'var(--fs-12)', fontWeight: 600 }}>
-            {dry.isPending ? 'Asking the gate…' : 'Why? (dry run)'}
+            {dry.isPending ? 'Asking the gate…' : 'Why? (check only, nothing changes)'}
           </button>
         )}
       </div>
@@ -428,7 +428,7 @@ export const UnbookedPaymentsCard = ({ p }: { p: UnbookedPayments }) => {
             + 'Anything earlier is history that was deliberately left unbooked.'}
       </div>
 
-      {dry.isError && <div style={{ fontSize: 'var(--fs-13)', color: bad }}>The dry run could not run: {dry.error instanceof Error ? dry.error.message : String(dry.error)}</div>}
+      {dry.isError && <div style={{ fontSize: 'var(--fs-13)', color: bad }}>The check could not run: {dry.error instanceof Error ? dry.error.message : String(dry.error)}</div>}
       {dry.data && <DryRunResult r={dry.data} />}
       {bookable && !book.data && (
         <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'center' }}>

@@ -59,7 +59,7 @@ export function OwnerDetails({ owner, ready, canEdit, onSaved }: { owner: Owner;
         </div>
         <span className="text-caption text-muted-ink">
           The IC / passport number shows only its last four characters; showing it in full is recorded in the history.
-          {!ready && ' Mailing address and an alternate contact can be recorded here once the database update for them is applied.'}
+          {!ready && ' Mailing address and an alternate contact can be recorded here once IT has done the system update.'}
         </span>
       </div>
       {editing && <EditDetails owner={owner} ready={ready} onClose={() => setEditing(false)} onSaved={() => { reset(); setEditing(false); onSaved?.(); }} />}

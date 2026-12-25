@@ -399,7 +399,7 @@ export function Trips() {
       if (!r.configured) {
         notify({
           title: 'Route optimisation is off',
-          body: 'GOOGLE_MAPS_API_KEY is not set, so nothing was sent to Google (and nothing was billed). Set it to enable routing.',
+          body: 'The Google Maps key is not set up, so nothing was sent to Google (and nothing was billed). Ask IT to add it.',
         });
         return;
       }
@@ -723,7 +723,7 @@ export function Trips() {
                         return (
                           <span className="text-[11.5px] text-ink-secondary">
                             Last seen {secs == null ? '—' : secs < 60 ? `${secs}s ago` : `${Math.round(secs / 60)} min ago`}
-                            {secs != null && secs > 90 && ' · stale'}
+                            {secs != null && secs > 90 && ' · old'}
                           </span>
                         );
                       })()}
@@ -732,7 +732,7 @@ export function Trips() {
                       <LiveTripMap apiKey={mapsKey} markers={liveMarkers} />
                     ) : (
                       <div className="flex h-[120px] items-center justify-center rounded-lg border border-dashed border-border bg-surface-dim px-4 text-center text-[12px] text-ink-muted">
-                        Set VITE_GOOGLE_MAPS_API_KEY to show the live driver map. The last-seen time above still updates.
+                        The live driver map is not switched on yet. Ask IT to add the Google Maps key. The last-seen time above still updates.
                       </div>
                     )}
                   </div>

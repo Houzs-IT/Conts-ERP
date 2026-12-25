@@ -86,7 +86,7 @@ const AsOfView = ({ asOf, category, search }: { asOf: string; category: string; 
      THOSE, so every figure on screen adds up to the list under it. */
   const [shown, setShown] = useState<AsOfRow[] | null>(null);
   if (q.isLoading) return <div style={soft}>Replaying {asOf}…</div>;
-  if (q.isError || !q.data) return <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)' }}>The {asOf} snapshot did not load. Pick the date again to retry.</div>;
+  if (q.isError || !q.data) return <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)' }}>The {asOf} stock picture did not load. Pick the date again to try again.</div>;
 
   const needle = search.trim().toLowerCase();
   const rows = q.data.rows

@@ -110,7 +110,7 @@ function CategoryDrawer({ draft, onClose, onSave, onDelete }: { draft: Draft; on
       </div>
       <div className="px-6 pb-5 overflow-y-auto grow">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <Field label="Id (slug)" placeholder="e.g. sofa" value={f.id} onChange={set('id')} disabled={!draft.isNew} help={draft.isNew ? undefined : 'Id is fixed once created.'} />
+          <Field label="Short code" placeholder="e.g. sofa" value={f.id} onChange={set('id')} disabled={!draft.isNew} help={draft.isNew ? undefined : 'The short code cannot be changed later.'} />
           <NumberInput label="Sort order" grouping={false} allowNegative value={sortOrder} onChange={setSortOrder} />
           <Field label="Label" placeholder="e.g. Sofa" value={f.label} onChange={set('label')} />
           <Field label="Icon name" placeholder="lucide icon, e.g. sofa" value={f.icon} onChange={set('icon')} />
@@ -120,7 +120,7 @@ function CategoryDrawer({ draft, onClose, onSave, onDelete }: { draft: Draft; on
             <select value={f.tbc ? '1' : '0'} onChange={e => setF(s => ({ ...s, tbc: e.target.value === '1' }))}
               className="h-10 w-full box-border px-3 py-0 font-sans text-[14px] text-ink bg-card border border-solid border-line rounded-control outline-none cursor-pointer">
               <option value="0">Confirmed</option>
-              <option value="1">To confirm (placeholder)</option>
+              <option value="1">To be confirmed later</option>
             </select>
           </div>
         </div>

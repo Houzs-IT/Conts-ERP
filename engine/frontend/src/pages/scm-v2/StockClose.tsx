@@ -66,7 +66,7 @@ export const StockCloseTab = () => {
   const [month, setMonth] = useState('');
 
   if (q.isLoading) return <div style={softText}>Loading…</div>;
-  if (q.isError || !q.data) return <div style={softText}>Month-end status did not load. Refresh to retry.</div>;
+  if (q.isError || !q.data) return <div style={softText}>Month-end status did not load. Refresh to try again.</div>;
 
   const chosenMonth = month || q.data.defaultMonth;
 

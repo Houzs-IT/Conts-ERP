@@ -69,7 +69,7 @@ describe('the Collection tab', () => {
     fireEvent.click(screen.getByLabelText('Show the orders of Scarlett Chong Kar Yin'));
     expect(screen.getByText('SO-1')).toBeTruthy();
     expect(screen.getByText('SO-2')).toBeTruthy();
-    fireEvent.click(screen.getByLabelText('Only orders below the threshold'));
+    fireEvent.click(screen.getByLabelText('Only orders below the limit'));
     expect(screen.getByText('SO-1')).toBeTruthy();
     expect(screen.queryByText('SO-2')).toBeNull();
   });
@@ -92,7 +92,7 @@ describe('the Collection tab', () => {
 
   test('the threshold travels to the server and the export writes the open view', () => {
     render(<CollectionTab />);
-    fireEvent.change(screen.getByLabelText('Deposit threshold percent'), { target: { value: '60' } });
+    fireEvent.change(screen.getByLabelText('Deposit limit percent'), { target: { value: '60' } });
     expect(lastPath.value).toMatch(/\|60\|$/);
     const csv = collectionCsv(report, 'deposit', true);
     expect(csv.split('\n')[0]).toBe('"Salesman","Orders","Order value","Deposit","Deposit %","Below 50%"');

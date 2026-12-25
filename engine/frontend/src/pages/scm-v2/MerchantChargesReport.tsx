@@ -126,7 +126,7 @@ export const MerchantChargesTab = () => {
       </div>
 
       {q.isLoading && <div style={soft}>Working the months out…</div>}
-      {q.isError && <div style={{ fontSize: 'var(--fs-13)', color: danger }}>The report did not load — adjust the months to retry.</div>}
+      {q.isError && <div style={{ fontSize: 'var(--fs-13)', color: danger }}>The report did not load — adjust the months to try again.</div>}
       {r && r.months.length === 0 && <div style={soft}>No merchant report and no keyed payment in these months.</div>}
       {r && r.months.length > 0 && (
         <div style={{ ...card, padding: 0, overflowX: 'auto' }}>

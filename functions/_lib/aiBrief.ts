@@ -16,7 +16,7 @@ export async function briefGate(request: Request, env: Env, needAllowed: boolean
   const gate = await connectorGate(request, env, false);
   if (gate.response) return { response: gate.response };
   const { session } = gate;
-  if (!(await proactiveReady(env))) return { response: fail('NOT_CONFIGURED', 'The morning brief is not set up on this system yet: its database update (migration 0397) has not been applied.', 503) };
+  if (!(await proactiveReady(env))) return { response: fail('NOT_CONFIGURED', 'The morning brief is not set up on this system yet: IT still has a system update to do.', 503) };
   const allowed = await hasMcpAccess(env, { id: session.userId, role: session.role });
   if (needAllowed && !allowed) return { response: fail('FORBIDDEN', 'The AI Connector is not turned on for your account. Request access first.', 403) };
   return { person: { session, userId: session.userId, allowed } };

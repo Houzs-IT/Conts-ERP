@@ -16,7 +16,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!session.manage) return fail('FORBIDDEN', 'Only management, finance and operations managers can change the contract types.', 403);
-  if (!(await contractTypesReady(env))) return fail('NOT_READY', 'The contract types cannot be changed on this database yet.', 409);
+  if (!(await contractTypesReady(env))) return fail('NOT_READY', 'The contract types cannot be changed on this system yet.', 409);
 
   const code = decodeURIComponent(String(params.code));
   const cur = await one<TypeRecord>(env, 'SELECT * FROM contract_types WHERE code = ?', code);

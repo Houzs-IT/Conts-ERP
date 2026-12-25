@@ -109,7 +109,7 @@ export function ScanGrnModal({ onClose }: { onClose: () => void }) {
         setFiles([]); // ready for the next delivery order
       }
     } catch {
-      setError('The delivery order could not be queued. Please try again.');
+      setError('The delivery order could not be sent for reading. Please try again.');
     } finally {
       setSubmitting(false);
     }

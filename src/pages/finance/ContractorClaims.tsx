@@ -72,7 +72,7 @@ export default function ContractorClaims() {
   ], []);
 
   if (data && !data.ready) {
-    return <Card><EmptyState bare title="Contractor claims are not set up on this database yet." body="They need a database update (migration 0108). Bills are on the Bills tab." /></Card>;
+    return <Card><EmptyState bare title="Contractor claims are not set up on this system yet." body="Ask IT to finish the system update. Bills are on the Bills tab." /></Card>;
   }
 
   const spec: ConfirmSpec | null = !confirm ? null : confirm.to === 'paid' ? {

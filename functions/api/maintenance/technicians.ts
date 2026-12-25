@@ -22,7 +22,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   const q = new URL(request.url).searchParams;
   if (!(await hasTechnicianList(env))) {
-    if (q.get('all') === '1') return fail('NOT_MIGRATED', 'The technician list needs a database update (migration 0144) that has not been applied yet.', 503);
+    if (q.get('all') === '1') return fail('NOT_MIGRATED', 'The technician list needs a system update from IT.', 503);
     return json({ data: await namesBeforeTheList(env) });
   }
 
@@ -78,7 +78,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!mayWork(session, MANAGE)) return fail('FORBIDDEN', 'Only operations can change the technician list.', 403);
-  if (!(await hasTechnicianList(env))) return fail('NOT_MIGRATED', 'The technician list needs a database update (migration 0144) that has not been applied yet.', 503);
+  if (!(await hasTechnicianList(env))) return fail('NOT_MIGRATED', 'The technician list needs a system update from IT.', 503);
 
   const b = await request.json<Record<string, unknown>>().catch(() => null);
   const name = typeof b?.name === 'string' ? b.name.trim().slice(0, 80) : '';

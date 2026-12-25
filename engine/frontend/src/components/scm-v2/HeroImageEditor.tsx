@@ -458,7 +458,7 @@ export function HeroImageEditor({
               <ImageUp size={18} />
             </div>
             <div className="mt-2 text-[13.5px] font-bold text-ink">
-              Category hero not yet wired
+              Category picture is not switched on yet
             </div>
             <p className="mt-1 max-w-[360px] text-[11.5px] leading-relaxed text-ink-muted">
               Needs <span className="font-money text-accent">PUBLIC_ASSETS</span> R2

@@ -223,13 +223,13 @@ export function Overview() {
           <div className="rounded-xl border border-border bg-surface p-4 shadow-stone sm:p-5">
             <h2 className="mb-3 text-[15px] font-bold text-ink">Sales pipeline</h2>
             <div className="rounded-lg border border-dashed border-border bg-surface-2 px-4 py-6 text-center text-[12px] text-ink-muted">
-              No data yet — shows once the pipeline API is wired.
+              No data yet — shows once the pipeline figures are switched on.
             </div>
           </div>
           <div className="rounded-xl border border-primary/30 bg-primary-soft p-4 shadow-stone sm:p-5">
             <div className="font-mono text-[10px] font-bold uppercase tracking-brand text-primary-ink">P&amp;L This Month</div>
             <div className="mt-1.5 font-display text-[30px] font-extrabold leading-none text-primary-ink">—</div>
-            <div className="mt-1.5 text-[11px] text-primary-ink/70">Shows once the finance API is wired</div>
+            <div className="mt-1.5 text-[11px] text-primary-ink/70">Shows once the finance figures are switched on</div>
           </div>
         </div>
       </div>

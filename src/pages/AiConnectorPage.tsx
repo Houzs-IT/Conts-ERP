@@ -37,6 +37,8 @@ type Overview = {
 type LeakRow = { path: string; outcome: 'opened' | 'refused' | 'error'; status: number; hidden: string[]; sensitive: string[] };
 
 const when = (iso: string | null | undefined) => (iso ? dateTimeShort(iso) : '-');
+/** A lookup's name as the AI app shows it, never its code name. */
+const toolName = (name: string, tools: Overview['tools']) => (tools?.find(t => t.name === name)?.title ?? name.charAt(0).toUpperCase() + name.slice(1).replace(/_/g, ' ')).replace(/ \(quick answer\)$/, '');
 const ROW = 'flex flex-wrap items-center justify-between gap-3 py-3 border-0 border-t border-solid border-line first:border-t-0';
 
 function ConnectorUrl({ url }: { url: string }) {
@@ -254,7 +256,7 @@ function AdminView({ ov, reload }: { ov: Overview; reload: () => void }) {
               {ov.noGuide.map(g => (
                 <li key={`${g.tool}:${g.question}`} className={ROW}>
                   <span className="min-w-0 break-words text-copy text-ink">{g.question}</span>
-                  <span className="shrink-0 text-meta text-muted-ink">{g.tool} · {g.count}x · {when(g.lastAt)}</span>
+                  <span className="shrink-0 text-meta text-muted-ink">{toolName(g.tool, ov.tools)} · {g.count}x · {when(g.lastAt)}</span>
                 </li>
               ))}
             </ul>
@@ -274,7 +276,7 @@ function AdminView({ ov, reload }: { ov: Overview; reload: () => void }) {
                   <tr key={k.id} className="border-0 border-t border-solid border-line align-top">
                     <td className="py-2 pr-3 whitespace-nowrap text-muted-ink tabular-nums">{when(k.at)}</td>
                     <td className="py-2 pr-3">{k.name} <span className="text-muted-ink">· {k.app}</span></td>
-                    <td className="py-2 pr-3 font-mono text-[12px] break-all">{k.tool}{k.target ? ` ${k.target}` : ''}</td>
+                    <td className="py-2 pr-3 break-words">{toolName(k.tool, ov.tools)}{k.target ? <span className="text-muted-ink"> · {k.target}</span> : null}</td>
                     <td className={k.ok ? 'py-2 text-success' : 'py-2 text-danger'}>{k.ok ? 'OK' : k.note || 'Refused'}</td>
                   </tr>
                 ))}

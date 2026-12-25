@@ -61,7 +61,7 @@ export function MaintenanceJobList() {
   if (data && !data.ready) {
     return (
       <section className="bg-card rounded-card border border-solid border-line-soft p-4 sm:p-5 max-w-[760px] text-meta text-muted-ink">
-        The job list arrives with a database update (migration 0459) that is not applied yet.
+        The job list is not switched on yet. Ask IT to finish the system update.
       </section>
     );
   }

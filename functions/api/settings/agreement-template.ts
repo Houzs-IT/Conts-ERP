@@ -24,7 +24,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (session.role !== 'management') return fail('FORBIDDEN', 'Only management can change the agreement template.', 403);
-  if (!(await templatesReady(env))) return fail('NOT_READY', 'The agreement template needs the latest database update.', 501);
+  if (!(await templatesReady(env))) return fail('NOT_READY', 'The agreement template needs the latest system update from IT.', 501);
   const b = await request.json<{ title?: string; body?: string }>().catch(() => null);
   const fields: Record<string, string> = {};
   const title = typeof b?.title === 'string' ? b.title.trim() : '', body = typeof b?.body === 'string' ? b.body.replace(/\r\n/g, '\n').trim() : '';

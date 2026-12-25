@@ -64,14 +64,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!maySetCleaningPrices(session)) return fail('FORBIDDEN', 'Setting cleaning prices is not in your access.', 403);
-  if (!(await hasServicePrices(env))) return fail('NOT_CONFIGURED', 'Service prices need a database update (migration 0127) that is not applied yet.', 501);
+  if (!(await hasServicePrices(env))) return fail('NOT_CONFIGURED', 'Service prices need a system update from IT.', 501);
   const [{ basic, deep }, mode] = await Promise.all([cleaningItems(env), bedPricingMode(env)]);
   if (mode !== 'count' || !basic?.by_bed || !deep?.by_bed) return fail('CONFLICT', 'Cleaning is not priced by number of beds, so this table is not in use.', 409);
   const set = checkCleanTable(await request.json<any>().catch(() => null), bedCountRows().keys);
   if ('error' in set) return fail('VALIDATION', set.error.message, 422, { [set.error.field]: set.error.message });
   const guestPrices = await hasGuestPrices(env);
   if (!guestPrices && [...set.basic, ...set.deep].some(r => r.guestPrice != null)) {
-    return fail('NOT_CONFIGURED', 'Guest prices need a database update (migration 0257) that is not applied yet.', 501);
+    return fail('NOT_CONFIGURED', 'Guest prices need a system update from IT.', 501);
   }
   const rows = (list: typeof set.basic) => list.map(r => (guestPrices ? r : { layout: r.layout, ownerPrice: r.ownerPrice, internalCost: r.internalCost }));
   await writePriceSets(env, [

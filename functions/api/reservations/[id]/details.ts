@@ -38,7 +38,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
   if (b.selfCheckIn !== undefined) {
     if (typeof b.selfCheckIn !== 'boolean') return fail('VALIDATION', 'Say whether the guest checks in by themselves.', 422, { selfCheckIn: 'Yes or no.' });
-    if (!(await hasPassKeyJobs(env))) return fail('CONFLICT', 'Pass key jobs are not set up on this database yet.', 409);
+    if (!(await hasPassKeyJobs(env))) return fail('CONFLICT', 'Pass key jobs are not set up on this system yet.', 409);
     const current = await one<{ self_check_in: boolean }>(env, 'SELECT self_check_in FROM reservations WHERE id = ?', id);
     if (current?.self_check_in !== b.selfCheckIn) { set.push('self_check_in = ?'); args.push(b.selfCheckIn); before.selfCheckIn = current?.self_check_in ?? false; after.selfCheckIn = b.selfCheckIn; }
   }

@@ -698,7 +698,7 @@ function EditMailboxPanel({
         </label>
         <div className="text-[10px] text-ink-muted">
           Inactive mailboxes stop receiving + sending and disappear from members'
-          scope. No hard delete.
+          lists. Nothing is deleted.
         </div>
       </PanelSection>
     </Panel>

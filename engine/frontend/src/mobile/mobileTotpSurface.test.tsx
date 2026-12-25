@@ -188,7 +188,7 @@ describe("MobileProfile — the phone can manage two-factor authentication", () 
     wrap();
     await openSecurity(user);
 
-    await user.click(await screen.findByRole("button", { name: /enable 2fa/i }));
+    await user.click(await screen.findByRole("button", { name: /turn on two-step sign-in/i }));
     // The setup key has to be readable — it is how the authenticator is seeded.
     expect(await screen.findByText("JBSWY3DPEHPK3PXP")).toBeTruthy();
 
@@ -214,7 +214,7 @@ describe("MobileProfile — the phone can manage two-factor authentication", () 
     wrap();
     await openSecurity(user);
 
-    await user.click(await screen.findByRole("button", { name: /enable 2fa/i }));
+    await user.click(await screen.findByRole("button", { name: /turn on two-step sign-in/i }));
     await screen.findByText("JBSWY3DPEHPK3PXP");
     await user.type(await screen.findByLabelText(/6-digit code/i), "654321");
     await user.click(await screen.findByRole("button", { name: /^enable$/i }));

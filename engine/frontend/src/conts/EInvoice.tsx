@@ -204,7 +204,7 @@ export function EInvoice() {
           columns={COLUMNS}
           rows={outbox.data ? outbox.data.rows : null}
           loading={outbox.isLoading}
-          error={outbox.isError ? "The outbox did not load." : null}
+          error={outbox.isError ? "The sending list did not load." : null}
           emptyLabel="No renovation invoices or credit notes prepared yet."
           getRowKey={(r) => r.id}
           onRowClick={(r) => setOpenRow(r.id)}

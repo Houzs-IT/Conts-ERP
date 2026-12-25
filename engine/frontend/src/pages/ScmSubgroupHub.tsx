@@ -157,7 +157,7 @@ export function ScmSubgroupHub({
       />
       {cards.length === 0 ? (
         <div className="rounded-lg border border-border bg-surface p-8 text-center text-[12px] text-ink-muted shadow-stone">
-          You don't have access to any {group.label.toLowerCase()} modules yet.
+          You cannot open {group.label}. Ask your manager or an administrator for access.
         </div>
       ) : (
         <HubGrid cards={cards} />

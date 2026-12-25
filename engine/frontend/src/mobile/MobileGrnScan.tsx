@@ -83,7 +83,7 @@ export function MobileGrnScan({ onBack }: { onBack: () => void }) {
         setFiles([]);
       }
     } catch {
-      setError("The delivery order could not be queued. Please try again.");
+      setError("The delivery order could not be sent for reading. Please try again.");
     } finally {
       setSubmitting(false);
     }

@@ -226,6 +226,7 @@ export function proposeMeeting(args: Record<string, unknown>, dir: MeetingDirect
     `With: ${who.length ? who.join(', ') : 'nobody else (just you)'}`,
     notes ? `Notes: ${notes}` : '',
     'Everyone invited gets the Meetings notice and email, as when you book on the Meetings page. The meeting is booked in your name.',
+    'Nothing is booked yet. To book it, say yes here.',
   ].filter(Boolean).join('\n');
   return { ok: true, payload, summary, target: `meeting: "${title.slice(0, 80)}" ${mytLabel(start)}` };
 }
@@ -288,6 +289,7 @@ export function proposeEmail(args: Record<string, unknown>, defaultFrom: string)
     text,
     '',
     'It leaves the company once sent and cannot be called back. Mail Center sends it only if you may send from that mailbox; it is kept in the mailbox\'s Sent history.',
+    'Nothing is sent yet. To send it, say yes here.',
   ].filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== '')).join('\n');
   const more = mail.to.length + mail.cc.length - 1;
   return { ok: true, payload: mail, summary, target: `email: to ${mail.to[0]}${more > 0 ? ` +${more}` : ''}, "${subject.slice(0, 60)}"` };

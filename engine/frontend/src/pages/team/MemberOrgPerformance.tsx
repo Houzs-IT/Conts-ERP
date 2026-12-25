@@ -407,8 +407,8 @@ function AttainmentHero({
     if (status === "not-configured" || !perf) {
       return (
         <DarkNotConfigured
-          title="Attainment not yet wired"
-          message="Needs GET /api/sales/team-perf/:userId — see BACKEND-CHECKLIST · C2."
+          title="Attainment is not switched on yet"
+          message="Team figures are not switched on yet."
           onRetry={onRetry}
           onOpenSetup={onOpenSetup}
         />
@@ -601,9 +601,9 @@ function MonthlySalesCard({
           <div className="mx-auto mt-3 flex h-10 w-10 items-center justify-center rounded-[10px] border border-amber-300 bg-warning-bg text-warning-text">
             <TrendingUp size={18} />
           </div>
-          <div className="mt-2 text-[13px] font-bold text-ink">Chart not yet wired</div>
+          <div className="mt-2 text-[13px] font-bold text-ink">This chart is not switched on yet</div>
           <p className="mx-auto mt-1 max-w-[260px] text-[11.5px] text-ink-muted">
-            Needs <span className="font-money">GET /api/sales/by-rep/:userId</span> — see
+            Needs <span className="font-money">Figures not switched on yet</span> — see
             C2.
           </p>
           <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
@@ -725,12 +725,11 @@ function LeaderboardCard({
             <Users size={18} />
           </div>
           <div className="mt-2 text-[13px] font-bold text-ink">
-            Leaderboard not yet wired
+            Team ranking is not switched on yet
           </div>
           <p className="mx-auto mt-1 max-w-[260px] text-[11.5px] text-ink-muted">
-            Needs <span className="font-money">GET /api/sales/team-leaderboard</span> —
-            see C2.
-          </p>
+            Ask IT if you need it.
+            </p>
           <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
             <Button variant="primary" onClick={onOpenSetup}>
               Setup notes

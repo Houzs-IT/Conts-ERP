@@ -144,7 +144,7 @@ test('owner 22 Dec 2026: accounts, access, PINs, bank details and money are OPEN
   const tierOf = (m, p) => C.CATALOG.find(e => e.method === m && e.path === p)?.tier;
   // Opened: each is high, so it is never done from the chat and waits for the person's own Approve in the ERP.
   for (const [m, p] of [
-    ['POST', '/api/users/:id/reset-link'], ['POST', '/api/users/:id/resend-invite'], ['PUT', '/api/users/org-chart'],
+    ['POST', '/api/users/:id/resend-invite'], ['PUT', '/api/users/org-chart'],
     ['PUT', '/api/maintenance/approval-rules'],
     ['POST', '/api/departments'], ['DELETE', '/api/departments/:id'],
     ['POST', '/api/access-credentials'], ['PATCH', '/api/access-credentials/:id'],
@@ -212,7 +212,7 @@ test('owner 22 Dec 2026: accounts, access, PINs, bank details and money are OPEN
 
 test('round 2, item B: values in full, a value too large or binary refused with the reason', async () => {
   assert.equal(C.valueRefusal({ note: 'x'.repeat(C.MAX_VALUE_CHARS) }), null);
-  assert.match(C.valueRefusal({ note: 'x'.repeat(C.MAX_VALUE_CHARS + 1) }), /note is 4001 characters long: over the 4000/);
+  assert.match(C.valueRefusal({ note: 'x'.repeat(C.MAX_VALUE_CHARS + 1) }), /Note is 4001 characters long: over the 4000/);
   assert.match(C.valueRefusal({ note: 'ZZTEST\u0000bin' }), /hidden or control character \(U\+0000\)/);
   assert.equal(C.MAX_VALUE_CHARS, 4000);
   const long = 'ZZTEST reason '.repeat(60); // 840 characters: was cut at 200
@@ -223,7 +223,7 @@ test('round 2, item B: values in full, a value too large or binary refused with 
   assert.doesNotMatch(p.body.summary, /…/);
   const big = await propose(erp().deps, { state: 'cancelled', reason: 'y'.repeat(4001) });
   assert.equal(big.ok, false);
-  assert.match(big.message, /Not proposed: reason is 4001 characters long/);
+  assert.match(big.message, /Not proposed: Reason is 4001 characters long/);
 });
 
 test('the fence admits exactly the entry the permit names, its address, its body keys and query keys', () => {
@@ -338,7 +338,7 @@ test('normal: propose writes nothing; confirm runs once; a second confirm is ref
   const p = await propose(deps, { state: 'checked_in' });
   assert.equal(p.ok, true);
   assert.equal(p.body.tier, 'normal');
-  assert.match(p.body.summary, /state: confirmed -> checked_in/);
+  assert.match(p.body.summary, /Status: Confirmed -> Checked in/);
   assert.equal(st.writes.length, 0, 'propose writes no business data');
   assert.equal(st.reservations['ZZTEST-R1'].state, 'confirmed');
   const c = await X.confirmChange(deps, p.body.confirmationId);
@@ -400,7 +400,7 @@ test('another company\'s record and a person without the permission are refused'
 test('fields the entry does not take are refused at propose', async () => {
   const r = await propose(erp().deps, { state: 'checked_in', checkOut: '2026-12-31' });
   assert.equal(r.ok, false);
-  assert.match(r.message, /only these fields: state, status, reason/);
+  assert.match(r.message, /cannot take \(Checkout date\)\. It can change: Status, Reason\./);
   const ex = await X.proposeChange(erp().deps, { action_id: 'supply_chain_engine_session' });
   assert.equal(ex.ok, false);
   assert.match(ex.message, /Not available through the AI Connector/);
@@ -420,7 +420,7 @@ test('high (round 2, item A): confirm in the chat writes nothing, returns no sec
   assert.equal(st.writes.length, 0, 'nothing written');
   assert.equal(st.reservations['ZZTEST-R1'].state, 'confirmed');
   const reply = JSON.stringify([p, c]);
-  assert.doesNotMatch(reply, /phrase|second_confirmation|CANCEL RESERVATION/i, 'no code or phrase ever reaches the model');
+  assert.doesNotMatch(reply, /phrase|second_confirmation|CANCEL_RESERVATION|CANCEL RESERVATION/, 'no code or phrase ever reaches the model');
   assert.equal(Object.keys(c.body).sort().join(), 'awaitingApproval,done,expiresAt,message');
   const again = await X.confirmChange(deps, p.body.confirmationId);
   assert.equal(again.ok, false, 'confirming again in the chat does nothing more');
@@ -763,7 +763,7 @@ test('independent review item 4: hidden, direction and control characters are re
   assert.match(C.valueRefusal({ ['a\u202Eb']: 'x' }) ?? '', /hidden/, 'in a field name too');
   // Emails, invitations and replies: the same, and the one-line fields carry no line break.
   assert.equal(C.payloadTextRefusal({ to: ['a@theconts.com'], subject: 'ZZTEST', text: 'Hi\nthere' }), null);
-  assert.match(C.payloadTextRefusal({ to: ['a@theconts.com'], subject: 'ZZTEST\nApproved: yes', text: 'Hi' }) ?? '', /subject must be on one line/);
+  assert.match(C.payloadTextRefusal({ to: ['a@theconts.com'], subject: 'ZZTEST\nApproved: yes', text: 'Hi' }) ?? '', /Subject must be on one line/);
   assert.match(C.payloadTextRefusal({ guestEmails: ['a@theconts.com\u200B'] }) ?? '', /hidden/);
   assert.match(C.payloadTextRefusal({ title: 'ZZTEST', notes: 'ok\u2028Approve' }) ?? '', /hidden/);
 });
@@ -776,7 +776,7 @@ test('independent review item 4: the approval card is built from the stored fiel
   assert.match(page, /<pre /, 'values in their own preformatted, bordered block');
   assert.match(page, /\{!a\.unsafe && \(/, 'an unsafe row has no Approve button');
   assert.match(page, /disabled=\{!!busy \|\| !!notReady\}/, 'Approve waits for the password, PIN or code to fit');
-  assert.match(page, /This takes away: \{a\.removal\.takes\}/, 'a removal says what it takes away');
+  assert.match(page, /'This takes away' [\s\S]{0,120}\{a\.removal\.takes\}/, 'a removal says what it takes away');
   assert.match(page, /onClick=\{\(\) => void decide\(a, 'reject'\)\}>Reject/, 'Reject is always there');
   // The DELETE card and the change rows (stand-alone helpers of the list API).
   const { changeFields, namedMessage } = await import('../../functions/api/ai-connector/approvals/index.ts');
@@ -1030,7 +1030,8 @@ test('security review (14 Dec 2026): where a connector request may land, on the 
     ['POST', '/api/auth/login'], ['PATCH', '/api/reservations/R1;x'], ['DELETE', '/api/reservations/R1']])
     assert.equal(C.connectorLandingOk(m, p), false, `${m} ${p}`);
   // Opened routes land (owner, 22 Dec 2026); the red line never does, whatever the catalog or an override says.
-  assert.equal(C.connectorLandingOk('POST', '/api/users/1/reset-link'), true);
+  assert.equal(C.connectorLandingOk('POST', '/api/users/1/resend-invite'), true);
+  assert.equal(C.connectorLandingOk('POST', '/api/users/1/reset-link'), false);
   assert.equal(C.connectorLandingOk('DELETE', '/api/expenses/E1'), true);
   for (const [m, p] of [['POST', '/api/auth/login'], ['POST', '/api/account/2fa'], ['POST', '/api/mcp/consent'], ['POST', '/api/ai-connector/approvals/1'],
     ['POST', '/api/public/anything'], ['POST', '/api/integrations/channex-webhook'], ['POST', '/api/guests/1/reveal']])
@@ -1042,7 +1043,7 @@ test('independent review of #1714 (S4): a code with a space is refused plainly, 
   assert.equal(o.ok, false);
   assert.match(JSON.stringify(o), /this code contains a space; change it in The Conts directly/);
   const bad = await X.proposeChange(erp().deps, { action_id: 'contract_types_update', target: { code: 'PS%20GRR' }, changes: { label: 'ZZTEST' } });
-  assert.match(JSON.stringify(bad), /not a valid reference/);
+  assert.match(JSON.stringify(bad), /record number cannot be used/);
 });
 
 /* ---------- no delete, ever (owner rule, 15 Dec 2026) ---------- */

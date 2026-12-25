@@ -8,7 +8,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!session.manage) return fail('FORBIDDEN', 'Only management, finance and operations managers can change the bed size list.', 403);
-  if (!(await bedSizesReady(env))) return fail('NOT_READY', 'The bed size list cannot be changed on this database yet.', 409);
+  if (!(await bedSizesReady(env))) return fail('NOT_READY', 'The bed size list cannot be changed on this system yet.', 409);
 
   const key = String(params.key);
   const cur = await one<{ key: string; label: string; is_active: boolean }>(env, 'SELECT key, label, is_active FROM unit_bed_sizes WHERE key = ?', key);

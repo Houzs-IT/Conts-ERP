@@ -14,7 +14,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (!session.manage) return fail('FORBIDDEN', 'Only management and finance can change an owner\'s bank accounts.', 403);
 
   const ownerId = String(params.id), id = String(params.accountId);
-  if (!(await bankAccountsReady(env))) return fail('NOT_READY', 'Several bank accounts need the latest database update.', 501);
+  if (!(await bankAccountsReady(env))) return fail('NOT_READY', 'Several bank accounts need the latest system update from IT.', 501);
   const cur = await one<AccountRow>(env, SELECT, id, ownerId);
   if (!cur) return fail('NOT_FOUND', 'That bank account no longer exists.', 404);
 
@@ -48,7 +48,7 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
   if (!session.manage) return fail('FORBIDDEN', 'Only management and finance can change an owner\'s bank accounts.', 403);
 
   const ownerId = String(params.id), id = String(params.accountId);
-  if (!(await bankAccountsReady(env))) return fail('NOT_READY', 'Several bank accounts need the latest database update.', 501);
+  if (!(await bankAccountsReady(env))) return fail('NOT_READY', 'Several bank accounts need the latest system update from IT.', 501);
   const cur = await one<AccountRow>(env, SELECT, id, ownerId);
   if (!cur) return fail('NOT_FOUND', 'That bank account no longer exists.', 404);
 

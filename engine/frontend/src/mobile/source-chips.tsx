@@ -197,7 +197,7 @@ export function CommittedBatchRowMobile({ poNo }: { poNo?: string | null }) {
       <span style={eyebrowStyle}>Committed PO</span>
       <span
         style={solidChip}
-        title={`Committed batch — this line committed to incoming purchase order ${poNo} when the Delivery Order was created (hard from DO). The commitment is stored on the line; a PO cancelled or raised later cannot move it.`}
+        title={`Set aside batch — this line committed to incoming purchase order ${poNo} when the Delivery Order was created (hard from DO). The commitment is stored on the line; a PO cancelled or raised later cannot move it.`}
       >
         {poNo}
       </span>

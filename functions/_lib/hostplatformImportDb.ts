@@ -506,7 +506,7 @@ export async function importWorkbookUnits(db: Db, units: WorkbookUnitIn[], now: 
   // it, only where it points at none today and no person chose one on the unit page (bank_account_chosen, the main
   // account included): an account a person set is never changed.
   if (bankPlan.extras.length && !bankReady) {
-    res.notes.push(`${bankPlan.extras.length} units use a different bank account from their owner's main one. They are paid to the main account until migration 0180 is applied.`);
+    res.notes.push(`${bankPlan.extras.length} units use a different bank account from their owner's main one. They are paid to the main account until IT has done a system update.`);
   } else if (bankPlan.extras.length) {
     const made = new Map<string, Record<string, unknown>>(), points: Record<string, unknown>[] = [];
     for (const p of bankPlan.extras) {
@@ -668,7 +668,7 @@ export async function splitCollapsedGuests(db: Db, now: string): Promise<ImportR
 async function writeInstalments(db: Db, res: ImportResult, lines: Record<string, unknown>[], reservationIds: string[]) {
   if (!reservationIds.length) return;
   const has = await db.all<{ n: number }>(`SELECT COUNT(*)::int AS n FROM information_schema.tables WHERE table_name = 'booking_payments' AND table_schema = ANY(current_schemas(false))`);
-  if (!Number(has[0]?.n)) { res.notes.push('Payout lines were not stored: the payments table (migration 0091) is not on this database yet.'); return; }
+  if (!Number(has[0]?.n)) { res.notes.push('Payout lines were not stored: the payments table is not on this system yet.'); return; }
   add(res, 'booking_payments', await upsert(db, 'booking_payments',
     [['id', 'text'], ['reservation_id', 'text'], ['amount', 'int'], ['received_on', 'text'], ['status', 'text'], ['reference', 'text'], ['note', 'text'],
      ['kind', 'text'], ['source', 'text'], ['created_at', 'text']],

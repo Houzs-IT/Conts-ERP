@@ -859,11 +859,11 @@ export async function loadInputs(q: Query, from: string, toExclusive: string, sc
       (SELECT json_agg(x ORDER BY c.starts_on DESC, c.created_at DESC) FROM owner_contracts c CROSS JOIN LATERAL (
         SELECT ${CONTRACT_COLS}) x
         WHERE c.unit_id IN (SELECT id FROM su)) AS history,
-      -- The payments recorded against these stays (migration 0091).
+      -- The payments recorded against these stays.
       (SELECT json_agg(x) FROM (
         SELECT bp.reservation_id, bp.amount, bp.status, bp.kind, bp.source, bp.note FROM booking_payments bp
         WHERE bp.reservation_id IN (SELECT id FROM st)) x) AS pieces,
-      -- The months whose income, deductions or O2 are locked (migrations 0302, 0303): worked out from what each lock kept.
+      -- The months whose income, deductions or O2 are locked: worked out from what each lock kept.
       ${withLocks ? `(SELECT json_agg(x) FROM (
         SELECT l.id, l.unit_id, l.month, l.stage, l.frozen FROM owner_report_locks l
         WHERE l.month >= substr(?, 1, 7) AND l.month < substr(?, 1, 7) AND l.unit_id IN (SELECT id FROM su)) x)` : 'NULL::json'} AS locks,

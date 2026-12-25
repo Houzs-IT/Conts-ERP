@@ -1089,10 +1089,10 @@ function CasesView({
                 "/api/assr/sync-delivery-orders",
                 {}
               );
-              toast.success(`Delivery orders refreshed — ${r.upserted} of ${r.fetched} synced`);
+              toast.success(`Delivery orders refreshed — ${r.upserted} of ${r.fetched} updated`);
               list.reload();
             } catch (e: any) {
-              toast.error(e?.message || "DO sync failed");
+              toast.error(e?.message || "Delivery orders could not be refreshed");
             } finally {
               setSyncingDo(false);
             }
@@ -3727,7 +3727,7 @@ function DetailContent({
           <div className="font-semibold text-err">Failed to load case</div>
           <div className="mt-1 text-[12px] text-ink-secondary break-words">{detail.error}</div>
           <div className="mt-2 text-[11px] text-ink-muted">
-            If you just added QMS features, make sure migrations 011–013 have been applied.
+            If you just added QMS features, ask IT to finish the system update.
           </div>
         </div>
       )}

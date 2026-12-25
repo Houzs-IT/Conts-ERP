@@ -7,7 +7,7 @@ import { hasPayroll } from '../../_lib/payroll';
 import { fieldEmailProblem, followLeaderTick, saveFieldEmail } from '../../_lib/fieldAccess';
 
 const MANAGE = ['management']; // everyone else follows their level in HR (functions/_lib/access.ts)
-const NOT_MIGRATED = 'The employee record needs a database update (migration 0165) that has not been applied yet.';
+const NOT_MIGRATED = 'The employee record needs a system update from IT.';
 /** Kept out of the audit trail's before/after: the trail shows that they changed, not what they are. */
 const PRIVATE: (keyof EmployeeInput)[] = ['bankAccount'];
 
@@ -134,8 +134,8 @@ const isRenovationSave = (body: Record<string, unknown> | null): boolean =>
   body?.department === 'renovation' || typeof body?.renovatorId === 'string';
 
 async function saveRenovationRoster(env: Env, session: Session, body: Record<string, unknown> | null): Promise<{ renovatorId: string; isNew: boolean } | Response> {
-  if (!(await hasRenovationDepartment(env))) return fail('NOT_MIGRATED', 'The Renovation department needs a database update (migration 0315) that has not been applied yet.', 503);
-  if (!(await hasRenovatorBrand(env))) return fail('NOT_MIGRATED', 'The Renovation brand needs a database update (migration 0324) that has not been applied yet.', 503);
+  if (!(await hasRenovationDepartment(env))) return fail('NOT_MIGRATED', 'The Renovation department needs a system update from IT.', 503);
+  if (!(await hasRenovatorBrand(env))) return fail('NOT_MIGRATED', 'The Renovation brand needs a system update from IT.', 503);
   const roster = renovationPersonInput.safeParse(body);
   if (!roster.success) {
     return fail('VALIDATION', 'Some fields need a fix.', 422, Object.fromEntries(roster.error.issues.map(i => [String(i.path[0] ?? 'form'), i.message])));

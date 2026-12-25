@@ -254,7 +254,7 @@ describe("a reviewed create (no record before it)", () => {
     switches.delete(HIGH_SWITCH);
     const r = await proposeChange(adapter(), caller(ALICE), { action_id: "zz_requests_post", changes: { title: "x" } });
     expect(r.ok).toBe(false);
-    expect(String(r.value.refused)).toContain(HIGH_SWITCH);
+    expect(String(r.value.refused)).toContain('"High-risk changes"');
   });
   test("a person without the permission is refused", async () => {
     const r = await proposeChange(adapter(), caller(BOB), { action_id: "zz_requests_post", changes: { title: "x" } });

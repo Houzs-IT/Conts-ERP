@@ -33,7 +33,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const { session, response } = await requireSession(request, env);
   if (!session) return response;
   if (isFieldRole(session.role)) return fail('FORBIDDEN', 'Cleaners and technicians cannot change reservations.', 403);
-  if (!(await lateCheckoutReady(env))) return fail('NOT_READY', 'Late checkout is not set up on this database yet (migration 0138).', 503);
+  if (!(await lateCheckoutReady(env))) return fail('NOT_READY', 'Late checkout is not set up on this system yet.', 503);
 
   const id = String(params.id);
   const r = await lateBooking(env, id);
@@ -79,7 +79,7 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
   const { session, response } = await requireSession(request, env);
   if (!session) return response;
   if (isFieldRole(session.role)) return fail('FORBIDDEN', 'Cleaners and technicians cannot change reservations.', 403);
-  if (!(await lateCheckoutReady(env))) return fail('NOT_READY', 'Late checkout is not set up on this database yet (migration 0138).', 503);
+  if (!(await lateCheckoutReady(env))) return fail('NOT_READY', 'Late checkout is not set up on this system yet.', 503);
 
   const id = String(params.id);
   const open = await openLateCheckout(env, id);

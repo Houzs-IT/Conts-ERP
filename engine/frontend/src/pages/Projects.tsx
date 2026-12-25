@@ -2580,7 +2580,7 @@ function ProjectsAnalyticsView() {
         </span>
         {d && (
           <span className="ml-auto text-[10px] font-medium text-ink-muted">
-            {d.totals.projects.toLocaleString()} projects in scope
+            {d.totals.projects.toLocaleString()} projects shown here
           </span>
         )}
       </div>
@@ -3960,7 +3960,7 @@ function ProjectTeamSection({
               {p.pic_id != null && p.pic_name &&
                 !picUsers.some((u) => u.id === p.pic_id) && (
                   <option value={p.pic_id}>
-                    {p.pic_name} (out of scope)
+                    {p.pic_name} (not included)
                   </option>
                 )}
               {picUsers.map((u) => (

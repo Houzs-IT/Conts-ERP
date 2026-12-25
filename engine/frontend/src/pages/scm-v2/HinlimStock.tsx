@@ -245,7 +245,7 @@ export function HinlimStock() {
       <PageHeader
         eyebrow="Planning"
         title="Hinlim stock status"
-        description="Hin Lim's stock for the items we buy from them, read live from their API. View only: nothing here feeds MRP, sales orders or purchase orders."
+        description="Hin Lim's stock for the items we buy from them, read live from their system. View only: nothing here feeds MRP, sales orders or purchase orders."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {stockQuery.data && (

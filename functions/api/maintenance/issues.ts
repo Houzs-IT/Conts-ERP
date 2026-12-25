@@ -179,7 +179,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if ((b.mine !== undefined && !mine) || (b.handToOffice !== undefined && !handOver) || mine === handOver) {
       return fail('VALIDATION', 'Say whether you will do it or hand it to the office.', 422, { mine: "I'll do it, or Hand to the office." });
     }
-    if (!(await phoneOutcomesReady(env))) return fail('NOT_CONFIGURED', 'This needs a database update (migration 0465) that is not applied yet.', 501);
+    if (!(await phoneOutcomesReady(env))) return fail('NOT_CONFIGURED', 'This needs a system update from IT.', 501);
     if (mine && b.taskTypeId == null) return fail('VALIDATION', 'Pick what you will do from the job list.', 422, { taskTypeId: 'Pick what you will do.' });
     if (handOver && b.taskTypeId != null) return fail('VALIDATION', 'A problem handed to the office has no job from the list: the office picks it.', 422, { taskTypeId: 'Leave it to the office.' });
   }
@@ -187,7 +187,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   let kind: { id: string; name: string; direct_outsource: number } | null = null;
   if (b && b.taskTypeId != null) {
     if (field && !mine) return fail('FORBIDDEN', 'The office adds jobs from the job list.', 403);
-    if (!(await hasJobKind(env))) return fail('NOT_CONFIGURED', 'Adding a job from the job list needs a database update (migration 0461) that is not applied yet.', 501);
+    if (!(await hasJobKind(env))) return fail('NOT_CONFIGURED', 'Adding a job from the job list needs a system update from IT.', 501);
     const row = typeof b.taskTypeId === 'string' ? await one<{ id: string; code: string | null; name: string; active: number; needs_check_target: number; needs_free_text: number; direct_outsource: number }>(env,
       'SELECT id, code, name, active, needs_check_target, needs_free_text, direct_outsource FROM maintenance_task_types WHERE id = ?', b.taskTypeId) : null;
     const { value, errors } = checkTaskJob(row && { id: row.id, code: row.code, name: row.name, active: !!row.active,

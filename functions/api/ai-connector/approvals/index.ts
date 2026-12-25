@@ -4,6 +4,7 @@ import { appNameFor } from '../../../_lib/mcpAccess';
 import { catalogEntry, isDeleteRoute, outsideAddresses } from '../../../_lib/mcpCatalog';
 import { approvalTextRefusal } from '../../../_lib/mcpChange';
 import { fieldWithRm, withRm } from '../../../_lib/mcpMoney';
+import { COMPANY, fieldLabel, valueWords } from '../../../_lib/mcpWords';
 import { changeReady, listApprovals } from '../../../_lib/mcpStore';
 
 /**
@@ -70,6 +71,12 @@ export const inRm = (actionId: string | null, rows: ReturnType<typeof changeFiel
 export const withRecords = (records: { rows: { field: string; now: string }[]; total: string } | null | undefined, rows: ReturnType<typeof changeFields>): ReturnType<typeof changeFields> =>
   records?.rows.length ? [{ field: 'Total', now: records.total, after: '(checked again at Approve)' }, ...records.rows.map(r => ({ field: r.field, now: r.now, after: '(in this action)' })), ...(rows ?? [])] : rows;
 
+/** The rows as the page shows them: the screens' labels and words. A whole-set row and a named record are already
+ *  in words. */
+export const inWords = (rows: ReturnType<typeof changeFields>, asIs: (field: string) => boolean): ReturnType<typeof changeFields> =>
+  rows?.map(r => (asIs(r.field) ? { field: valueWords('row', r.field), now: valueWords('row', r.now), after: valueWords('row', r.after) }
+    : { field: fieldLabel(r.field), now: r.now === '(new record)' || r.now === '(not on this record)' ? r.now : valueWords(r.field, r.now), after: valueWords(r.field, r.after) })) ?? null;
+
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const refused = refuseConnectorSession(request);
   if (refused) return refused;
@@ -82,8 +89,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     data: rows.map(r => {
       const e = catalogEntry(r.actionId ?? '');
       const p = obj(r.payload) as {
-        method?: string; path?: string; body?: unknown; shown?: unknown; before?: unknown; label?: string;
-        removal?: { takes: string; permanent: boolean; part?: boolean; afterwards: string; rows?: CardRow[]; saves?: CardRow[] } | null;
+        method?: string; path?: string; body?: unknown; shown?: unknown; before?: unknown; label?: string; title?: string; also?: string[];
+        removal?: { takes: string; permanent: boolean; part?: boolean; set?: true; afterwards: string; rows?: CardRow[]; saves?: CardRow[] } | null;
         secret?: { kind: string; label: string; min: number; optional?: true } | null;
         planFields?: { field: string; now: unknown; after: unknown }[]; planNote?: string;
         records?: { rows: { field: string; now: string }[]; total: string } | null;
@@ -93,17 +100,18 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       const message = named ? namedMessage(r.kind, r.payload) : null;
       const method = s(p.method);
       return {
-        id: r.id, kind: r.kind, status, action: named ?? e?.summary ?? r.actionId ?? 'Unknown action', actionId: r.actionId,
-        target: named ? '' : s(p.label), request: named ? '' : `${method} ${s(p.path)}`.trim(),
+        id: r.id, kind: r.kind, status, action: named ?? p.title ?? e?.summary ?? 'Unknown action', actionId: r.actionId,
+        target: named || p.title ? '' : s(p.label), request: `Company: ${COMPANY}`,
+        also: named ? [] : p.also ?? [],
         message, outside: message ? outsideAddresses(message.to, 'cc' in message ? message.cc : [], 'bcc' in message ? message.bcc : []) : [],
         // A removal's rows come from the card stored at the proposal, so this page says exactly what the chat said:
         // what each field becomes, including the values this action sends (the guest kept, the reason written down).
         // An older waiting row, stored before the card carried that, falls back to the fields as they were built then.
-        fields: named ? null : withRecords(p.records, cardRows(p.removal) ?? inRm(r.actionId, changeFields(method, p.before, p.shown ?? p.body, !!p.removal))),
+        fields: named ? null : withRecords(p.records, inWords(cardRows(p.removal) ?? inRm(r.actionId, changeFields(method, p.before, p.shown ?? p.body, !!p.removal)), () => !!p.removal?.set)),
         // The records a trial run says it changes, as they were listed in the chat; or why they could not be listed.
         records: named ? null : p.planFields ?? null,
         recordsNote: named ? null : p.planNote ?? null,
-        list: !named && Array.isArray(p.body) ? withRm(r.actionId ?? '', p.body) as unknown[] : null,
+        list: !named && Array.isArray(p.body) ? (withRm(r.actionId ?? '', p.body) as unknown[]).map(x => valueWords('list', x)) : null,
         // A removal: what it takes away, and whether it can be found again afterwards (owner, 22 Dec 2026).
         removal: named ? null : p.removal ?? null,
         // Whether it takes a row away at all, by the route: an archive or a cancel does, not only a DELETE.
