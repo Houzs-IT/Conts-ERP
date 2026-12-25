@@ -53,6 +53,7 @@ import {
   users,
 } from "../db/schema";
 import { revokeUserTokens } from "../conts/mcp/store";
+import { clearLoginLock } from "../services/login-lock";
 import { SIGN_IN_THROUGH_PROPERTY_OS, isContsSsoAccount, statusReasonPatch } from "../conts/sso-account";
 import { alias } from "drizzle-orm/pg-core";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -895,6 +896,7 @@ app.post("/invite", requirePermissionOrSalesDirector("users.manage"), async (c) 
       ? body.company_ids
       : [1];
   if (userId) await setUserCompanies(c, userId, inviteCompanyIds);
+  if (userId && activate) await clearLoginLock(c.env, userId);
 
   // The account is already committed; a mailbox failure is reported, not fatal.
   let emailAlias: string | null = null;
@@ -1541,6 +1543,7 @@ app.patch("/:id", requirePermissionOrSalesDirector("users.manage"), async (c) =>
     // re-hydrates the new role/permissions.
     await bustUserSessions(c.env, id);
   }
+  if (set.password_hash) await clearLoginLock(c.env, id);
   // A link sent before a new password or a new sign-in email does not open the account afterwards.
   if (set.password_hash || (set.email && set.email !== current[0].email)) {
     await db
@@ -1887,7 +1890,7 @@ app.post("/:id/impersonate", requirePermission("users.manage"), async (c) => {
 /**
  * POST /api/users/:id/reset-password
  * Admin-triggered "send reset link". THE ACCOUNT IS NOT TOUCHED — no hash, no
- * status, no session change; only redeeming the link changes anything. It must
+ * status, no session change (a sign-in lock from wrong passwords is cleared); only redeeming the link changes anything. It must
  * NOT return the token either: the link is a credential and goes to the
  * mailbox, never to the admin who pressed the button. Both of those are
  * deliberate removals, not omissions — the full reasoning, the owner's wording
@@ -1941,6 +1944,7 @@ app.post("/:id/reset-password", requirePermission("users.manage"), async (c) => 
       and(eq(password_resets.user_id, id), isNull(password_resets.consumed_at))
     );
 
+  await clearLoginLock(c.env, id);
   const token = generateToken();
   const expiresAt = isoIn(RESET_TTL_SECONDS);
   await db.insert(password_resets).values({

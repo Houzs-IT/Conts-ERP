@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { clientIpFromProxy } from "./middleware/clientIpProof";
 import type { MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 import { contextStorage } from "hono/context-storage";
@@ -214,6 +215,8 @@ export const betaCacheHeaders: MiddlewareHandler<{ Bindings: Env }> = async (c, 
 
 // Outermost: one structured access-log line + X-Request-Id per request.
 app.use("*", requestLog);
+// The person's address through the app's own proxy, when it proves it; rate limits and history rows read it.
+app.use("*", clientIpFromProxy);
 // Lets code that only holds a db client run work after the response (stock-allocation-job.ts deferAllocationRecompute).
 app.use("*", contextStorage());
 

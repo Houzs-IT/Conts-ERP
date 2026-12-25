@@ -91,6 +91,10 @@ describe("sending a reset link does not change the account", () => {
     expect(body).not.toMatch(/update\(users\)/);
   });
 
+  test("a sign-in lock from wrong passwords is cleared, so the new link can be used", () => {
+    expect(resetHandlerSource()).toMatch(/clearLoginLock\(c\.env, id\)/);
+  });
+
   test("the only row it writes is the reset token itself", () => {
     const body = resetHandlerSource();
     expect(body).toMatch(/insert\(password_resets\)/);
