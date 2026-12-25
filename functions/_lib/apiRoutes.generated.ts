@@ -965,6 +965,7 @@ export function apiWriteRoutes(): ApiRoute[] {
     { path: '/api/units/:id', method: 'PATCH', handler: r390.onRequestPatch },
     { path: '/api/units/:id', method: 'DELETE', handler: r390.onRequestDelete },
     { path: '/api/users/:id', method: 'PATCH', handler: r411.onRequestPatch },
+    { path: '/api/users/:id', method: 'DELETE', handler: r411.onRequestDelete },
     { path: '/api/vehicles/:id', method: 'PATCH', handler: r422.onRequestPatch },
     { path: '/api/vehicles/:id', method: 'DELETE', handler: r422.onRequestDelete },
     { path: '/api/account/:path*', method: 'POST', handler: r3.onRequestPost },

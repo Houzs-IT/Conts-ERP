@@ -57,7 +57,7 @@ function rememberSignIn(way: 'pin' | 'signin') {
 }
 
 export default function LoginPage({ forceChangePassword = false, resetToken = null }: { forceChangePassword?: boolean; resetToken?: string | null }) {
-  const { user, login, loginPin, verifyCode, requestReset, changePassword, resetPassword, checkResetToken } = useSession();
+  const { user, logout, login, loginPin, verifyCode, requestReset, changePassword, resetPassword, checkResetToken } = useSession();
   const [screen, setScreen] = useState<Screen>(forceChangePassword ? 'change' : resetToken ? 'reset' : startsOnPin() ? 'pin' : 'signin');
   const [email, setEmail] = useState('');
   // The number after EMP-, which the box always shows.
@@ -149,7 +149,7 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
     try {
       if (screen === 'forgot') { await requestReset(email); setSent(true); }
       else if (screen === 'change') { await changePassword(password); }
-      else if (screen === 'code') { await verifyCode(twoStep!.challenge, code); }
+      else if (screen === 'code') { await verifyCode(twoStep!.challenge, code, remember); }
       else {
         const res = screen === 'reset' ? await resetPassword(resetToken!, password)
           : screen === 'pin' ? await loginPin(`EMP-${empNo}`, password) : await login(email, password, remember);
@@ -346,6 +346,12 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
             <Button type="button" variant="tertiary" size="touch" className="self-center" icon={<Icon name="CircleHelp" size="sm" />}
               aria-haspopup="dialog" onClick={() => setPinHelp(true)}>
               Forgot your PIN?
+            </Button>
+          )}
+
+          {forceChangePassword && (
+            <Button type="button" variant="tertiary" size="touch" className="self-center" onClick={() => { void logout(); }}>
+              Log out
             </Button>
           )}
 

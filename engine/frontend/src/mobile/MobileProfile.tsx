@@ -456,6 +456,7 @@ const ORG_ROW_ICONS: Record<string, keyof typeof ROW_ICONS> = {
   "/titles": "badge",
   "/roles": "shield",
   "/team?tab=departments": "building",
+  "/ai-actions": "shield",
 };
 const orgIconOf = (to: string): keyof typeof ROW_ICONS => ORG_ROW_ICONS[to] ?? "list";
 

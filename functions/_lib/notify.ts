@@ -23,7 +23,7 @@ export interface Send {
   /** Rendered subject and body. Copy lives in copy.md, not here. */
   subject?: string;
   body: string;
-  /** Optional HTML part for an email (AI Connector morning brief / alerts). Sent with the plain-text body when the send
+  /** Optional HTML part for an email (account invitations). Sent with the plain-text body when the send
    *  happens now; it is not stored, so a retry by the scheduled job sends the plain text only. */
   html?: string;
   entityTable?: string;

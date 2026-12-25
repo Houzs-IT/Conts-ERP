@@ -19,7 +19,7 @@ export async function twoStepSetupDue(env: Env, settings: SecuritySettings, who:
 
 /** The last step of every successful sign-in (password only, or password then code): clears failed attempts,
  *  records it, and issues the session cookie. */
-export async function completeSignIn(env: Env, request: Request, user: SignInUser, settings: SecuritySettings, method: LoginMethod) {
+export async function completeSignIn(env: Env, request: Request, user: SignInUser, settings: SecuritySettings, method: LoginMethod, remember: boolean) {
   await run(env, 'UPDATE users SET failed_attempts = 0, locked_until = NULL, last_login_at = ? WHERE id = ?', nowIso(), user.id);
   if (PIN_ROLES.includes(user.role)) await clearPinRequest(env, user.id);
   await logLogin(env, request, { userId: user.id, email: user.email, result: 'success', method });
@@ -28,7 +28,7 @@ export async function completeSignIn(env: Env, request: Request, user: SignInUse
   const [sid, place] = await Promise.all([startSession(env, request, user.id, absoluteDays), placeOf(env, user.id)]);
   const { side, departmentId, positionId, kind } = place;
   const token = await signSession(env.SESSION_SECRET, {
-    userId: user.id, email: user.email, role: user.role, side, departmentId, positionId, kind, fullName: user.full_name, sid,
+    userId: user.id, email: user.email, role: user.role, side, departmentId, positionId, kind, fullName: user.full_name, sid, ...(remember ? {} : { short: true }),
   }, ttlHours, absoluteDays);
 
   return json({

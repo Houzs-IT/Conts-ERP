@@ -21,19 +21,19 @@ import { describe, expect, test } from "vitest";
  */
 
 const sources = import.meta.glob(
-  ["./Team.tsx", "../mobile/MobileModuleDetail.tsx"],
+  ["./Team.tsx", "./team/useMemberSignIn.ts", "../mobile/MobileModuleDetail.tsx"],
   { query: "?raw", import: "default", eager: true },
 ) as Record<string, string>;
 
 const screens = Object.entries(sources);
 
 describe("the admin reset screens were actually loaded", () => {
-  test("both files resolved and are non-trivial", () => {
-    expect(screens.length).toBe(2);
+  test("every file resolved and is non-trivial", () => {
+    expect(screens.length).toBe(3);
     for (const [, src] of screens) expect(src.length).toBeGreaterThan(1000);
   });
 
-  test("both call the reset endpoint", () => {
+  test("each calls the reset endpoint", () => {
     for (const [, src] of screens) expect(src).toContain("reset-password");
   });
 });
@@ -77,9 +77,11 @@ describe.each(screens)("%s", (_path, src) => {
   });
 
   test("still reports delivery status, so a disabled channel is not read as success", () => {
-    // The whole point of keeping email_status: "not sent" must be visible, or an
-    // admin walks away believing a colleague was emailed when nothing left.
-    expect(responseWindows(src).some((w) => /email_status/.test(w))).toBe(true);
+    // "Not sent" must be visible, or an admin walks away believing a colleague was
+    // emailed when nothing left: every call reads whether the email went.
+    const calls = responseWindows(src).filter((w) => w.includes("/reset-password`"));
+    expect(calls.length).toBeGreaterThan(0);
+    for (const w of calls) expect(w).toMatch(/email_(sent|status)/);
   });
 
   test("tells the admin the account is unchanged until the member clicks", () => {

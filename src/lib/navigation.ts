@@ -571,6 +571,21 @@ export const homeFor = (who: Pick<SessionUser, 'role' | 'side' | 'department'>):
   return who.side === 'dream_crafter' ? '/sales/orders' : HOME.operations_staff;
 };
 
+/** Where "/" goes when the dashboard is closed to this person: their own landing screen if open, else the first menu
+ *  screen they can open, else My account. */
+export function firstOpenPath(who: Pick<SessionUser, 'role' | 'side' | 'department' | 'access'>, engine: boolean): string {
+  const open = (path: string) => !screenClosed(path, who.access) && !switchedOff(path);
+  const home = homeFor(who);
+  if (home !== '/' && open(home.split('?')[0])) return home;
+  for (const group of navFor(who.role, engine, who.access)) {
+    for (const item of group.items) {
+      const found = (item.children ?? [item]).map(entry => entry.path).find(path => !!path && path !== '/' && open(path));
+      if (found) return found;
+    }
+  }
+  return '/account';
+}
+
 /** Pages below a menu entry, for the third breadcrumb ("Units / Owners / Owner statement"). */
 const SUB_PAGES: [RegExp, string][] = [
   [/^\/owners\/statements\/[^/]+$/, 'Owner statement'],

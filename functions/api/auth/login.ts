@@ -15,7 +15,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (busy) return fail('TOO_MANY_ATTEMPTS', busy, 429);
   const settings = await securitySettings(env);
 
-  const { email, password } = await request.json<{ email: string; password: string }>();
+  const { email, password, remember } = await request.json<{ email: string; password: string; remember?: boolean }>();
   if (!email || !password) return fail('VALIDATION', 'Enter your email and password.', 422);
   const address = email.toLowerCase().trim();
 
@@ -71,5 +71,5 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }, 200, { 'cache-control': 'no-store' });
   }
 
-  return completeSignIn(env, request, user, settings, 'password');
+  return completeSignIn(env, request, user, settings, 'password', remember !== false);
 };

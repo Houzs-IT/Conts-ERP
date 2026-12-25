@@ -108,7 +108,7 @@ export function twoStepRequired(settings: SecuritySettings, who: { role: string;
  *  once that browser has signed out. */
 export async function sessionState(env: Env, userId: string, sid?: string): Promise<{
   settings: SecuritySettings;
-  user: { role: string; side: Side; departmentId: string | null; positionId: string | null; extraDepartmentIds: string[]; kind: DepartmentKind | null; active: boolean; fullName: string; revokedAt: number; twoFactorOn: boolean; sessionLive: boolean; mustChangePassword: boolean } | null;
+  user: { role: string; side: Side; departmentId: string | null; positionId: string | null; extraDepartmentIds: string[]; kind: DepartmentKind | null; active: boolean; fullName: string; email: string; revokedAt: number; twoFactorOn: boolean; sessionLive: boolean; mustChangePassword: boolean } | null;
 }> {
   const [revokedCol, totpCol, sessions, sideCol, withRoles] = await Promise.all([
     hasColumn(env, 'users', 'sessions_revoked_at'), hasColumn(env, 'users', 'totp_enabled_at'), sid ? sessionTable(env) : false,
@@ -123,12 +123,12 @@ export async function sessionState(env: Env, userId: string, sid?: string): Prom
       || '|' || users.must_change_password::text || '|' || ${sideCol ? (withRoles ? sideWithRolesSql('users', 'd') : sideSql('users', 'd')) : "COALESCE(d.side, 'both')"}
       || '|' || COALESCE(users.department_id, '') || '|' || COALESCE(users.position_id, '') || '|' || COALESCE(d.kind, '')
       || '|' || ${withRoles ? "COALESCE((SELECT string_agg(DISTINCT p.department_id, ',') FROM user_roles r JOIN positions p ON p.id = r.position_id WHERE r.user_id = users.id), '')" : "''"}
-      || '|' || users.full_name FROM users LEFT JOIN departments d ON d.id = users.department_id WHERE users.id = ?`, ...(sessions ? [sid, userId] : [userId]));
+      || '|' || users.email || '|' || users.full_name FROM users LEFT JOIN departments d ON d.id = users.department_id WHERE users.id = ?`, ...(sessions ? [sid, userId] : [userId]));
   const u = rows.find(r => r.key === '~user');
-  const [role, active, revoked, totp, live, mustChange, side, departmentId, positionId, kind, extra, ...name] = (u?.value ?? '').split('|');
+  const [role, active, revoked, totp, live, mustChange, side, departmentId, positionId, kind, extra, email, ...name] = (u?.value ?? '').split('|');
   return {
     settings: parseSecurity(rows.filter(r => r.key !== '~user')),
-    user: u ? { role, side: isSide(side) ? side : 'both', departmentId: departmentId || null, positionId: positionId || null, extraDepartmentIds: extra ? extra.split(',') : [], kind: isKind(kind) ? kind : null, active: active === '1', fullName: name.join('|'), revokedAt: revoked ? Date.parse(revoked) : 0, twoFactorOn: totp === '1', sessionLive: live !== '0', mustChangePassword: mustChange !== '0' } : null,
+    user: u ? { role, side: isSide(side) ? side : 'both', departmentId: departmentId || null, positionId: positionId || null, extraDepartmentIds: extra ? extra.split(',') : [], kind: isKind(kind) ? kind : null, active: active === '1', fullName: name.join('|'), email: email ?? '', revokedAt: revoked ? Date.parse(revoked) : 0, twoFactorOn: totp === '1', sessionLive: live !== '0', mustChangePassword: mustChange !== '0' } : null,
   };
 }
 
@@ -159,8 +159,8 @@ export async function keepOnlyThisSession(env: Env, request: Request, session: S
   if (!(await revokeSessions(env, session.userId, session.sid))) return null;
   await new Promise(r => setTimeout(r, 2));
   const { ttlHours, absoluteDays } = sessionLimits(await securitySettings(env), session.role);
-  const { userId, email, role, side, departmentId, positionId, kind, fullName, sid } = session;
-  const token = await signSession(env.SESSION_SECRET, { userId, email, role, side, departmentId, positionId, kind, fullName, sid }, ttlHours, absoluteDays);
+  const { userId, email, role, side, departmentId, positionId, kind, fullName, sid, short } = session;
+  const token = await signSession(env.SESSION_SECRET, { userId, email, role, side, departmentId, positionId, kind, fullName, sid, short }, ttlHours, absoluteDays);
   return cookie(request, token, ttlHours * 3600);
 }
 
@@ -234,7 +234,9 @@ export function sessionLimits(settings: SecuritySettings, role: string) {
 /** `departmentId`, `positionId`, `kind`: where the account sits (migration 0145) and its department's kind, which decides the
  *  hidden role. Read live like the role and side, so moving someone applies on their next request; absent on a cookie
  *  signed before the departments shipped, or on an owner, who has no department. */
-export interface Session { userId: string; email: string; role: string; side?: Side; departmentId?: string | null; positionId?: string | null; kind?: DepartmentKind | null; fullName: string; iat: number; sid?: string; manage?: boolean; picked?: Level | null;
+export interface Session { userId: string; email: string; role: string; side?: Side; departmentId?: string | null; positionId?: string | null; kind?: DepartmentKind | null; fullName: string; iat: number; sid?: string;
+  /** Signed in without "Keep me signed in": the cookie goes when the browser closes, and ends after 12 hours. */
+  short?: boolean; manage?: boolean; picked?: Level | null;
   /** Every area's level for this person (levelsFor), set by requireSession and never stored in the cookie. */
   levels?: Record<string, Level> }
 
@@ -246,14 +248,17 @@ async function hmac(secret: string, data: string) {
   return btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+/** The longest a sign-in without "Keep me signed in" lasts. */
+const SHORT_SESSION_DAYS = 0.5;
+
 /** `iat` defaults to now (a fresh sign-in); the session middleware passes the original
  *  `iat` back in when it slides an existing session's idle deadline forward, so the
  *  absolute cap always counts from first login, never from the latest request. */
 export async function signSession(
-  secret: string, s: { userId: string; email: string; role: string; side?: Side; departmentId?: string | null; positionId?: string | null; kind?: DepartmentKind | null; fullName: string; sid?: string },
+  secret: string, s: { userId: string; email: string; role: string; side?: Side; departmentId?: string | null; positionId?: string | null; kind?: DepartmentKind | null; fullName: string; sid?: string; short?: boolean },
   ttlHours: number, absoluteDays: number, iat = Date.now(),
 ) {
-  const exp = Math.min(Date.now() + ttlHours * 36e5, iat + absoluteDays * 864e5);
+  const exp = Math.min(Date.now() + ttlHours * 36e5, iat + (s.short ? SHORT_SESSION_DAYS : absoluteDays) * 864e5);
   const body = btoa(JSON.stringify({ ...s, iat, exp })).replace(/=+$/, '');
   return `${body}.${await hmac(secret, body)}`;
 }
@@ -277,7 +282,7 @@ export async function readSession(secret: string, token: string | null): Promise
   try {
     const p = JSON.parse(atob(body));
     if (!p.exp || p.exp < Date.now()) return null;
-    return { userId: p.userId, email: p.email, role: p.role, fullName: p.fullName, iat: p.iat ?? Date.now(), ...(typeof p.sid === 'string' ? { sid: p.sid } : {}), ...(isSide(p.side) ? { side: p.side } : {}),
+    return { userId: p.userId, email: p.email, role: p.role, fullName: p.fullName, iat: p.iat ?? Date.now(), ...(p.short === true ? { short: true } : {}), ...(typeof p.sid === 'string' ? { sid: p.sid } : {}), ...(isSide(p.side) ? { side: p.side } : {}),
       ...(typeof p.departmentId === 'string' ? { departmentId: p.departmentId } : {}), ...(typeof p.positionId === 'string' ? { positionId: p.positionId } : {}), ...(isKind(p.kind) ? { kind: p.kind } : {}) };
   } catch { return null; }
 }
@@ -291,11 +296,17 @@ function isSecure(request: Request) {
   return new URL(request.url).protocol === 'https:';
 }
 
+function isShort(token: string): boolean {
+  try { return JSON.parse(atob(token.split('.')[0])).short === true; } catch { return false; }
+}
+
 /** `maxAgeSeconds` is only the browser's own hint to drop the cookie — the server is the
  *  real authority via the `exp`/`iat` checked in readSession. Pass the idle TTL in seconds. */
 export function cookie(request: Request, token: string, maxAgeSeconds: number) {
   const secure = isSecure(request) ? ' Secure;' : '';
-  return `tc_session=${token}; Path=/; HttpOnly;${secure} SameSite=Lax; Max-Age=${maxAgeSeconds}`;
+  // No Max-Age: the browser drops the cookie when it closes.
+  const age = isShort(token) ? '' : `; Max-Age=${maxAgeSeconds}`;
+  return `tc_session=${token}; Path=/; HttpOnly;${secure} SameSite=Lax${age}`;
 }
 
 export function clearCookie(request: Request) {

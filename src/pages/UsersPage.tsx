@@ -96,23 +96,27 @@ const FALLBACK: Payload = {
   ],
 };
 
+/** An account that was invited and never signed in: the invitation can be sent again or cancelled. */
+const neverSignedIn = (u: Row): boolean => u.mustChangePassword && !u.lastLoginAt;
+
 /** Invited but never signed in is a distinct state from active — an account on
  *  a temporary password is a security item, not a neutral one. Owners are portal
  *  users, never part of the staff account states. */
 function status(u: Row): { label: string; tone: Tone } {
   if (!u.isActive) return { label: 'Inactive', tone: 'neutral' };
   if (u.isLocked) return { label: 'Locked', tone: 'critical' };
-  if (u.role === 'owner') return { label: 'Portal only', tone: 'neutral' };
+  if (u.role === 'owner') return neverSignedIn(u) ? { label: 'Has not signed in yet', tone: 'warning' } : { label: 'Portal only', tone: 'neutral' };
   if (u.mustChangePassword && !u.lastLoginAt) return { label: 'Invited', tone: 'warning' };
   return { label: 'Active', tone: 'success' };
 }
 
 const isFieldLogin = (u: Pick<Row, 'role'>): boolean => isFieldRole(u.role);
-const isInvited = (u: Row) => status(u).label === 'Invited' && !isFieldLogin(u);
+// A locked invitee still counts: they need the invitation, and sending it again unlocks them. Owners are not staff invitees.
+const isInvited = (u: Row) => u.isActive && neverSignedIn(u) && u.role !== 'owner' && !isFieldLogin(u);
 /** "7 active, 7 invited, 2 switched off": the same states as the table's Status column, so the numbers add up. */
 function accountsBreakdown(rows: Row[]) {
   const by = (label: string) => rows.filter(r => status(r).label === label).length;
-  return ([['Active', 'active'], ['Invited', 'invited'], ['Locked', 'locked'], ['Inactive', 'switched off'], ['Portal only', 'owner logins']] as const)
+  return ([['Active', 'active'], ['Invited', 'invited'], ['Locked', 'locked'], ['Inactive', 'switched off'], ['Portal only', 'owner logins'], ['Has not signed in yet', 'owner invitations not used']] as const)
     .map(([label, word]) => [by(label), word] as const).filter(([n]) => n > 0).map(([n, word]) => `${count(n)} ${word}`).join(', ');
 }
 const SIGNED_OUT_NOTE = 'They have been signed out on every device. When they sign in with this, they must choose their own password before they can do anything else.';
@@ -481,7 +485,7 @@ export default function UsersPage() {
   actionsRef.current = u => actionsFor(u);
   function actionsFor(u: Row): RowAction[] {
     const self = u.id === me?.id;
-    const invited = status(u).label === 'Invited';
+    const invited = neverSignedIn(u);
     // Only management may change an account (functions/api/users/[id].ts); others read the list.
     if (!canManage) return [];
     const items: RowAction[] = [{ key: 'edit', label: 'Edit user info', icon: 'Pencil', run: () => openEdit(u) }];
@@ -535,8 +539,14 @@ export default function UsersPage() {
       confirmLabel: 'Switch on', busyLabel: 'Saving…',
       onConfirm: () => act(u, setActive(u, true), `${personName(u.fullName)}'s account is switched back on.`),
     }) });
+    if (!self && neverSignedIn(u) && !field) items.push({ key: 'cancel', label: 'Cancel invitation', icon: 'Trash2', danger: true, run: () => setConfirm({
+      title: `Cancel ${personName(u.fullName)}'s invitation?`,
+      body: 'The account is removed and the email is free to invite again. Use this when the wrong person or the wrong address was invited.',
+      meta: u.email, confirmLabel: 'Cancel invitation', busyLabel: 'Removing…', danger: true,
+      onConfirm: () => act(u, () => api.del(`/users/${u.id}`), `${personName(u.fullName)}'s invitation is cancelled.`),
+    }) });
     // Grouped like the menu reads: account first, then sign-in security, then what locks the person out.
-    const groupOf = (a: RowAction): string => (a.key === 'off' ? 'Danger zone' : ACCOUNT_KEYS.has(a.key) ? 'Account' : 'Security');
+    const groupOf = (a: RowAction): string => (a.key === 'off' || a.key === 'cancel' ? 'Danger zone' : ACCOUNT_KEYS.has(a.key) ? 'Account' : 'Security');
     const order = ['Account', 'Security', 'Danger zone'];
     return items.map(a => ({ ...a, group: groupOf(a) })).sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
   }
@@ -570,7 +580,7 @@ export default function UsersPage() {
       ? { managerId: editManager || null, isActive: editActive, fullName: editName.trim(), phone: editPhone.trim() || null, positionId: editPositionId || null }
       : {
         managerId: editManager || null, isActive: editActive,
-        fullName: editName.trim(), email: editEmail.trim().toLowerCase(),
+        fullName: editName.trim(), ...(isOwner ? {} : { email: editEmail.trim().toLowerCase() }),
         ...(isOwner ? { phone: editPhone.trim() || null } : { side: editSide, departmentId: editDepartmentId, positionId: editPositionId || null }),
         ...(!isOwner && data?.rolesField ? { extraPositionIds } : {}),
       };
@@ -578,7 +588,7 @@ export default function UsersPage() {
       await api.patch(`/users/${editing.id}`, patch);
       setEdits(m => ({ ...m, [editing.id]: {
         ...m[editing.id], managerId: patch.managerId, isActive: patch.isActive, fullName: patch.fullName,
-        ...(editingField ? {} : { email: editEmail.trim().toLowerCase() }),
+        ...(editingField || isOwner ? {} : { email: editEmail.trim().toLowerCase() }),
         ...(isOwner || editingField ? { phone: editPhone.trim() || null } : {}),
         ...(isOwner ? {} : { side: editSide, departmentId: editDepartmentId, positionId: editPositionId || null, department: editedDept?.name ?? null, position: editedPosition?.name ?? null }),
         ...(!isOwner && data?.rolesField ? { extraRoles: extraPositionIds.flatMap(id => { const hit = positionById.get(id); return hit ? [{ positionId: id, departmentId: hit.department.id }] : []; }) } : {}),
@@ -810,7 +820,8 @@ export default function UsersPage() {
           <form id="edit-form" onSubmit={submitEdit} className="flex flex-col gap-4">
             <Field label="Full name" value={editName} onChange={e => setEditName(e.target.value)} error={editErrors.fullName} />
             {!isFieldLogin(editing) && <Field label="Email" type="email" value={editEmail} onChange={e => setEditEmail(e.target.value)} error={editErrors.email}
-              disabled={editing.role === 'management' && editing.id !== me?.id} help={editing.role === 'management' && editing.id !== me?.id ? 'Only they can change this email.' : undefined} />}
+              disabled={editing.role === 'owner' || (editing.role === 'management' && editing.id !== me?.id)}
+              help={editing.role === 'owner' ? 'Change it on their profile under Owners.' : editing.role === 'management' && editing.id !== me?.id ? 'Only they can change this email.' : undefined} />}
             {(editing.role === 'owner' || isFieldLogin(editing)) && <PhoneInput label="Phone" value={editPhone} onChange={setEditPhone} error={editErrors.phone} />}
             {editing.role !== 'owner' && <PlaceFields departments={editDepartmentsOf(editing)} side={editSide} onSide={setEditSide} departmentId={editDepartmentId} positionId={editPositionId}
               onDepartment={v => { setEditDepartmentId(v); setEditPositionId(''); }} onPosition={setEditPositionId}

@@ -11,7 +11,7 @@ import { type ContsAccess, LEDGER_AREA, MAIL_AREA, parseContsAccess, isFullEvery
 import { ledgerPermissions } from "./ledger-access";
 import { provisionPersonalMailbox } from "../lib/mail-provision";
 import { createStepTimer, serverTimingHeader } from "../scm/lib/step-timer";
-import { CONTS_ACCESS_ENDED, CONTS_SSO_SOURCE, SSO_ONE_READ_TTL_SECONDS, SSO_SESSION_TTL_SECONDS, endContsAccess } from "./sso-account";
+import { CONTS_ACCESS_ENDED, CONTS_SSO_SOURCE, SSO_ONE_READ_TTL_SECONDS, SSO_SESSION_TTL_SECONDS, endContsAccess, renameContsAccount } from "./sso-account";
 
 /** Mail Center opens for View / Edit / Full on Mail, and for Full everywhere (the "*" role). */
 export const mayUseMailCenter = (access: ContsAccess) => (access[MAIL_AREA] ?? "none") !== "none" || isFullEverywhere(access);
@@ -19,7 +19,7 @@ export const mayUseMailCenter = (access: ContsAccess) => (access[MAIL_AREA] ?? "
 type ContsEnv = Env & { CONTS_SSO_SECRET?: string };
 /** A statement signed by Property OS. `purpose` marks one made for something other than sign-on (the Dream Crafter AI
  *  Connector's Allow screen and its hourly re-check, conts/mcp/): such a statement never signs anyone in. */
-export interface Assertion { email: string; name: string; role: string; exp: number; access?: unknown; purpose?: unknown; aud?: unknown; request?: unknown; allowed?: unknown; refusal?: unknown }
+export interface Assertion { email: string; name: string; role: string; exp: number; access?: unknown; purpose?: unknown; aud?: unknown; request?: unknown; allowed?: unknown; refusal?: unknown; new_email?: unknown }
 
 const MAX_AGE_MS = 60_000;
 const b64url = (bytes: ArrayBuffer | Uint8Array) =>
@@ -136,6 +136,11 @@ export async function prepareAccount(env: Env, a: Assertion, access: ContsAccess
       // An account switched off in the engine itself has another reason and stays off.
       await env.DB.prepare(`UPDATE users SET status = 'active', status_reason = NULL WHERE id = ? AND status_reason = ?`).bind(user.id, CONTS_ACCESS_ENDED).run();
       user = { ...user, status: "active" };
+    } else if (user.status === "invited") {
+      // Invited here before they ever signed on: Property OS vouches for them, so the invitation is no longer needed.
+      await env.DB.prepare(`UPDATE users SET status = 'active' WHERE id = ? AND status = 'invited'`).bind(user.id).run();
+      await env.DB.prepare(`DELETE FROM invitations WHERE email = ? AND accepted_at IS NULL`).bind(email).run();
+      user = { ...user, status: "active" };
     }
   }
   if (!user) return { ok: false, status: 500, error: "The account could not be prepared." };
@@ -206,6 +211,21 @@ app.post("/end", async (c) => {
   if (!a || a.aud !== "end-access") return c.json({ error: "The request could not be verified." }, 401);
   const found = await endContsAccess(c.env, a.email);
   return c.json({ ok: true, found });
+});
+
+/** POST /api/conts-sso/rename { statement } -> { ok, result }. Server to server only. Property OS changed this person's
+ *  sign-in email: the account here takes the new one, so their records stay with them. Marked `aud: 'rename-account'`. */
+app.post("/rename", async (c) => {
+  const secret = c.env.CONTS_SSO_SECRET;
+  if (!secret || secret.length < 32) return c.json({ error: "Single sign-on is not set up." }, 503);
+  const body = await c.req.json<{ statement?: string }>().catch(() => null);
+  const a = body?.statement ? await verifyAssertion(secret, body.statement) : null;
+  if (!a || a.aud !== "rename-account" || typeof a.new_email !== "string" || !a.new_email.includes("@")) {
+    return c.json({ error: "The request could not be verified." }, 401);
+  }
+  const result = await renameContsAccount(c.env, a.email, a.new_email);
+  if (result === "taken") return c.json({ error: "Another account here already uses the new email." }, 409);
+  return c.json({ ok: true, result });
 });
 
 export default app;

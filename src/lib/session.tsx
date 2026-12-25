@@ -8,6 +8,7 @@ import { confirmLeaving } from './useLeaveGuard';
 import { isFieldRole } from './fieldRoles';
 import { clearSnapshots, setSnapshotOwner, snapshotsReady } from './snapshots';
 import { takeAiConnect } from './aiConnectReturn';
+import { screenClosed } from './navigation';
 import { forgetEngineSignIn } from './enginePlaces';
 import { forgetNavCounts } from './navBadges';
 
@@ -22,7 +23,7 @@ interface SessionCtx {
   loading: boolean;
   login: (email: string, password: string, remember: boolean) => Promise<SignedIn>;
   loginPin: (employeeId: string, pin: string) => Promise<SignedIn>;
-  verifyCode: (challenge: string, code: string) => Promise<SignedIn>;
+  verifyCode: (challenge: string, code: string, remember: boolean) => Promise<SignedIn>;
   logout: () => Promise<void>;
   requestReset: (email: string) => Promise<void>;
   changePassword: (password: string) => Promise<void>;
@@ -77,8 +78,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh();
     const again = () => { void refresh(); };
+    // Signed out from elsewhere, or the time ran out: what was read for this person goes, then the session is re-read.
+    const gone = () => { invalidateCachePrefix(''); clearSnapshots(); forgetEngineSignIn(); void refresh(); };
     window.addEventListener('conts:password-change-required', again);
-    return () => window.removeEventListener('conts:password-change-required', again);
+    window.addEventListener('conts:signed-out', gone);
+    return () => {
+      window.removeEventListener('conts:password-change-required', again);
+      window.removeEventListener('conts:signed-out', gone);
+    };
   }, []);
 
   type SignInAnswer = { user: SessionUser; home: string; twoStep?: undefined } | { twoStep: true; challenge: string; backupOnly: boolean };
@@ -87,7 +94,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     forgetNavCounts();
     setUser(res.user);
     // Signed in from an AI app's "Allow?" screen: back to it, not the home screen.
-    go(takeAiConnect() ?? res.home);
+    // A landing screen closed to them goes to "/", which opens the first one they can (App.tsx).
+    go(takeAiConnect() ?? (screenClosed(res.home.split('?')[0], res.user.access) ? '/' : res.home));
     return { home: res.home };
   };
 
@@ -102,8 +110,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const loginPin = async (employeeId: string, pin: string) => finish(await api.post<SignInAnswer>('/auth/login-pin', { employeeId, pin }));
 
   /** The second step: a code from the authenticator app or a backup code. */
-  const verifyCode = async (challenge: string, code: string) =>
-    finish(await api.post<SignInAnswer>('/auth/login-2fa', { challenge, code }));
+  const verifyCode = async (challenge: string, code: string, remember: boolean) =>
+    finish(await api.post<SignInAnswer>('/auth/login-2fa', { challenge, code, remember }));
 
   const logout = async () => {
     // Asked here, not on the move below: clearing the user removes the form that would ask.

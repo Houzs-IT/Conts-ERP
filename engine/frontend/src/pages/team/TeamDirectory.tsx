@@ -29,6 +29,7 @@ import {
   FIELD_SELECT_CLS,
 } from "./teamShared";
 import { TeamMemberProfile } from "./TeamMemberProfile";
+import { useMemberSignIn } from "./useMemberSignIn";
 import { TeamInviteModal } from "./TeamInviteModal";
 
 /* Directory — the redesigned Team home (design handoff screen 01).
@@ -60,6 +61,7 @@ export function TeamDirectory({
   const { user: me, can } = useAuth();
   const toast = useToast();
   const dialog = useDialog();
+  const { resendInvite } = useMemberSignIn(() => members.reload());
   const canManage = can("users.manage");
   const [params, setParams] = useSearchParams();
 
@@ -245,15 +247,6 @@ export function TeamDirectory({
     }
   }
 
-  async function resendInvite(u: TeamMember) {
-    try {
-      await api.post(`/api/users/${u.id}/resend-invite`, {});
-      toast.success(`Invite re-sent to ${u.email}`);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not resend the invite");
-    }
-  }
-
   // ── Bulk actions ──
   const selectedMembers = useMemo(
     () => users.filter((u) => selectedIds.has(String(u.id))),
@@ -295,12 +288,12 @@ export function TeamDirectory({
     }
     setBulkBusy(true);
     const results = await allSettledBounded(
-      pending.map((u) => () => api.post(`/api/users/${u.id}/resend-invite`, {})),
+      pending.map((u) => () => api.post<{ email_sent?: boolean }>(`/api/users/${u.id}/resend-invite`, {})),
     );
     setBulkBusy(false);
-    const failed = results.filter((r) => r.status === "rejected").length;
-    if (failed) toast.error(`Resend: ${failed} of ${results.length} failed`);
-    else toast.success(`Invites re-sent to ${results.length} member${results.length === 1 ? "" : "s"}`);
+    const failed = results.filter((r) => r.status === "rejected" || !r.value.email_sent).length;
+    if (failed) toast.error(`${failed} of ${results.length} invitations were not emailed. Resend invite on a person's row copies their link.`);
+    else toast.success(`Invitations emailed to ${results.length} member${results.length === 1 ? "" : "s"}`);
     setSelectedIds(new Set());
   }
 

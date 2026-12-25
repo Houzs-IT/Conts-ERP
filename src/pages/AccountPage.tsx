@@ -80,6 +80,9 @@ export default function AccountPage({ gate = false }: { gate?: boolean }) {
   return (
     <div className="flex flex-col gap-4">
       <PageHeader title="My account" sub={user ? `${user.fullName} · ${user.employeeId ? `Employee ID ${user.employeeId}` : user.email}` : undefined} />
+      {!user?.employeeId && user?.role !== 'management' && (
+        <p className="m-0 text-meta text-muted-ink">To change your email, ask management.</p>
+      )}
       {twoStep}
       <PasswordCard pin={!!user?.employeeId} />
       {data?.devices && (
@@ -352,6 +355,7 @@ function PasswordCard({ pin }: { pin: boolean }) {
             <span key={p.label} className={`inline-flex items-center gap-1.5 text-meta ${p.ok ? 'text-success' : 'text-muted-ink'}`}><Icon name={p.ok ? 'CircleCheck' : 'Circle'} size="sm" style={{ width: 13, height: 13 }} />{p.label}</span>
           ))}
         </div>
+        <span className="text-meta text-muted-ink">Changing your {word} signs your other devices out.</span>
         <div><Button type="submit" variant="primary" size="sm" loading={busy} disabled={!policy.every(p => p.ok) || !current}>{pin ? 'Change PIN' : 'Change password'}</Button></div>
       </form>
     </Card>

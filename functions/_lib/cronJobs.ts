@@ -113,7 +113,7 @@ export async function aiBriefTick(env: Env, o: RunOptions = {}): Promise<JobRepo
   const key = (env.IT_HUB_API_KEY ?? '').trim();
   const origin = (env.APP_ORIGIN ?? '').trim().replace(/\/+$/, '');
   if (!key || !origin) return { job: 'ai-brief-tick', summary: 'Not connected here (IT_HUB_API_KEY or APP_ORIGIN not set): no briefs or alerts.' };
-  if (o.dryRun) return { job: 'ai-brief-tick', summary: `Would ask ${origin} to send the morning briefs and urgent alerts that are due.` };
+  if (o.dryRun) return { job: 'ai-brief-tick', summary: `Would ask ${origin} to write the morning brief and urgent alert notices that are due.` };
   try {
     const res = await fetch(`${origin}/api/mcp/proactive/tick`, {
       method: 'POST',
@@ -129,7 +129,7 @@ export async function aiBriefTick(env: Env, o: RunOptions = {}): Promise<JobRepo
     const n = (k: string) => Number(b[k] ?? 0);
     return {
       job: 'ai-brief-tick',
-      summary: `${plural(n('briefsSent'), 'brief')} sent (${n('briefsFailed')} failed), ${plural(n('alertEmails'), 'alert email')} (${plural(n('alertLines'), 'line')}); ${n('peopleDeferred')} left for the next run.`,
+      summary: `${plural(n('briefsSent'), 'brief notice')} (${n('briefsFailed')} failed), ${plural(n('alertLines'), 'alert notice')} for ${n('alertEmails')}; ${n('peopleDeferred')} left for the next run.`,
     };
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);

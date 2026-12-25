@@ -1,6 +1,6 @@
 import { type Env, one, run, json, fail, audit, nowIso } from '../../../_lib/db';
 import { requireSession, revokeSessions, sendPasswordReset, hashPassword, cancelResetLinks } from '../../../_lib/auth';
-import { doorFor } from '../../../_lib/door';
+import { accountOrigin } from '../../../_lib/door';
 import { twoFactorTables } from '../../../_lib/twoFactor';
 import { signsInWithPin, tempPin } from '../../../_lib/fieldPin';
 import { endEngineAccess } from '../../../_lib/engineAccessEnd';
@@ -44,10 +44,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
 
   let result: Record<string, unknown> = { ok: true };
   if (action === 'reset_email') {
-    // An owner's link must open the owner door (reset-password.ts refuses the wrong one).
-    const url = new URL(request.url);
-    if (user.role === 'owner' && doorFor(request) === 'ops') url.hostname = url.hostname.replace(/^[^.]+/, 'owner');
-    const delivery = await sendPasswordReset(env, url.origin, user);
+    const delivery = await sendPasswordReset(env, accountOrigin(request, user.role), user);
     result = { delivery: delivery.state, reason: delivery.reason };
   } else if (action === 'temp_password') {
     // Only its hash is stored; the plain text is in this one response and nowhere else (not the audit entry).

@@ -37,6 +37,7 @@ import { PAYMENT_METHOD_CODES, PAYMENT_METHOD_DEFAULT_LABELS } from "../vendor/s
 import { PrintPreviewModal, usePrintPreview } from "../components/scm-v2/PrintPreviewModal";
 import type { PdfAction } from "../vendor/scm/lib/pdf-common";
 import { humaniseStatusKey, statusLabel, type StatusDocType } from "../vendor/scm/lib/status-pill";
+import { PROPERTY_OS_SIGN_IN, signsInThroughPropertyOs } from "../pages/team/useMemberSignIn";
 import "./mobile.css";
 
 // ---------------------------------------------------------------------------
@@ -1743,7 +1744,8 @@ function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
   const { can } = useAuth();
   const notify = useNotify();
   const confirm = useConfirm();
-  const [busy, setBusy] = useState<null | "reset" | "resend">(null);
+  const [busy, setBusy] = useState<null | "reset" | "resend" | "two-step">(null);
+  const [twoStepOn, setTwoStepOn] = useState(!!row?.totp_enabled);
   const id = s(row?.id);
   const email = s(row?.email);
   const status = String(row?.status ?? "").toLowerCase();
@@ -1807,6 +1809,22 @@ function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
     }
   };
 
+  // For a lost authenticator, as on the desktop Team screen.
+  const resetTwoStep = async () => {
+    if (!(await confirm({ title: "Reset two-step sign-in?", body: `Use this when ${email} lost their phone. Their authenticator code and backup codes stop working, and they sign in with their password alone until they set it up again.`, confirmLabel: "Reset" }))) return;
+    setBusy("two-step");
+    try {
+      await api.post(`/api/users/${id}/totp/disable`);
+      setTwoStepOn(false);
+      await notify({ title: "Two-step sign-in is off", body: `${email} can sign in with their password.` });
+      onDone();
+    } catch (e) {
+      await notify({ title: "Couldn't reset", body: e instanceof Error ? e.message : "Please try again." });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const isInvited = status === "invited";
   return (
     <>
@@ -1816,9 +1834,16 @@ function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
           <button className="btn" disabled={busy !== null} onClick={resendInvite} style={{ opacity: busy !== null ? 0.6 : 1 }}>
             {busy === "resend" ? "Working…" : "Resend invitation"}
           </button>
+        ) : signsInThroughPropertyOs(row ?? {}) ? (
+          <div style={{ fontSize: 12.5, color: "var(--mut)" }}>{PROPERTY_OS_SIGN_IN}</div>
         ) : (
           <button className="btn" disabled={busy !== null} onClick={resetPassword} style={{ opacity: busy !== null ? 0.6 : 1 }}>
             {busy === "reset" ? "Working…" : "Reset password"}
+          </button>
+        )}
+        {twoStepOn && (
+          <button className="btn" disabled={busy !== null} onClick={resetTwoStep} style={{ opacity: busy !== null ? 0.6 : 1 }}>
+            {busy === "two-step" ? "Working…" : "Reset two-step sign-in"}
           </button>
         )}
       </div>

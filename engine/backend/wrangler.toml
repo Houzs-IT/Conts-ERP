@@ -15,6 +15,8 @@ SESSION_FALLBACK_ENABLED = "false"
 SESSION_FALLBACK_TTL_MS = "60000"
 HOUZS_OWNS_2990 = "true"
 PUBLIC_APP_URL = "https://staging-preview.theconts-os.pages.dev"
+# Where invitation and password reset links open: the screens site (PUBLIC_APP_URL has no such pages).
+SIGN_IN_SITE_URL = "https://theconts-scm.pages.dev"
 EMAIL_FROM = "The Conts <noreply@theconts.com>"
 SO_ITEM_PHOTOS_BUCKET_NAME = "theconts-scm-staging"
 SENTRY_ENVIRONMENT = "staging"

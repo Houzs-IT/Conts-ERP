@@ -15,6 +15,7 @@ import { Button } from "../../components/Button";
 import { SearchableSelect } from "../../vendor/scm/components/SearchableSelect";
 import { managerOptions } from "./orgChartPickers";
 import { PosPinCard } from "./PosPinCard";
+import { MemberSignInCard } from "./MemberSignInCard";
 import { showsPosPinCard } from "./posPinEligibility";
 import type { TeamMember, Department, Position, Role } from "../../types";
 import { empCode, statusBadgeProps, divisionOf, roleOptions, Eyebrow, SegmentedTabs, FIELD_SELECT_CLS } from "./teamShared";
@@ -478,6 +479,8 @@ export function TeamMemberProfile({
               </div>
             </div>
           )}
+
+          {tab === "details" && canManage && member.status === "active" && <MemberSignInCard member={member} onChanged={onChanged} />}
 
           {tab === "details" && showPosPin && (
             <PosPinCard

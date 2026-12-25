@@ -121,9 +121,8 @@ const PUBLIC = new Set([
   // The AI Connector (MCP) and its OAuth steps, called by Claude / ChatGPT with no cookie: each handler checks the
   // connector token or the OAuth client itself (functions/api/mcp). Its admin page is /api/ai-connector, signed in as usual.
   'GET /api/mcp', 'POST /api/mcp', 'POST /api/mcp/oauth/register', 'GET /api/mcp/oauth/authorize', 'POST /api/mcp/oauth/token',
-  // AI Connector round 4d: the cron worker's 15-minute tick (Conts's IT Hub key is the credential, checked by the handler)
-  // and the unsubscribe link in every brief / alert email (its random token is the credential; GET only shows a button).
-  'POST /api/mcp/proactive/tick', 'GET /api/mcp/proactive/unsubscribe', 'POST /api/mcp/proactive/unsubscribe',
+  // AI Connector round 4d: the cron worker's 15-minute tick (Conts's IT Hub key is the credential, checked by the handler).
+  'POST /api/mcp/proactive/tick',
 ]);
 
 /** What someone still on a temporary password (an invite, or management's Reset password) can reach: replacing it,
@@ -221,10 +220,10 @@ const handle: PagesFunction<Env> = async ({ request: asked, env, next, waitUntil
   }
   // The side (migration 0143) and the department, position and kind (migration 0145) are read the same way, so moving
   // someone to another department applies at once.
-  const { role, side, departmentId, positionId, kind, fullName } = live.user;
-  const same = role === signed.role && fullName === signed.fullName && side === signed.side && departmentId === (signed.departmentId ?? null)
+  const { role, side, departmentId, positionId, kind, fullName, email } = live.user;
+  const same = role === signed.role && email === signed.email && fullName === signed.fullName && side === signed.side && departmentId === (signed.departmentId ?? null)
     && positionId === (signed.positionId ?? null) && kind === (signed.kind ?? null);
-  const session = same ? signed : { ...signed, role, side, departmentId, positionId, kind, fullName };
+  const session = same ? signed : { ...signed, role, side, departmentId, positionId, kind, fullName, email };
   const limits = sessionLimits(live.settings, session.role);
   // Endpoints read the session from the cookie themselves (requireSession), so they are handed a cookie
   // carrying the current role rather than the one signed at sign-in.
