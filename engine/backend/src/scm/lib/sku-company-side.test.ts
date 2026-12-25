@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyCompanySides, parseCompanySide } from './sku-company-side';
+import { applyCompanySides, parseBrandingFilter, parseCompanySide } from './sku-company-side';
 
 /* A fake database: SKU sides by code, and the caller's company in conts_staff. */
 function ctxWith(sides: Record<string, string | null>, callerSide: string | null, opts: { allPerms?: boolean } = {}) {
@@ -32,5 +32,15 @@ describe('SKUs by company (staff list 24 Dec 2026)', () => {
     expect(parseCompanySide(null)).toBeNull();
     expect(parseCompanySide('')).toBeNull();
     expect(parseCompanySide('houzs')).toBe('invalid');
+  });
+});
+
+describe('parseBrandingFilter', () => {
+  it('reads one brand, the unbranded, or no filter', () => {
+    expect(parseBrandingFilter('conts')).toBe('conts');
+    expect(parseBrandingFilter('dream_crafter')).toBe('dream_crafter');
+    expect(parseBrandingFilter('none')).toBe('none');
+    expect(parseBrandingFilter(undefined)).toBeNull();
+    expect(parseBrandingFilter('both')).toBeNull();
   });
 });

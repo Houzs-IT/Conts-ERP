@@ -56,3 +56,22 @@ export async function writeCompanySide(c: Ctx, companyId: number, id: string, si
     throw e;
   }
 }
+
+/** The SKU Master's ?branding= filter: one brand, 'none' for the unbranded, or no filter. */
+export const parseBrandingFilter = (v: string | undefined): CompanySide | 'none' | null =>
+  v === 'conts' || v === 'dream_crafter' || v === 'none' ? v : null;
+
+/** Sets many SKUs' branding at once; the count changed, or null when the column is not there yet. */
+export async function writeCompanySides(c: Ctx, companyId: number, ids: readonly string[], side: CompanySide | null): Promise<number | null> {
+  const db = c.env?.DB as Db | undefined;
+  if (!db || ids.length === 0) return 0;
+  try {
+    const r = await db.prepare(
+      `UPDATE scm.mfg_products SET company_side = ? WHERE company_id = ? AND id::text IN (SELECT jsonb_array_elements_text(?::text::jsonb))`,
+    ).bind(side, companyId, JSON.stringify(ids)).run();
+    return Number((r as { meta?: { changes?: number } } | null)?.meta?.changes ?? ids.length);
+  } catch (e) {
+    if (/column .*company_side.* does not exist/i.test(String((e as { message?: string } | null)?.message ?? ''))) return null;
+    throw e;
+  }
+}
