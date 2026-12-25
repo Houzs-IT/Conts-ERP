@@ -10,6 +10,10 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 const C = await import('../../functions/_lib/mcpCatalog.ts');
 const X = await import('../../functions/_lib/mcpChange.ts');
 const W = await import('../../functions/_lib/mcpWords.ts');
+const T = await import('../../functions/_lib/mcpTitles.ts');
+const A = await import('../../functions/_lib/mcpAlsoHappens.ts');
+const P = await import('./aiApprovalRules.ts');
+const R = await import('../../functions/_lib/mcpRemoval.ts');
 
 const CODE = [
   ['an address', /\/api\/|\b(GET|POST|PUT|PATCH|DELETE) \//],
@@ -61,9 +65,6 @@ test('a refusal that is only a code becomes a sentence', () => {
   assert.equal(W.plainError('November is closed.', 409), 'November is closed.');
 });
 
-const T = await import('../../functions/_lib/mcpTitles.ts');
-const A = await import('../../functions/_lib/mcpAlsoHappens.ts');
-const P = await import('./aiApprovalRules.ts');
 
 test('the first line says this change on this record, and a new record shows no id', () => {
   const say = (id, body, before, record) => T.titleLine(C.catalogEntry(id), { record, body, before, path: '/api/x' });
@@ -121,7 +122,7 @@ test('a sentence that depends on the record or on what is sent is said only when
   both('users_update', /they can open/, [{ positionId: 'p2' }, { positionId: 'p1' }], [{ positionId: 'p1' }, { positionId: 'p1' }]);
 });
 
-test('one card carries at most four of these sentences, and a new PIN or reset link says it is not shown', () => {
+test('one card carries at most four of these sentences', () => {
   const states = ['', 'inquiry', 'pending', 'confirmed', 'checked_in', 'checked_out', 'cancelled', 'no_show', 'open', 'provisional'];
   const sent = { isActive: false, email: 'b@zz', departmentId: 'd', positionId: 'p', checkInTime: '14:00', selfCheckIn: false, finalAmount: 100, kind: 'access_details', reservationId: 'r', from: 'a', to: 'b', issueId: 'i' };
   for (const id of Object.keys(A.EFFECTS)) {
@@ -132,8 +133,13 @@ test('one card carries at most four of these sentences, and a new PIN or reset l
       }
     }
   }
+});
+
+test('a new PIN or reset link that would reach nobody is not offered, and the reason says where to make it', async () => {
   for (const id of ['housekeeping_cleaners_access', 'maintenance_technicians_access', 'users_reset_link']) {
-    assert.match(A.alsoHappens(id, { body: {}, before: {}, path: '/api/x' })[0], /not shown here/, id);
+    const e = C.catalogEntry(id);
+    assert.equal(e.tier, 'excluded', id);
+    assert.match(e.reason, /shown only on the screen/, id);
   }
 });
 
@@ -152,7 +158,6 @@ test('a decided card says what became of it, with the reason when it was refused
   assert.match(P.decidedLine('failed', 'it is not known whether it was done.'), /Check the record/);
 });
 
-const R = await import('../../functions/_lib/mcpRemoval.ts');
 
 test('a removal card shows what helps recognise the record: in order, nothing empty, nothing twice', () => {
   const row = { id: 'zz_1', amount: 500, notes: 'x', status: 'paid', name: 'ZZ', full_name: null, paidOn: '2026-12-01', invoiceNo: 'INV-1', unitId: 'u1', createdAt: '2026-01-01T00:00:00Z' };
