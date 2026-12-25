@@ -85,7 +85,63 @@ test('what else happens is said only for actions that are offered, and only when
   assert.ok(also('reservation_status', { state: 'checked_out' }, { state: 'checked_in' }).some(l => /cleaning job is added/.test(l)));
   assert.deepEqual(also('reservation_status', { state: 'checked_in' }, { state: 'checked_in' }), []);
   assert.deepEqual(also('users_update', { isActive: true }, { email: 'a@zz' }), []);
-  assert.deepEqual(also('users_update', { isActive: false }, { email: 'a@zz' }), ['It signs them out everywhere.']);
+  assert.deepEqual(also('users_update', { isActive: false }, { email: 'a@zz' }), ['It signs them out everywhere.', 'Any cleaner or technician list entry of theirs is switched off too.']);
+});
+
+test('a sentence that depends on the record or on what is sent is said only when it holds', () => {
+  const says = (id, words, body, before, path = '/api/x') => A.alsoHappens(id, { body, before, path }).some(l => words.test(l));
+  const both = (id, words, yes, no) => {
+    assert.ok(says(id, words, ...yes), `${id} ${words}: not said when true`);
+    assert.ok(!says(id, words, ...no), `${id} ${words}: said when not true`);
+  };
+  const to = state => ({ state });
+  both('reservation_status', /Nothing is refunded/, [to('cancelled'), to('confirmed')], [to('confirmed'), to('pending')]);
+  both('reservation_status', /waiting for a clean/, [to('checked_in'), to('checked_out')], [to('checked_in'), to('confirmed')]);
+  both('reservation_status', /goes back to ready/, [to('confirmed'), to('checked_in')], [to('confirmed'), to('pending')]);
+  both('reservations_cancel', /Nothing is refunded/, [{}, to('confirmed')], [{}, to('cancelled')]);
+  both('reservations_create', /cleaning job is planned/, [{ channel: 'direct' }, {}], [{ channel: 'owner_stay' }, {}]);
+  both('reservations_dates_update', /invoice/, [{}, to('confirmed')], [{}, to('inquiry')]);
+  both('reservation_details', /shows the new time/, [{ checkInTime: '14:00' }, {}], [{ checkOutTime: '12:00' }, {}]);
+  both('reservation_details', /pass key job is planned/, [{ selfCheckIn: false }, {}], [{ selfCheckIn: true }, {}]);
+  both('import_hostplatform_api_create', /preview/, [{ preview: true }, {}], [{}, {}]);
+  both('operations_service_prices_import', /Nothing is saved/, [{ dryRun: true }, {}], [{ dryRun: false }, {}]);
+  both('tasks_complete', /cleaning charge/, [{}, { kind: 'turnover', state: 'open' }], [{}, { kind: 'inspection', state: 'open' }]);
+  both('tasks_complete', /ready/, [{}, { kind: 'turnover', state: 'open' }], [{}, { kind: 'turnover', state: 'resolved' }]);
+  both('maintenance_issues_complete', /becomes a cost/, [{ finalAmount: 100 }, to('open')], [{ finalAmount: 0 }, to('open')]);
+  both('maintenance_issues_complete', /earlier finish/, [{ finalAmount: 0 }, to('open')], [{ finalAmount: 100 }, to('open')]);
+  both('maintenance_issues_complete', /reported it/, [{ finalAmount: 0 }, to('open')], [{ finalAmount: 0 }, to('resolved')]);
+  both('statements_adjust', /generated again/, [{}, to('provisional')], [{}, to('finalised')]);
+  both('messages_create', /access details/, [{ kind: 'access_details', reservationId: 'ZZ-1' }, {}], [{ kind: 'access_details' }, {}]);
+  both('payroll_status', /cannot be reopened/, [{ action: 'pay' }, {}], [{ action: 'approve' }, {}]);
+  both('payroll_status', /taken from pay/, [{ action: 'approve' }, {}], [{ action: 'pay' }, {}]);
+  both('penalties_create', /straight away/, [{ submit: true }, {}], [{}, {}]);
+  both('penalties_decide', /comes off/, [{}, {}, '/api/penalties/1/approve'], [{}, {}, '/api/penalties/1/reject']);
+  both('reviews_guest_reviews_decide', /is sent/, [{}, {}, '/api/x/1/approve'], [{}, {}, '/api/x/1/discard']);
+  both('users_update', /old email/, [{ email: 'b@zz' }, { email: 'a@zz' }], [{ email: 'a@zz' }, { email: 'a@zz' }]);
+  both('users_update', /they can open/, [{ positionId: 'p2' }, { positionId: 'p1' }], [{ positionId: 'p1' }, { positionId: 'p1' }]);
+});
+
+test('one card carries at most four of these sentences, and a new PIN or reset link says it is not shown', () => {
+  const states = ['', 'inquiry', 'pending', 'confirmed', 'checked_in', 'checked_out', 'cancelled', 'no_show', 'open', 'provisional'];
+  const sent = { isActive: false, email: 'b@zz', departmentId: 'd', positionId: 'p', checkInTime: '14:00', selfCheckIn: false, finalAmount: 100, kind: 'access_details', reservationId: 'r', from: 'a', to: 'b', issueId: 'i' };
+  for (const id of Object.keys(A.EFFECTS)) {
+    for (const from of states) {
+      for (const next of [...states, 'paid', 'failed', 'approve', 'pay', 'reopen']) {
+        const n = A.alsoHappens(id, { body: { ...sent, state: next, action: next }, before: { state: from, kind: 'turnover' }, path: `/api/x/${next}` }).length;
+        assert.ok(n <= 4, `${id} ${from} ${next}: ${n}`);
+      }
+    }
+  }
+  for (const id of ['housekeeping_cleaners_access', 'maintenance_technicians_access', 'users_reset_link']) {
+    assert.match(A.alsoHappens(id, { body: {}, before: {}, path: '/api/x' })[0], /not shown here/, id);
+  }
+});
+
+test('the sign-out removal is on the card only when the login is switched off', async () => {
+  const rule = (await import('../../functions/_lib/mcpOpenActions.ts')).OPEN_RULES['PATCH /api/users/:id'].removal;
+  const card = body => R.removalCard(rule, { fullName: 'ZZTEST' }, body);
+  assert.ok(card({ isActive: false }));
+  for (const body of [{}, { isActive: true }, { fullName: 'ZZTEST B' }, { positionId: 'p2' }]) assert.equal(card(body), null, JSON.stringify(body));
 });
 
 test('a decided card says what became of it, with the reason when it was refused', () => {

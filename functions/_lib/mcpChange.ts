@@ -752,7 +752,7 @@ async function runChange(d: Pick<ChangeDeps, 'read' | 'write' | 'audit' | 'previ
   let after: unknown;
   const keys = isObj(p.body) ? Object.keys(p.body) : [];
   if (e.method === 'DELETE') after = 'deleted';
-  else if (e.removal) after = 'removed';
+  else if (e.removal && p.removal) after = 'removed';
   else if (p.readPath && (p.pickId !== null || p.watch)) {
     const r = await readRecord(d, { path: p.readPath, query: p.readQuery, pickId: p.pickId, row: p.row });
     after = r.ok && r.rec ? Object.fromEntries((keys.length ? keys : Object.keys(watchOf(r.rec, []))).map(k => [k, fieldOf(r.rec!, k) ?? null])) : p.body;

@@ -131,7 +131,7 @@ export function removalSetCard(removal: RemovalRule, goes: readonly Record<strin
 }
 
 export function removalCard(removal: RemovalRule | undefined, before: unknown, body?: unknown): RemovalCard | null {
-  if (!removal) return null;
+  if (!removal || (removal.when && !removal.when(body))) return null;
   const part = !!removal.part;
   const sent = isObj(body) ? body : {};
   // A field this action sends is always shown with what it becomes, whatever its kind and even when it is empty now.

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Switch as SharedSwitch } from '../components/Switch';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { Card } from '../components/Card';
@@ -11,7 +11,7 @@ import { Select } from '../components/Select';
 import { StaleBanner, TableSkeleton } from '../components/DataState';
 import { useToast } from '../components/Toast';
 import { useApi } from '../lib/useApi';
-import { useSeedOnce } from '../lib/useSeedOnce';
+import { rebaseForm, saveBlocked } from '../lib/formRebase';
 import { api, errorMessage } from '../lib/api';
 import { cx } from '../lib/design-tokens';
 import { useDevice } from '../lib/deviceClass';
@@ -135,8 +135,8 @@ function Row({ label, description, children }: { label: string; description?: Re
 }
 
 /** The chosen category's rows and its own Save / Discard. */
-function Panel({ dirty, busy, onSave, onDiscard, saveLabel, children, readOnly }: {
-  dirty: boolean; busy: boolean; readOnly?: boolean;
+function Panel({ dirty, busy, blocked, onSave, onDiscard, saveLabel, children, readOnly }: {
+  dirty: boolean; busy: boolean; blocked: string | null; readOnly?: boolean;
   onSave: () => void; onDiscard: () => void; saveLabel: string; children: ReactNode;
 }) {
   return (
@@ -148,7 +148,7 @@ function Panel({ dirty, busy, onSave, onDiscard, saveLabel, children, readOnly }
         <div className="flex items-center justify-end gap-2 flex-wrap px-5 py-3 bg-muted [border-top:1px_solid_var(--color-line-soft)]">
           {dirty && <StatusBadge tone="warning" label="Unsaved changes" size="sm" />}
           {dirty && <Button variant="secondary" size="sm" onClick={onDiscard} disabled={busy}>Discard</Button>}
-          <Button variant="primary" size="sm" onClick={onSave} loading={busy} disabled={!dirty} disabledReason="No changes to save.">
+          <Button variant="primary" size="sm" onClick={onSave} loading={busy} disabled={!dirty || blocked !== null} disabledReason={blocked ?? 'No changes to save.'}>
             {saveLabel}
           </Button>
         </div>
@@ -200,9 +200,15 @@ export default function SettingsPage() {
 
   // Working draft the fields edit against.
   const [draft, setDraft] = useState<Settings>(committed);
-  // The form starts from the loaded values, not the built-in defaults, so nothing invented can be saved over the real settings.
-  // Filled once, not on every answer (the kept copy, then the fresh one), so a late answer never wipes typing.
-  useSeedOnce(data, 'settings', () => setDraft(committed));
+  // A newer answer (the fresh copy after the kept one, a retry) fills every field not being edited, so Save never sends
+  // an older value back and typing is never wiped.
+  const filledFrom = useRef(committed);
+  useEffect(() => {
+    const before = filledFrom.current;
+    if (before === committed) return;
+    filledFrom.current = committed;
+    setDraft(d => rebaseForm(d, before, committed));
+  }, [committed]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<SectionKey | null>(null);
 
@@ -477,7 +483,7 @@ export default function SettingsPage() {
           <Card><TableSkeleton rows={5} cols={2} /></Card>
         ) : (
           <Panel
-            readOnly={readOnly} dirty={dirty(key)} busy={busy === key} saveLabel={ROWS[key].saveLabel}
+            readOnly={readOnly} dirty={dirty(key)} busy={busy === key} blocked={saveBlocked(data, error)} saveLabel={ROWS[key].saveLabel}
             onSave={() => save(key)} onDiscard={() => discard(key)}
           >
             {ROWS[key].rows}

@@ -41,6 +41,8 @@ export interface RemovalRule {
   readonly takes: string;
   /** true: it cannot be found again in the ERP. false: it is kept and can be found again (a cancel, an archive). */
   readonly permanent: boolean;
+  /** Set when only some bodies take anything away: the card carries the removal only when this says so. */
+  readonly when?: (body: unknown) => boolean;
   /**
    * The write replaces a whole set, and what goes is every row of the read that the sent list leaves out
    * (PUT /api/leaves/holidays deletes every all-state public holiday whose date is not in the list). The card names
@@ -254,7 +256,7 @@ const removal = (takes: string, permanent: boolean, why: string = WHY.removal): 
  * carding of the 34: a person cannot be shown the rows of a session table, but they can be told in plain words
  * exactly what ends, and that is what disappears here).
  */
-const signsOut = (takes: string): OpenRule => ({ open: true, why: WHY.accounts, removal: { takes, permanent: KEPT, part: true } });
+const signsOut = (takes: string, when?: (body: unknown) => boolean): OpenRule => ({ open: true, why: WHY.accounts, removal: { takes, permanent: KEPT, part: true, ...(when ? { when } : {}) } });
 
 /** A removal that takes only part of the record read: the record itself stays, and the card says so. */
 const partOf = (takes: string, permanent: boolean, why: string = WHY.removal): OpenRule => ({ open: true, why, removal: { takes, permanent, part: true } });
@@ -284,7 +286,7 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   'DELETE /api/payroll/advances/:id': removal('the salary advance, so it is no longer deducted', PERMANENT),
   'DELETE /api/penalties/:id': removal('the penalty, so it is no longer deducted', PERMANENT),
   // maintenance
-  'DELETE /api/maintenance/issues/:id': removal('the maintenance job, its items and its costs', PERMANENT),
+  'DELETE /api/maintenance/issues/:id': removal('the maintenance job, with its items, photos and visit times', PERMANENT),
   // The job stays; its open request for support is cleared and marked given (functions/api/maintenance/issues/[id]/support.ts).
   'DELETE /api/maintenance/issues/:id/support': partOf('this job\'s open request for a second technician, marking it as given', KEPT),
   // The visit window itself is shut (recheck, 23 Dec 2026): windows are their own rows and no page reads one back, so
@@ -294,7 +296,7 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   'DELETE /api/maintenance/task-types/:id/prices': partOf('this service\'s own price starting on the date in the request, so it falls back to the standard price', PERMANENT),
   'DELETE /api/maintenance/issues/:id/documents/:docId': removal('this document from the maintenance job (the file itself is deleted)', PERMANENT),
   // owners
-  'DELETE /api/owners/:id': removal('the owner, if no unit or statement still points at them', PERMANENT),
+  'DELETE /api/owners/:id': removal('the owner and their portal sign-in, if no unit or statement still points at them', PERMANENT),
   'DELETE /api/owners/:id/adjustments/:adjId': removal('this adjustment line from the owner\'s statement', PERMANENT),
   'DELETE /api/owners/:id/accounts/:accountId': { ...removal('this owner bank account from the file (its number is never shown or sent)', PERMANENT, WHY.money), replySecret: true },
   // reservations
@@ -320,7 +322,7 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   // units
   'DELETE /api/properties/:id': removal('the building, if it has no unit left', PERMANENT),
   'DELETE /api/residence-rules/:id': removal('the residence rule', PERMANENT),
-  'DELETE /api/units/:id': removal('the unit, its own prices, expenses and parking bays', PERMANENT),
+  'DELETE /api/units/:id': removal('the unit, its own prices and parking bays', PERMANENT),
   'DELETE /api/units/:id/channels/:rowId': removal('this channel connection, so the unit no longer updates on that channel', KEPT),
   'DELETE /api/table-layouts/:id': removal('this saved column layout of yours', PERMANENT),
   // meetings (passed on to the Meetings hub)
@@ -333,7 +335,8 @@ export const OPEN_RULES: Readonly<Record<string, OpenRule>> = {
   // A create has no record to read first, so it carries no card: what it clears is written down in
   // mcpWriteOverrides.ts instead (a new id can hold no sign-in of anyone's).
   'POST /api/users': action(WHY.accounts),
-  'PATCH /api/users/:id': { ...signsOut('every sign-in this person has open right now on their phone and computer, and, where this moves them to another position, the extra desk roles that came with the old one'), why: WHY.accounts },
+  // Only switching the login off ends the sign-ins (functions/api/users/[id].ts).
+  'PATCH /api/users/:id': { ...signsOut('every sign-in this person has open right now on their phone and computer, and, if this also makes them Management, the extra desk roles they held', body => (body as { isActive?: unknown } | null)?.isActive === false), why: WHY.accounts },
   'PUT /api/users/access': action(WHY.accounts),
   // 'PUT /api/users/:id/access' is further down, with the card that names each permission it takes away.
   'PUT /api/users/:id/category-access': action(WHY.accounts),

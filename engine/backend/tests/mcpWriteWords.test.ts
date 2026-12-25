@@ -45,6 +45,56 @@ describe("what a person reads about a write", () => {
     expect(alsoHappens(status, { status: "DELIVERED" }, { status: "DISPATCHED" })).not.toContain("The stock leaves the warehouse.");
     expect(alsoHappens(status, { status: "DRAFT" }, { status: "DRAFT" })).toEqual([]);
   });
+  test("a sentence that depends on the record is said only when it holds", () => {
+    const has = (route: string, sent: unknown, before: unknown, words: RegExp) => alsoHappens(route, sent, before).some((l) => words.test(l));
+    const both = (route: string, words: RegExp, yes: [unknown, unknown], no: [unknown, unknown]) => {
+      expect([route, words.source, has(route, ...yes, words)]).toEqual([route, words.source, true]);
+      expect([route, words.source, has(route, ...no, words)]).toEqual([route, words.source, false]);
+    };
+    const grn = "PATCH /api/scm/grns/:id/cancel";
+    both(grn, /taken out/, [{}, { status: "POSTED" }], [{}, { status: "DRAFT" }]);
+    both(grn, /received quantities/, [{}, { status: "DRAFT" }], [{}, { status: "CANCELLED" }]);
+    for (const route of ["PATCH /api/scm/purchase-invoices/:id/cancel", "POST /api/scm/ap-invoices/:id/cancel"]) {
+      both(route, /reversed/, [{}, { status: "POSTED" }], [{}, { status: "DRAFT" }]);
+      both(route, /reversed/, [{}, { status: "PARTIALLY_PAID" }], [{}, { status: "CANCELLED" }]);
+    }
+    both("PATCH /api/scm/purchase-invoices/:id/cancel", /billed again/, [{}, { status: "POSTED" }], [{}, { status: "DRAFT" }]);
+    both("POST /api/scm/ap-invoices/:id/cancel", /Payment requests/, [{}, { status: "DRAFT" }], [{}, { status: "CANCELLED" }]);
+    for (const route of ["POST /api/scm/payment-vouchers/:id/post", "POST /api/scm/payment-vouchers/:id/approve"]) {
+      both(route, /marked paid/, [{}, { purpose: "SUPPLIER_PAYMENT" }], [{}, { purpose: "OTHER" }]);
+      both(route, /given back to the customer/, [{}, { purpose: "CUSTOMER_REFUND" }], [{}, { purpose: "SUPPLIER_PAYMENT" }]);
+    }
+    const dos = "PATCH /api/scm/delivery-orders-mfg/:id/status";
+    both(dos, /goods receipt/, [{ status: "DISPATCHED" }, { status: "DRAFT" }], [{ status: "DELIVERED" }, { status: "DISPATCHED" }]);
+    both(dos, /moves to delivered/, [{ status: "DISPATCHED" }, { status: "DRAFT" }], [{ status: "IN_TRANSIT" }, { status: "DISPATCHED" }]);
+    both(dos, /comes back/, [{ status: "CANCELLED" }, { status: "DISPATCHED" }], [{ status: "CANCELLED" }, { status: "DRAFT" }]);
+    both(dos, /AutoCount/, [{ status: "CANCELLED" }, { status: "DISPATCHED" }], [{ status: "CANCELLED" }, { status: "DRAFT" }]);
+    const so = "PATCH /api/scm/mfg-sales-orders/:docNo/status";
+    both(so, /cannot be opened again/, [{ status: "CANCELLED" }, { status: "CONFIRMED" }], [{ status: "CANCELLED" }, { status: "CONFIRMED", linked_ac_docno: "ZZ-1" }]);
+    both(so, /credit/, [{ status: "CANCELLED" }, { status: "CONFIRMED" }], [{ status: "CANCELLED" }, { status: "DRAFT" }]);
+    both(so, /AutoCount/, [{ status: "CANCELLED" }, { status: "CONFIRMED" }], [{ status: "CANCELLED" }, { status: "DRAFT" }]);
+    for (const route of ["PATCH /api/scm/delivery-returns/:id/status", "PATCH /api/scm/consignment-returns/:id/status"]) {
+      both(route, /taken out/, [{ status: "CANCELLED" }, { status: "RECEIVED" }], [{ status: "INSPECTED" }, { status: "RECEIVED" }]);
+      both(route, /reopened/, [{ status: "CANCELLED" }, { status: "RECEIVED" }], [{ status: "CANCELLED" }, { status: "CANCELLED" }]);
+    }
+    const note = "PATCH /api/scm/consignment-notes/:id/status";
+    both(note, /leaves the warehouse/, [{ status: "DISPATCHED" }, { status: "DRAFT" }], [{ status: "DELIVERED" }, { status: "DISPATCHED" }]);
+    both(note, /comes back/, [{ status: "CANCELLED" }, { status: "DISPATCHED" }], [{ status: "CANCELLED" }, { status: "DRAFT" }]);
+    both("PATCH /api/scm/purchase-consignment-receives/:id/post", /comes into/, [{}, { status: "DRAFT" }], [{}, { status: "POSTED" }]);
+    both("PATCH /api/scm/purchase-consignment-receives/:id/cancel", /taken out/, [{}, { status: "POSTED" }], [{}, { status: "CANCELLED" }]);
+    both("PATCH /api/scm/purchase-consignment-returns/:id/cancel", /comes back/, [{}, { status: "POSTED" }], [{}, { status: "COMPLETED" }]);
+    both("POST /api/scm/deposit-invoices/:id/cancel", /reversing entry/, [{}, { status: "POSTED" }], [{}, { status: "CANCELLED" }]);
+  });
+  test("approving a cancel request never reads as the cancel itself", () => {
+    for (const route of ["POST /api/scm/mfg-sales-orders/:docNo/cancel-request/approve", "POST /api/scm/mfg-purchase-orders/:id/cancel-request/approve"]) {
+      expect(alsoHappens(route, {}, {})[0]).toBe("This records an approval only: nothing is cancelled yet.");
+    }
+  });
+  test("one card carries at most four of these sentences", () => {
+    const states = ["", "DRAFT", "CONFIRMED", "DISPATCHED", "DELIVERED", "POSTED", "CANCELLED"];
+    const tooMany = Object.keys(EFFECTS).filter((route) => states.some((from) => states.some((to) => alsoHappens(route, { status: to }, { status: from, purpose: "SUPPLIER_PAYMENT" }).length > 4)));
+    expect(tooMany).toEqual([]);
+  });
   test("a document is named by its own number, not by the one it came from", () => {
     expect(recordName({ so_doc_no: "SO-1", do_number: "DO-7" }, ["42"])).toBe("DO-7");
     expect(recordName({ po_number: "PO-1", grn_number: "GRN-2" }, ["42"])).toBe("GRN-2");
