@@ -4,6 +4,8 @@
 //     GET  /api/conts-ir-crm/skus?after=<code>&limit=<n>   the SKU master a page at a time: selling price and main supplier's name, never a cost
 //     POST /api/conts-ir-crm/skus/lookup { codes }         the same for the codes named (at most 100): what push.ts said changed
 //     POST /api/conts-ir-crm/handoffs[?again=1]            keeps one quotation, answers the address that opens it
+//     POST /api/conts-ir-crm/salespeople { emails }        who sold orders here, by name (orders.ts); read only
+//     POST /api/conts-ir-crm/sales-orders { salespeople, after }  the orders of the people named, a page at a time; read only
 //   the signed-in salesperson, behind the Sales Orders guard (scm/routes/ir-quote-orders.ts):
 //     GET  /api/scm/mfg-sales-orders/ir-quote/:id          the quotation, to fill New Sales Order
 //     POST /api/scm/mfg-sales-orders/ir-quote/:id/order    { docNo } the order it became
@@ -18,6 +20,7 @@ import { readMfgProductBindings } from "../../scm/lib/supplier-bindings";
 import { mfgPhotoUrl } from "../../scm/routes/mfg-product-photos";
 import { PUSH_CODES } from "./push";
 import { parseHandoff, skuToWire, type SkuRow } from "./model";
+import { MAX_EMAILS, MAX_PEOPLE, ordersOf, parseEmails, parsePeople, salespeople } from "./orders";
 
 /** Property OS's and the engine's one company (as conts/pnl-rental-split.ts reads the books). */
 const COMPANY = 1;
@@ -117,4 +120,20 @@ irCrmKeyRoutes.post("/handoffs", async (c) => {
   if (error) { console.error("[ir-crm] handoff save", error.message); return c.json({ error: "save_failed", message: "The quotation could not be kept." }, 500); }
   const id = (data as { id: string }).id;
   return c.json({ id, url: orderAddress(site, id) });
+});
+
+/** The Venture Portal's Commission Calculation reads its Revenue team's own orders (25 Dec 2026). Neither route writes. */
+irCrmKeyRoutes.post("/salespeople", async (c) => {
+  const emails = parseEmails(await c.req.json().catch(() => null));
+  if (!emails) return c.json({ error: "invalid", message: `Name up to ${MAX_EMAILS} emails.` }, 422);
+  try { return c.json(await salespeople(c.get("scm"), emails)); }
+  catch (e) { console.error("[ir-crm] salespeople", e instanceof Error ? e.message : "failed"); return c.json({ error: "load_failed", message: "The salespeople could not be read." }, 500); }
+});
+
+irCrmKeyRoutes.post("/sales-orders", async (c) => {
+  const body = (await c.req.json().catch(() => null)) as { after?: unknown } | null;
+  const people = parsePeople(body);
+  if (!people) return c.json({ error: "invalid", message: `Name 1 to ${MAX_PEOPLE} salespeople.` }, 422);
+  try { return c.json(await ordersOf(c.get("scm"), people, typeof body?.after === "string" ? body.after.slice(0, 60) : "")); }
+  catch (e) { console.error("[ir-crm] sales orders", e instanceof Error ? e.message : "failed"); return c.json({ error: "load_failed", message: "The sales orders could not be read." }, 500); }
 });
