@@ -1,7 +1,6 @@
 import { type Env, one, json, fail, audit, nowIso } from '../../../../_lib/db';
 import { requireSession } from '../../../../_lib/auth';
 import { hasAssigneeUser, hasTechnicianList, pickableFor, hasJobType, fieldVisibleSql } from '../../../../_lib/maintenance';
-import { repairNotice } from '../../../../_lib/notices';
 
 /** POST /api/field/repairs/:id/pick — a technician takes an open job nobody has. Only a job with no technician or
  *  contractor named can be taken; the office can still give it to someone else afterwards (PATCH assigneeName). Two
@@ -26,6 +25,5 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   }
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'maintenance.assign', entityTable: 'maintenance_issues', entityId: id,
     before: { assignee: null, state: cur.state }, after: { assignee: session.fullName, assigneeKind: 'in_house', state: 'assigned', via: 'picked_up' }, source: 'field_app' });
-  await repairNotice(env, id, 'picked', session.userId);
   return json({ ok: true, state: 'assigned' });
 };

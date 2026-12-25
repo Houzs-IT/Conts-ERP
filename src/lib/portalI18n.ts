@@ -115,6 +115,7 @@ const en = {
   jobs: {
     newJob: 'New',
     notOnList: 'That job is no longer on your list.',
+    startOn: (day: string): string => `You can start this job on ${day}.`,
     title: 'My jobs',
     summary: (left: number, done: number): string => `${left} to do, ${done} done`,
     day: 'Day', today: 'Today', tomorrow: 'Tomorrow',
@@ -340,6 +341,7 @@ const ms: PortalStrings = {
   jobs: {
     newJob: 'Baru',
     notOnList: 'Kerja itu tiada lagi dalam senarai anda.',
+    startOn: (day: string): string => `Anda boleh mulakan kerja ini pada ${day}.`,
     title: 'Kerja saya',
     summary: (left, done) => `${left} belum siap, ${done} siap`,
     day: 'Hari', today: 'Hari ini', tomorrow: 'Esok',
@@ -557,6 +559,7 @@ const zh: PortalStrings = {
   jobs: {
     newJob: '新',
     notOnList: '这项工作已不在你的列表上。',
+    startOn: (day: string): string => `这项工作要到 ${day} 才能开始。`,
     title: '我的工作',
     summary: (left, done) => `待做 ${left}，已完成 ${done}`,
     day: '日期', today: '今天', tomorrow: '明天',
@@ -774,6 +777,7 @@ const my: PortalStrings = {
   jobs: {
     newJob: 'အသစ်',
     notOnList: 'ထိုအလုပ်သည် သင့်စာရင်းတွင် မရှိတော့ပါ။',
+    startOn: (day: string): string => `ဤအလုပ်ကို ${day} တွင် စတင်နိုင်ပါသည်။`,
     title: 'ကျွန်ုပ်၏ အလုပ်များ',
     summary: (left, done) => `လုပ်ရန် ${left}၊ ပြီးပြီ ${done}`,
     day: 'နေ့', today: 'ယနေ့', tomorrow: 'မနက်ဖြန်',

@@ -364,7 +364,7 @@ export const CATALOG: CatalogRule[] = [
     "trigger": "task.assignee_id set",
     "timing": "Immediate",
     "channels": [
-      "Push"
+      "In-app"
     ],
     "needs": "Unit, due time, address. No financials",
     "preview": "New cleaning job: {unit}, due {dueTime}. Address {address}. Access {accessInstruction}.",
@@ -380,7 +380,7 @@ export const CATALOG: CatalogRule[] = [
     "trigger": "assignee changed away",
     "timing": "Immediate",
     "channels": [
-      "Push"
+      "In-app"
     ],
     "needs": "Removes it from their list",
     "preview": "{unit} on {dueDate} has been reassigned. It has been removed from your list.",
@@ -396,7 +396,7 @@ export const CATALOG: CatalogRule[] = [
     "trigger": "task.due_at moved",
     "timing": "Immediate",
     "channels": [
-      "Push"
+      "In-app"
     ],
     "needs": "Old and new time stated",
     "preview": "Schedule change: the {unit} cleaning job moved from {oldTime} to {newTime}.",
@@ -511,7 +511,8 @@ export const QUIET_HOURS = {
 
 /** The rules some code really sends today (grep the template name in functions/ to check). Everything else
  *  in the catalog is "Not running yet": no code reads its on/off switch or sends its message. Keep this list
- *  honest: add a template only together with the code that sends it. */
+ *  honest: add a template only together with the code that sends it. field.task_assigned is the notice on the
+ *  cleaner's bell (cleaningNotice, notices.ts). */
 export const RUNNING = new Set([
   'owner.statement_ready', 'owner.payout_paid', 'owner.payout_failed', 'owner.unit_blocked',
   'ops.damage_reported', 'field.task_assigned',

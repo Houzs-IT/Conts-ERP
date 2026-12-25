@@ -86,9 +86,12 @@ export default function FieldTodayPage({ linkTask, onLinked }: { linkTask?: stri
   const now = useNow(30000);
   const toast = useToast();
   const t = usePortalText();
-  const { weekday } = usePortalDates();
-  const [pick, setPick] = useState<'today' | 'tomorrow'>('today');
-  const date = pick === 'today' ? mytDay(0) : mytDay(1);
+  const { weekday, short } = usePortalDates();
+  // 'today', 'tomorrow', or the day of a job opened from a notice.
+  const [pick, setPick] = useState('today');
+  const [noticeDay, setNoticeDay] = useState<string | null>(null);
+  const isOtherDay = pick !== 'today' && pick !== 'tomorrow';
+  const date = pick === 'today' ? mytDay(0) : pick === 'tomorrow' ? mytDay(1) : pick;
   const { data, loading, error, reload, poll } = useApi<ListPayload>(`/field/tasks?date=${date}`);
   // A new notice, or the phone coming back to the app, reloads the list now; a job that just arrived carries a New mark.
   useFieldRefresh(reload);
@@ -115,8 +118,18 @@ export default function FieldTodayPage({ linkTask, onLinked }: { linkTask?: stri
   useEffect(() => {
     if (!linkTask) return;
     let live = true;
-    api.get<{ day?: string | null }>(`/housekeeping/tasks/${encodeURIComponent(linkTask)}`)
-      .then(t => { if (!live) return; setPick(t.day === mytDay(1) ? 'tomorrow' : 'today'); setOpen(linkTask); })
+    api.get<{ day?: string | null; state?: string }>(`/housekeeping/tasks/${encodeURIComponent(linkTask)}`)
+      .then(job => {
+        if (!live) return;
+        const today = mytDay(0);
+        const day = job.day ?? today;
+        // Today also lists what is left over from earlier days; a finished job is only on its own day.
+        const isOnToday = day === today || (day < today && job.state !== 'resolved');
+        if (isOnToday) setPick('today');
+        else if (day === mytDay(1)) setPick('tomorrow');
+        else { setNoticeDay(day); setPick(day); }
+        setOpen(linkTask);
+      })
       .catch(() => { if (live) toast({ tone: 'info', title: t.jobs.notOnList }); })
       .finally(() => { if (live) onLinked?.(); });
     return () => { live = false; };
@@ -127,7 +140,8 @@ export default function FieldTodayPage({ linkTask, onLinked }: { linkTask?: stri
   const mine = jobs.filter(isShown);
   const ongoing = mine.filter(j => !j.done);
   const finished = mine.filter(j => j.done);
-  const pool = (data?.open ?? []).filter(isShown);
+  // Jobs nobody has are offered for today and tomorrow only.
+  const pool = isOtherDay ? [] : (data?.open ?? []).filter(isShown);
   const team = (data?.team ?? []).filter(isShown);
   const mineInTab = tab === 'ongoing' ? ongoing : tab === 'done' ? finished : tab === 'all' ? mine : [];
   const poolInTab = tab === 'all' ? pool : [];
@@ -140,6 +154,7 @@ export default function FieldTodayPage({ linkTask, onLinked }: { linkTask?: stri
     const byId = new Map([...(data?.rows ?? []), ...(data?.open ?? []), ...(data?.team ?? [])].map(j => [j.buildingId, buildingName(j.unit.propertyName)]));
     return [...byId].map(([id, name]) => ({ id, name })).sort((first, second) => first.name.localeCompare(second.name));
   }, [data]);
+  const dayOptions = [{ value: 'today', label: t.jobs.today }, { value: 'tomorrow', label: t.jobs.tomorrow }, ...(noticeDay ? [{ value: noticeDay, label: short(noticeDay) }] : [])];
   const tabLabel = (name: string, count: number): ReactNode => (
     <span className="flex flex-col items-center">{name}<span className="text-meta text-muted-ink tabular-nums">{count}</span></span>
   );
@@ -182,7 +197,7 @@ export default function FieldTodayPage({ linkTask, onLinked }: { linkTask?: stri
           <h1 className="m-0 text-title font-semibold">{t.jobs.title}</h1>
           <div className="text-copy text-muted-ink">{weekday(date)} · {data ? t.jobs.summary(left, jobs.length - left) : t.common.loading}</div>
         </div>
-        <Segmented label={t.jobs.day} className="[&>button]:h-11" value={pick} onChange={setPick} options={[{ value: 'today', label: t.jobs.today }, { value: 'tomorrow', label: t.jobs.tomorrow }]} />
+        <Segmented label={t.jobs.day} className="[&>button]:h-11" value={pick} onChange={setPick} options={dayOptions} />
         {data && (
           <Segmented label={t.jobs.which} value={tab} onChange={setTab}
             className="w-full grid grid-flow-col auto-cols-fr [&>button]:h-auto [&>button]:self-stretch [&>button]:min-h-11 [&>button]:px-1 [&>button]:py-1 [&>button]:whitespace-normal [&>button]:leading-tight"
@@ -233,7 +248,7 @@ export default function FieldTodayPage({ linkTask, onLinked }: { linkTask?: stri
           )}
           {day.length > 0 && (
             <>
-              {overdueCount > 0 && <h2 className="m-0 px-1 mt-1 text-heading font-semibold">{pick === 'today' ? t.jobs.today : t.jobs.tomorrow}</h2>}
+              {overdueCount > 0 && <h2 className="m-0 px-1 mt-1 text-heading font-semibold">{dayOptions.find(o => o.value === pick)?.label}</h2>}
               {buildings(day)}
             </>
           )}
@@ -359,6 +374,8 @@ function TaskDetail({ job: j, now, offered, onClose, onChanged, onTaken }: { job
   const phase = j.done ? 'done' : j.state !== 'in_progress' ? 'todo' : files > 0 ? 'proof' : 'started';
   // The server refuses a start while the departing guest is in (housekeeping/tasks/[id]/start.ts): Guest left comes first.
   const guestIn = !j.done && !!j.previous && !j.guestOut;
+  // Opened from a notice about a later day: nothing to start yet.
+  const isAhead = j.day > mytDay(1);
   const canChangeKind = !offered && !j.done && !j.external && (j.kind === 'turnover' || j.kind === 'deep_clean');
 
   async function act(key: string, fn: () => Promise<unknown>, ok: string, body?: string): Promise<boolean> {
@@ -486,6 +503,8 @@ function TaskDetail({ job: j, now, offered, onClose, onChanged, onTaken }: { job
             <Button size="touch" variant="primary" className="w-full" icon={<Icon name="Hand" size="sm" />} loading={busy === 'take'} onClick={() => void take()}>
               {t.jobs.take}
             </Button>
+          ) : phase === 'todo' && isAhead ? (
+            <span className="text-copy text-muted-ink">{t.jobs.startOn(weekday(j.day))}</span>
           ) : phase === 'todo' && guestIn ? (
             <>
               <span className="text-meta text-muted-ink">{t.jobs.startAfterGuestLeft}</span>

@@ -87,7 +87,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
       await notify(env, {
         template: 'account.password_changed', recipient: session.email, channel: 'email', subject: 'Your password was changed',
         body: 'Your Conts ERP password was changed just now. If this was not you, contact your administrator immediately.',
-        entityTable: 'users', entityId: session.userId, urgent: true,
+        entityTable: 'users', entityId: session.userId, urgent: true, idempotencyKey: crypto.randomUUID(),
       });
     } catch (e) {
       await audit(env, { ...me, action: 'notify.failed', after: { template: 'account.password_changed', error: String(e).slice(0, 200) } }).catch(() => {});
