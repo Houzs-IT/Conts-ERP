@@ -362,7 +362,8 @@ export function OrderTotalCard({
         {discountSen !== totalDiscountSen && (
           <TotalLine k="Discount" v={fmtMoney(discountSen - totalDiscountSen, header.currency)} />
         )}
-        <TotalLine k="Total discount" v={fmtMoney(totalDiscountSen, header.currency)} />
+        {/* `|| 0`: a sum negated from nothing is -0, which printed as "RM -0.00". */}
+        <TotalLine k="Total discount" v={fmtMoney(totalDiscountSen || 0, header.currency)} />
         {feeSen > 0 && (
           <TotalLine k="Delivery fee" v={fmtMoney(feeSen, header.currency)} />
         )}

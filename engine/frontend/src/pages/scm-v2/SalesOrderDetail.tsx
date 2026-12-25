@@ -2481,7 +2481,8 @@ export const SalesOrderDetail = () => {
      their stock coverage laid over them, for the read-only table, the totals and the PDF. */
   const statusShown = displayStatusFor(header);
   const isContractDiscountLine = (line: (typeof lineRows)[number]) => line.item_code === CONTRACT_DISCOUNT_CODE;
-  const documentDiscountSen = -lineRows.filter(isContractDiscountLine).reduce((sumSen, line) => sumSen + line.total_sen, 0);
+  // `|| 0` keeps "no discount" a plain 0, not -0 (which prints as "RM -0.00").
+  const documentDiscountSen = -lineRows.filter(isContractDiscountLine).reduce((sumSen, line) => sumSen + line.total_sen, 0) || 0;
   const subtotalSen = lineRows.filter((line) => !isContractDiscountLine(line)).reduce((sumSen, line) => sumSen + line.total_sen + line.discount_sen, 0);
   const discountSen = (header.discount_sen ?? lineRows.reduce((sumSen, line) => sumSen + line.discount_sen, 0)) + documentDiscountSen;
   const totalSen = header.local_total_sen;
