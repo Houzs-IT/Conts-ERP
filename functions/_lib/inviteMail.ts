@@ -30,7 +30,7 @@ export interface InviteEmailInputs {
 }
 
 const BUTTON_LABEL: Record<InviteAudience, string> = { staff: 'Sign in to Conts ERP', owner: 'Open the owner portal' };
-const FIRST_SIGN_IN_NOTE = 'You will be asked to choose a new password when you first sign in. If you have more than one invitation, use the newest email: its temporary password is the one that works.';
+const FIRST_SIGN_IN_NOTE = 'The temporary password works for 7 days, and you will be asked to choose a new password when you first sign in. If you have more than one invitation, use the newest email: its temporary password is the one that works.';
 const FOOTER = 'You got this because someone at The Conts gave you an account. If you were not expecting it, ignore this email.';
 
 // Staging invites open staging; on the live addresses the role decides (door.ts accountOrigin).

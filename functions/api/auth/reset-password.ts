@@ -1,3 +1,5 @@
+import { tellConnect } from '../../_lib/connectNotify';
+import { clearTries } from '../../_lib/tries';
 import { type Env, one, run, json, fail, nowIso, audit, transaction } from '../../_lib/db';
 import { endEngineAccess } from '../../_lib/engineAccessEnd';
 import { signSession, cookie, hashPassword, sessionLimits, securitySettings, revokeSessions, startSession, cancelResetLinks } from '../../_lib/auth';
@@ -66,7 +68,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
  * password, and signs the person straight in (same as login.ts) so the link takes
  * them into the app rather than back to a plain sign-in form.
  */
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUntil }) => {
   const body = await request.json<{ token?: unknown; password?: unknown }>().catch(() => null);
   const token = typeof body?.token === 'string' ? body.token : '';
   if (!token) return fail('VALIDATION', 'This reset link is missing its token.', 422);
@@ -93,11 +95,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return true;
   });
   if (!isMine) return fail('INVALID_TOKEN', 'This reset link is invalid or has expired. Request a new one.', 400);
+  tellConnect({ env, request, waitUntil }, user);
   // Every session from before the reset ends; the one issued below is newer, so it is kept.
   await revokeSessions(env, user.id);
   // And the supply chain engine's (DC-02): the reset may be someone locking out whoever had the old password.
   await endEngineAccess(env, user.id);
   await clearPinRequest(env, user.id);
+  await clearTries(env, user.id);
 
   await audit(env, {
     actorId: user.id, actorLabel: user.full_name, action: 'account.password_reset_completed',

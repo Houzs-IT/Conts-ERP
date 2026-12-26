@@ -1,3 +1,4 @@
+import { tellConnect } from '../../_lib/connectNotify';
 import { type Env, all, one, run, json, fail, audit, nowIso } from '../../_lib/db';
 import { requireSession, securitySettings, twoStepRequired, verifyPassword, hashPassword, keepOnlyThisSession, cancelResetLinks, sessionTable, endSession } from '../../_lib/auth';
 import { notify } from '../../_lib/notify';
@@ -57,7 +58,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   }, 200, { 'cache-control': 'no-store' });
 };
 
-export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, params, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   const path = segments(params).join('/');
@@ -77,6 +78,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
       return fail('VALIDATION', 'The new password is the same as your current one. Choose a different password.', 422, { password: 'Same as your current password' });
     }
     await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', await hashPassword(password), nowIso(), session.userId);
+    tellConnect({ env, request, waitUntil }, session);
     // Whoever else was signed in with the old password is out, as after a reset (functions/api/auth/reset-password.ts).
     await cancelResetLinks(env, session.userId);
     const kept = await keepOnlyThisSession(env, request, session);

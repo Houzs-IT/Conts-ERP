@@ -1,3 +1,5 @@
+import { startTempPassword } from './tempPassword';
+import { clearTries } from './tries';
 import { type Env, one, run, json, fail, audit, nowIso, transaction } from './db';
 import { type Session, cancelResetLinks, hashPassword, revokeSessions } from './auth';
 import { can, roleForKind } from './access';
@@ -59,9 +61,11 @@ async function grantFieldLogin(env: Env, session: Session, list: WorkerList, id:
     employeeId = u.employee_id ?? await nextId();
     await run(env, 'UPDATE users SET employee_id = ?, password_hash = ?, must_change_password = 1, failed_attempts = 0, locked_until = NULL, is_active = 1, updated_at = ? WHERE id = ?',
       employeeId, hash, now, userId);
+    await startTempPassword(env, userId);
     await cancelResetLinks(env, userId);
     await revokeSessions(env, userId);
     await clearPinRequest(env, userId);
+    await clearTries(env, userId);
   } else {
     userId = crypto.randomUUID();
     employeeId = await nextId();
@@ -69,6 +73,7 @@ async function grantFieldLogin(env: Env, session: Session, list: WorkerList, id:
       INSERT INTO users (id, email, full_name, phone, password_hash, role, employee_id, must_change_password, locale, is_active, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'en-MY', 1, ?, ?)`,
       userId, `${userId}${NO_EMAIL_DOMAIN}`, w.full_name, w.phone, hash, role, employeeId, now, now);
+    await startTempPassword(env, userId);
     await run(env, `UPDATE ${list} SET user_id = ?, updated_at = ? WHERE id = ?`, userId, now, id);
   }
 

@@ -1,3 +1,4 @@
+import { startTempPassword } from '../../../_lib/tempPassword';
 import { mayRun } from '../../../_lib/access';
 import { type Env, one, run, json, fail, audit, nowIso } from '../../../_lib/db';
 import { requireSession, hashPassword } from '../../../_lib/auth';
@@ -22,6 +23,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   await run(env, `
     INSERT INTO users (id, email, full_name, phone, password_hash, role, must_change_password, locale, is_active, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, 'owner', 1, 'en-MY', 1, ?, ?)`, userId, owner.email.toLowerCase().trim(), owner.display_name, owner.phone, await hashPassword(temp), now, now);
+  await startTempPassword(env, userId);
   await run(env, 'UPDATE owners SET user_id = ?, updated_at = ? WHERE id = ?', userId, now, id);
 
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'owner.invite', entityTable: 'owners', entityId: id, after: { userId } });

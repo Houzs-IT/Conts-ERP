@@ -1,5 +1,6 @@
 import { type Env, all, one, run, nowIso, audit } from './db';
 import { hasColumn, timingSafeEqualStr } from './auth';
+import { giveBack, takeCount } from './tries';
 
 /**
  * Two-step sign-in: a six-digit code from an authenticator app (TOTP, RFC 6238: HMAC-SHA1, 30-second steps),
@@ -202,16 +203,34 @@ async function countRecentFromAddress(env: Env, request: Request, results: Login
   } catch { return 0; }
 }
 
-export const hasReachedPinRequestLimit = async (env: Env, request: Request): Promise<boolean> =>
-  await countRecentFromAddress(env, request, ['pin_requested']) >= ADDRESS_PIN_REQUEST_LIMIT;
+/** Counts one request for a reset link or a new PIN from this address, and says whether that is too many. */
+export async function takeResetRequest(env: Env, request: Request): Promise<boolean> {
+  if (await countRecentFromAddress(env, request, ['pin_requested']) >= ADDRESS_PIN_REQUEST_LIMIT) return true;
+  const ip = clientIp(request);
+  return !!ip && (await takeCount(env, `reset:${ip}`) ?? 0) > ADDRESS_PIN_REQUEST_LIMIT;
+}
 
 /** A refusal message when this address has failed too often lately, else null. Read from the sign-in record, so it needs
  *  no store of its own; a database without migration 0098, or a read error, never stops anyone signing in. */
 export async function addressRefusal(env: Env, request: Request, limit = ADDRESS_FAILURE_LIMIT): Promise<string | null> {
   // A try refused because the account is locked is not a guess, so it does not count against everyone else there.
-  return await countRecentFromAddress(env, request, ['wrong_password', '2fa_failed']) >= limit
-    ? 'Too many failed sign-ins from this connection. Wait 15 minutes and try again, or ask management to reset your password.'
-    : null;
+  return await countRecentFromAddress(env, request, ['wrong_password', '2fa_failed']) >= limit ? ADDRESS_REFUSED : null;
+}
+
+const ADDRESS_REFUSED = 'Too many failed sign-ins from this connection. Wait 15 minutes and try again, or ask management to reset your password.';
+
+export interface AddressTry { refusal: string | null; giveBack: () => Promise<void> }
+
+/** Holds this address's place before a secret is checked, so tries sent together are limited too. Give it back when the
+ *  secret was right, or when nothing was checked; a wrong one stays counted. */
+export async function takeAddressTry(env: Env, request: Request, limit = ADDRESS_FAILURE_LIMIT): Promise<AddressTry> {
+  const ip = clientIp(request);
+  const key = `address:${ip}`;
+  const n = ip ? await takeCount(env, key) : null;
+  const release = async () => { if (n !== null) await giveBack(env, [key]); };
+  if (n === null || n <= limit) return { refusal: null, giveBack: release };
+  await release();
+  return { refusal: ADDRESS_REFUSED, giveBack: async () => {} };
 }
 
 /** Never blocks or fails the sign-in it records: a database without migration 0098, or any write error,

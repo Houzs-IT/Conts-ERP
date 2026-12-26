@@ -25,6 +25,7 @@ import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { usePrompt } from "../vendor/scm/components/PromptDialog";
 import { askActionReason, DO_CANCEL_PROMPT, PO_CANCEL_PROMPT, type ActVariant, type DocAction } from "./doc-actions";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
+import { copyInviteLink } from "../lib/invitations";
 import { MODULE_CONFIGS } from "./MobileModuleList";
 import { invalidateModuleShared } from "./sharedInvalidate";
 import { todayMyt } from "../vendor/scm/lib/dates";
@@ -1740,7 +1741,7 @@ const SIMPLE_DOC_PATHS: Record<string, { path: string; headerKey: string }> = {}
 // mobile (single-logic-layer rule) against the SAME endpoints — no new backend.
 // Gated on users.manage (the manage tier the desktop actions use); the endpoints
 // enforce it too, so a stray render still 403s. A pending (status "invited")
-// member gets Resend invitation (+ the returned invite link copied); an active
+// member gets Resend invitation (the new link is copied when the email did not go); an active
 // member gets Reset password (link emailed + copied).
 function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
   const { can } = useAuth();
@@ -1753,16 +1754,6 @@ function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
   const status = String(row?.status ?? "").toLowerCase();
   if (!can("users.manage") || !id) return null;
 
-  const copyLink = async (link: string): Promise<boolean> => {
-    if (!link) return false;
-    try {
-      await navigator.clipboard.writeText(link);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
   const resendInvite = async () => {
     setBusy("resend");
     try {
@@ -1772,13 +1763,13 @@ function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
         email_sent?: boolean;
         email_status?: string;
       }>(`/api/users/${id}/resend-invite`);
-      const copied = await copyLink(res.invite_url ?? "");
+      const why = `Email not sent (${res.email_status || "check Settings, Email"}).`;
       if (res.email_sent) {
-        await notify({ title: "Invitation sent", body: copied ? `Emailed to ${email} — the invite link is also copied.` : `Emailed to ${email}.` });
-      } else if (copied) {
-        await notify({ title: "Invite link copied", body: `Email not sent (${res.email_status || "check Settings, Email"}) — paste the copied link to the member.` });
+        await notify({ title: "Invitation sent", body: `Emailed to ${email}.` });
+      } else if (res.invite_url && (await copyInviteLink(res.invite_url))) {
+        await notify({ title: "Invite link copied", body: `${why} Paste the copied link to the member.` });
       } else {
-        await notify({ title: "Couldn't send", body: `Email not sent (${res.email_status || "check Settings, Email"}).` });
+        await notify({ title: "Couldn't send", body: res.invite_url ? `${why} Send them this link yourself: ${res.invite_url}` : why });
       }
       onDone();
     } catch (e) {

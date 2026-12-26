@@ -19,6 +19,7 @@
 // ----------------------------------------------------------------------------
 
 import { useEscapeLayer } from '../../../lib/escapeStack';
+import { leaveAloneLabel } from '../../../lib/dialogWords';
 import {
   createContext, useCallback, useContext, useState,
   type CSSProperties, type ReactNode,
@@ -89,7 +90,7 @@ const labelStyle: CSSProperties = {
 };
 
 export const ConfirmDialog = ({
-  title, body, confirmLabel = 'Confirm', cancelLabel = 'Cancel', danger, input,
+  title, body, confirmLabel = 'Confirm', cancelLabel = leaveAloneLabel(title), danger, input,
   value = '', onValueChange, onConfirm, onCancel,
 }: ConfirmDialogProps) => {
   const blocked = Boolean(input?.required) && value.trim() === '';

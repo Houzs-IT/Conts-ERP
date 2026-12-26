@@ -678,14 +678,10 @@ export interface Invitation {
   email: string;
   role_id: number;
   role_name: string;
-  /** Only for someone who manages accounts, as is invite_url. */
-  token?: string;
   expires_at: string;
   created_at: string;
   accepted_at: string | null;
   invited_by_email: string | null;
-  /** Canonical link built server-side from PUBLIC_APP_URL. */
-  invite_url?: string;
   /** Latest email_log outcome: 'sent' | 'skipped' | 'error' | null. */
   email_status?: string | null;
   emailed_at?: string | null;

@@ -1,3 +1,5 @@
+import { tellConnect } from '../../../_lib/connectNotify';
+import { startTempPassword } from '../../../_lib/tempPassword';
 import { type Env, one, run, json, fail, audit, nowIso } from '../../../_lib/db';
 import { requireSession, revokeSessions, sendPasswordReset, hashPassword, cancelResetLinks } from '../../../_lib/auth';
 import { accountOrigin } from '../../../_lib/door';
@@ -5,6 +7,7 @@ import { twoFactorTables } from '../../../_lib/twoFactor';
 import { signsInWithPin, tempPin } from '../../../_lib/fieldPin';
 import { endEngineAccess } from '../../../_lib/engineAccessEnd';
 import { clearPinRequest } from '../../../_lib/pinRequests';
+import { clearTries } from '../../../_lib/tries';
 
 const ACTIONS = ['reset_email', 'temp_password', 'revoke_sessions', 'unlock', 'reset_2fa'] as const;
 type Action = typeof ACTIONS[number];
@@ -20,7 +23,7 @@ type Action = typeof ACTIONS[number];
  *                    again at their next sign-in if their role requires it
  * Switching an account off for a while is the existing Active checkbox (PATCH /api/users/:id): the password is kept.
  */
-export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, params, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (session.role !== 'management') return fail('FORBIDDEN', 'Only management can change sign-in security.', 403);
@@ -52,8 +55,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     const temp = (await signsInWithPin(env, id)) ? tempPin() : tempPassword();
     await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 1, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?',
       await hashPassword(temp), nowIso(), id);
+    await startTempPassword(env, id);
+    tellConnect({ env, request, waitUntil }, user);
     await cancelResetLinks(env, id);
     await clearPinRequest(env, id);
+    await clearTries(env, id);
     const revoked = await revokeSessions(env, id);
     result = { tempPassword: temp, signedOut: revoked };
   } else if (action === 'revoke_sessions') {
@@ -64,6 +70,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     await run(env, 'DELETE FROM user_backup_codes WHERE user_id = ?', id);
   } else {
     await run(env, 'UPDATE users SET failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?', nowIso(), id);
+    await clearTries(env, id);
   }
 
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: `user.${action}`, entityTable: 'users', entityId: id, after: { email: user.email } });

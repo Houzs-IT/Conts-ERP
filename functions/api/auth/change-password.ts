@@ -1,3 +1,4 @@
+import { tellConnect } from '../../_lib/connectNotify';
 import { type Env, one, run, json, fail, nowIso, audit } from '../../_lib/db';
 import { requireSession, hashPassword, keepOnlyThisSession, cancelResetLinks, verifyPassword } from '../../_lib/auth';
 import { endEngineAccess } from '../../_lib/engineAccessEnd';
@@ -9,7 +10,7 @@ import { secretProblem, signsInWithPin } from '../../_lib/fieldPin';
  * nothing else without `current`: a signed-in browser left open must not be enough to take the account over. My account
  * has its own form for the everyday change (POST /api/account/password).
  */
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
 
@@ -32,6 +33,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const hash = await hashPassword(password);
   await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', hash, nowIso(), session.userId);
+  tellConnect({ env, request, waitUntil }, session);
   // Anyone else still signed in with the old one is out, connected AI apps included; this browser carries on.
   await cancelResetLinks(env, session.userId);
   const kept = await keepOnlyThisSession(env, request, session);

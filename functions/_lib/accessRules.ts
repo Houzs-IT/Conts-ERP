@@ -174,6 +174,16 @@ export async function managersIn(env: Env, departmentId: string): Promise<number
   return Number(r?.n ?? 0);
 }
 
+/** A management account's department, position and role are changed only by the person themselves. */
+export const THEIR_OWN_PLACE = 'Only they can change their own department and position. You can still switch their account off.';
+
+/** Active management accounts, other than `userId`, in this department or position. */
+export async function otherManagersHere(env: Env, column: 'department_id' | 'position_id', id: string, userId: string): Promise<number> {
+  const r = await one<{ n: number }>(env,
+    `SELECT count(*) AS n FROM users WHERE role = 'management' AND is_active = 1 AND ${NOT_TEST_ACCOUNT} AND ${column} = ? AND id <> ?`, id, userId);
+  return Number(r?.n ?? 0);
+}
+
 /** Active management accounts left once `userId` or a whole department is out of the picture. Zero means the change
  *  would lock management out. Test accounts of View as never count. */
 export async function otherManagers(env: Env, except: { userId?: string; departmentId?: string }): Promise<number> {

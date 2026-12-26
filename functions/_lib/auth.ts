@@ -2,6 +2,7 @@ import { type Env, all, one, run, fail, nowIso } from './db';
 import { accessFor, canManage, levelsFor, isSide, sideSql, sideWithRolesSql, userRolesReady, isKind, type DepartmentKind, type Level, type Side } from './access';
 import { notify } from './notify';
 import { legacyRolesIncludeOwners, parseList } from './twoStepLegacy';
+import { takeCount } from './tries';
 
 export interface SecuritySettings { staffTtlHours: number; ownerTtlHours: number; absoluteDays: number; maxAttempts: number; lockoutMinutes: number; require2faRoles: string[];
   /** Department ids that must use two-step sign-in; null until management has saved the new setting, when require2faRoles still answers. */
@@ -176,7 +177,9 @@ const RESET_LINK_WINDOW_MS = 15 * 60_000;
 export async function hasReachedResetLinkLimit(env: Env, userId: string): Promise<boolean> {
   const recent = await one<{ n: number }>(env,
     'SELECT COUNT(*) AS n FROM password_reset_tokens WHERE user_id = ? AND created_at > ?', userId, new Date(Date.now() - RESET_LINK_WINDOW_MS).toISOString());
-  return Number(recent?.n ?? 0) >= RESET_LINKS_PER_WINDOW;
+  if (Number(recent?.n ?? 0) >= RESET_LINKS_PER_WINDOW) return true;
+  // The links above are counted before this one is written; this count is taken now, so requests sent together stop too.
+  return (await takeCount(env, `reset-link:${userId}`) ?? 0) > RESET_LINKS_PER_WINDOW;
 }
 
 async function resetMailText(env: Env, userId: string, link: string): Promise<{ subject: string; body: string }> {
@@ -242,7 +245,7 @@ export interface Session { userId: string; email: string; role: string; side?: S
 
 const ENC = new TextEncoder();
 
-async function hmac(secret: string, data: string) {
+export async function hmac(secret: string, data: string) {
   const key = await crypto.subtle.importKey('raw', ENC.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const sig = await crypto.subtle.sign('HMAC', key, ENC.encode(data));
   return btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -325,8 +328,7 @@ export function readCookie(req: Request) {
  * work is done in rounds, each round's result being the next one's key. Two stored forms, both accepted:
  *   pbkdf2$100000$<salt>$<hash>     one round: what every account had until 26 Dec 2026, and what the scripts still write
  *   pbkdf2$6x100000$<salt>$<hash>   six rounds: every password and PIN set since
- * An old one stays as it is until its owner next changes it (rewriting it at sign-in would lock those people out if this
- * release had to be taken back).
+ * A right password or PIN typed at a sign-in is stored again in the six-round form (upgradeHash).
  */
 const ROUND_ITERATIONS = 100000;
 const ROUNDS = 6;
@@ -361,6 +363,17 @@ export async function verifyPassword(password: string, stored: string | null | u
   const { first, last } = await stretch(password, salt);
   const right = timingSafeEqualStr(m?.[1] === OLD_FORM ? first : last, m?.[3] ?? '0'.repeat(64));
   return !!m && right;
+}
+
+/** After a right password or PIN at a sign-in: one still stored the one-round way is stored again in the current form.
+ *  Only over the value that was checked, so a change made meanwhile stands, and it never fails the sign-in. */
+export async function upgradeHash(env: Env, userId: string, password: string, stored: string): Promise<void> {
+  if (!stored.startsWith(`${OLD_FORM}$`)) return;
+  try {
+    await run(env, 'UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?', await hashPassword(password), userId, stored);
+  } catch (e) {
+    console.error('upgradeHash failed', e);
+  }
 }
 
 /** Guard for every non-public endpoint. 401 unauthenticated, 403 not permitted. */

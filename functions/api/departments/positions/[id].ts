@@ -2,7 +2,7 @@ import { type Env, run, one, json, fail, audit, nowIso, transaction } from '../.
 import { requireSession } from '../../../_lib/auth';
 import { forgetRules } from '../../../_lib/access';
 import { pushEngineRights } from '../../../_lib/engineAccessEnd';
-import { cleanName, isRecord, isSort, isUniqueViolation, loadPosition, parsePositionMove } from '../../../_lib/accessRules';
+import { cleanName, isRecord, isSort, isUniqueViolation, loadPosition, otherManagersHere, parsePositionMove, THEIR_OWN_PLACE } from '../../../_lib/accessRules';
 
 /** PATCH /api/departments/positions/:id { name?, sort? } -> { position }. Management only. A new name is carried to
  *  the text position of everyone in it. */
@@ -72,6 +72,8 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
     targetId = target.id;
     targetName = target.name;
   }
+
+  if (count > 0 && await otherManagersHere(env, 'position_id', id, session.userId) > 0) return fail('FORBIDDEN', THEIR_OWN_PLACE, 403);
 
   await transaction(env, async tx => {
     if (count > 0) await run(tx, 'UPDATE users SET position_id = ?, position = ?, updated_at = ? WHERE position_id = ?', targetId, targetName, nowIso(), id);

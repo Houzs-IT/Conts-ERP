@@ -1,6 +1,6 @@
 import { type Env, one, run, json, fail, nowIso } from '../../_lib/db';
-import { securitySettings, timingSafeEqualStr, verifyPassword } from '../../_lib/auth';
-import { ADDRESS_FAILURE_LIMIT, CONNECT_FAILURE_LIMIT, addressRefusal, decryptSecret, logLogin, matchTotp, readChallenge, signChallenge, twoFactorTables, useBackupCode } from '../../_lib/twoFactor';
+import { securitySettings, timingSafeEqualStr, upgradeHash, verifyPassword } from '../../_lib/auth';
+import { ADDRESS_FAILURE_LIMIT, CONNECT_FAILURE_LIMIT, addressRefusal, takeAddressTry, decryptSecret, logLogin, matchTotp, readChallenge, signChallenge, twoFactorTables, useBackupCode } from '../../_lib/twoFactor';
 import { takeTry, tryFailed, tryReleased } from '../../_lib/signIn';
 import { PIN_ROLES } from '../../_lib/fieldPin';
 
@@ -54,7 +54,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   // Every count and record below is made against this, never against the request as it arrived.
   const own = fromPerson(request);
   const from = own ?? request;
-  const busy = await addressRefusal(env, from, own ? ADDRESS_FAILURE_LIMIT : CONNECT_FAILURE_LIMIT);
+  const limit = own ? ADDRESS_FAILURE_LIMIT : CONNECT_FAILURE_LIMIT;
+  const busy = await addressRefusal(env, from, limit);
   if (busy) return fail('TOO_MANY_ATTEMPTS', busy, 429);
   const body = await request.json<{ email?: string; password?: string; challenge?: string; code?: string }>().catch(() => null);
   const settings = await securitySettings(env);
@@ -76,17 +77,24 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (refusedHere) return refusedHere;
     const code = String(body.code ?? '').trim();
     if (!code) return fail('VALIDATION', 'Enter the code from your authenticator app, or a backup code.', 422);
+    const held = await takeAddressTry(env, from, limit);
+    if (held.refusal) return fail('TOO_MANY_ATTEMPTS', held.refusal, 429);
     const turn = await takeTry(env, from, settings, u);
-    if (turn.refusal) return fail('ACCOUNT_LOCKED', turn.refusal, 423);
+    if (turn.refusal) {
+      await held.giveBack();
+      return fail('ACCOUNT_LOCKED', turn.refusal, 423);
+    }
     const digits = code.replace(/\s+/g, '');
     if (/^\d{6}$/.test(digits)) {
       const secret = await decryptSecret(env, u.totp_secret ?? null);
       const step = secret ? await matchTotp(secret, digits, u.totp_last_step == null ? null : Number(u.totp_last_step)) : null;
       if (step !== null) {
+        await held.giveBack();
         await run(env, 'UPDATE users SET totp_last_step = ? WHERE id = ?', step, u.id);
         return passed(u, 'totp');
       }
     } else if (await useBackupCode(env, u.id, code)) {
+      await held.giveBack();
       return passed(u, 'backup_code');
     }
     const locked = await tryFailed(env, settings, u.id, turn);
@@ -99,9 +107,12 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const password = String(body?.password ?? '');
   if (!address || !password) return fail('VALIDATION', 'Enter your email and password.', 422);
   const u = await one<Account>(env, `SELECT ${columns} FROM users WHERE email = ? LIMIT 1`, address);
+  const held = await takeAddressTry(env, from, limit);
+  if (held.refusal) return fail('TOO_MANY_ATTEMPTS', held.refusal, 429);
   const turn = u ? await takeTry(env, from, settings, u) : null;
   const ok = await verifyPassword(password, u?.password_hash); // the same work with no such account
   if (u && turn?.refusal) {
+    await held.giveBack();
     await logLogin(env, from, { userId: u.id, email: address, result: 'locked', method: 'password' });
     return fail('ACCOUNT_LOCKED', turn.refusal, 423);
   }
@@ -110,13 +121,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     await logLogin(env, from, { userId: u?.id ?? null, email: address, result: 'wrong_password', method: 'password' });
     return fail('INVALID_CREDENTIALS', 'Wrong email or password.', 401);
   }
+  await held.giveBack();
   if (!u.is_active) {
-    await tryReleased(env, u.id);
+    await tryReleased(env, u.id, turn!);
     await logLogin(env, from, { userId: u.id, email: address, result: 'inactive', method: 'password' });
     return fail('ACCOUNT_INACTIVE', 'This Conts account is inactive.', 403);
   }
+  await upgradeHash(env, u.id, password, u.password_hash);
   const refusedHere = notForConnect(u);
-  if (refusedHere || u.totp_enabled_at) await tryReleased(env, u.id);
+  if (refusedHere || u.totp_enabled_at) await tryReleased(env, u.id, turn!);
   if (refusedHere) return refusedHere;
   if (u.totp_enabled_at) return json({ twoStep: true, challenge: await signChallenge(env, u.id) }, 200, { 'cache-control': 'no-store' });
   return passed(u, 'password');
