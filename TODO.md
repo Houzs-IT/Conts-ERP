@@ -1,7 +1,7 @@
 # Open items
 
 ## Open after 26 Dec 2026 (experience walk batch 2 shipped; waiting on the owner)
-- BLOCKER: migration 0544_client_errors (from #2075) is pending on production and staging. "Deploy engine to production" refuses to publish while it is pending, so the engine parts of everything merged since #2075 (#2072, #2077, #2078, #2079, #2080, #2081, #2083, #2084, #2085, #2086) are not live. Once the owner says yes: apply on staging, then production (dry run, then apply only=0544), then re-run the last engine deploy.
+- Staging is missing migration 0544_client_errors (from #2075). Production has it (applied about 21:44 MYT on 26 Dec, by the session that owns it), and every engine deploy since #2078 succeeded. Apply it on staging ("Apply migrations to staging", only=0544) so staging matches production.
 - Owner action: Users and roles > Permissions > Roles > Sales Executive > Supply chain > Sales orders actions > untick "See every salesperson's orders" > Save role. Decision 2 (a salesperson sees their own chain, #2058, #2072) only takes effect after this. Change it on the screen, not by migration, so pushEngineRights runs.
 - Owner or FONG action: HR > Employees > CK 1 (EMP-026) > Reset PIN. #2053 is live; a department save had turned his phone login into an office login.
 - Owner questions (recommendation in brackets):
