@@ -1175,7 +1175,8 @@ export function MfgDeliveryOrdersListV2() {
   const columns: Column<DoRow, DoListLine>[] = [
     {
       key: "do_number",
-      label: DO_LABELS.docNo,
+      label: "Doc. No.",
+      exportLabel: DO_LABELS.docNo,
       // 156, not 132 (owner 2026-07-31, "每次都看不完整"). A px width is a
       // hard cap here — DataTable pins min/max to it and clips with an
       // ellipsis — and "2990-DO-2607-001" measured 109.6px at the old

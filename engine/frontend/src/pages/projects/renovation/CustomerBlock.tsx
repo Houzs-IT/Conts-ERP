@@ -185,6 +185,8 @@ export interface CustomerBlockProps {
   /** Fields that stay locked while the rest is editable (an SO whose delivery order already went out). */
   lockedKeys?: ReadonlySet<keyof CustomerPropertyValue>;
   readOnly?: boolean;
+  /** The Order information card title; a quotation calls it Quotation information (experience walk W1-18). */
+  orderInfoTitle?: string;
   /** Only managers may give an order to another salesperson (the SO's own rule); the project lets anyone with edit rights. */
   canChangeSalesperson?: boolean;
   /** A record not saved yet: Address line 2, State, City and Postcode are required too. */
@@ -202,7 +204,7 @@ export interface CustomerBlockProps {
 }
 
 export function CustomerBlock({
-  mode, value, onChange, lists, project, onPickProject, missing, disabled, lockedKeys, readOnly = false,
+  mode, value, onChange, lists, project, onPickProject, missing, disabled, lockedKeys, readOnly = false, orderInfoTitle,
   canChangeSalesperson = true, isNew = false, isProjectRequired = false, isCustomerRequired = true, isAddressRequired = true, hideProperty = false, arrangement = "stack", orderInfoFooter,
 }: CustomerBlockProps) {
   const uid = useId();
@@ -366,7 +368,7 @@ export function CustomerBlock({
 
   const orderInfo = (
     <Section
-      title="Order information"
+      title={orderInfoTitle ?? "Order information"}
       note={mode === "so" ? <span className="text-[11px] text-ink-secondary">Shared with the project</span> : undefined}
     >
       <div className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-4">

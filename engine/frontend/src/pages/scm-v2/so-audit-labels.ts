@@ -19,7 +19,7 @@ const ACTIONS: Record<string, string> = {
 };
 
 const FIELDS: Record<string, string> = {
-  debtorCode: 'Customer code', debtorName: 'Customer', agent: 'Agent',
+  debtorCode: 'Customer code', debtorName: 'Customer', agent: 'Salesperson',
   phone: 'Phone', email: 'Email', soDate: 'SO date', status: 'Status',
   paymentMethod: 'Payment method', depositSen: 'Deposit',
   processingDate: 'Processing date', customerSoNo: 'Ref No.',

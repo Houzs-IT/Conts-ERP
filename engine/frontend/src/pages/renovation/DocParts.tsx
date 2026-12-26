@@ -50,7 +50,7 @@ export function HeaderForm({ header, onChange, disabled, brands, brandId, onBran
         ? <Field label="Last amended" hint="Filled in each time the quotation is saved"><input className={inputCls} readOnly disabled value={header.lastAmended ? fmtDate(header.lastAmended) : 'Not set'} /></Field>
         : <Field label="Last amended"><input type="date" className={inputCls} disabled={disabled} value={header.lastAmended ?? ''} onChange={(e) => onChange({ lastAmended: e.target.value || null })} /></Field>)}
       {onBrand && (
-        <Field label="Letterhead">
+        <Field label="Brand">
           <select className={inputCls} disabled={disabled} value={brandId ?? ''} onChange={(e) => onBrand(e.target.value ? Number(e.target.value) : null)}>
             <option value="">— choose —</option>
             {brands.map((b) => <option key={b.brandId} value={b.brandId}>{b.name}</option>)}

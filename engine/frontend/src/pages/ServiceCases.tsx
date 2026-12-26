@@ -4677,7 +4677,7 @@ function DetailContent({
                 placeholder="Customer name"
               />
               <InlineEdit
-                label="Agent"
+                label="Salesperson"
                 value={c.sales_agent}
                 onSave={async (v) => {
                   // Salesperson stays editable, but changing it reassigns sales

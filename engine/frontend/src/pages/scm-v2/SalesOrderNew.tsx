@@ -2817,6 +2817,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
           missing={renoMissing}
           isNew
           isProjectRequired={!asQuotation}
+          orderInfoTitle={asQuotation ? 'Quotation information' : undefined}
           isCustomerRequired={!asQuotation}
           isAddressRequired={!asQuotation}
           canChangeSalesperson={canChangeSalesperson}

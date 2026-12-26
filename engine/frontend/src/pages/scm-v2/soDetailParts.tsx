@@ -521,7 +521,7 @@ export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency,
     },
     {
       key: "disc",
-      label: "Disc",
+      label: "Discount",
       width: "88px",
       align: "right",
       getValue: (l) => l.discount_sen,

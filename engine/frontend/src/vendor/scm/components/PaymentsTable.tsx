@@ -449,6 +449,8 @@ type SavedModeProps = {
    *  in-card toggle). The card header lives in here, not in the caller, so a
    *  page that needs a control beside "Payments" has to hand it in. */
   headerAction?: ReactNode;
+  /** The card title; "Payments" when not given. A renovation order that shows its schedule calls it the Payment schedule. */
+  title?: string;
   /** Official Receipt print (GL redesign 9b). When present, a PERSISTED row
    *  grows a printer button: POST /accounting/receipts/ensure fetches (or
    *  heals) the payment's OR, then the pdf prints — DRAFT watermark until the
@@ -488,6 +490,8 @@ type DraftModeProps = {
   defaultCollectedBy?: string | null;
   /** See SavedModeProps.headerAction. */
   headerAction?: ReactNode;
+  /** The card title; "Payments" when not given. A renovation order that shows its schedule calls it the Payment schedule. */
+  title?: string;
   /** Declared so the discriminated union stays readable without a cast; the
    *  count is always 0 in DRAFT mode (the whole document is unsaved and the
    *  page's own Save commits it), so this never fires here. */
@@ -1336,7 +1340,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
     <section className={detailStyles.card}>
       <header className={detailStyles.cardHeader}>
         <h2 className={detailStyles.cardTitle}>
-          <DollarSign size={14} strokeWidth={1.75} /> Payments
+          <DollarSign size={14} strokeWidth={1.75} /> {props.title ?? 'Payments'}
         </h2>
         {props.headerAction}
       </header>

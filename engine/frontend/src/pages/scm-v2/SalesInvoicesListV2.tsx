@@ -1154,7 +1154,8 @@ export function SalesInvoicesListV2() {
   const erpColumns: Column<SiRow>[] = [
     {
       key: "invoice_number",
-      label: "SI No.",
+      label: "Doc. No.",
+      exportLabel: "SI No.",
       // 156 + font-docno (owner 2026-07-31): 132 clipped a full doc no by a
       // couple of px — see the measured DO No. note in MfgDeliveryOrdersListV2.
       width: "156px",
