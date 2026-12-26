@@ -218,3 +218,9 @@ test('a temporary password stops after its days, one with no date starts countin
   const [write] = undated.ran.filter(r => /SET temp_password_expires_at/.test(r.sql));
   assert.ok(Math.abs(new Date(write.params[0]) - Date.now() - P.TEMP_PASSWORD_DAYS * 86400_000) < 60_000);
 });
+
+test('a new field login starts its first PIN days when it is made, not at first sign-in', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const src = await readFile(new URL('../../functions/_lib/fieldAccess.ts', import.meta.url), 'utf8');
+  assert.match(src.slice(src.indexOf("INSERT INTO users"), src.indexOf("The login takes its roster")), /await startTempPassword\(env, userId\);/);
+});
