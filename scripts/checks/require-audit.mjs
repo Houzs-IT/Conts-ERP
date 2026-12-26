@@ -7,6 +7,7 @@ const AUDIT = /\baudit\w*\s*\(|INSERT\s+INTO\s+audit_log/i;
 
 export const allow = {
   'functions/api/[[path]].ts': 'Catch-all 404; changes nothing.',
+  'functions/api/fe-rum/event.ts': 'Writes page timings and faults to Analytics Engine, not to any business record.',
   'functions/api/auth/forgot-password.ts': 'Sends a reset email; no record the business reads changes.',
   'functions/api/messages/threads/[id].ts': 'Only flips a conversation\'s read / unread flag for the inbox view.',
   'functions/api/notifications/index.ts': 'Only marks bell notifications as seen.',

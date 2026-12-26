@@ -7,6 +7,7 @@ const SESSION = /\brequireSession\s*\(/;
 
 export const allow = {
   'functions/api/[[path]].ts': 'Catch-all 404 for unknown /api paths; it returns no data.',
+  'functions/api/fe-rum/event.ts': 'Front-end telemetry must also arrive from the sign-in screen and ended sessions; it takes capped measurements, answers nothing about any record, and reads the cookie (readSession) only to name who.',
   'functions/api/auth/login.ts': 'Signing in is how a session is made.',
   'functions/api/auth/login-2fa.ts': 'Second sign-in step; the short-lived challenge from login is the credential.',
   'functions/api/connect/users.ts': 'Houzs Connect reading the Conts user list, server to server; the CONNECT_LOGIN_KEY Bearer token is the credential.',

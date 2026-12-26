@@ -8,6 +8,12 @@ import { ReadMeter } from './readMeter';
 import { AsyncLocalStorage as ALS } from 'node:async_hooks';
 
 export interface Env {
+  /** Front-end telemetry (functions/_lib/feRum.ts): the Analytics Engine dataset it is written to (wrangler.toml),
+   *  that dataset's name for reading back (a var), and the two secrets the readers need. Unset: nothing is kept or read. */
+  ERP_METRICS?: AnalyticsEngineDataset;
+  ERP_METRICS_DATASET?: string;
+  CF_ACCOUNT_ID?: string;
+  AE_QUERY_TOKEN?: string;
   HYPERDRIVE: { connectionString: string };
   SESSION_SECRET: string;
   /** R2 bucket for photos and documents (theconts-media / theconts-media-staging). Optional in the

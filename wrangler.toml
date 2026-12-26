@@ -35,8 +35,15 @@ bucket_name = "theconts-media"
 # binding = "SESSIONS"
 # id = "REPLACE_ME_KV_ID"
 
+# Front-end telemetry (functions/_lib/feRum.ts). Analytics Engine must be enabled on the Cloudflare account. Reading it
+# back also needs the secrets CF_ACCOUNT_ID and AE_QUERY_TOKEN.
+[[analytics_engine_datasets]]
+binding = "ERP_METRICS"
+dataset = "conts_erp_metrics"
+
 [vars]
 APP_NAME = "Conts ERP"
+ERP_METRICS_DATASET = "conts_erp_metrics"
 DEFAULT_LOCALE = "en-MY"
 TIMEZONE = "Asia/Kuala_Lumpur"
 CURRENCY = "MYR"
@@ -85,8 +92,14 @@ id = "9c21c4f2b5f9470cb7df0afeb9ad633f"
 binding = "MEDIA"
 bucket_name = "theconts-media-staging"
 
+# Its own dataset, so staging timings never mix with production's.
+[[env.preview.analytics_engine_datasets]]
+binding = "ERP_METRICS"
+dataset = "conts_erp_metrics_preview"
+
 [env.preview.vars]
 APP_NAME = "Conts ERP (staging)"
+ERP_METRICS_DATASET = "conts_erp_metrics_preview"
 DEFAULT_LOCALE = "en-MY"
 TIMEZONE = "Asia/Kuala_Lumpur"
 CURRENCY = "MYR"
