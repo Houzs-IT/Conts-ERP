@@ -369,6 +369,22 @@ export function closeWorkspaceTab(id: string): { navigateTo: string | null } {
   return { navigateTo: neighbour ? neighbour.href : "/" };
 }
 
+/**
+ * A record that was not found is not worth going back to: every tab sitting on it is pointed at its section's list, so
+ * the tab (and the list's address) opens the list instead of the missing record again (Conts, experience walk W8-42).
+ */
+export function forgetMissingWorkspacePage(pathname: string): void {
+  const s = ensureLoaded();
+  const [path, query] = pathname.split("?");
+  const href = `${canonicalPath(path)}${query ? `?${query}` : ""}`;
+  const list = sectionKeyFor(path);
+  if (list === canonicalPath(path) || !s.tabs.some((t) => t.href === href)) return;
+  state = { ...s, tabs: s.tabs.map((t) => (t.href === href ? { ...t, href: list } : t)) };
+  persist();
+  refreshSnapshot();
+  emit();
+}
+
 /** Test seam — forget the in-memory state so the next read re-hydrates. */
 export function resetWorkspaceTabsForTests(): void {
   state = null;

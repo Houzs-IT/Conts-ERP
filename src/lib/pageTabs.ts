@@ -82,6 +82,16 @@ export function visit(tabs: PageTab[], path: string, title: string, now: number)
   return next;
 }
 
+/** The row after the frame said its record at `enginePath` was not found: a tab whose address opens that record
+ *  through `?engine=` (a menu tab that keeps its last query) goes back to the menu's list (experience walk W8-42). */
+export function forgetEngineRecord(tabs: PageTab[], menu: string, enginePath: string): PageTab[] {
+  return tabs.map(t => {
+    if (tabKey(t.path) !== tabKey(menu)) return t;
+    const q = t.path.split('?')[1]?.split('#')[0];
+    return q !== undefined && new URLSearchParams(q).get('engine') === enginePath ? { ...t, path: menu } : t;
+  });
+}
+
 /** The row without `path`'s tab, and where to go when it was the open one: the tab to its right, else to its left. */
 export function close(tabs: PageTab[], path: string, current: string): { tabs: PageTab[]; go: string | null } {
   const page = tabKey(path);
