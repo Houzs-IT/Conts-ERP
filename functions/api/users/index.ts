@@ -2,7 +2,7 @@ import { startTempPassword } from '../../_lib/tempPassword';
 import { type Env, all, one, run, json, fail, audit, nowIso } from '../../_lib/db';
 import { requireSession, hashPassword } from '../../_lib/auth';
 import { notify } from '../../_lib/notify';
-import { buildInviteEmail, signInUrlFor } from '../../_lib/inviteMail';
+import { INVITE_SENT_SQL, buildInviteEmail, signInUrlFor } from '../../_lib/inviteMail';
 import { twoFactorTables } from '../../_lib/twoFactor';
 import { userJobReady } from '../../_lib/userJob';
 import { hasEmployeeIds, isRenovationWorkerPosition } from '../../_lib/fieldPin';
@@ -37,7 +37,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     SELECT id, full_name, email, phone, ${emp ? 'employee_id' : 'NULL AS employee_id'}, ${placeName('departments', 'department_id', 'department')}, ${placeName('positions', 'position_id', 'position')}, ${side ? 'side' : "'both' AS side"}, role, department_id, position_id, manager_id, is_active, must_change_password, last_login_at, locale, created_at,
       COALESCE(locked_until::timestamptz > now(), false) AS is_locked, ${totp ? 'totp_enabled_at IS NOT NULL' : 'false'} AS two_step,
       (SELECT max(a.occurred_at) FROM audit_log a WHERE a.entity_table = 'users' AND a.entity_id = users.id
-         AND a.action IN ('user.invite', 'user.resend_invite')) AS last_invited_at
+         AND a.action IN ('user.invite', 'user.resend_invite')) AS last_invited_at,
+      ${INVITE_SENT_SQL('users.id')} AS invite_sent_at
     FROM users ORDER BY role, full_name`);
   return json({
     generatedAt: nowIso(),
@@ -49,6 +50,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       isActive: !!r.is_active, mustChangePassword: !!r.must_change_password, isLocked: !!r.is_locked, twoStep: !!r.two_step, lastLoginAt: r.last_login_at,
       // When the newest invitation went out; an account made before the audit trail falls back to when it was made.
       lastInvitedAt: r.last_invited_at ?? r.created_at,
+      // When the newest invitation email really went out; null when it failed or has not gone yet.
+      inviteSentAt: r.invite_sent_at ?? null,
       locale: r.locale, createdAt: r.created_at,
     })),
   });

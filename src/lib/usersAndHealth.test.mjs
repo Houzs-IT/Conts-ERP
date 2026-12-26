@@ -28,7 +28,7 @@ await db.exec(`
     department_id text, position_id text, manager_id text, is_active int, must_change_password int, last_login_at text, locked_until text,
     locale text, created_at text);
   create table audit_log (occurred_at text, actor_label text, action text, entity_table text, entity_id text, after_state text);
-  create table notification_log (state text, channel text, sent_at text, queued_at text);
+  create table notification_log (state text, channel text, sent_at text, queued_at text, template text, entity_table text, entity_id text);
   create table settings (key text primary key, value text);
   create table tasks (id text primary key, unit_id text, reservation_id text, kind text, state text, scheduled_for text, due_at text, created_at text, next_guest_at text);
   create table reservations (id text primary key, unit_id text, state text, channel text, check_in text, check_in_time text);
