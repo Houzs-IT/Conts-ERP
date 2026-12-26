@@ -30,6 +30,7 @@
 import { afterCreatePath, sourceDocPath } from "../../lib/returnToSource";
 import { transferFromLabel } from '../../lib/convertScope';
 import { todayMyt } from '../../vendor/scm/lib/dates';
+import { ledgerSkipSentence } from '../../vendor/scm/lib/ledger-skip-words';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Save, Trash2, X, ChevronDown, ArrowRightLeft } from 'lucide-react';
@@ -689,7 +690,7 @@ export const PurchaseInvoiceNew = () => {
           asDraft
             ? 'Saved as Draft — review, then Confirm to post the AP liability.'
             : ledger
-              ? `Created, but it is not in the ledger yet: ${ledger.reason ?? ledger.status}`
+              ? `Created, but not posted to the accounts yet. ${ledgerSkipSentence(ledger.status, ledger.reason)}`
               : 'Created + posted — AP liability recorded.',
           filesNote,
         ].filter(Boolean).join(' '),

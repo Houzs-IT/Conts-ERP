@@ -78,10 +78,13 @@ export function progressOf(o: OrderClock, today: IsoDate, holidays: ReadonlySet<
   if (bucket === 'draft' || bucket === 'cancelled' || !o.actual_start_at) return { ...base, label: '', dayNo: null, daysLeft: null, pct: 0 };
   const m = planDays.length;
   const start = planDays[0] ?? o.actual_start_at.slice(0, 10);
-  /* Before the first plan day a started job still reads Day 1. Past the last it keeps counting, so a late job reads Day 11 of 7. */
+  /* Before the first plan day a started job still reads Day 1. Past the last it says how late it is ("4 days late"):
+     "Day 11 of 7" read as a broken count (experience walk W4-3). */
   const dayNo = Math.max(1, scheduleDays(start, today, holidays).length);
   const daysLeft = m > 0 ? Math.max(0, m - dayNo) : null;
-  return { ...base, label: m > 0 ? `Day ${dayNo} of ${m}` : `Day ${dayNo}`, dayNo, daysLeft, pct: m > 0 ? Math.min(100, Math.round((dayNo / m) * 100)) : 0 };
+  const late = m > 0 ? dayNo - m : 0;
+  const label = m === 0 ? `Day ${dayNo}` : late > 0 ? `${late} day${late === 1 ? '' : 's'} late` : `Day ${dayNo} of ${m}`;
+  return { ...base, label, dayNo, daysLeft, pct: m > 0 ? Math.min(100, Math.round((dayNo / m) * 100)) : 0 };
 }
 
 /** The list's filter contract. Each tab is a plain column filter, so it pages and counts on the server like every other. */
