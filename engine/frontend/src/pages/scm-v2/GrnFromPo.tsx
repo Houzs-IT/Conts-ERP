@@ -29,6 +29,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { readScmHandoff, writeScmHandoff } from '../../lib/scmHandoffStorage';
 import { readConvertScope, UnrecognisedScopeNotice } from '../../lib/convertScope';
 import { outstandingEmptyReason } from '../../lib/outstandingEmptyReason';
+import { receiveQtyProblem } from '../../lib/typedQty';
 import { Save, X, CheckSquare, Square, Filter } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { VariantDescription } from '../../vendor/scm/components/VariantDescription';
@@ -67,6 +68,8 @@ const STORAGE_KEY = 'grn-from-po.layout.v1';
 
 /* Houzs-style compact pill controls for the toolbar filters — matches the
    inputs on Create-PO-from-SO so the density is identical. */
+const RED = 'var(--c-festive-b)';
+
 const FILTER_INPUT: CSSProperties = {
   height: 28,
   border: '1px solid var(--line)',
@@ -331,6 +334,12 @@ export const GrnFromPo = () => {
 
   const picked = Object.entries(picks).filter(([, v]) => v.picked && v.qty > 0);
   const pickedCount = picked.length;
+  /* A typed quantity stands (owner, 26 Dec 2026): over what is left, or not whole, it stays red and nothing goes on. */
+  const qtyProblems = picked.flatMap(([poItemId, v]) => {
+    const row = rowById.get(poItemId);
+    const problem = row ? receiveQtyProblem(v.qty, effRemaining(row)) : null;
+    return row && problem ? [{ row, problem }] : [];
+  });
 
   // ── Columns — mirror Create-PO-from-SO (PO Doc No / Supplier / Category /
   //    Item Code / Description+variants / Ordered / Received / Pick Qty /
@@ -448,16 +457,19 @@ export const GrnFromPo = () => {
         const on = Boolean(p?.picked);
         const locked = isRowLocked(r);
         const eff = effRemaining(r);
+        const problem = on ? receiveQtyProblem(p!.qty, eff) : null;
         return (
           <NumberInput
             sign="unsigned"
-            decimal={false}
+            decimal
             value={on ? p!.qty : null}
             placeholder={String(eff)}
             disabled={locked}
+            title={problem ?? undefined}
+            aria-label={`Pick qty for ${r.itemCode}`}
             onClick={(e) => e.stopPropagation()}
-            onValueChange={(n) => setQty(r.poItemId, Math.min(eff, Math.max(0, n ?? 0)))}
-            style={{ ...FILTER_INPUT, width: 64, textAlign: 'right', ...(locked ? { cursor: 'not-allowed', background: 'var(--c-cream)' } : null) }}
+            onValueChange={(n) => setQty(r.poItemId, n ?? 0)}
+            style={{ ...FILTER_INPUT, width: 64, textAlign: 'right', ...(problem ? { borderColor: RED, color: RED } : null), ...(locked ? { cursor: 'not-allowed', background: 'var(--c-cream)' } : null) }}
           />
         );
       },
@@ -492,6 +504,10 @@ export const GrnFromPo = () => {
   // then return to /grns/new, which loads them as GRN line items.
   const onSave = async () => {
     if (pickedCount === 0) { setDialog({ title: 'Nothing picked', body: 'Tick at least one PO line first.' }); return; }
+    if (qtyProblems.length > 0) {
+      setDialog({ title: 'Fix the red quantities', body: qtyProblems.map(({ row, problem }) => `${row.poDocNo} · ${row.itemCode}: ${problem}`).join('\n') });
+      return;
+    }
     const out: GrnFromPoPick[] = picked
       .map(([poItemId, v]) => {
         const row = rowById.get(poItemId);
@@ -666,7 +682,7 @@ export const GrnFromPo = () => {
             <Button
               variant="primary" size="md"
               onClick={onSave}
-              disabled={pickedCount === 0 || appending}
+              disabled={pickedCount === 0 || appending || qtyProblems.length > 0}
               title={appendToGrn ? 'Append the picked PO lines into this GRN' : 'Add the picked PO lines into the New GRN form'}
             >
               <Save {...ICON} />
@@ -674,12 +690,22 @@ export const GrnFromPo = () => {
                 ? 'Adding…'
                 : pickedCount === 0
                   ? 'Pick at least 1 line'
-                  : `Add ${pickedCount} line${pickedCount === 1 ? '' : 's'} to Goods Receipt`}
+                  : qtyProblems.length > 0
+                    ? 'Fix the red quantities'
+                    : `Add ${pickedCount} line${pickedCount === 1 ? '' : 's'} to Goods Receipt`}
             </Button>
           </div>
         }
       />
       <UnrecognisedScopeNotice unknown={scope.unknown} />
+      {qtyProblems.length > 0 && (
+        <div role="alert" style={{ margin: '0 0 var(--space-2)', fontSize: 'var(--fs-13)', color: RED }}>
+          <strong>Fix the red quantities to continue.</strong>
+          <ul style={{ margin: '2px 0 0', paddingLeft: 18 }}>
+            {qtyProblems.map(({ row, problem }) => <li key={row.poItemId}>{row.poDocNo} · {row.itemCode}: {problem}</li>)}
+          </ul>
+        </div>
+      )}
       {appendToGrn && (
         <p style={{
           margin: '0 0 var(--space-2)', padding: 'var(--space-1) var(--space-3)',

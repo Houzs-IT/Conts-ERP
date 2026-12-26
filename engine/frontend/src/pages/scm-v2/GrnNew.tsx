@@ -27,6 +27,8 @@
 // ----------------------------------------------------------------------------
 
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
+import { SaveBlockedIndicator } from '../../vendor/scm/components/SaveBlockedIndicator';
+import { receiveQtyProblem } from '../../lib/typedQty';
 import { afterCreatePath, sourceDocPath } from "../../lib/returnToSource";
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -661,6 +663,14 @@ export const GrnNew = () => {
 
   const canSave = !!supplierId && lines.length > 0 &&
     lines.every((l) => l.qtyReceived >= 0);
+  /* A typed quantity stands (owner, 26 Dec 2026): over what the PO has left, or not whole, it stays red and the receipt
+     waits (experience walk W3-22: 15 on a line of 12 posted a full receipt of 12). */
+  const qtyProblems = lines.flatMap((l, idx) => {
+    if (!l.itemCode.trim()) return [];
+    const problem = receiveQtyProblem(l.qtyReceived, l.outstanding);
+    return problem ? [{ code: 'qty', line: String(idx + 1), message: `Line ${idx + 1} (${l.itemCode}): ${problem}` }] : [];
+  });
+  const showQtyProblems = () => setDialog({ title: 'Fix the red quantities', body: qtyProblems.map((p) => p.message).join('\n') });
 
   // asDraft=true saves the GRN as a DRAFT (no stock IN, no PO rollup) for later
   // review + Confirm on the detail page. asDraft=false (default) creates then
@@ -682,6 +692,7 @@ export const GrnNew = () => {
       setDialog({ title: 'Check the quantities', body: 'Each line must have a received qty of 0 or more.' });
       return;
     }
+    if (qtyProblems.length > 0) { showQtyProblems(); return; }
     try {
       const payload = {
         purchaseOrderId: headerPoId,
@@ -790,11 +801,12 @@ export const GrnNew = () => {
             </Button>
             {/* Save as Draft — lands the GRN at DRAFT (no stock IN, no PO rollup)
                 for later review + Confirm. */}
-            <Button variant="ghost" size="md" onClick={() => onSave(true)} disabled={saving}>
+            <SaveBlockedIndicator problems={qtyProblems} onOpen={showQtyProblems} />
+            <Button variant="ghost" size="md" onClick={() => onSave(true)} disabled={saving || qtyProblems.length > 0}>
               <Save {...ICON} />
               {saving ? 'Saving…' : 'Save as Draft'}
             </Button>
-            <Button variant="primary" size="md" onClick={() => onSave(false)} disabled={saving}>
+            <Button variant="primary" size="md" onClick={() => onSave(false)} disabled={saving || qtyProblems.length > 0}>
               <Save {...ICON} />
               {saving ? 'Saving…' : 'Create Goods Receipt'}
             </Button>
@@ -1044,6 +1056,7 @@ export const GrnNew = () => {
               const landedUnitSen = l.unitPriceSen + (l.qtyReceived > 0 ? Math.round(lineAllocSen / l.qtyReceived) : 0);
               // Manual lines have no outstanding cap — qty inputs go uncapped.
               const cap = l.outstanding;
+              const qtyProblem = l.itemCode.trim() ? receiveQtyProblem(l.qtyReceived, cap) : null;
               const isManualLine = l.purchaseOrderItemId === null;
               // Commander 2026-05-29 — editable variant section only for MANUAL
               // lines (purchaseOrderItemId === null) that are bedframe/sofa, once
@@ -1328,15 +1341,16 @@ export const GrnNew = () => {
                     </label>
                     <label className={styles.field}>
                       <span className={styles.fieldLabel}>Received</span>
-                      <NumberInput sign="unsigned" decimal={false} value={l.qtyReceived}
+                      <NumberInput sign="unsigned" decimal value={l.qtyReceived}
+                        aria-label={`Received qty for line ${idx + 1}`}
                         onValueChange={(n) => {
-                          let v = Math.max(0, n ?? 0);
-                          if (cap != null) v = Math.min(cap, v);
+                          const v = n ?? 0;
                           // Accepted follows received (rejected 0) — kept in sync so
                           // the create payload + inventory rollup stay correct.
                           setLine(l.rid, { qtyReceived: v, qtyAccepted: v, qtyRejected: 0 });
                         }}
-                        className={styles.fieldInput} style={{ textAlign: 'right' }} />
+                        className={styles.fieldInput} style={{ textAlign: 'right', ...(qtyProblem ? { borderColor: 'var(--c-festive-b)', color: 'var(--c-festive-b)' } : {}) }} />
+                      {qtyProblem && <span role="alert" style={{ fontSize: 'var(--fs-12)', color: 'var(--c-festive-b)' }}>{qtyProblem}</span>}
                     </label>
                     <label className={styles.field}>
                       <span className={styles.fieldLabel}>Unit Price ({currency})</span>
