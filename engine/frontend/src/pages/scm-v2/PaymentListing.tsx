@@ -72,6 +72,15 @@ export const printedLine = (r: PaymentListingRow): PaymentListingLine => ({
   stage: stageWord(r.stage),
 });
 
+/** Why the list is empty. The page opens without Approved, so a voucher already posted ("Post now") is not missing:
+ *  the line says where it is (walk W5-31). */
+export function listingEmptyLabel(stages: PaymentListingStage[], narrowedByFilter: boolean): string {
+  if (stages.length === 0) return 'Pick at least one stage.';
+  if (narrowedByFilter) return 'No voucher for this payee or account — clear the filter.';
+  return stages.includes('POSTED')
+    ? 'No voucher at these stages in these days.'
+    : 'No voucher at these stages in these days. Vouchers already posted are under Approved.';
+}
 const pillClass = (on: boolean) => `whitespace-nowrap rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider ${on
   ? 'bg-primary text-white shadow-sm' : 'text-ink-secondary hover:bg-primary-soft hover:text-primary'}`;
 
@@ -202,7 +211,7 @@ export const PaymentListing = () => {
         rows={stages.length === 0 ? [] : q.data ? rows : null}
         loading={q.isLoading && stages.length > 0}
         error={q.isError ? `The listing could not be loaded — ${q.error instanceof Error ? q.error.message : 'something went wrong.'}` : null}
-        emptyLabel={stages.length === 0 ? 'Pick at least one stage.' : all.length > 0 ? 'No voucher for this payee or account — clear the filter.' : 'No voucher at these stages in these days.'}
+        emptyLabel={listingEmptyLabel(stages, all.length > 0)}
         getRowKey={(r) => r.id}
       />
     </div>

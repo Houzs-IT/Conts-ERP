@@ -38,6 +38,7 @@ import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { StatusPill } from '../../vendor/scm/components/StatusPill';
 import { fmtDateOrDash, fmtDateTime, fmtQty, fmtSen } from '@2990s/shared';
+import { belowZeroNote } from '../../conts/stockMarks';
 import {
   useStockTakeDetail,
   useUpdateStockTakeLines,
@@ -859,6 +860,11 @@ export const StockTakeDetail = () => {
                         <td className={styles.tableRight}
                             style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-13)' }}>
                           {ln.systemQty == null ? '—' : fmtQty(ln.systemQty)}
+                          {belowZeroNote(ln.systemQty) && (
+                            <div style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--fs-11)', color: 'var(--fg-muted)', whiteSpace: 'normal' }}>
+                              {belowZeroNote(ln.systemQty)}
+                            </div>
+                          )}
                         </td>
                       )}
                       <td className={styles.tableRight}>

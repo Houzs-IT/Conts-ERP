@@ -38,7 +38,7 @@ vi.mock('../../vendor/scm/lib/payment-listing-pdf', () => ({
   generatePaymentListingPdf: async (lines: Array<Record<string, unknown>>, opts: { subtitle: string; action?: string }) => { printed.push({ lines, opts }); },
 }));
 
-import { PaymentListing, listingSubtitle } from './PaymentListing';
+import { PaymentListing, listingEmptyLabel, listingSubtitle } from './PaymentListing';
 import { todayMyt } from '../../vendor/scm/lib/dates';
 
 const draw = () => render(<MemoryRouter><PaymentListing /></MemoryRouter>);
@@ -107,5 +107,15 @@ describe('the sentence on top of the printed listing', () => {
       .toBe('Vouchers dated up to 08/11/2026, at Prepared and Checked. All amounts in RM; a voucher in another currency shows its own amount under the ringgit.');
     expect(listingSubtitle({ from: '2026-11-01', to: '2026-11-08', stages: ['DRAFT', 'PREPARED', 'POSTED'], payee: ' tnb ', payFrom: '310-0020 · HONG LEONG BANK' }))
       .toBe('Vouchers dated 01/11/2026 to 08/11/2026, at Draft, Prepared and Approved. Payee: tnb. Pay from: 310-0020 · HONG LEONG BANK. All amounts in RM; a voucher in another currency shows its own amount under the ringgit.');
+  });
+});
+
+describe('the empty line says why the list is empty (walk W5-31)', () => {
+  test('a voucher already posted is under Approved, which the page does not open on', () => {
+    expect(listingEmptyLabel(['PREPARED', 'CHECKED'], false))
+      .toBe('No voucher at these stages in these days. Vouchers already posted are under Approved.');
+    expect(listingEmptyLabel(['PREPARED', 'POSTED'], false)).toBe('No voucher at these stages in these days.');
+    expect(listingEmptyLabel(['PREPARED'], true)).toBe('No voucher for this payee or account — clear the filter.');
+    expect(listingEmptyLabel([], false)).toBe('Pick at least one stage.');
   });
 });

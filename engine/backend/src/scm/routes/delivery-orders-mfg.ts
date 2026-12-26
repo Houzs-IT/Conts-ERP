@@ -2877,7 +2877,8 @@ deliveryOrdersMfg.get('/', async (c) => {
        columns — the same read the export uses (lib/do-list-lines.ts). */
     const withLines = await attachDoLines(sb, c, deliveryOrders);
     if (withLines.error) return c.json({ error: 'lines_read_failed', reason: withLines.error }, 500);
-    return c.json({ deliveryOrders, total, page, pageSize, statusCounts, typeCounts });
+    // ownOnly: the caller sees only their own and their team's orders, so an empty list can say so (walk W1-28).
+    return c.json({ deliveryOrders, total, page, pageSize, statusCounts, typeCounts, ownOnly: scopeIds !== null });
   }
   return c.json({ deliveryOrders });
 });

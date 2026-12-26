@@ -32,6 +32,17 @@ export function reportableProjects<P extends ReportableProject>(projects: readon
   return projects.filter((p) => words.every((w) => text(p).includes(w))).sort((a, b) => b.id - a.id);
 }
 
+/** What the queue says when no row shows (walk W2-26). A search kept from an earlier visit is named, with Clear search
+    beside it, so an open defect is never hidden behind a bare "Nothing matches". */
+export function queueEmptyText(o: { defects: number; checks: number; search: string; tab: QueueTab }): string {
+  const typed = o.search.trim();
+  if (o.defects === 0 && o.checks === 0) return "No open defects. Everything reported has been closed.";
+  const label = QUEUE_TABS.find(([key]) => key === o.tab)?.[1] ?? "this tab";
+  if (typed) return o.tab === "all" ? `Nothing matches "${typed}".` : `Nothing in ${label} matches "${typed}".`;
+  if (o.defects === 0) return "No open defects.";
+  return `None in ${label} right now.`;
+}
+
 export function RenovationBetaDefectQueue(): ReactElement {
   return (
     <>
@@ -71,7 +82,7 @@ function QueueScreen(): ReactElement {
       {picking && <ReportProjectPicker onClose={() => setPicking(false)} />}
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
         {QUEUE_TABS.map(([key, label]) => (
-          <WsFilterPill key={key} on={tab === key} onClick={() => setTab(key)}>{label} · {counts[key]}</WsFilterPill>
+          <WsFilterPill key={key} on={tab === key} onClick={() => setTab(key)}>{label}{q.data ? ` · ${counts[key]}` : ""}</WsFilterPill>
         ))}
         <label style={{ position: "relative", flex: "1 1 220px", maxWidth: 360, marginLeft: "auto" }}>
           <span className="sr">Search defects</span>
@@ -81,8 +92,20 @@ function QueueScreen(): ReactElement {
       </div>
 
       {q.loading && !q.data ? <BetaLoading label="Loading defects" size="inline" />
-        : q.error && !q.data ? <p role="alert" style={{ fontSize: 14, color: WS.red }}>The defects could not be loaded: {q.error}</p>
-        : groups.length === 0 ? <WsEmpty>{defects.length === 0 && checks.length === 0 ? "No open defects. Everything reported has been closed." : "Nothing matches."}</WsEmpty>
+        : q.error && !q.data ? (
+          <div role="alert" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, fontSize: 14, color: WS.red }}>
+            <span>The defects could not be loaded: {q.error}</span>
+            <button type="button" onClick={q.reload} style={btnStyle("outline", "sm")}>Retry</button>
+          </div>
+        )
+        : groups.length === 0 ? (
+          <WsEmpty>
+            {queueEmptyText({ defects: defects.length, checks: checks.length, search, tab })}
+            {search.trim() && (defects.length > 0 || checks.length > 0) && (
+              <div style={{ marginTop: 10 }}><button type="button" onClick={() => setSearch("")} style={btnStyle("outline", "sm")}>Clear search</button></div>
+            )}
+          </WsEmpty>
+        )
         : (
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             {groups.map((g) => (

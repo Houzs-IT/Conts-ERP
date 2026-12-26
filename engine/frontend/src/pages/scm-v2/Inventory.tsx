@@ -32,6 +32,7 @@ import { useDebouncedSearchTerm, useSearchResultTransition } from '../../hooks/u
 import { adjustmentReasonLabel, fmtSen, fmtDate, fmtDateTime, fmtQty, formatVariantKey } from '@2990s/shared';
 import { DataTable, type Column } from '../../components/DataTable';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
+import { belowZeroNote, ledgerMismatchNote } from '../../conts/stockMarks';
 import { mfgCategoryLabel } from '../../vendor/shared/product-categories';
 import { useCategoryOptions } from '../../vendor/scm/lib/renovation-catalog-queries';
 import {
@@ -553,6 +554,22 @@ const BalancesTab = ({
   );
 };
 
+/** The sign beside a Stock figure the two stock records disagree on. A tap says what it means as well as a hover, so a
+ *  phone gets the reason too (walk W4-23); the tap does not open the row. */
+const LedgerMismatchMark = ({ note }: { note: string }) => {
+  const notify = useNotify();
+  return (
+    <button
+      type="button"
+      className={styles.numCellNeg}
+      title={note}
+      aria-label={note}
+      onClick={(e) => { e.stopPropagation(); void notify({ title: 'Two stock records disagree', body: note }); }}
+      style={{ background: 'none', border: 0, padding: 0, font: 'inherit', cursor: 'help' }}
+    >{' ⚠'}</button>
+  );
+};
+
 /* Balances columns — batch 2: DataTable `Column`s at module scope. Sorting
    derives from `getValue` (numbers for qty/money, strings for text); the
    chevron is DataTable's synthetic expand column. */
@@ -610,16 +627,11 @@ const BALANCE_COLUMNS: Column<InventoryProductTotal>[] = [
         : owned < 0 ? styles.numCellNeg
         : styles.numCellZero;
       return (
-        <span className={`${styles.numCell} ${qtyClass}`}>
+        <span className={`${styles.numCell} ${qtyClass}`} title={belowZeroNote(owned) ?? undefined}>
           {fmtQty(owned)}
           {/* The two ledgers disagree for this SKU. Marked, not hidden — Actions
               -> "Reconcile a SKU" settles it from the documents. */}
-          {r.ledger_mismatch && (
-            <span
-              className={styles.numCellNeg}
-              title={`Ledgers disagree: the movement ledger says ${fmtQty(r.movement_qty ?? 0)}, the lot ledger says ${fmtQty(owned + (r.held_qty ?? 0))}. This row uses the lot ledger. Run Actions → "Reconcile a SKU" to settle it against the documents.`}
-            >{' ⚠'}</span>
-          )}
+          {r.ledger_mismatch && <LedgerMismatchMark note={ledgerMismatchNote(r.movement_qty ?? 0, owned + (r.held_qty ?? 0))} />}
         </span>
       );
     },
