@@ -20,20 +20,23 @@ const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 // endpoint lets one pull start a minute, so that does not happen in practice; move this to a Durable Object if it does.
 let lastCallAt = 0;
 
-async function hpGet(env: Env, path: string): Promise<HpResult<unknown>> {
+export async function hpGet(env: Env, path: string): Promise<HpResult<unknown>> {
   const { HOSTPLATFORM_BASE_URL: base, HOSTPLATFORM_ACCESS_TOKEN: token } = env;
   if (!base || !token || inDemo()) return { ok: false, status: 0, body: null };
   for (let attempt = 1; ; attempt++) {
     const wait = lastCallAt + MIN_GAP_MS - Date.now();
     if (wait > 0) await sleep(wait);
     lastCallAt = Date.now();
+    // A request that hangs past TIMEOUT_MS (or dies mid-flight) THROWS; only an answered 429/5xx used to
+    // reach the retry below, so one hung call failed the whole scheduled pull while a slow-but-answering
+    // server was retried. Same backoff, same cap; the last try still throws so a real outage stays loud.
     const res = await fetch(base.replace(/\/+$/, '') + path, {
       headers: { 'access-token': token, 'x-api-version': '2', accept: 'application/json' },
       signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
+    }).catch((e: unknown) => { if (attempt < MAX_TRIES) return null; throw e; });
     // Too many requests or a server hiccup: wait as told (Retry-After, capped at 30 s) or 2 s, 4 s, then give up.
-    if ((res.status === 429 || res.status >= 500) && attempt < MAX_TRIES) {
-      const after = Number(res.headers.get('retry-after'));
+    if (res === null || ((res.status === 429 || res.status >= 500) && attempt < MAX_TRIES)) {
+      const after = res ? Number(res.headers.get('retry-after')) : 0;
       await sleep(after > 0 ? Math.min(after, 30) * 1000 : 1000 * 2 ** attempt);
       continue;
     }
