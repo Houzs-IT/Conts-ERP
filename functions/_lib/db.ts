@@ -40,6 +40,9 @@ export interface Env {
   /** Houzs Connect (the company chat) sends this as a Bearer token to POST /api/connect/verify-login when Conts staff
    *  sign in there; the same value is CONTS_LOGIN_KEY on the houzs-connect Worker. Unset: no Conts account can sign in to Connect. */
   CONNECT_LOGIN_KEY?: string;
+  /** Where Houzs Connect is told that a password changed or an account ended (functions/_lib/connectNotify.ts). Unset:
+   *  https://chat.houzscentury.com. */
+  CONNECT_BASE_URL?: string;
   /** The site's own built files (Pages binds this itself); read for /version.json by the IT Hub health report. */
   ASSETS?: Fetcher;
   /** The website's address, for the cron worker (it has no request to read it from): it asks the website there

@@ -1,3 +1,4 @@
+import { tellConnect } from '../../../_lib/connectNotify';
 import { startTempPassword } from '../../../_lib/tempPassword';
 import { type Env, one, run, json, fail, audit, nowIso } from '../../../_lib/db';
 import { requireSession, revokeSessions, sendPasswordReset, hashPassword, cancelResetLinks } from '../../../_lib/auth';
@@ -22,7 +23,7 @@ type Action = typeof ACTIONS[number];
  *                    again at their next sign-in if their role requires it
  * Switching an account off for a while is the existing Active checkbox (PATCH /api/users/:id): the password is kept.
  */
-export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, params, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (session.role !== 'management') return fail('FORBIDDEN', 'Only management can change sign-in security.', 403);
@@ -55,6 +56,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 1, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?',
       await hashPassword(temp), nowIso(), id);
     await startTempPassword(env, id);
+    tellConnect({ env, request, waitUntil }, user);
     await cancelResetLinks(env, id);
     await clearPinRequest(env, id);
     await clearTries(env, id);

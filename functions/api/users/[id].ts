@@ -1,3 +1,4 @@
+import { tellConnect } from '../../_lib/connectNotify';
 import { type Env, all, one, run, json, fail, audit, nowIso, transaction } from '../../_lib/db';
 import { requireSession, isFieldRole, cancelResetLinks, revokeSessions } from '../../_lib/auth';
 import { hasRealEmail, isRenovationWorkerPosition } from '../../_lib/fieldPin';
@@ -13,7 +14,7 @@ interface Before {
   department_id: string | null; position_id: string | null; department: string | null; position: string | null; side: string;
 }
 
-export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
+export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (session.role !== 'management') return fail('FORBIDDEN', 'Only management can change user accounts.', 403);
@@ -172,6 +173,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   }
   // Switched off: every sign-in and AI app connection ends for good, so switching back on revives none of them.
   if (b.isActive === false && before.is_active) await revokeSessions(env, id);
+  if (b.isActive === false && before.is_active) tellConnect({ env, request, waitUntil }, before);
   // Switched off, or moved to a role with no supply chain: their engine sessions end now (DC-02), after the commit
   // because it waits on the engine. The email and role as they were name the engine account.
   const hadEngine = !!before.is_active && roleMayUseEngine(before.role);
@@ -185,7 +187,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
 
 /** DELETE /api/users/:id: "Cancel invitation". Only an account that has never signed in, so there is nothing of the
  *  person's to lose; anything used is switched off instead. The email is free to invite again. */
-export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params }) => {
+export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (session.role !== 'management') return fail('FORBIDDEN', 'Only management can change user accounts.', 403);
@@ -209,6 +211,7 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
       return true;
     });
     if (!cancelled) return alreadyUsed();
+    tellConnect({ env, request, waitUntil }, user);
   } catch (e) {
     // Something already names this account (a job assigned to them, say): keep it.
     if ((e as { code?: string }).code !== '23503') throw e;
