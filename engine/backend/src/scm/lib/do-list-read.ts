@@ -16,6 +16,7 @@ import { escapeForOr, phoneSearchOrParts } from './postgrest-search';
 import { normalizePhone } from '../shared/phone';
 import { scopeToCompany, type CompanyScopeCtx } from './companyScope';
 import { inArm } from './so-ref-search';
+import { applyDoScope, doScopeSelect } from './salesScope';
 
 /* Indexed by a caller's string, so an unknown key is `undefined` — say so. */
 const BUCKETS: Readonly<Record<string, string[] | undefined>> = DO_STATUS_BUCKETS;
@@ -104,21 +105,23 @@ export function orderDoList<Q>(q: Q, sort: string | null): Q {
 
 /** The list's own relation, selected — the list and the line export start their
  *  read here and narrow it with filterDoList, whose search terms run against it
- *  (the trigram audit reads them off this call). */
+ *  (the trigram audit reads them off this call). Pass the SAME `scopeIds` as
+ *  filterDoList: a scoped read selects the sales order embed its filter needs. */
 export function fromDoList(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the SCM PostgREST client is untyped throughout (see salesScope.ts)
   sb: any,
   cols: string,
-  opts?: { count: 'exact' },
+  opts: { count: 'exact' } | undefined,
+  scopeIds: string[] | null,
 ) {
-  return sb.from('delivery_orders').select(cols, opts);
+  return sb.from('delivery_orders').select(doScopeSelect(cols, scopeIds), opts);
 }
 
 /** COMPANY + sales scope + tab + search + date window. `scopeIds` is the
- *  caller's row-level sales scope (resolveSalesScopeIds; null = view-all). */
+ *  caller's row-level sales scope (resolveSalesScopeIds; null = view-all): a
+ *  delivery order is theirs when its sales order is (salesScope.applyDoScope). */
 export function filterDoList<Q>(q: Q, p: DoListParams, c: CompanyScopeCtx, scopeIds: string[] | null): Q {
-  let out = scopeToCompany(q, c) as unknown as Filterable; // per-company document
-  if (scopeIds) out = out.in('salesperson_id', scopeIds);
+  let out = applyDoScope(scopeToCompany(q, c), scopeIds) as unknown as Filterable; // per-company document
   /* A known bucket key → all its raw statuses; 'all'/empty → no filter;
      otherwise a raw DB status. The `on_hold` tab reads the MARKER (mig 0324)
      ONLY — never HELD_OR_TERM, whose `status.eq.ON_HOLD` arm 22P02s a do_status

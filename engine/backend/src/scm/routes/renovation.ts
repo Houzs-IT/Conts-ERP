@@ -17,7 +17,9 @@ import { supabaseAuth } from '../middleware/auth';
 import { scmAreaAllows } from '../middleware/area-guard';
 import { canViewAllSales, canViewScmProductCost, hasHouzsPerm } from '../lib/houzs-perms';
 import { keepLineCosts, previousLines, stripLineCosts } from '../lib/renovation-cost-guard';
-import { soDocOutOfScope } from '../lib/salesScope';
+import { resolveSalesScopeIds, soDocOutOfScope, soRowInScope, SO_SCOPE_COLS, type SoScopeRow } from '../lib/salesScope';
+import { quotationVisibleTo, visibleQuotationIds } from '../lib/renovation-quotation-scope';
+import { UUID_RE } from '../lib/doc-ref';
 import { activeCompanyId, companyDocPrefix } from '../lib/companyScope';
 import type { Env, Variables } from '../env';
 import { isConnFailure } from '../../db/retryingSql';
@@ -132,14 +134,46 @@ const docIn = async (c: C, db: RenoDb, sections: NormSection[] | undefined, befo
     ? sections
     : keepLineCosts(db, sections, actorOf(c).companyId, before ? previousLines(await before()) : []);
 
+/* ── Sales scope (owner, 26 Dec 2026, decision 2 option A: a salesperson sees their own whole chain) ────────────── */
+
+/** The caller's sales scope (lib/salesScope.ts): their own staff ids and their reports', or null for view-all. */
+const salesScopeOf = (c: C): Promise<string[] | null> =>
+  resolveSalesScopeIds(c.get('supabase'), c.env, c.get('houzsUser')?.id, canViewAllSales(c));
+
+/** A quotation the caller may not see answers as one that does not exist, whatever is asked of it. */
+async function refuseQuotationOutOfScope(c: C, idOrQuoteNo: string): Promise<void> {
+  if (!(await quotationVisibleTo(c.get('supabase'), actorOf(c).companyId, await salesScopeOf(c), idOrQuoteNo))) {
+    throw new RenoError(404, 'quotation_not_found', 'That quotation does not exist.');
+  }
+}
+
+/** A variation order belongs to its sales order: one on an order the caller may not see answers as missing. */
+async function refuseVoOutOfScope(c: C, idOrVoNo: string): Promise<void> {
+  const scope = await salesScopeOf(c);
+  if (scope === null) return;
+  const sb = c.get('supabase');
+  const vo = await sb.from('reno_variation_orders').select('so_doc_no')
+    .eq(UUID_RE.test(idOrVoNo) ? 'id' : 'vo_no', idOrVoNo).eq('company_id', actorOf(c).companyId).maybeSingle();
+  if (vo.error) throw new RenoError(503, 'database_busy', 'The variation order could not be read just now. Please try again.');
+  const soDocNo = (vo.data as { so_doc_no: string } | null)?.so_doc_no;
+  if (soDocNo === undefined) return; // the read itself answers that it does not exist
+  const so = await sb.from('mfg_sales_orders').select(SO_SCOPE_COLS).eq('doc_no', soDocNo).maybeSingle();
+  if (so.error) throw new RenoError(503, 'database_busy', 'The variation order could not be read just now. Please try again.');
+  if (!so.data || !soRowInScope(so.data as SoScopeRow, scope)) {
+    throw new RenoError(404, 'vo_not_found', 'That variation order does not exist.');
+  }
+}
+
 /* ── Quotations ─────────────────────────────────────────────────────────── */
 
 renovation.get('/quotations', handle(null, async (c, { sqlRead }) => {
   const projectId = c.req.query('projectId');
-  const rows = await listQuotations(sqlRead, actorOf(c).companyId, {
+  const companyId = actorOf(c).companyId;
+  const rows = await listQuotations(sqlRead, companyId, {
     projectId: projectId ? intParam(projectId, 'projectId') : null,
     status: c.req.query('status') || null,
     q: c.req.query('q') || null,
+    ids: await visibleQuotationIds(c.get('supabase'), companyId, await salesScopeOf(c)),
   });
   return c.json({ quotations: rows });
 }));
@@ -156,11 +190,13 @@ renovation.post('/quotations', handle(PERM.quote, async (c, { tx, sqlRead }) => 
 }));
 
 renovation.get('/quotations/:id', handle(null, async (c, { sqlRead }) => {
+  await refuseQuotationOutOfScope(c, param(c, 'id'));
   const rev = c.req.query('rev');
   return c.json(docOut(c, await getQuotation(sqlRead, param(c, 'id'), actorOf(c).companyId, rev ? intParam(rev, 'rev') : undefined)));
 }));
 
 renovation.put('/quotations/:id', handle(PERM.quote, async (c, { tx, sqlRead }) => {
+  await refuseQuotationOutOfScope(c, param(c, 'id'));
   const b = await json(c);
   const body = {
     version: intParam(b.version, 'version'),
@@ -174,11 +210,13 @@ renovation.put('/quotations/:id', handle(PERM.quote, async (c, { tx, sqlRead }) 
 }));
 
 renovation.post('/quotations/:id/revisions', handle(PERM.quote, async (c, { tx }) => {
+  await refuseQuotationOutOfScope(c, param(c, 'id'));
   const b = await json(c);
   return c.json(await tx((db) => newRevision(db, actorOf(c), param(c, 'id'), intParam(b.version, 'version'))), 201);
 }));
 
 renovation.post('/quotations/:id/status', handle(PERM.quote, async (c, { tx }) => {
+  await refuseQuotationOutOfScope(c, param(c, 'id'));
   const b = await json(c);
   const status = z.enum(['DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED']).safeParse(b.status);
   if (!status.success) throw new RenoError(400, 'invalid_status', 'Unknown quotation status.');
@@ -186,6 +224,7 @@ renovation.post('/quotations/:id/status', handle(PERM.quote, async (c, { tx }) =
 }));
 
 renovation.post('/quotations/:id/convert', handle(PERM.quote, async (c, { tx, sqlRead }) => {
+  await refuseQuotationOutOfScope(c, param(c, 'id'));
   const b = await json(c);
   const actor = actorOf(c);
   const customer = z.object({
@@ -255,6 +294,7 @@ export async function bookNewContract(c: C, actor: RenoActor, soDocNo: string, s
 }
 
 renovation.post('/quotations/:id/save-as-template', handle(PERM.quote, async (c, { tx, sqlRead }) => {
+  await refuseQuotationOutOfScope(c, param(c, 'id'));
   const b = await json(c);
   const q = await getQuotation(sqlRead, param(c, 'id'), actorOf(c).companyId, b.revNo ? intParam(b.revNo, 'revNo') : undefined);
   return c.json(await tx((db) => createTemplate(db, actorOf(c), { name: String(b.name ?? ''), description: b.description, fromRevisionId: q.revision.id })), 201);
@@ -611,9 +651,13 @@ renovation.post('/sales-orders/:docNo/variation-orders', handle(PERM.quote, asyn
   return c.json(await tx((db) => createVoWithEdits(db, actorOf(c), param(c, 'docNo'), s.data)), 201);
 }));
 
-renovation.get('/variation-orders/:id', handle(null, async (c, { sqlRead }) => c.json(docOut(c, await readVo(sqlRead, param(c, 'id'), actorOf(c).companyId)))));
+renovation.get('/variation-orders/:id', handle(null, async (c, { sqlRead }) => {
+  await refuseVoOutOfScope(c, param(c, 'id'));
+  return c.json(docOut(c, await readVo(sqlRead, param(c, 'id'), actorOf(c).companyId)));
+}));
 
 renovation.put('/variation-orders/:id', handle(PERM.quote, async (c, { tx, sqlRead }) => {
+  await refuseVoOutOfScope(c, param(c, 'id'));
   const b = await json(c);
   const uoms = await loadUomsSql(sqlRead);
   const sections = await docIn(c, sqlRead, b.sections !== undefined ? need(normaliseSections(b.sections, 'vo', uoms)) : undefined,
@@ -643,6 +687,7 @@ const voFirstSaveSchema = z.object({
 });
 
 renovation.put('/variation-orders/:id/edits', handle(PERM.quote, async (c, { tx }) => {
+  await refuseVoOutOfScope(c, param(c, 'id'));
   const s = z.object({
     version: z.number().int(), title: z.string().max(200).optional(), docDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     edits: voEditsSchema,
@@ -653,6 +698,7 @@ renovation.put('/variation-orders/:id/edits', handle(PERM.quote, async (c, { tx 
 }));
 
 renovation.post('/variation-orders/:id/status', handle(PERM.quote, async (c, { tx }) => {
+  await refuseVoOutOfScope(c, param(c, 'id'));
   const b = await json(c);
   const s = z.enum(['DRAFT', 'SENT', 'CANCELLED']).safeParse(b.status);
   if (!s.success) throw new RenoError(400, 'invalid_status', 'Use the approve action to approve a variation order.');
@@ -660,6 +706,7 @@ renovation.post('/variation-orders/:id/status', handle(PERM.quote, async (c, { t
 }));
 
 renovation.post('/variation-orders/:id/approve', handle(PERM.voApply, async (c, { tx, sqlRead }) => {
+  await refuseVoOutOfScope(c, param(c, 'id'));
   const b = await json(c);
   const actor = actorOf(c);
   const out = await tx((db) => approveVo(db, actor, param(c, 'id'), {

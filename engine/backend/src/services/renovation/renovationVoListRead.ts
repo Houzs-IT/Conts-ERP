@@ -128,8 +128,9 @@ export function voListLines(lines: readonly VoAmendmentLine[], items: ReadonlyMa
 interface VoHead { id: string; amendment_id: string; net_sen: number | null; signed_name: string | null; signed_at: string | null }
 interface PoFlag { vo_id: string; purchase_order_item_id: string; action: "AMEND" | "CANCEL"; new_qty: number | null; status: string }
 
-/** Keyed by so_amendments.id. An amendment that is not a renovation VO has no entry. */
-export async function voListDetails(sb: Sb, amendmentIds: readonly string[], finance: boolean): Promise<Map<string, VoListDetail>> {
+/** Keyed by so_amendments.id. An amendment that is not a renovation VO has no entry. `showMoney` says, per amendment,
+ *  whether the caller sees its selling amounts (net, contract before and after, line prices and amounts). */
+export async function voListDetails(sb: Sb, amendmentIds: readonly string[], showMoney: (amendmentId: string) => boolean): Promise<Map<string, VoListDetail>> {
   const out = new Map<string, VoListDetail>();
   if (amendmentIds.length === 0) return out;
   const must = <T>(r: { data: T[]; error: { message: string } | null }): T[] => {
@@ -179,16 +180,17 @@ export async function voListDetails(sb: Sb, amendmentIds: readonly string[], fin
     const count = (c: VoLineChange) => voLines.filter((l) => l.change === c).length;
     const beforeSen = beforeOf.get(h.amendment_id) ?? null;
     const netSen = num(h.net_sen);
+    const money = showMoney(h.amendment_id);
     out.set(h.amendment_id, {
       added: count("Added"), changed: count("Changed"), removed: count("Removed"),
-      netSen: finance ? netSen : null,
-      beforeSen: finance ? beforeSen : null,
-      afterSen: finance && beforeSen !== null && netSen !== null ? beforeSen + netSen : null,
+      netSen: money ? netSen : null,
+      beforeSen: money ? beforeSen : null,
+      afterSen: money && beforeSen !== null && netSen !== null ? beforeSen + netSen : null,
       signedName: h.signed_name, signedAt: h.signed_at,
       poFixes: flags.filter((f) => f.vo_id === h.id).map((f) => ({
         poNumber: poOfLine.get(f.purchase_order_item_id) ?? null, action: f.action, newQty: num(f.new_qty), open: f.status === "OPEN",
       })),
-      lines: finance ? voLines : voLines.map((l) => ({
+      lines: money ? voLines : voLines.map((l) => ({
         ...l, amountSen: null,
         before: l.before && { ...l.before, unitPriceSen: null },
         after: l.after && { ...l.after, unitPriceSen: null },

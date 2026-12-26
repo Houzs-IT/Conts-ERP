@@ -89,7 +89,7 @@ import {
 export { soLineShippedSources, resolveDoSources } from '../lib/source-po-trace';
 import { DO_LIST_TYPES, filterDoList, fromDoList, orderDoList, readDoListParams } from '../lib/do-list-read';
 import { readStatusCounts } from '../lib/status-counts';
-import { resolveSalesScopeIds, salesDocOutOfScope } from '../lib/salesScope';
+import { applyDoScope, doDocOutOfScope, doScopeSelect, resolveSalesScopeIds } from '../lib/salesScope';
 import { enrichLinesWithFabricSupplierCode } from '../lib/fabric-supplier-code';
 import { scopeToCompany, scopeToAllowedCompanies, activeCompanyId, stampCompany, companyDocPrefix, docPrefixForCode, companyCodeMap,
   isCrossCompanySource, crossCompanyConversionBlocked,
@@ -2812,9 +2812,9 @@ deliveryOrdersMfg.get('/', async (c) => {
 
   if (!paginate) {
     /* --- LEGACY PATH (unchanged) --- */
-    let q = sb.from('delivery_orders').select(HEADER).order('do_date', { ascending: false }).limit(500);
+    let q = sb.from('delivery_orders').select(doScopeSelect(HEADER, scopeIds)).order('do_date', { ascending: false }).limit(500);
     q = scopeToCompany(q, c); // DO is a per-company document — never leak the other company's DOs.
-    if (scopeIds) q = q.in('salesperson_id', scopeIds);
+    q = applyDoScope(q, scopeIds);
     const status = c.req.query('status'); if (status) q = q.eq('status', status.toUpperCase());
     const res = await q;
     data = res.data;
@@ -2829,7 +2829,7 @@ deliveryOrdersMfg.get('/', async (c) => {
        the line export share (lib/do-list-read.ts), so the two cannot match
        different delivery orders. */
     const listParams = await withSoRefDocNos(sb, c, readDoListParams((k) => c.req.query(k)));
-    let q = filterDoList(orderDoList(fromDoList(sb, HEADER, { count: 'exact' }), listParams.sort), listParams, c, scopeIds);
+    let q = filterDoList(orderDoList(fromDoList(sb, HEADER, { count: 'exact' }, scopeIds), listParams.sort), listParams, c, scopeIds);
     q = q.range(page * pageSize, page * pageSize + pageSize - 1);
     const res = await q;
     data = res.data;
@@ -2840,11 +2840,8 @@ deliveryOrdersMfg.get('/', async (c) => {
        delivered / cancelled) over the SAME scope filter but WITHOUT status /
        search / pagination. Scoped to the active company like the list, so the
        tab counts can't leak the other company's DO totals. */
-    const countBase = () => {
-      let cq = scopeToCompany(sb.from('delivery_orders').select('*', { count: 'exact', head: true }), c);
-      if (scopeIds) cq = cq.in('salesperson_id', scopeIds);
-      return cq;
-    };
+    const countBase = () =>
+      applyDoScope(scopeToCompany(sb.from('delivery_orders').select(doScopeSelect('*', scopeIds), { count: 'exact', head: true }), c), scopeIds);
     /* One count per BUCKET, derived from the map — a bucket added there cannot
        be left without a count, the shape that renders a tab beside a silent 0. */
     const bucketNames = Object.keys(DO_STATUS_BUCKETS);
@@ -2893,11 +2890,9 @@ deliveryOrdersMfg.get('/customer-names', async (c) => {
     return c.json({ error: 'Your account is not linked to a Houzs user, so delivery orders cannot be shown — please contact IT.' }, 403);
   }
   const scopeIds = await resolveSalesScopeIds(sb, c.env, houzsUserId, canViewAll);
-  const { names, error } = await readDistinctCustomerNames((from, to) => {
-    let q = scopeToCompany(sb.from('delivery_orders').select('debtor_name').not('debtor_name', 'is', null), c);
-    if (scopeIds) q = q.in('salesperson_id', scopeIds);
-    return q.order('debtor_name').order('id').range(from, to);
-  });
+  const { names, error } = await readDistinctCustomerNames((from, to) =>
+    applyDoScope(scopeToCompany(sb.from('delivery_orders').select(doScopeSelect('debtor_name', scopeIds)).not('debtor_name', 'is', null), c), scopeIds)
+      .order('debtor_name').order('id').range(from, to));
   if (error) return c.json({ error: 'load_failed', reason: error }, 500);
   return c.json({ names });
 });
@@ -3081,13 +3076,12 @@ deliveryOrdersMfg.get('/:id', async (c) => {
   ]);
   if (h.error) return c.json({ error: 'load_failed', reason: h.error.message }, 500);
   if (!h.data) return c.json({ error: 'not_found' }, 404);
-  /* Own/downline sales scope (lib/salesScope.ts) — mirror the list scope. A
-     scoped seller must not read another salesperson's DO/finance by
-     enumerating ids; out-of-scope → 404. Directors/view-all bypass.
-     HEADER carries salesperson_id already. */
+  /* Sales scope (lib/salesScope.ts) — mirror the list scope: a scoped seller
+     opens the DO of a sales order they may see, and anything else answers as
+     missing. Directors/view-all bypass. HEADER carries so_doc_no already. */
   {
-    const sp = (h.data as { salesperson_id?: number | string | null }).salesperson_id;
-    if (await salesDocOutOfScope(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c), sp)) {
+    const soDocNo = (h.data as { so_doc_no?: string | null }).so_doc_no;
+    if (await doDocOutOfScope(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c), soDocNo)) {
       return c.json({ error: 'not_found' }, 404);
     }
   }
