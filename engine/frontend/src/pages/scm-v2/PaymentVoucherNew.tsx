@@ -254,8 +254,8 @@ export const PaymentVoucherNew = () => {
        the payee above keeps the operator's own saved casing. */
     const noteBits = upperFill([
       ex.invoiceNumber ? `Bill ${ex.invoiceNumber}` : null,
-      ex.invoiceDate ? `dated ${ex.invoiceDate}` : null,
-      ex.dueDate ? `due ${ex.dueDate}` : null,
+      ex.invoiceDate ? `dated ${fmtDate(ex.invoiceDate)}` : null,
+      ex.dueDate ? `due ${fmtDate(ex.dueDate)}` : null,
     ].filter(Boolean).join(' · '));
     if (noteBits) setNotes((prev) => prev.trim() ? prev : noteBits);
     /* The account: ONLY what this operator saved for this vendor before

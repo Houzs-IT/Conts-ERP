@@ -430,7 +430,7 @@ describe('the month-end balance typed off the bank statement', () => {
     openMonth();
     expect(screen.getByText(/the closing balance typed for 09\/2026 by Chew on 13\/09\/2026/)).toBeTruthy();
     expect((screen.getByLabelText('Closing balance per the bank statement') as HTMLInputElement).value).toBe('10900.00');
-    expect(screen.getByText(/typed by Chew on 2026-09-13/)).toBeTruthy();
+    expect(screen.getByText(/typed by Chew on 13\/09\/2026/)).toBeTruthy();
     /* Nothing changed, so there is nothing to save. */
     expect(screen.getAllByText('Save')[0]!.closest('button')!.disabled).toBe(true);
     fireEvent.click(screen.getByText('Clear'));

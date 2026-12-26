@@ -638,7 +638,7 @@ const TypedFigure = ({ label, ariaLabel, month, current, picked, save }: {
       {bad && <span style={{ fontSize: 'var(--fs-12)', color: danger }}>Not a money amount — 19840.54, or -120.00 for an overdrawn account.</span>}
       {current && (
         <>
-          <span style={softText}>typed{current.typedBy ? ` by ${current.typedBy}` : ''} on {current.typedAt.slice(0, 10)}</span>
+          <span style={softText}>typed{current.typedBy ? ` by ${current.typedBy}` : ''} on {fmtDate(current.typedAt)}</span>
           <button type="button" style={{ ...btn(), padding: '2px 8px' }} disabled={save.isPending}
             onClick={() => save.mutate({ accountCode: picked.accountCode, month, closingSen: null, note: null })}>
             Clear

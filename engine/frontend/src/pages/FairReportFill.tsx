@@ -11,6 +11,7 @@ import { useMemo, useState } from "react";
 import { read, utils } from "../lib/xlsx-runtime";
 import { api } from "../api/client";
 import { formatCurrency } from "../lib/utils";
+import { fmtDate } from "../vendor/shared/format";
 
 type FinanceLine = { kind: "income" | "cost"; category: string; amount: number };
 type Salesperson = { name: string; sales: number };
@@ -146,7 +147,7 @@ export function FairReportFill() {
                   <>
                     <select value={picked[i] ?? ""} onChange={(e) => setPicked((s) => ({ ...s, [i]: Number(e.target.value) }))}
                       style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid var(--border,#ccc)", fontSize: 13 }}>
-                      {r.candidates.map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name} ({c.startDate})</option>)}
+                      {r.candidates.map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name} ({fmtDate(c.startDate)})</option>)}
                     </select>
                     <button onClick={() => apply(i)} disabled={applying[i] || !!res}
                       style={{ padding: "6px 14px", borderRadius: 8, border: "none", background: res ? "#9aa" : "var(--c-primary,#146c43)", color: "#fff", fontSize: 13, fontWeight: 600, cursor: res ? "default" : "pointer" }}>

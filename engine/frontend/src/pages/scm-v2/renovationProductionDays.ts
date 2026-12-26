@@ -4,6 +4,7 @@
 
 import type { MaterialRow, MaterialStatus } from "../../vendor/scm/lib/production-order-queries";
 import { parseProvenanceNote, provenanceNoteRe } from "../../vendor/shared/transfer-vocabulary";
+import { fmtDayMonth } from "../../vendor/shared/format";
 
 export interface StripPhoto { id: string; at: string; by: string | null }
 export interface StripDay<P extends StripPhoto = StripPhoto> { date: string; label: string; photos: P[]; future: boolean }
@@ -55,7 +56,8 @@ export const pageStart = (selected: number, count: number, size: number): number
   count <= size ? 0 : Math.min(Math.max(0, selected - (size - 4)), count - size);
 
 export const photoWord = (n: number): string => `${n} photo${n === 1 ? "" : "s"}`;
-export const shortDate = (date: string): string => date.slice(5).replace("-", "/");
+/** A day chip reads "17/12", day first like every other date on the page, never month first (W4-4). */
+export const shortDate = (date: string): string => fmtDayMonth(date);
 export const peopleOn = (photos: readonly StripPhoto[]): string => [...new Set(photos.map((p) => p.by).filter(Boolean))].join(", ");
 
 export type ReadyWord = { ready: boolean; tally: string; readyCount: number; total: number; arrivingOn: string | null };

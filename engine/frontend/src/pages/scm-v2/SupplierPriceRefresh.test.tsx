@@ -28,7 +28,7 @@ describe('Update prices from invoices', () => {
     expect(html).toContain('1 to update · 4 already current');
     expect(html).toContain('1 to check');
     expect(html).toContain('RM 11.00');
-    expect(html).toContain('PI-001 · 2026-08-10');
+    expect(html).toContain('PI-001 · 10/08/2026');
     expect(html).toContain('To check (not updated)');
     expect(html).toContain('per-box vs per-piece');
   });

@@ -44,4 +44,10 @@ describe('DailyBank board', () => {
     expect(screen.getByText(/MBB/)).toBeTruthy();
     expect(screen.getByText('test note')).toBeTruthy();
   });
+
+  test('the headline names its day as every screen writes a date (W6-1)', () => {
+    render(<MemoryRouter><DailyBank /></MemoryRouter>);
+    expect(screen.getByText('Can actually move (16/08/2026)')).toBeTruthy();
+    expect(screen.queryByText(/2026-08-16/)).toBeNull();
+  });
 });

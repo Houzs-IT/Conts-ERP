@@ -1463,7 +1463,7 @@ export const ProductionOrderDetail = () => {
                   <td className={styles.tableRight}>{fmtRm(it.unit_price_sen, po.currency)}</td>
                   <td className={styles.tableRight}>{(it.discount_sen ?? 0) > 0 ? fmtRm(it.discount_sen, po.currency) : '—'}</td>
                   <td className={styles.priceCell}>{fmtRm(it.line_total_sen, po.currency)}</td>
-                  <td className={styles.tableRight}>{it.delivery_date ?? '—'}</td>
+                  <td className={styles.tableRight}>{fmtDate(it.delivery_date)}</td>
                 </tr>
               ))}
             </tbody>

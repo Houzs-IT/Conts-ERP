@@ -2402,7 +2402,7 @@ function SoNoSearchEdit({
                       ref: {s.ref}
                     </span>
                   )}
-                  {s.doc_date && <span className="ml-auto text-[10px] text-ink-muted">{s.doc_date}</span>}
+                  {s.doc_date && <span className="ml-auto text-[10px] text-ink-muted">{fmtDate(s.doc_date)}</span>}
                 </div>
                 {(s.debtor_name || s.phone) && (
                   <div className="text-[11px] text-ink-secondary">
@@ -2884,7 +2884,7 @@ function CreatePanel({
                       {s.case_count} case{(s.case_count ?? 0) > 1 ? "s" : ""}
                     </span>
                   )}
-                  {s.doc_date && <span className="ml-auto text-[10px] text-ink-muted">{s.doc_date}</span>}
+                  {s.doc_date && <span className="ml-auto text-[10px] text-ink-muted">{fmtDate(s.doc_date)}</span>}
                 </div>
                 {(s.debtor_name || s.phone) && (
                   <div className="text-[11px] text-ink-secondary">

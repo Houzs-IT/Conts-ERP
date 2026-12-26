@@ -309,7 +309,7 @@ export const Receipts = () => {
       if (editing) {
         const res = await updateReceipt.mutateAsync({ id: editing.id, payerName: payer.trim(), receiptDate, bankAccountCode: bank, lines: sendLines });
         closeForm();
-        void notify({ title: `${res.receipt.receiptNumber} re-posted`, body: `${fmtRm(res.receipt.totalSen)} now booked on ${res.receipt.receiptDate} — the old entry is reversed, the number stays.`, tone: 'info' });
+        void notify({ title: `${res.receipt.receiptNumber} re-posted`, body: `${fmtRm(res.receipt.totalSen)} now booked on ${fmtDate(res.receipt.receiptDate)} — the old entry is reversed, the number stays.`, tone: 'info' });
         return;
       }
       const body = { payerName: payer.trim(), receiptDate, bankAccountCode: bank, lines: sendLines };
@@ -495,7 +495,7 @@ export const Receipts = () => {
                               onChange={(e) => setDebtorAllocs((prev) => ({ ...prev, [b.id]: e.target.checked ? out : 0 }))} />
                           </td>
                           <td style={{ padding: '4px 8px', fontFamily: 'var(--font-mono)' }}>{b.bill_number}</td>
-                          <td style={{ padding: '4px 8px', whiteSpace: 'nowrap' }}>{b.bill_date}</td>
+                          <td style={{ padding: '4px 8px', whiteSpace: 'nowrap' }}>{fmtDate(b.bill_date)}</td>
                           <td style={{ padding: '4px 8px', textAlign: 'right', color: 'var(--fg-muted)', fontFamily: 'var(--font-mono)' }}>{fmtRm(out)}</td>
                           <td style={{ padding: '4px 8px', width: 160 }}>
                             <MoneyInput bare valueSen={v > 0 ? v : null} allowBlank inputClassName={styles.fieldInput} selectOnFocus aria-label={`amount for ${b.bill_number}`}

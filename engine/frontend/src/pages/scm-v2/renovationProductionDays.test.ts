@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayStrip, fmtNeed, initialDay, issuedNote, materialCalculation, materialTally, mytDate, mytTime, pageStart, photoTodayNote, productionNote, returnWarehouseOf } from "./renovationProductionDays";
+import { dayStrip, fmtNeed, initialDay, issuedNote, materialCalculation, materialTally, mytDate, mytTime, pageStart, photoTodayNote, productionNote, returnWarehouseOf, shortDate } from "./renovationProductionDays";
 import type { MaterialRow, MaterialStatus } from "../../vendor/scm/lib/production-order-queries";
 
 const plan = ["2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07", "2026-11-09", "2026-11-10"];
@@ -48,6 +48,10 @@ describe("words", () => {
   it("reads the Malaysian time", () => {
     expect(mytTime("2026-11-06T01:15:00Z")).toBe("9:15");
     expect(mytDate("2026-11-05T17:00:00Z")).toBe("2026-11-06");
+  });
+  it("a day chip reads day first, like the rest of the page (W4-4)", () => {
+    expect(shortDate("2026-12-17")).toBe("17/12");
+    expect(shortDate("2027-01-04")).toBe("04/01");
   });
   const mats = [{ id: "a" }, { id: "b" }, { id: "c" }] as unknown as MaterialRow[];
   it("tallies the board's line", () => {

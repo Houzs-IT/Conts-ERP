@@ -34,6 +34,7 @@ import {
 } from './settlement-ui';
 import styles from './Suppliers.module.css';
 import grid from './MerchantRecon.module.css';
+import { fmtDate } from '../../vendor/shared/format';
 
 export const PayoutAdviceTab = () => {
   const q = usePayouts();
@@ -146,7 +147,7 @@ const AdviceCard = ({ payout, chargeAccounts, defaultAccount }: {
       <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'baseline', flexWrap: 'wrap' }}>
         <span className={styles.codeChip}>{payout.acquirer_code}</span>
         <b style={{ wordBreak: 'break-all' }}>{payout.file_name}</b>
-        <span>{payout.advice_date ?? 'no date on the advice'}</span>
+        <span>{payout.advice_date ? fmtDate(payout.advice_date) : 'no date on the advice'}</span>
         <span style={{ flex: 1 }} />
         <span style={{ fontSize: 'var(--fs-16, 15px)', fontWeight: 700 }}>{fmt(payout.net_sen)}</span>
       </div>
@@ -185,7 +186,7 @@ const AdviceCard = ({ payout, chargeAccounts, defaultAccount }: {
         <tbody>
           {s.days.map((d) => (
             <tr key={d.settledOn} style={rowLine}>
-              <td style={cell}>{d.settledOn}</td>
+              <td style={cell}>{fmtDate(d.settledOn)}</td>
               <td style={num}>{fmt(d.adviceNetSen)}</td>
               <td style={cell}>{d.fileName ?? <span className={grid.sub}>—</span>}</td>
               <td style={num}>{d.reportNetSen == null ? '—' : fmt(d.reportNetSen)}</td>

@@ -32,7 +32,7 @@ import { FormalInvoiceControl, fiDay, formalInvoiceLine } from "./FormalInvoiceC
 import { FileButtons, Money, useChooseBank, usePettyOptions } from "./ClaimsParts";
 import { recoveryOpen, recoveryUnits } from "./ownerRecovery";
 import { useLineDepartmentLabel } from "./SubDepartmentSelect";
-import { fmtSenPlain } from "../vendor/shared/format";
+import { fmtDate, fmtSenPlain } from "../vendor/shared/format";
 import type { ClaimsPrefill } from "../pages/scm-v2/PaymentVoucherNew";
 import type { RequestForBill } from "../pages/scm-v2/ApInvoices";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
@@ -74,6 +74,8 @@ const no = (r: Row) => (r.kind === "request" ? r.q.requestNo : r.c.receiptNo);
 /** The PO a request pays, or a claim paid for (chew, 2 Dec 2026): two requests on one PO stand out. */
 const poOf = (r: Row) => (r.kind === "request" ? r.q.poNumber : r.c.poNumber) ?? null;
 const askedOn = (r: Row) => (r.kind === "request" ? r.q.createdAt.slice(0, 10) : r.c.spendDate);
+/** The asking day in Malaysia, as every screen writes a date (W5-14: the staff side read 25/12/2026, this list 2026-12-25). */
+const askedOnText = (r: Row) => fmtDate(r.kind === "request" ? r.q.createdAt : r.c.spendDate);
 const by = (r: Row) => (r.kind === "request" ? r.q.requesterName : r.c.submitterName);
 const payTo = (c: Receipt) => c.payTo ?? c.submitterName;
 /** Beside an account that is not the person's own: whose saved one it is, or that it is nobody's, so finance looks twice. */
@@ -137,7 +139,7 @@ export const floatWarningText = (k: NonNullable<Receipt["keepsFloat"]>): string 
   const float = `Keeps a petty cash float${k.department ? ` (${k.department})` : ""}.`;
   const t = k.lastTopUp;
   if (!t) return `${float} Check this claim is not spending handed in to the float.`;
-  const on = t.date ? ` on ${new Date(`${t.date.slice(0, 10)}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : "";
+  const on = t.date ? ` on ${fmtDate(t.date)}` : "";
   const rm = `RM ${(t.amountSen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   return `${float} Last topped up ${rm} by ${t.pvNumber}${on}${t.status === "POSTED" ? "" : " (not posted yet)"}. Check this claim is not the same spending.`;
 };
@@ -281,7 +283,7 @@ export function PaymentRequests() {
         </span>
       ),
     },
-    { key: "on", label: tab === "claims" ? "Spent on" : "Asked on", render: askedOn, getValue: askedOn },
+    { key: "on", label: tab === "claims" ? "Spent on" : "Asked on", render: askedOnText, getValue: askedOn },
     { key: "by", label: "By", render: by, getValue: by },
     {
       key: "payee", label: "Pay", getValue: payee,
@@ -322,7 +324,7 @@ export function PaymentRequests() {
         {r.kind === "request" && topUpNow(r) != null && <span className="block text-xs text-ink-muted">Asked for <Money sen={r.q.amountSen} /></span>}
       </span>
     ) },
-    { key: "wanted", label: tab === "utilities" ? "Due" : "Wanted by", render: (r) => (r.kind === "request" ? r.q.wantedOn ?? "—" : "—"), getValue: (r) => (r.kind === "request" ? r.q.wantedOn ?? "" : "") },
+    { key: "wanted", label: tab === "utilities" ? "Due" : "Wanted by", render: (r) => (r.kind === "request" ? fmtDate(r.q.wantedOn) : "—"), getValue: (r) => (r.kind === "request" ? r.q.wantedOn ?? "" : "") },
     {
       key: "files", label: "Documents", getValue: (r) => (r.kind === "request" ? r.q.files.length : r.c.files.length),
       render: (r) => (r.kind === "request"
@@ -438,7 +440,7 @@ export function PaymentRequests() {
         </span>
       ),
     },
-    { key: "on", label: "Asked on", render: askedOn, getValue: askedOn },
+    { key: "on", label: "Asked on", render: askedOnText, getValue: askedOn },
     { key: "by", label: "By", render: by, getValue: by },
     { key: "from", label: "Invoice from", render: (r) => (r.kind === "request" ? r.q.payeeName : r.c.vendorName ?? "—"), getValue: (r) => (r.kind === "request" ? r.q.payeeName : r.c.vendorName ?? "") },
     { key: "amount", label: "Amount", align: "right", render: (r) => <Money sen={amount(r)} strong />, getValue: amount },
@@ -568,11 +570,11 @@ function RowDetail({ r, lineText }: { r: Row; lineText: (l: Line) => string }) {
       {r.kind === "request" ? (
         <>
           {field("Status", <>{REQUEST_STATUS[r.q.status]}{requestStatusNote(r.q) && <span className="block text-xs text-ink-muted">{requestStatusNote(r.q)}</span>}</>)}
-          {field("Asked on", askedOn(r))}
+          {field("Asked on", askedOnText(r))}
           {field("By", r.q.requesterName)}
           {field("Pay", <>{r.q.payeeName}{r.q.type === "DEPOSIT" ? " (deposit)" : ""}{r.q.payeeToCheck ? <span className="ml-1 text-xs text-err">to be checked</span> : null}</>)}
           {r.q.poNumber && field("PO", r.q.poNumber)}
-          {field(r.q.fromBills ? "Due" : "Wanted by", r.q.wantedOn)}
+          {field(r.q.fromBills ? "Due" : "Wanted by", fmtDate(r.q.wantedOn))}
           {field("Amount", <Money sen={r.q.amountSen} />)}
           {field("Note", r.q.note)}
           {r.q.renoReviewedBy && field("Reviewed by", r.q.renoReviewedBy)}
@@ -586,7 +588,7 @@ function RowDetail({ r, lineText }: { r: Row; lineText: (l: Line) => string }) {
         <>
           {field("Status", RECEIPT_STATUS[r.c.status])}
           {r.c.renoReviewedBy && field("Reviewed by", r.c.renoReviewedBy)}
-          {field("Spent on", r.c.spendDate)}
+          {field("Spent on", fmtDate(r.c.spendDate))}
           {field("By", <>{r.c.submitterName}{r.c.keepsFloat && <span className="block text-xs text-err">{floatWarningText(r.c.keepsFloat)}</span>}</>)}
           {field("Shop", r.c.vendorName)}
           {r.c.poNumber && field("PO", r.c.poNumber)}

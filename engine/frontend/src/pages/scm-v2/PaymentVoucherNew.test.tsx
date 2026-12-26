@@ -434,7 +434,7 @@ describe('the plain Payment Voucher (/new)', () => {
     const date = screen.getByLabelText(/Voucher Date/) as HTMLInputElement;
     expect(date.value).toBe(`${d}/${m}/${y}`);
     expect(date.value).not.toBe('25/08/2026');
-    expect((screen.getByLabelText('Notes') as HTMLTextAreaElement).value).toBe('BILL T0012 · DATED 2026-08-25 · DUE 2026-09-15');
+    expect((screen.getByLabelText('Notes') as HTMLTextAreaElement).value).toBe('BILL T0012 · DATED 25/08/2026 · DUE 15/09/2026');
   });
 
   test('a scanned bill\'s FILES ride the stash and attach right after the save (print pv include ocr 的文件一起)', async () => {

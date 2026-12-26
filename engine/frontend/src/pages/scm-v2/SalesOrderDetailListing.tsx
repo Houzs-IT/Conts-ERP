@@ -126,7 +126,7 @@ const formatSpecials = (raw: unknown): string => {
          both are sen. */
       const sen = Number(o.surchargeSen ?? o.priceSen ?? 0);
       return sen > 0
-        ? `${label} (+RM${(sen / 100).toLocaleString('en-MY', { maximumFractionDigits: 2 })} incl.)`
+        ? `${label} (+${fmtSen(sen)} incl.)`
         : label;
     }
     return '';

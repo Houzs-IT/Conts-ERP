@@ -434,6 +434,9 @@ const chaseText = (spec: ChaseSpec, r: PoOutstandingLineRow): string => {
   const s = String(v).trim();
   return s === '' ? '—' : s;
 };
+/** On screen a date reads 22/09/2026; the Excel export keeps chaseText's ISO day. */
+const chaseShown = (spec: ChaseSpec, r: PoOutstandingLineRow): string =>
+  (spec.kind === 'date' ? fmtDateOrDash(String(spec.get(r)) || null) : chaseText(spec, r));
 
 const PoChasingView = ({ rows, isLoading }: { rows: PoOutstandingLineRow[]; isLoading: boolean }) => {
   const [granularity, setGranularity] = useState<'detail' | 'set'>('detail');
@@ -506,8 +509,8 @@ const PoChasingView = ({ rows, isLoading }: { rows: PoOutstandingLineRow[]; isLo
       getValue: (r: KeyedRow) => (spec.kind === 'qty' ? Number(spec.get(r)) || 0 : String(spec.get(r))),
       render: (r: KeyedRow) =>
         spec.overdue && isPastDue(String(spec.get(r)), spec.overdue(r))
-          ? <span className={OVERDUE_CLASS} title="Delivery date passed, still outstanding">{chaseText(spec, r)}</span>
-          : chaseText(spec, r),
+          ? <span className={OVERDUE_CLASS} title="Delivery date passed, still outstanding">{chaseShown(spec, r)}</span>
+          : chaseShown(spec, r),
     })),
     [specs],
   );
@@ -515,7 +518,7 @@ const PoChasingView = ({ rows, isLoading }: { rows: PoOutstandingLineRow[]; isLo
   const visible = useMemo(() => {
     const term = search.trim().toLowerCase();
     if (!term) return keyed;
-    return keyed.filter((r) => specs.some((s) => chaseText(s, r).toLowerCase().includes(term)));
+    return keyed.filter((r) => specs.some((s) => chaseShown(s, r).toLowerCase().includes(term)));
   }, [keyed, specs, search]);
 
   const onExport = async () => {

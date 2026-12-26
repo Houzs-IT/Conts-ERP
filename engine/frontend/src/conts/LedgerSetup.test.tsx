@@ -318,7 +318,7 @@ describe("Ledger setup — Opening balances, a moved start date", () => {
       controls: [], banks: [], balanced: false,
     };
     page();
-    expect(screen.getByText(/The opening journal is dated 2026-11-30/)).toBeTruthy();
+    expect(screen.getByText(/The opening journal is dated 30\/11\/2026/)).toBeTruthy();
     openingCheck = undefined;
     settings = { ledgerStartDate: null, fiscalYearEndMonth: 8 };
   });

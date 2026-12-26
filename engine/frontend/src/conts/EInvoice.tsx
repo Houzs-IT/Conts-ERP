@@ -16,6 +16,7 @@ import {
   LHDN_STATES, STATUS_LABEL, formOf, previewDescription, useEInvoiceSettings, useOutbox, useOutboxRow, useRefreshOutbox, useSaveEInvoiceSettings,
   type EInvoiceSettings, type EInvoiceSeller, type OutboxRow, type OutboxStatus,
 } from "./einvoiceQueries";
+import { fmtDate } from "../vendor/shared/format";
 
 const rm = (sen: number): string => (sen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const STATUS_COLOR: Record<OutboxStatus, string> = {
@@ -34,7 +35,7 @@ const SELLER_FIELDS: Array<[keyof EInvoiceSeller, string, boolean]> = [
 const COLUMNS: Column<OutboxRow>[] = [
   { key: "doc", label: "Document", render: (r) => <span style={{ fontFamily: "var(--font-mono)" }}>{r.docNumber}</span>, getValue: (r) => r.docNumber },
   { key: "kind", label: "Kind", render: (r) => (r.docKind === "INVOICE" ? "Invoice" : "Credit note"), getValue: (r) => r.docKind },
-  { key: "date", label: "Date", render: (r) => r.date ?? "—", getValue: (r) => r.date ?? "" },
+  { key: "date", label: "Date", render: (r) => fmtDate(r.date), getValue: (r) => r.date ?? "" },
   { key: "customer", label: "Customer", render: (r) => <span>{r.debtorName ?? "—"}<span style={{ color: "var(--fg-muted)" }}> {r.debtorCode ?? ""}</span></span>, getValue: (r) => `${r.debtorName ?? ""} ${r.debtorCode ?? ""}` },
   { key: "amount", label: "Amount (RM)", align: "right", render: (r) => <span style={{ fontVariantNumeric: "tabular-nums" }}>{rm(r.amountSen)}</span>, getValue: (r) => r.amountSen },
   { key: "status", label: "Status", render: (r) => <span style={{ fontWeight: 600, color: STATUS_COLOR[r.status] }}>{STATUS_LABEL[r.status]}</span>, getValue: (r) => STATUS_LABEL[r.status] },

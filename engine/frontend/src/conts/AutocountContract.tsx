@@ -9,6 +9,7 @@ import { SetupCard } from "./SetupCard";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { toSen } from "./opening";
 import { useAutocountContractApply, useAutocountContractCheck, type AutocountContractInput, type AutocountContractPreview } from "./autocountContractApi";
+import { fmtDate } from "../vendor/shared/format";
 
 const GOOD = "var(--c-success)";
 const BAD = "var(--c-error)";
@@ -105,7 +106,7 @@ export function AutocountContract({ canSave }: { canSave: boolean }) {
                 <tbody>
                   {p.reverse.map((j) => (
                     <tr key={j.jeId} style={{ borderTop: "1px solid var(--line)" }}>
-                      <td style={cell}>{j.jeNo}</td><td style={cell}>{j.entryDate}</td>
+                      <td style={cell}>{j.jeNo}</td><td style={cell}>{fmtDate(j.entryDate)}</td>
                       <td style={cell}>{j.sourceType === "RCON" ? "Contract signed" : "Variation order"} ({j.sourceDocNo})</td>
                       <td style={num}>{rm(j.advanceSen)}</td>
                     </tr>

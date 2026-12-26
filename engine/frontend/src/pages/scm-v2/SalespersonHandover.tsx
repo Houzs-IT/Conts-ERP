@@ -38,6 +38,7 @@ import { SearchableSelect } from "../../vendor/scm/components/SearchableSelect";
 import { authedFetch } from "../../vendor/scm/lib/authed-fetch";
 import { usePickableStaff } from "../../vendor/scm/lib/admin-queries";
 import { useSoHandoverHolders } from "../../vendor/scm/lib/sales-order-queries";
+import { fmtDate } from "../../vendor/shared/format";
 
 type PreviewOrder = {
   docNo: string;
@@ -393,7 +394,7 @@ export function SalespersonHandover() {
                     <tr key={o.docNo} className="border-b border-border-subtle/60 last:border-0">
                       <td className="px-3 py-1.5 font-mono text-[11px] text-ink">{o.docNo}</td>
                       <td className="px-3 py-1.5 text-ink-secondary">{o.customer ?? "—"}</td>
-                      <td className="px-3 py-1.5 text-ink-muted">{o.soDate ?? "—"}</td>
+                      <td className="px-3 py-1.5 text-ink-muted">{fmtDate(o.soDate)}</td>
                       <td className="px-3 py-1.5 text-right text-ink-muted">
                         {(o.status ?? "").replace(/_/g, " ").toLowerCase()}
                       </td>

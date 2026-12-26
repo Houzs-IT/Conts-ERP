@@ -14,7 +14,7 @@ import { usePrompt } from "../vendor/scm/components/PromptDialog";
 import { useChoice } from "../vendor/scm/components/ChoiceDialog";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { useAuth } from "../auth/AuthContext";
-import { fmtSenPlain } from "../vendor/shared/format";
+import { fmtSenPlain, fmtDate } from "../vendor/shared/format";
 import { RECEIPT_STATUS, financeReceiptFileUrl, pettyPath, useFinanceAction, useFloatReceipts, type ClaimLine, type Receipt } from "./claimsQueries";
 import { FileButtons, Money, thisMonth, useChooseBank, usePettyOptions } from "./ClaimsParts";
 import { useLineDepartmentLabel } from "./SubDepartmentSelect";
@@ -197,7 +197,7 @@ export function PettyCashFloat() {
   };
 
   const columns = useMemo<Column<Receipt>[]>(() => [
-    { key: "date", label: "Date", render: (r) => r.spendDate, getValue: (r) => r.spendDate },
+    { key: "date", label: "Date", render: (r) => fmtDate(r.spendDate), getValue: (r) => r.spendDate },
     { key: "no", label: "Receipt", render: (r) => r.receiptNo, getValue: (r) => r.receiptNo },
     { key: "by", label: "Handed in by", render: (r) => r.submitterName, getValue: (r) => r.submitterName },
     {
@@ -271,7 +271,7 @@ export function PettyCashFloat() {
         } />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 16 }}>
         <StatCard label="Float" value={f ? <Money sen={f.floatSen} /> : null} pending={!f} failed={q.isError} onRetry={() => void q.refetch()}
-          subtitle={f?.openingSen ?  `Started with RM ${fmtSenPlain(f.openingSen)}${f.openingOn ? ` on ${f.openingOn}` : ""}` : undefined} />
+          subtitle={f?.openingSen ?  `Started with RM ${fmtSenPlain(f.openingSen)}${f.openingOn ? ` on ${fmtDate(f.openingOn)}` : ""}` : undefined} />
         <StatCard label="Balance (cash the keeper should hold)" value={f ? <Money sen={f.balanceSen} strong /> : null} pending={!f} failed={q.isError}
           tone={f && f.balanceSen < 0 ? "error" : f?.low ? "warning" : "default"}
           subtitle={f ? (f.balanceSen < 0 ? "Below zero: the keeper's own money is in it" : f.low ? "Running low" : `Top-up now: RM ${fmtSenPlain(Math.max(0, f.floatSen - f.balanceSen))}`) : undefined} />
