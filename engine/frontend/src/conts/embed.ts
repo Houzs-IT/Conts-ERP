@@ -76,6 +76,13 @@ const tellLocation = () => {
   try { window.parent.postMessage({ type: "conts:location", path: here() }, parentOrigin); } catch { /* no parent */ }
 };
 
+/** Tells Property OS the record on screen was not found ({ type: "conts:missing", path }), so it forgets it as the
+ *  place its menu was left (experience walk W8-42). */
+export function tellMissing(): void {
+  if (!parentOrigin) return;
+  try { window.parent.postMessage({ type: "conts:missing", path: here() }, parentOrigin); } catch { /* no parent */ }
+}
+
 export function tellSignedOut(): void {
   if (!CONTS_EMBEDDED) return;
   try { window.parent.postMessage({ type: "conts:signed-out" }, "*"); } catch { /* no parent */ }

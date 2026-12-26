@@ -196,6 +196,7 @@ import {
 import { RevisionsTab } from './so-revisions-tab';
 import { CONTRACT_DISCOUNT_CODE, DISCOUNT_LINE_NOTE, contractDiscountSen } from '../../mobile/contractLineEdits';
 import styles from './SalesOrderDetail.module.css';
+import { DetailLoadFailure } from './DetailLoadFailure';
 import { CustomerBlock } from '../projects/renovation/CustomerBlock';
 import { soInfoApi, useSoInfoLists, useSoRooms } from '../projects/renovation/customerPropertyApi';
 import {
@@ -2095,10 +2096,7 @@ export const SalesOrderDetail = () => {
   if (detail.isError || !header) {
     return (
       <div className="mx-auto max-w-lg px-4 py-16 text-center">
-        <div className="mb-2 font-display text-[18px] font-extrabold text-err">Couldn't load {docNo}</div>
-        <p className="text-[13px] text-ink-muted">
-          {detail.error instanceof Error ? detail.error.message : 'The sales order was not found.'}
-        </p>
+        <DetailLoadFailure noun="Sales order" error={detail.isError ? detail.error : null} onRetry={() => void detail.refetch()} retrying={detail.isFetching} />
         <div className="mt-4">
           <Button variant="secondary" onClick={() => void navigate(scmListReturnTo('/scm/sales-orders'))} icon={<ArrowLeft {...SM_ICON} />}>
             Back to Sales Orders

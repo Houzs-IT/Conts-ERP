@@ -5,7 +5,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { errorMessage } from '../lib/api';
 import { findNav } from '../lib/navigation';
 import { engineAddress, engineScreenAt, menuPathFor, openablePath } from '../lib/scmEngine';
-import { engineSignInOwner, forgetEngineSignIn, isResume, lastEnginePath, rememberEnginePath } from '../lib/enginePlaces';
+import { engineSignInOwner, forgetEnginePath, forgetEngineSignIn, isResume, lastEnginePath, rememberEnginePath } from '../lib/enginePlaces';
+import { forgetEngineRecord, readTabs, writeTabs } from '../lib/pageTabs';
 import { ENGINE_SIGN_IN_MAX_AGE_MS, openEngineSignIn } from '../lib/engineSignIn';
 import { useSession } from '../lib/session';
 import { color } from '../theme';
@@ -133,6 +134,12 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
         const address = engineAddress(menu, e.data.path);
         // The frame can say so twice before the address changes: a second navigate would steer it back to the list.
         if (address !== hereAddress.current && address !== followed.current) { followed.current = address; navigate(address, { replace: true }); }
+      }
+      // The record on screen was not found: the menu and its page tab stop going back to it (experience walk W8-42).
+      if (e.data?.type === 'conts:missing' && typeof e.data.path === 'string') {
+        const menu = menuPathFor(e.data.path, here.current) ?? here.current;
+        forgetEnginePath(menu, e.data.path);
+        writeTabs(forgetEngineRecord(readTabs(), menu, e.data.path));
       }
       // A Property OS page the frame asks to open (Maintenance spend's job: chew, 4 Dec 2026), only one openablePath
       // allows. A new history entry, so Back returns to the frame's screen.

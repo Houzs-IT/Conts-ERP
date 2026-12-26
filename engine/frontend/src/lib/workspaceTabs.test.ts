@@ -3,6 +3,7 @@ import {
   WORKSPACE_TABS_KEY,
   activateWorkspaceTab,
   closeWorkspaceTab,
+  forgetMissingWorkspacePage,
   getWorkspaceTabsSnapshot,
   markWorkspaceOpenIntent,
   moveWorkspaceTab,
@@ -322,5 +323,28 @@ describe("document intent (relationship map)", () => {
     openDoc("/scm/delivery-orders/do-1");
     expect(hrefs()).toEqual(["/scm/sales-orders/HC-SO-001", "/scm/delivery-orders/do-1"]);
     expect(activeHref()).toBe("/scm/delivery-orders/do-1");
+  });
+});
+
+/* Experience walk W8-42: a sales order that did not exist kept reopening, because the tab remembered it. */
+describe("a record that was not found", () => {
+  it("is forgotten: its tab goes back to its section's list, other tabs stay", () => {
+    openVia("/scm/sales-orders");
+    recordWorkspaceVisit("/scm/sales-orders/999999", "");
+    openVia("/scm/purchase-orders");
+    recordWorkspaceVisit("/scm/purchase-orders/abc", "");
+    expect(hrefs()).toEqual(["/scm/sales-orders/999999", "/scm/purchase-orders/abc"]);
+    forgetMissingWorkspacePage("/scm/sales-orders/999999");
+    expect(hrefs()).toEqual(["/scm/sales-orders", "/scm/purchase-orders/abc"]);
+    /* Persisted: a reload keeps the list. */
+    resetWorkspaceTabsForTests();
+    expect(hrefs()).toEqual(["/scm/sales-orders", "/scm/purchase-orders/abc"]);
+  });
+
+  it("a list itself, or a page no tab holds, changes nothing", () => {
+    openVia("/scm/sales-orders");
+    forgetMissingWorkspacePage("/scm/sales-orders");
+    forgetMissingWorkspacePage("/scm/sales-orders/1");
+    expect(hrefs()).toEqual(["/scm/sales-orders"]);
   });
 });
