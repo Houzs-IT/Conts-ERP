@@ -234,16 +234,23 @@ export const PurchaseInvoiceNew = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [grnQ.data, extraReady, extraGrnQs.map((q) => q.data).join('|')]);
 
+  /* The picks are read ONCE and kept here: the hand-over is removed as it is read, and the effect below runs again
+     (React's development double run, the loaded notes changing), which then found no picks and billed every line at
+     its full remaining (experience walk W3-27: 6 of 12 picked, the form showed 12). undefined = not read yet. */
+  const picksRef = useRef<Map<string, number> | null | undefined>(undefined);
   useEffect(() => {
     if (!sourceItems) return;
     // In picker mode, only the ticked GRN lines come through — keyed by GRN
     // line id → ticked qty. Outside picker mode, prefill every accepted line.
-    let pickQtyById: Map<string, number> | null = null;
-    if (fromPicks) {
-      const picks = readScmHandoff<Array<{ grnItemId: string; qty: number }>>('piFromGrnPicks');
-      if (picks) pickQtyById = new Map(picks.map((p) => [p.grnItemId, Number(p.qty ?? 0)]));
-      removeScmHandoff('piFromGrnPicks');
+    if (picksRef.current === undefined) {
+      picksRef.current = null;
+      if (fromPicks) {
+        const picks = readScmHandoff<Array<{ grnItemId: string; qty: number }>>('piFromGrnPicks');
+        if (picks) picksRef.current = new Map(picks.map((p) => [p.grnItemId, Number(p.qty ?? 0)]));
+        removeScmHandoff('piFromGrnPicks');
+      }
     }
+    const pickQtyById = picksRef.current;
     const next: DraftLine[] = (sourceItems)
       // Remaining-to-bill = accepted − already-invoiced − returned-to-supplier.
       // Outside picker mode, prefill only lines that still have something left
