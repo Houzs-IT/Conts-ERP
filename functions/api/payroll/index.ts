@@ -8,9 +8,8 @@ import { hasPayroll, NOT_MIGRATED, isPeriod, throughDay, periodEnded, onPayroll,
 
 export interface PayrollLine {
   employee: Pick<Employee, 'id' | 'name' | 'employeeId' | 'cleanerId' | 'technicianId' | 'renovatorId' | 'payBasis' | 'paymentMethod' | 'bankName'>
-    /** Last working day, for someone who resigned: the slip docks every working day after it. Join date: in its month,
-     *  the working days before it are not paid (they dock like absences). */
-    & { resignedAt: string | null; joinDate: string | null };
+    /** Last working day, for someone who resigned: the slip docks every working day after it. */
+    & { resignedAt: string | null };
   /** The stored slip, once the month has been run. */
   payslip: PayslipView | null;
   /** What the month comes to now, before a slip is made (or since the draft was made). */
@@ -49,7 +48,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     const input = e.id ? inputs.get(e.id) : undefined;
     return {
       employee: { id: e.id, name: e.name, employeeId: e.employeeId, cleanerId: e.cleanerId, technicianId: e.technicianId, renovatorId: e.renovatorId, payBasis: e.payBasis, paymentMethod: e.paymentMethod, bankName: e.bankName,
-        resignedAt: e.status === 'resigned' ? e.resignedAt : null, joinDate: e.joinDate },
+        resignedAt: e.status === 'resigned' ? e.resignedAt : null },
       payslip: (e.id && slipBy.get(e.id)) || null,
       estimate: input ? computePay(input) : null,
     };

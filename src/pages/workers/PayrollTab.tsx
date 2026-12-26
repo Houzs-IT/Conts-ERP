@@ -303,7 +303,7 @@ function SlipModal({ line, month, full, onClose, onChange }: { line: PayrollLine
   }
   const earnings: MoneyLine[] = [
     { label: line.employee.payBasis === 'daily' ? `Days worked ${f.daysWorked} x ${rm(f.dayRateSen)}` : 'Basic salary', sen: line.employee.payBasis === 'daily' ? f.daysWorked * f.dayRateSen : f.basicSalarySen },
-    ...(f.absentDays > 0 ? [{ label: `Absent ${f.absentDays} d${(f.beforeJoiningDays ?? 0) > 0 ? ` (${f.beforeJoiningDays} before joining)` : ''}`, sen: f.absenceDeductionSen, kind: 'neg' as const }] : []),
+    ...(f.absentDays > 0 ? [{ label: `Absent ${f.absentDays} d`, sen: f.absenceDeductionSen, kind: 'neg' as const }] : []),
     ...(f.lateShortHours > 0 ? [{ label: `Late / short ${f.lateShortHours} h`, sen: f.lateShortSen, kind: 'neg' as const }] : []),
     ...(f.otHours > 0 ? [{ label: `Overtime ${f.otHours} h`, sen: f.otSen }] : []),
     ...(f.sundayHours > 0 ? [{ label: `Sunday ${f.sundayHours} h`, sen: f.sundaySen }] : []),
@@ -342,11 +342,6 @@ function SlipModal({ line, month, full, onClose, onChange }: { line: PayrollLine
         </section>
       </div>
       <MoneyLines lines={[{ label: 'Net pay', sen: f.netSen, kind: 'total' }]} className={f.netSen < 0 ? '[&_.is-total>span:last-child]:text-danger' : undefined} />
-      {line.employee.joinDate && line.employee.joinDate > `${month.period}-01` && line.employee.joinDate.startsWith(`${month.period}-`) && line.employee.payBasis === 'monthly' && (
-        <p className="m-0 text-meta text-ink">
-          <span className="font-semibold">Joined {date(line.employee.joinDate)}.</span> The working days before it count as absent, so pay starts from the join date.
-        </p>
-      )}
       {line.employee.resignedAt && line.employee.payBasis === 'monthly' && (
         <p className="m-0 text-meta text-ink">
           <span className="font-semibold">Resigned · last working day {date(line.employee.resignedAt)}.</span> Every working day after it, to the end of the month, counts as absent.
