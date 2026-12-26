@@ -4,7 +4,7 @@ import {
   CLEANS_LABEL, JOBS_LABEL, REPAIRS_LABEL, checkLines, cleaningRecords, maintenanceRecords, recordsSideOf, withRecordsIncome,
   type CleaningCharge, type MaintenanceCharge,
 } from "./pnlRecords";
-import { PNL_VIEWS } from "./profitAndLoss";
+import { PNL_VIEWS } from "./profitAndLossData";
 
 // Profit and loss from the records (chew, 22 Dec 2026): a team's income is what its work earns inside the company, worked
 // out from the records and never booked: Cleaning's cleans for Rental at their internal cost, Maintenance's jobs at their

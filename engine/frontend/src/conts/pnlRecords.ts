@@ -14,7 +14,7 @@
 // 22 Dec 2026 that the page goes and its checks move here.
 import type { FlatLine } from "../vendor/scm/lib/report-monthly";
 import { fmtSenPlain } from "../vendor/shared/format";
-import type { PnlView } from "./profitAndLoss";
+import type { PnlView } from "./profitAndLossData";
 
 /* ── The switch ─────────────────────────────────────────────────────────── */
 

@@ -1,7 +1,7 @@
 // Conts only (not part of Houzs's code): Profit and loss by department — /scm/pnl?view=overall|rental|cleaning|
 // maintenance|renovation|company (finance, 18 Dec 2026; the design approved on the P&L canvas). Property OS lists the
 // views under Finance › Reports › Profit and loss; the view is chosen there, not on the page. What each view reads, and
-// why Rental is worked out as Rental less its two teams: profitAndLoss.ts.
+// why Rental is worked out as Rental less its two teams: profitAndLossData.ts.
 //
 // The page: a month (‹ month year ›), how many months back (1, 3, 6, 12, or the fiscal year to date), the level (L1–L5)
 // and Excel / PDF; four figures for the period (gross profit, income, cost of sales, gross margin); on Overall, each
@@ -33,7 +33,7 @@ import {
 import {
   LEVELS, MONTH_NAMES, SPANS, cellOf, departmentRows, lessLines, monthWords, periodColumns, planFor, queryString, sideSheet, spanLabel, spanMonths,
   statementSheet, tilesOf, viewInfo, viewOf, type PnlPart, type PnlQuery, type PnlView, type SideColumn, type Span,
-} from "./profitAndLoss";
+} from "./profitAndLossData";
 
 type PnlResponse = Parameters<typeof pnlLines>[0] & { departments?: PnlPart[] };
 
