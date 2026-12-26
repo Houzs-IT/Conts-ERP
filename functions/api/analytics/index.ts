@@ -1,8 +1,8 @@
 import { type Env, all, json, fail } from '../../_lib/db';
 import { rentalOnly } from '../../_lib/unitPurpose';
 import { requireSession } from '../../_lib/auth';
-import { monthsBack, daysIn, todayMyt } from '../../_lib/ops';
-import { stayMonths, metrics, groupBy, monthEndExclusive } from '../../_lib/revenue';
+import { monthsBack, todayMyt } from '../../_lib/ops';
+import { stayMonths, metrics, activeMetrics, dashboardUnits, liveWindows, groupBy, monthEndExclusive } from '../../_lib/revenue';
 
 const RANGES = ['3m', '12m', 'ytd'];
 
@@ -19,9 +19,9 @@ const pointDelta = (now: number, before: number): Delta => {
 };
 
 /** GET /api/analytics?range=3m|12m|ytd
- *  Definitions in functions/_lib/revenue.ts: gross booking value and nights split by night into each month;
- *  occupancy = booked nights / available nights of listed units; ADR = gross / booked nights; RevPAR = gross / available nights.
- *  Maintenance blocks, owner stays and cancellations are excluded. */
+ *  Definitions in functions/_lib/revenue.ts: income and nights split by night into each month; occupancy, ADR and RevPAR
+ *  by `activeMetrics`, the Dashboard's rule (owner, 26 Dec 2026): booked nights over the days each rental unit was live,
+ *  rent to rent left out. Maintenance blocks, owner stays and cancellations are excluded. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -38,22 +38,26 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   // functions/_lib/revenue.ts: gross value and nights split by night into the months they fall in.
   const from = `${[periods[0], before[0]].sort()[0]}-01`, to = monthEndExclusive(periods[periods.length - 1]);
-  const rows = await stayMonths(env, from, to);
-  const listedIds = new Set((await all<{ id: string }>(env, `SELECT id FROM units WHERE is_listed = 1${await rentalOnly(env, 'units')}`)).map(u => u.id));
-  const listed = listedIds.size;
+  const [rows, counted, live, listedCount] = await Promise.all([
+    stayMonths(env, from, to), dashboardUnits(env), liveWindows(env, today),
+    all<{ n: number }>(env, `SELECT COUNT(*)::int AS n FROM units WHERE is_listed = 1${await rentalOnly(env, 'units')}`),
+  ]);
+  const listed = Number(listedCount[0]?.n ?? 0);
   const inList = (list: string[]) => { const set = new Set(list); return rows.filter(r => set.has(r.month)); };
-  const listedRows = (rs: typeof rows) => rs.filter(r => listedIds.has(r.unit_id));
+  const countedRows = (rs: typeof rows) => (counted ? rs.filter(r => counted.has(r.unit_id)) : rs);
   const by = groupBy(rows, r => r.month);
 
+  // Each window is a run of whole months, so its live unit-days are the sum of its months' and the headline agrees
+  // with the bars under it.
   const summarise = (list: string[]) => {
-    const rs = inList(list), total = metrics(rs, 0);
-    const occ = metrics(listedRows(rs), list.reduce((n, p) => n + listed * daysIn(p), 0));
-    return { revenue: total.gross, nights: occ.nights, occupancy: occ.available ? (occ.nights / occ.available) * 100 : 0, adr: occ.adr, revpar: occ.revpar };
+    const rs = inList(list);
+    const occ = activeMetrics(countedRows(rs), `${list[0]}-01`, monthEndExclusive(list[list.length - 1]), live, counted);
+    return { revenue: metrics(rs, 0).gross, nights: occ.nights, occupancy: occ.occupancy, adr: occ.adr, revpar: occ.revpar, liveDays: occ.liveDays };
   };
 
   const points = periods.map(p => {
-    const rs = by.get(p) ?? [], occ = metrics(listedRows(rs), listed * daysIn(p));
-    return { period: p, revenue: metrics(rs, 0).gross, isCurrent: p === today.slice(0, 7), occupancy: occ.occupancy, adr: occ.adr, revpar: occ.revpar };
+    const rs = by.get(p) ?? [], occ = activeMetrics(countedRows(rs), `${p}-01`, monthEndExclusive(p), live, counted);
+    return { period: p, revenue: metrics(rs, 0).gross, isCurrent: p === today.slice(0, 7), occupancy: occ.occupancy, adr: occ.adr, revpar: occ.revpar, activeUnits: occ.activeUnits };
   });
 
   const now = summarise(periods), prev = summarise(before);
@@ -62,7 +66,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
 
   const fees = (await all<any>(env, `SELECT COALESCE(SUM(management_fee), 0) AS fee, COALESCE(SUM(net_payout), 0) AS net FROM owner_statements WHERE substr(period_start, 1, 7) BETWEEN ? AND ?`, periods[0], periods[periods.length - 1]))[0];
 
-  const days = periods.reduce((n, p) => n + daysIn(p), 0);
+  const windowFrom = `${periods[0]}-01`;
   const unitRows = await all<any>(env, `
     SELECT u.id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, u.property_id, p.name AS property_name,
            (SELECT ROUND(AVG(v.rating)::numeric, 2) FROM reviews v WHERE v.unit_id = u.id) AS rating
@@ -82,15 +86,16 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     },
     // The whole window, so the headline matches what the range buttons say.
     summary: {
-      revenue: now.revenue, occupancy: Number(Math.min(100, now.occupancy).toFixed(1)),
-      adr: Math.round(now.adr), revpar: Math.round(now.revpar), nights: now.nights, listedUnits: Number(listed),
+      revenue: now.revenue, occupancy: now.occupancy,
+      adr: now.adr, revpar: now.revpar, nights: now.nights, listedUnits: listed, liveDays: now.liveDays,
     },
     totals: {
       grossBookingValue: metrics(window, 0).gross,
       collectedRevenue: metrics(window, 0).collected, managementFees: Number(fees?.fee ?? 0), netOwnerPayout: Number(fees?.net ?? 0),
     },
     units: unitRows.map(u => {
-      const m = metrics(byUnit.get(u.id) ?? [], days);
+      // A unit is measured over the days it was live in the window, by the same rule as the headline.
+      const m = activeMetrics(byUnit.get(u.id) ?? [], windowFrom, to, live, new Set([u.id]));
       return {
         unitId: u.id, unitNumber: u.unit_number, propertyName: u.property_name, buildingId: u.property_id, nights: m.nights,
         occupancy: m.occupancy, adr: m.adr, revpar: m.revpar, revenue: m.gross,

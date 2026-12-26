@@ -114,25 +114,27 @@ export async function liveWindows(env: Env, today: string, farFuture = '2100-01-
   return new Map(rows.map(r => [r.unit_id, { from: r.first_in.slice(0, 10), toExclusive: r.last_out.slice(0, 10) >= recent ? farFuture : r.last_out.slice(0, 10) }]));
 }
 
-/** A month's figures over the units live in it (owner, 19 Nov 2026): a unit live from the 1st to the 14th counts as one
- *  unit, one that goes live on the 15th or later as half a unit; likewise one whose last checkout falls on or before the
- *  15th is half. Occupancy = booked nights / (units x days); income per unit = the month's income / units. */
-export interface ActiveMetrics { activeUnits: number; liveDays: number; nights: number; gross: number; occupancy: number; perUnit: number }
+/** A period's figures over the units live in it (owner, 19 Nov 2026; made exact 26 Dec 2026): every unit counts the
+ *  days it was live inside the period, so a unit that goes live on the 20th of a 30-day month adds 11 days, not half a
+ *  month. Occupancy = booked nights / live unit-days; income per unit = the period's income / (live unit-days / days
+ *  in the period). This is the one occupancy rule: the Dashboard and Performance both call it, so the same month can
+ *  not read two ways (src/lib/occupancyOneRule.test.mjs). */
+export interface ActiveMetrics { activeUnits: number; liveDays: number; nights: number; gross: number; occupancy: number; adr: number; revpar: number; perUnit: number }
 export function activeMetrics(rows: Pick<StayMonthRow, 'unit_id' | 'nights' | 'gross'>[], from: string, toExclusive: string, live: LiveWindows, units: Set<string> | null): ActiveMetrics {
   const periodDays = nightsBetween(from, toExclusive);
-  const mid = `${from.slice(0, 7)}-15`;
-  let count = 0;
+  let liveDays = 0;
   for (const [id, w] of live) {
     if (units && !units.has(id)) continue;
-    if (!nightsInWindow(w.from, w.toExclusive, from, toExclusive)) continue;
-    count += w.from >= mid || w.toExclusive <= mid ? 0.5 : 1;
+    liveDays += nightsInWindow(w.from, w.toExclusive, from, toExclusive);
   }
   const nights = rows.reduce((n, r) => n + r.nights, 0);
   const grossExact = rows.reduce((n, r) => n + r.gross, 0);
-  const liveDays = count * periodDays;
+  const unitsExact = periodDays ? liveDays / periodDays : 0;
   return {
-    activeUnits: count, liveDays, nights, gross: Math.round(grossExact),
+    activeUnits: Number(unitsExact.toFixed(1)), liveDays, nights, gross: Math.round(grossExact),
     occupancy: liveDays ? Math.min(100, Number(((nights / liveDays) * 100).toFixed(1))) : 0,
-    perUnit: count ? Math.round(grossExact / count) : 0,
+    adr: nights ? Math.round(grossExact / nights) : 0,
+    revpar: liveDays ? Math.round(grossExact / liveDays) : 0,
+    perUnit: unitsExact ? Math.round(grossExact / unitsExact) : 0,
   };
 }

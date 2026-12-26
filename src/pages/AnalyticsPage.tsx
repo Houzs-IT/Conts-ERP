@@ -247,6 +247,9 @@ export default function AnalyticsPage() {
               <span className="text-meta text-muted-ink [text-wrap:pretty]">
                 vs {range === 'ytd' ? 'the same period last year' : 'the prior window'}
               </span>
+              <span className="text-meta text-muted-ink [text-wrap:pretty]">
+                Occupancy is booked nights over the days each unit was live, the same rule as the Dashboard; rent to rent is left out.
+              </span>
             </div>
 
             {/* Range toggle — re-reads /api/analytics?range= */}
