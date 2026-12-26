@@ -126,7 +126,7 @@ export function SoAmendmentDiffCard({ line, labels }: { line: AmendmentLine; lab
         {/* After */}
         <div className="p-3">
           <div className="font-mono text-[9px] font-semibold uppercase tracking-brand text-ink-muted">
-            Requesting
+            New
           </div>
           {isRemove ? (
             <div className="mt-1 text-[12px] font-semibold text-err">Removed</div>

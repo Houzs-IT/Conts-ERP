@@ -1731,7 +1731,8 @@ export function MfgSalesOrdersListV2() {
     {
       key: "balance",
       group: "Amounts",
-      label: SO_LABELS.balance,
+      label: "Balance",
+      exportLabel: SO_LABELS.balance,
       width: "110px",
       align: "right",
       defaultHidden: true,
@@ -1772,7 +1773,8 @@ export function MfgSalesOrdersListV2() {
     {
       key: "venue",
       group: "Logistics",
-      label: SO_LABELS.venue,
+      label: "Venue",
+      exportLabel: SO_LABELS.venue,
       width: "150px",
       defaultHidden: true,
       disableSort: true,
