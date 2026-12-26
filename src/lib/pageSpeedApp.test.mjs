@@ -29,19 +29,30 @@ test('sign-in, guest and unknown addresses are not timed', () => {
 });
 
 test('requests still out when the meter arrives are handed to it, and the sign-in screen is dropped', async () => {
-  const { requestStarted, notMeasured, loadPageSpeed } = await import('./pageSpeedStart.ts');
+  const { requestStarted, notMeasured, loadPageSpeed, isMeterFailure } = await import('./pageSpeedStart.ts');
   const early = requestStarted();
   const answeredBefore = requestStarted();
   answeredBefore();
   notMeasured();
   const seen = [];
+  // The meter's own download failing must not reload the page; Safari's message names no file.
+  const safari = 'Importing a module script failed.', page = 'Failed to fetch dynamically imported module: https://erp.example/assets/UnitsPage-x.js';
+  assert.equal(isMeterFailure(safari), false);
+  const failing = loadPageSpeed(async () => { throw new TypeError(safari); });
+  assert.deepEqual([isMeterFailure(safari), isMeterFailure(page), isMeterFailure(page.replace('UnitsPage', 'pageSpeedBrowser'))], [true, false, true]);
+  await failing;
+  assert.equal(isMeterFailure(safari), false);
   await loadPageSpeed(async () => ({ start: () => ({
     requestStarted: () => { seen.push('start'); return () => seen.push('end'); },
     renamePage: page => seen.push(page),
+    flush: () => seen.push('flush'),
   }) }));
   early();
   requestStarted()();
   assert.deepEqual(seen, [null, 'start', 'end', 'start', 'end']);
+  // Signed out: the sums leave now, not under the next person's name.
+  notMeasured();
+  assert.deepEqual(seen.slice(5), [null, 'flush']);
 });
 
 const SECRET = 'test-only-secret';
@@ -85,4 +96,5 @@ test('rows that are not page timings are refused', async () => {
     assert.equal(status, 400);
     assert.equal(sent.length, 0);
   }
+  assert.equal((await post('management', { rows: [row], filler: 'x'.repeat(65 * 1024) })).status, 400);
 });

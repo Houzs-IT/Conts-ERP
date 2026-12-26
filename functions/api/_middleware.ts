@@ -303,7 +303,8 @@ const handle: PagesFunction<Env> = async ({ request: asked, env, next, waitUntil
     : answered;
   closePastStaysSometimes(env, waitUntil);
   // Any write may have queued Channex updates; send them once the burst of edits has gone quiet.
-  if (request.method !== 'GET' && response.status < 400) {
+  // Page timings change nothing here, and every open tab sends them: no database work after those.
+  if (request.method !== 'GET' && response.status < 400 && path !== '/api/page-speed') {
     // Cloudflare cancels waitUntil work 30 s after the response (Hookka 87fc435a9), so the wait plus the flush stay
     // inside that: the flush stops starting Channex calls once its budget is spent and leaves the rest queued for the
     // cron worker's next minute. One client for the whole flush (db.ts afterResponse), not a connect for each statement

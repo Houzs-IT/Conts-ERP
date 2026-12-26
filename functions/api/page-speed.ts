@@ -8,6 +8,7 @@ import { requireSession } from '../_lib/auth';
  */
 const TIMEOUT_MS = 10_000;
 const MAX_ROWS = 100;
+const MAX_BODY = 64 * 1024;
 const NUMBERS = ['n', 'total_ms', 'worst_ms', 'slow_n', 'stuck_n'] as const;
 
 /** The rows with nothing but their own fields, or null when any of them is not one. */
@@ -43,7 +44,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   const taken = new Response(null, { status: 204 });
   if (session.role === 'owner') return taken;
 
-  const body = await request.json().catch(() => null) as { rows?: unknown } | null;
+  const text = await request.text().catch(() => '');
+  let body: { rows?: unknown } | null = null;
+  try { if (text.length <= MAX_BODY) body = JSON.parse(text); } catch { /* answered below */ }
   const rows = cleanRows(body?.rows);
   if (!rows) return fail('VALIDATION', 'These page timings could not be read.');
 

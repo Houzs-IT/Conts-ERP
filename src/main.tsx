@@ -13,7 +13,7 @@ import { installNumberWheelGuard } from './lib/numberWheel';
 import { indexedDbBackend, setSnapshotBackend } from './lib/snapshots';
 import { installActionGuard } from './lib/snapshotView';
 import { signInToEngineAtLoad } from './lib/engineSignIn';
-import { loadPageSpeed } from './lib/pageSpeedStart';
+import { isMeterFailure, loadPageSpeed } from './lib/pageSpeedStart';
 
 signInToEngineAtLoad(window.location.pathname);
 initTheme();
@@ -35,8 +35,7 @@ installActionGuard();
 const CHUNK_ERROR = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|ChunkLoadError|Loading (?:CSS )?chunk \S+ failed|Unable to preload CSS/i;
 function healChunkError(reason: unknown): boolean {
   const msg = String((reason as { message?: string })?.message ?? reason ?? '');
-  // The page timing meter is not worth a reload: the app works without it.
-  if (!CHUNK_ERROR.test(msg) || msg.includes('pageSpeedBrowser')) return false;
+  if (!CHUNK_ERROR.test(msg) || isMeterFailure(msg)) return false;
   // A form holds unsaved typing: reloading would throw it away. Ask for it to be saved, then reloaded (UpdateNotice).
   if (hasUnsavedWork()) { window.dispatchEvent(new Event(NEW_VERSION_EVENT)); return false; }
   try {
