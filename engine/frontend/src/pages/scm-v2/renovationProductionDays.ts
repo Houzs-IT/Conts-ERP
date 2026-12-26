@@ -14,6 +14,12 @@ export const mytTime = (iso: string): string => {
   const [h = "0", m = "00"] = new Date(new Date(iso).getTime() + 8 * 3600_000).toISOString().slice(11, 16).split(":");
   return `${Number(h)}:${m}`;
 };
+/** The line beside Complete when no progress photo was added today (owner, 26 Dec 2026, plan decision 5: a reminder that
+ *  never stops Complete). Null when one was, and while the photos have not answered (undefined), so it never flashes. */
+export function photoTodayNote(photos: readonly StripPhoto[] | undefined, today: string): string | null {
+  if (!photos) return null;
+  return photos.some((p) => mytDate(p.at) === today) ? null : "No photo today yet";
+}
 const addDay = (date: string): string => new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 const isWorkday = (date: string, holidays: ReadonlySet<string>): boolean => new Date(`${date}T00:00:00Z`).getUTCDay() !== 0 && !holidays.has(date);
 

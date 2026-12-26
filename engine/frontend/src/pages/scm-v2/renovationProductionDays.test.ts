@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayStrip, fmtNeed, initialDay, issuedNote, materialCalculation, materialTally, mytDate, mytTime, pageStart, productionNote, returnWarehouseOf } from "./renovationProductionDays";
+import { dayStrip, fmtNeed, initialDay, issuedNote, materialCalculation, materialTally, mytDate, mytTime, pageStart, photoTodayNote, productionNote, returnWarehouseOf } from "./renovationProductionDays";
 import type { MaterialRow, MaterialStatus } from "../../vendor/scm/lib/production-order-queries";
 
 const plan = ["2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07", "2026-11-09", "2026-11-10"];
@@ -88,4 +88,17 @@ describe("returnWarehouseOf (click sweep 2, G8)", () => {
   const places = [{ id: "w-blk", code: "BLK" }, { id: "w-conts", code: "CONTS-WH" }];
   it("picks where the material left from", () => expect(returnWarehouseOf(places, "CONTS-WH")).toBe("w-conts"));
   it("falls back to the first when that is not known", () => expect(returnWarehouseOf(places, null)).toBe("w-blk"));
+});
+
+describe("the photo reminder beside Complete (owner: it reminds, it never stops Complete)", () => {
+  const photo = (at: string) => ({ id: at, at, by: null });
+  it("says so when no photo was added today, Malaysia time", () => {
+    expect(photoTodayNote([], "2026-12-26")).toBe("No photo today yet");
+    // 23:30 on the 25th in UTC is 07:30 on the 26th in Malaysia.
+    expect(photoTodayNote([photo("2026-12-25T23:30:00Z")], "2026-12-26")).toBeNull();
+    expect(photoTodayNote([photo("2026-12-25T10:00:00Z")], "2026-12-26")).toBe("No photo today yet");
+  });
+  it("says nothing while the photos have not answered", () => {
+    expect(photoTodayNote(undefined, "2026-12-26")).toBeNull();
+  });
 });

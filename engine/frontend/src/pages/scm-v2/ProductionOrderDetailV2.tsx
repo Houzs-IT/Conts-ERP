@@ -864,6 +864,7 @@ function ProductionOrderDetailV2ReadOnly() {
             {canStart && (
               <Button variant="primary" icon={<Play size={14} />} onClick={() => void press.pressStart()} disabled={press.starting}>{press.starting ? "Starting…" : "Start"}</Button>
             )}
+            {canComplete && press.photoNote && <span className="self-center text-[12.5px] text-ink-secondary">{press.photoNote}</span>}
             {canComplete && (
               <Button variant="primary" icon={<CheckCircle2 size={14} />} onClick={doComplete} disabled={completing !== null}>
                 {completing ?? (completionStopped ? "Retry Complete" : "Complete")}

@@ -26,7 +26,7 @@ import {
 import { RawMaterialAddPanel, type RawPick } from "./RawMaterialAddPanel";
 import { useDebouncedSearchTerm } from "../../hooks/useServerSearch";
 import { usePhotoQueue } from "../../components/PhotoAdd";
-import { dayStrip, initialDay, materialTally, mytTime, pageStart, peopleOn, photoWord, returnWarehouseOf, shortDate } from "./renovationProductionDays";
+import { dayStrip, initialDay, materialTally, mytTime, pageStart, peopleOn, photoTodayNote, photoWord, returnWarehouseOf, shortDate } from "./renovationProductionDays";
 
 const FIELD = "mt-1 block h-10 w-full rounded-md border border-border bg-surface px-2.5 text-[14px] text-ink";
 const message = (e: unknown): string => (e instanceof Error ? e.message : "Something went wrong.");
@@ -68,6 +68,8 @@ export function useProductionPress(order: { id: string; po_number: string; title
   const [reminder, setReminder] = useState(false);
   const rows = materials.data ?? [];
   const tally = materialTally(rows, statuses.data, fmtDate);
+  const files = useOrderFiles(order.id);
+  const photoNote = photoTodayNote(files.data ? files.photos : undefined, todayMyt());
 
   const startNow = () => {
     setReminder(false);
@@ -104,7 +106,7 @@ export function useProductionPress(order: { id: string; po_number: string; title
       </div>
     </ModalOverlay>
   );
-  return { pressStart, starting: start.isPending, complete, completing, dialog, tally, materials: rows, statuses: statuses.data };
+  return { pressStart, starting: start.isPending, complete, completing, dialog, tally, materials: rows, statuses: statuses.data, photoNote };
 }
 
 /** Add raw material before Start, on the phone. The desktop page has the same panel inline. */
