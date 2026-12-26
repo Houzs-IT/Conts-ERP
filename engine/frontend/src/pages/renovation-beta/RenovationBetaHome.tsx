@@ -17,7 +17,7 @@ import { boardApi, boardKey, readLastProject, rememberLastProject } from "./reno
 import { CARD, ErrorBanner, INK_SOFT, MUTED, useIsPhone } from "./BetaCalParts";
 import { BetaSkin, useBetaPreload } from "./BetaWsUi";
 import { simpleApi, type BoardRowV2 } from "../projects/renovation/simpleApi";
-import { mytDay, slaDayText } from "./renovationBetaModel";
+import { flowStepWord, mytDay, slaDayText } from "./renovationBetaModel";
 import { motion } from "motion/react";
 import { fmtDate } from "@2990s/shared";
 import { BetaLoading } from "./BetaLoading";
@@ -117,7 +117,7 @@ type Sla = { step: string; text: string; over: boolean } | null;
 function slaOf(r: BoardRowV2 | undefined, today: string): Sla {
   if (!r) return null;
   const over = r.sla?.overdueBy != null && r.sla.overdueBy > 0;
-  return { step: r.step.label, text: slaDayText(r.sla, today) ?? "", over };
+  return { step: flowStepWord(r.step.key, r.step.label) ?? r.step.label, text: slaDayText(r.sla, today) ?? "", over };
 }
 
 type TableRow = { r: HomeRow; sla: Sla; so: ProjectSo | undefined; board: BoardRowV2 | undefined };
@@ -245,8 +245,7 @@ function HomeScreen(): ReactElement {
   const inRenovation = searched.filter((p) => stageOf(p.id) === "renovation");
   const catCount = (code: string): number => inRenovation.filter((p) => openCats(p.id).includes(code)).length;
   const stageLabels = new Map((steps.data?.data ?? []).map((r) => [r.step.key, r.step.label] as const));
-  // The first stage reads "Sales order" as on the project page's stage row, whatever the old step label says.
-  const stages = STAGE_ORDER.filter((k) => stageLabels.has(k) || DEFAULT_STAGE_LABEL[k]).map((k) => ({ key: k, label: k === "signed" ? "Sales order" : stageLabels.get(k) ?? DEFAULT_STAGE_LABEL[k]!, count: stageCount(k) }));
+  const stages = STAGE_ORDER.filter((k) => stageLabels.has(k) || DEFAULT_STAGE_LABEL[k]).map((k) => ({ key: k, label: flowStepWord(k, stageLabels.get(k) ?? DEFAULT_STAGE_LABEL[k]) ?? k, count: stageCount(k) }));
   const tableKey = stage == null ? "projects-home" : cat != null ? `projects-home-cat-${cat}` : filter !== "all" && filter !== "done" ? `projects-home-${filter.replace(":", "-")}` : `projects-home-stage-${stage}`;
   const showPay = m.projects.some((p) => p.payment != null);
 

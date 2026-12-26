@@ -698,6 +698,14 @@ export function trimTimeline(steps: readonly SiteStep[], showAll: boolean, keepD
 
 export interface StepSlaDays { daysIn: number | null; days: number | null; overdueBy: number | null; enteredOn?: string | null }
 
+/** The word a project step reads on screen. The first step reads "Sales order", as the stage strip and the
+    project page's stepper say, whatever label the company's step list stored for it ("Signed", seeded by migration
+    0083); every other step reads its stored label (experience walk W2-3: the list said "Signed", the strip
+    "Sales order", for the same projects). */
+export const FIRST_STEP_WORD = "Sales order";
+export const flowStepWord = (key: string | null | undefined, stored: string | null | undefined): string | null =>
+  key === "signed" ? FIRST_STEP_WORD : stored ?? null;
+
 /** "Day 1 of 45": the project list and the workspace stepper both read the step SLA (engine stepSla.ts: the day the
     project entered its current step and the days Project Maintenance allows for it), counted from Day 1 on the day it
     entered. "3d late" once past it, "Starts 2 Nov" when the step's first day is still ahead, null with no SLA data. */
@@ -753,7 +761,7 @@ export function stepperItems(i: StepperInput): StepperItem[] {
     const rank = FLOW_RANK[key] ?? 0;
     if (key === "signed") {
       const done = cur >= 1 || soConfirmed(i.soStatus);
-      return { key, label: "Sales order", state: done ? "done" : "later", sub: done ? (i.soDate ? `Signed ${dayMonth(i.soDate)}` : "Signed") : "Not signed yet" };
+      return { key, label: FIRST_STEP_WORD, state: done ? "done" : "later", sub: done ? (i.soDate ? `Signed ${dayMonth(i.soDate)}` : "Signed") : "Not signed yet" };
     }
     const { design } = i;
     if (key === "design" && cur >= 2 && design && design.done < design.total) {
