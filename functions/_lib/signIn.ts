@@ -2,7 +2,8 @@ import { type Env, all, json, one, run, nowIso } from './db';
 import { levelsFor } from './access';
 import { signSession, cookie, sessionLimits, startSession, twoStepRequired, type SecuritySettings } from './auth';
 import { hasViewAsHere, homeFor } from './door';
-import { placeOf } from './userSide';
+import { placeOf, type Place } from './userSide';
+import { demoAllowed, demoAsked } from './demo';
 import { clientIp, logLogin, twoFactorAvailable, twoFactorTables, type LoginMethod } from './twoFactor';
 import { PIN_ROLES, employeeIdOfUser } from './fieldPin';
 import { clearPinRequest } from './pinRequests';
@@ -10,13 +11,32 @@ import { ACCOUNT_LOCK_FACTOR, networkOf, pinRefusal } from './pinLock';
 import { clearTries, countersReady, giveBack, takeCount } from './tries';
 import { deviceCookie, knownDevice } from './knownDevice';
 
-export interface SignInUser { id: string; email: string; full_name: string; role: string; must_change_password: number; totp_enabled_at?: string | null }
+export interface SignInUser { id: string; email: string; full_name: string; role: string; must_change_password: number; locale?: string | null; totp_enabled_at?: string | null }
 
 /** True when management requires two-step sign-in for this person's department, they have not set it up yet, and it
  *  can be set up here (the server has its key and the database has migration 0098). Without the key nobody is
  *  held at the set-up screen, because they could never get past it. */
 export async function twoStepSetupDue(env: Env, settings: SecuritySettings, who: { role: string; departmentId?: string | null; extraDepartmentIds?: readonly string[] }, enabled: boolean) {
   return !enabled && twoStepRequired(settings, who) && twoFactorAvailable(env) && await twoFactorTables(env);
+}
+
+/** The person signed in, as every screen reads them: GET /api/auth/session and every sign-in answer (password, PIN,
+ *  code, reset link) are built here, so the first screen after signing in is the screen a reload shows (walk W8-36,
+ *  26 Dec 2026: the sign-in answer had no Demo switch and no department, so the Demo button was missing and the role
+ *  label wrong until a reload). */
+export async function accountDetails(env: Env, request: Request, user: SignInUser, place: Place, settings: SecuritySettings) {
+  const { side, departmentId, positionId, kind } = place;
+  // Demo mode (demo.ts): whether the person may use the switch, and whether it is on in this browser.
+  const demoMay = await demoAllowed(env, { role: user.role, departmentId });
+  return {
+    id: user.id, fullName: user.full_name, email: user.email, role: user.role, side,
+    departmentId, department: place.department, positionId, kind,
+    mustChangePassword: !!user.must_change_password, locale: user.locale ?? 'en-MY', employeeId: await employeeIdOfUser(env, user.id),
+    twoStepSetupRequired: await twoStepSetupDue(env, settings, { role: user.role, departmentId, extraDepartmentIds: place.extraDepartmentIds }, !!user.totp_enabled_at),
+    demo: { allowed: demoMay, on: demoMay && demoAsked(request) },
+    ...(hasViewAsHere(env, request) && { hasViewAs: true }),
+    access: await levelsFor(env, { userId: user.id, role: user.role, side, departmentId, positionId, kind }),
+  };
 }
 
 /** The last step of every successful sign-in (password only, or password then code): clears failed attempts,
@@ -35,13 +55,7 @@ export async function completeSignIn(env: Env, request: Request, user: SignInUse
   }, ttlHours, absoluteDays);
 
   const signedIn = json({
-    user: {
-      id: user.id, fullName: user.full_name, email: user.email, role: user.role, side,
-      mustChangePassword: !!user.must_change_password, locale: 'en-MY', employeeId: await employeeIdOfUser(env, user.id),
-      twoStepSetupRequired: await twoStepSetupDue(env, settings, { role: user.role, departmentId, extraDepartmentIds: place.extraDepartmentIds }, !!user.totp_enabled_at),
-      ...(hasViewAsHere(env, request) && { hasViewAs: true }),
-      access: await levelsFor(env, { userId: user.id, role: user.role, side, departmentId, positionId, kind }),
-    },
+    user: await accountDetails(env, request, user, place, settings),
     home: user.must_change_password ? '/change-password' : homeFor({ role: user.role, kind, side, department: place.department }, request),
   }, 200, { 'set-cookie': cookie(request, token, ttlHours * 3600) });
   if (isPin && env.SESSION_SECRET && await countersReady(env)) signedIn.headers.append('set-cookie', await deviceCookie(env, request, user.id));

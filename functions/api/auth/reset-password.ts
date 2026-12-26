@@ -4,7 +4,8 @@ import { type Env, one, run, json, fail, nowIso, audit, transaction } from '../.
 import { endEngineAccess } from '../../_lib/engineAccessEnd';
 import { signSession, cookie, hashPassword, sessionLimits, securitySettings, revokeSessions, startSession, cancelResetLinks } from '../../_lib/auth';
 import { logLogin, signChallenge, twoFactorAvailable, twoFactorTables } from '../../_lib/twoFactor';
-import { doorFor, doorRefusal, hasViewAsHere, homeFor } from '../../_lib/door';
+import { doorFor, doorRefusal, homeFor } from '../../_lib/door';
+import { accountDetails } from '../../_lib/signIn';
 import { placeOf } from '../../_lib/userSide';
 import { notify } from '../../_lib/notify';
 import { employeeIdOfUser, secretProblem } from '../../_lib/fieldPin';
@@ -27,8 +28,8 @@ async function lookupValid(env: Env, request: Request, hash: string) {
   if (!row) return { response: invalid() };
 
   const [user, employeeId] = await Promise.all([
-    one<{ id: string; email: string; full_name: string; role: string; is_active: number }>(
-      env, 'SELECT id, email, full_name, role, is_active FROM users WHERE id = ?', row.user_id),
+    one<{ id: string; email: string; full_name: string; role: string; locale: string | null; is_active: number }>(
+      env, 'SELECT id, email, full_name, role, locale, is_active FROM users WHERE id = ?', row.user_id),
     employeeIdOfUser(env, row.user_id),
   ]);
   if (row.used_at || new Date(row.expires_at) < new Date()) {
@@ -130,7 +131,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
     return json({ twoStep: true, challenge: await signChallenge(env, user.id), backupOnly: !twoFactorAvailable(env) }, 200, { 'cache-control': 'no-store' });
   }
   await logLogin(env, request, { userId: user.id, email: user.email, result: 'success', method: 'reset_link' });
-  const { ttlHours, absoluteDays } = sessionLimits(await securitySettings(env), user.role);
+  const settings = await securitySettings(env);
+  const { ttlHours, absoluteDays } = sessionLimits(settings, user.role);
   const [sid, place] = await Promise.all([startSession(env, request, user.id, absoluteDays), placeOf(env, user.id)]);
   const { side, departmentId, positionId, kind } = place;
   const sessionToken = await signSession(env.SESSION_SECRET, {
@@ -138,7 +140,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   }, ttlHours, absoluteDays);
 
   return json({
-    user: { id: user.id, fullName: user.full_name, email: user.email, role: user.role, mustChangePassword: false, locale: 'en-MY', employeeId, ...(hasViewAsHere(env, request) && { hasViewAs: true }) },
+    // Two-step sign-in is off here (it answered with a challenge above), and the reset cleared must_change_password.
+    user: await accountDetails(env, request, { ...user, must_change_password: 0, totp_enabled_at: null }, place, settings),
     home: homeFor({ role: user.role, kind, side, department: place.department }, request),
   }, 200, { 'set-cookie': cookie(request, sessionToken, ttlHours * 3600) });
 };
