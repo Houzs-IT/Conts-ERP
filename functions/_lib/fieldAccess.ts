@@ -1,3 +1,4 @@
+import { clearTries } from './tries';
 import { type Env, one, run, json, fail, audit, nowIso, transaction } from './db';
 import { type Session, cancelResetLinks, hashPassword, revokeSessions } from './auth';
 import { can, roleForKind } from './access';
@@ -62,6 +63,7 @@ async function grantFieldLogin(env: Env, session: Session, list: WorkerList, id:
     await cancelResetLinks(env, userId);
     await revokeSessions(env, userId);
     await clearPinRequest(env, userId);
+    await clearTries(env, userId);
   } else {
     userId = crypto.randomUUID();
     employeeId = await nextId();

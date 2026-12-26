@@ -147,7 +147,7 @@ test('the last allowed wrong try locks; a right one waiting for its code is give
   const env = lockEnv(row);
   const me = () => ({ id: 'ZZ1', role: 'operations_staff', ...row });
   let t = await S.takeTry(env, from('203.0.113.7'), RULES, me());
-  await S.tryReleased(env, 'ZZ1');
+  await S.tryReleased(env, 'ZZ1', t);
   assert.equal(row.failed_attempts, 3);
   t = await S.takeTry(env, from('203.0.113.7'), RULES, me());
   assert.equal(await S.tryFailed(env, RULES, 'ZZ1', t), false);

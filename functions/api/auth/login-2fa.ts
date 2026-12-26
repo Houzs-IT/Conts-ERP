@@ -1,6 +1,6 @@
 import { type Env, one, run, fail } from '../../_lib/db';
 import { securitySettings } from '../../_lib/auth';
-import { addressRefusal, decryptSecret, logLogin, matchTotp, readChallenge, twoFactorTables, useBackupCode } from '../../_lib/twoFactor';
+import { addressRefusal, takeAddressTry, decryptSecret, logLogin, matchTotp, readChallenge, twoFactorTables, useBackupCode } from '../../_lib/twoFactor';
 import { completeSignIn, takeTry, tryFailed, tryReleased, lockedMessage, type SignInUser } from '../../_lib/signIn';
 
 /**
@@ -24,8 +24,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
      FROM users WHERE id = ?`, userId);
   if (!user || !user.is_active || !user.totp_enabled_at) return fail('CHALLENGE_EXPIRED', 'This sign-in took too long. Enter your email and password again.', 401);
 
+  const held = await takeAddressTry(env, request);
+  if (held.refusal) return fail('TOO_MANY_ATTEMPTS', held.refusal, 429);
   const turn = await takeTry(env, request, settings, user);
   if (turn.refusal) {
+    await held.giveBack();
     await logLogin(env, request, { userId: user.id, email: user.email, result: 'locked', method: 'totp' });
     return fail('ACCOUNT_LOCKED', turn.refusal, 423);
   }
@@ -35,16 +38,19 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const secret = await decryptSecret(env, user.totp_secret);
     const step = secret ? await matchTotp(secret, digits, user.totp_last_step === null ? null : Number(user.totp_last_step)) : null;
     if (step !== null) {
+      await held.giveBack();
       await run(env, 'UPDATE users SET totp_last_step = ? WHERE id = ?', step, user.id);
       return completeSignIn(env, request, user, settings, 'totp', body?.remember !== false);
     }
     if (!secret) {
       // The server key is missing or changed: no authenticator code can be checked, only backup codes.
-      await tryReleased(env, user.id);
+      await held.giveBack();
+      await tryReleased(env, user.id, turn);
       await logLogin(env, request, { userId: user.id, email: user.email, result: '2fa_failed', method: 'totp' });
       return fail('TOTP_UNAVAILABLE', 'Authenticator codes cannot be checked right now. Use one of your backup codes, or ask management to reset your two-step sign-in.', 503);
     }
   } else if (await useBackupCode(env, user.id, code)) {
+    await held.giveBack();
     return completeSignIn(env, request, user, settings, 'backup_code', body?.remember !== false);
   }
 

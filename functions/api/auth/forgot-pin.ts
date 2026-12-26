@@ -1,6 +1,6 @@
 import { type Env, one, json, fail } from '../../_lib/db';
 import { hasReachedResetLinkLimit, sendPasswordReset } from '../../_lib/auth';
-import { addressRefusal, hasReachedPinRequestLimit, logLogin } from '../../_lib/twoFactor';
+import { addressRefusal, logLogin, takeResetRequest } from '../../_lib/twoFactor';
 import { PIN_ROLES, employeeIdOf, hasEmployeeIds, hasRealEmail } from '../../_lib/fieldPin';
 import { listEmployees } from '../../_lib/hr';
 import { hasPinRequests, maskedEmail, openPinRequest } from '../../_lib/pinRequests';
@@ -26,7 +26,8 @@ async function askOffice(env: Env, account: PinAccount, phone: string | null): P
 }
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  if (await addressRefusal(env, request) || await hasReachedPinRequestLimit(env, request)) return fail('TOO_MANY_ATTEMPTS', 'Too many tries from this connection. Wait 15 minutes, or call the office now.', 429);
+  const tooMany = () => fail('TOO_MANY_ATTEMPTS', 'Too many tries from this connection. Wait 15 minutes, or call the office now.', 429);
+  if (await addressRefusal(env, request)) return tooMany();
 
   const body = await request.json<{ employeeId?: unknown; toOffice?: unknown }>().catch(() => null);
   const employeeId = employeeIdOf(body?.employeeId);
@@ -37,6 +38,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     await logLogin(env, request, { userId: null, email: employeeId, result: 'wrong_password', method: 'pin' });
     return fail('NO_WORKER', `No worker uses ${employeeId}. Check the number and try again.`, 404);
   }
+  if (await takeResetRequest(env, request)) return tooMany();
   const person = (await listEmployees(env)).find(employee => employee.userId === account.id);
   if (!account.is_active || !person?.isActive) return fail('INACTIVE', `${employeeId} is switched off. Ask the office to switch it back on.`, 403);
   await logLogin(env, request, { userId: account.id, email: employeeId, result: 'pin_requested', method: 'pin' });

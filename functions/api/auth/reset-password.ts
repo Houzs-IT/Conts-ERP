@@ -1,3 +1,4 @@
+import { clearTries } from '../../_lib/tries';
 import { type Env, one, run, json, fail, nowIso, audit, transaction } from '../../_lib/db';
 import { endEngineAccess } from '../../_lib/engineAccessEnd';
 import { signSession, cookie, hashPassword, sessionLimits, securitySettings, revokeSessions, startSession, cancelResetLinks } from '../../_lib/auth';
@@ -98,6 +99,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   // And the supply chain engine's (DC-02): the reset may be someone locking out whoever had the old password.
   await endEngineAccess(env, user.id);
   await clearPinRequest(env, user.id);
+  await clearTries(env, user.id);
 
   await audit(env, {
     actorId: user.id, actorLabel: user.full_name, action: 'account.password_reset_completed',

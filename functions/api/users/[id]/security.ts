@@ -5,6 +5,7 @@ import { twoFactorTables } from '../../../_lib/twoFactor';
 import { signsInWithPin, tempPin } from '../../../_lib/fieldPin';
 import { endEngineAccess } from '../../../_lib/engineAccessEnd';
 import { clearPinRequest } from '../../../_lib/pinRequests';
+import { clearTries } from '../../../_lib/tries';
 
 const ACTIONS = ['reset_email', 'temp_password', 'revoke_sessions', 'unlock', 'reset_2fa'] as const;
 type Action = typeof ACTIONS[number];
@@ -54,6 +55,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
       await hashPassword(temp), nowIso(), id);
     await cancelResetLinks(env, id);
     await clearPinRequest(env, id);
+    await clearTries(env, id);
     const revoked = await revokeSessions(env, id);
     result = { tempPassword: temp, signedOut: revoked };
   } else if (action === 'revoke_sessions') {
@@ -64,6 +66,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     await run(env, 'DELETE FROM user_backup_codes WHERE user_id = ?', id);
   } else {
     await run(env, 'UPDATE users SET failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?', nowIso(), id);
+    await clearTries(env, id);
   }
 
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: `user.${action}`, entityTable: 'users', entityId: id, after: { email: user.email } });

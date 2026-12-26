@@ -2,6 +2,7 @@ import { type Env, all, one, run, fail, nowIso } from './db';
 import { accessFor, canManage, levelsFor, isSide, sideSql, sideWithRolesSql, userRolesReady, isKind, type DepartmentKind, type Level, type Side } from './access';
 import { notify } from './notify';
 import { legacyRolesIncludeOwners, parseList } from './twoStepLegacy';
+import { takeCount } from './tries';
 
 export interface SecuritySettings { staffTtlHours: number; ownerTtlHours: number; absoluteDays: number; maxAttempts: number; lockoutMinutes: number; require2faRoles: string[];
   /** Department ids that must use two-step sign-in; null until management has saved the new setting, when require2faRoles still answers. */
@@ -176,7 +177,9 @@ const RESET_LINK_WINDOW_MS = 15 * 60_000;
 export async function hasReachedResetLinkLimit(env: Env, userId: string): Promise<boolean> {
   const recent = await one<{ n: number }>(env,
     'SELECT COUNT(*) AS n FROM password_reset_tokens WHERE user_id = ? AND created_at > ?', userId, new Date(Date.now() - RESET_LINK_WINDOW_MS).toISOString());
-  return Number(recent?.n ?? 0) >= RESET_LINKS_PER_WINDOW;
+  if (Number(recent?.n ?? 0) >= RESET_LINKS_PER_WINDOW) return true;
+  // The links above are counted before this one is written; this count is taken now, so requests sent together stop too.
+  return (await takeCount(env, `reset-link:${userId}`) ?? 0) > RESET_LINKS_PER_WINDOW;
 }
 
 async function resetMailText(env: Env, userId: string, link: string): Promise<{ subject: string; body: string }> {
@@ -242,7 +245,7 @@ export interface Session { userId: string; email: string; role: string; side?: S
 
 const ENC = new TextEncoder();
 
-async function hmac(secret: string, data: string) {
+export async function hmac(secret: string, data: string) {
   const key = await crypto.subtle.importKey('raw', ENC.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const sig = await crypto.subtle.sign('HMAC', key, ENC.encode(data));
   return btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
