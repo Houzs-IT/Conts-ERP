@@ -9,9 +9,12 @@
 //   • a credit is recorded with a date and an amount, blank meaning "the rest";
 //   • the paid-not-yet-in-the-bank detail lives here now, with its three states.
 
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, test, vi } from 'vitest';
+import { stripComments } from '../../auth/sourceScan.testutil';
 import type { SettlementBatch } from './settlement-queries';
 
 const OWED: SettlementBatch = {
@@ -97,11 +100,12 @@ describe('the view switch', () => {
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Statements', 'Files', 'Money to come in', 'Still with the merchants']);
   });
 
-  /* The redesign: the page is "Bank statements", opening on the months, and the
-     view lives in the address so To do and Daily Bank can link straight in. */
+  /* The redesign, opening on the months, and the view lives in the address so To do and Daily Bank can link straight
+     in. The page is called as its menu entry is (owner, 26 Dec 2026: menu, title and links said three names). */
   test('opens on the statements, and on the view the address asks for', () => {
     const first = render(<MemoryRouter><BankRecon /></MemoryRouter>);
-    expect(screen.getByText('Bank statements')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Bank reconciliation' })).toBeTruthy();
+    expect(screen.queryByText('Bank statements')).toBeNull();
     expect(screen.getByText('by month tab')).toBeTruthy();
     first.unmount();
     render(<MemoryRouter initialEntries={['/scm/bank-recon?view=transit']}><BankRecon /></MemoryRouter>);
@@ -252,4 +256,18 @@ describe('a statement waiting for money shows what it is waiting FOR', () => {
     expect(cells).toContain('SO-2608-020');
     expect(cells).toContain('Chong Wei Ming');
   });
+});
+
+/* One name for the page, its menu entry's (owner, 26 Dec 2026; walk W6-5: the menu said "Bank reconciliation", the
+   title "Bank statements", other screens "Bank Recon", and its setup page was sent to as "Recon setup"). */
+test('no screen or server sentence calls it Bank Recon, or sends anyone to Recon setup', () => {
+  const sources = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return sources(path);
+    return /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) ? [path] : [];
+  });
+  const engine = resolve(__dirname, '../../../..');
+  for (const path of [...sources(join(engine, 'frontend', 'src')), ...sources(join(engine, 'backend', 'src'))]) {
+    expect(stripComments(readFileSync(path, 'utf8')), path).not.toMatch(/Bank [Rr]econ\b|Recon setup/);
+  }
 });

@@ -28,7 +28,7 @@ const { asked, printed, PAYMENTS, LINES } = vi.hoisted(() => {
       pay('p3', { docNo: 'SO-C', kind: 'card', method: 'merchant', channel: 'MBB', state: 'CARD_TO_CONFIRM', amountSen: 30_000 }),
     ],
     LINES: [
-      line(101, { description: 'TRANSFER FROM CHONG', note: 'One entry of this amount: SO-A · Chong, 04/09/2026 — match it on Bank recon.' }),
+      line(101, { description: 'TRANSFER FROM CHONG', note: 'One entry of this amount: SO-A · Chong, 04/09/2026 — match it on Bank reconciliation.' }),
       line(105, { description: 'IBG TO ACME', amountSen: -20_000, what: 'OUT' }),
     ],
   };
@@ -64,7 +64,7 @@ describe('Unmatched payments', () => {
     expect(within(row).getByText('Waiting for finance to confirm')).toBeTruthy();
     expect(within(row).getByText('CODraftOR-2609-001')).toBeTruthy();
     expect(within(row).getByRole('link', { name: 'Official receipts' }).getAttribute('href')).toBe('/scm/official-receipts');
-    expect(within(screen.getByText('SO-B').closest('tr')!).getByRole('link', { name: 'Bank recon' })).toBeTruthy();
+    expect(within(screen.getByText('SO-B').closest('tr')!).getByRole('link', { name: 'Bank reconciliation' })).toBeTruthy();
     expect(within(screen.getByText('SO-C').closest('tr')!).getByRole('link', { name: 'Merchant recon' })).toBeTruthy();
     expect(screen.getByText('3 payments not matched, RM 920.00 in total.')).toBeTruthy();
   });

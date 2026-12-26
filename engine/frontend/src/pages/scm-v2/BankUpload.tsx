@@ -9,6 +9,7 @@
 // ----------------------------------------------------------------------------
 
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AlertTriangle, Check, FileText, Info, Upload, X } from 'lucide-react';
 import { ResizableDetailDrawer } from '../../components/ResizableDetailDrawer';
 import { leftForYou, useBankSetup, useUploadBankStatement } from './bank-queries';
@@ -135,7 +136,10 @@ export function BankUploadDrawer({ account, onClose }: { account: string | null;
             <div className={styles.warn}><AlertTriangle size={14} /> {chosen.bank_code} has no statement columns set up, so nothing can be read from its file yet.</div>
           )}
           {setup.data && accounts.length === 0 && (
-            <div className={styles.warn}><AlertTriangle size={14} /> No bank account is set up to take a statement in this company yet — add one under Recon setup → Bank statements.</div>
+            <div className={styles.warn}>
+              <AlertTriangle size={14} /> No bank account is set up to take a statement in this company yet. Add one on Bank and voucher numbering, under Bank statements.{' '}
+              <Link to="/scm/settlement-setup" style={{ fontWeight: 700, color: 'inherit', textDecoration: 'underline', whiteSpace: 'nowrap' }}>Set one up</Link>
+            </div>
           )}
 
           <label className={drawer.field}>

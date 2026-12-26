@@ -142,7 +142,7 @@ export const BankStatementsCard = () => {
       accountCode: form.accountCode, bankCode: form.bankCode, accountNo: form.accountNo, statementFormat: form.statementFormat,
       delimiter: form.delimiter, amountFormat: form.amountFormat, creditIndicator: form.creditIndicator, isActive: true, columnMap,
     }, {
-      onSuccess: () => { setNote(`${form.accountCode} saved — upload its statements on Bank Recon.`); setForm(null); },
+      onSuccess: () => { setNote(`${form.accountCode} saved — upload its statements on Bank reconciliation.`); setForm(null); },
       onError: (e) => setNote(refusalText(e, 'That account was not saved.')),
     });
   };
@@ -171,7 +171,7 @@ export const BankStatementsCard = () => {
     <section className={css.card}>
       {head}
       {configs.length === 0 && (
-        <div style={softText}>No account takes a statement yet — Bank Recon cannot read a file until one does.</div>
+        <div style={softText}>No account takes a statement yet — Bank reconciliation cannot read a file until one does.</div>
       )}
       {configs.length > 0 && (
         <div className={css.scroll}>
@@ -254,7 +254,7 @@ export const BankStatementsCard = () => {
             ))}
           </div>
           <div className={css.formActions}>
-            <span style={softText}>A blank heading uses the reader's built-in names (shown greyed). Save, then upload on Bank Recon.</span>
+            <span style={softText}>A blank heading uses the reader's built-in names (shown greyed). Save, then upload on Bank reconciliation.</span>
             <span style={{ flex: 1 }} />
             <button type="button" style={btn(true, save.isPending || !form.accountCode || !form.bankCode)} disabled={save.isPending || !form.accountCode || !form.bankCode} onClick={submit}>
               {save.isPending ? 'Saving…' : 'Save statement setup'}
