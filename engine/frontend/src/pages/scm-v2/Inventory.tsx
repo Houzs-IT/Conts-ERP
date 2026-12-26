@@ -142,7 +142,7 @@ export const Inventory = () => {
     <div className="space-y-4">
       <PageHeader
         eyebrow="Stock"
-        title="Inventory"
+        title="Stock"
         /* Owner 2026-07-24 (ask B) — the default brochure h1 (28px) read too big
            and, with the tab rail in the actions slot, pushed the header into
            overflow. `sm` is the owner-approved 17px document title. */

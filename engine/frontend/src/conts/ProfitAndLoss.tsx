@@ -354,7 +354,7 @@ export function ProfitAndLoss() {
           </div>
           <div role="group" aria-label="Level" style={{ display: "flex", alignItems: "center", gap: 6, color: C.muted }}>Level
             <div style={{ ...box, padding: 2 }}>
-              {LEVELS.map((n) => <button key={n} type="button" style={{ ...seg(n === level), padding: "0 8px" }} aria-pressed={n === level} onClick={() => setLevel(n)}>L{n}</button>)}
+              {LEVELS.map((n) => <button key={n} type="button" style={{ ...seg(n === level), padding: "0 8px" }} aria-pressed={n === level} aria-label={`Level ${n}`} onClick={() => setLevel(n)}>{n}</button>)}
             </div>
           </div>
           <div style={{ position: "relative" }}>

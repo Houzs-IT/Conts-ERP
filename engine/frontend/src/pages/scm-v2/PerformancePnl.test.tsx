@@ -158,8 +158,8 @@ describe('the Performance P&L tab', () => {
 
   test('L1 folds the account part to its categories, All opens it; the Layout button opens the editor', () => {
     render(<PerformanceTab />);
-    expect(screen.getByRole('group', { name: 'Levels' }).textContent).toContain('L2');
-    fireEvent.click(screen.getByRole('button', { name: 'L1' }));
+    expect(within(screen.getByRole('group', { name: 'Levels' })).getByRole('button', { name: 'Level 2' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Level 1' }));
     expect(screen.queryByText(/^Operating expense — 16/)).toBeNull();
     expect(screen.queryByText('900-R048 — RENTAL OF SHOWROOM')).toBeNull();
     /* The category keeps its subtotal while folded; the fixed lines stay. */
@@ -189,7 +189,7 @@ describe('the Performance P&L tab', () => {
 
   test('Excel carries the tables as shown — folded to the level chosen (owner 2026-09-19: 显示什么就 export 什么)', () => {
     render(<PerformanceTab />);
-    fireEvent.click(screen.getByRole('button', { name: 'L1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Level 1' }));
     fireEvent.click(screen.getByText('Excel'));
     expect(xlsxMock).toHaveBeenCalledWith(report, { level: 1, open: {} });
   });

@@ -200,7 +200,7 @@ export const WarehouseRacks = () => {
     <div>
       <PageHeader back
         eyebrow="Inventory"
-        title="Warehouse"
+        title="Racks & bins"
         description="Rack overview, stock in / out and the full movement ledger for the selected warehouse."
         actions={
           /* Right column of the header: action row on top, the collapsed stat

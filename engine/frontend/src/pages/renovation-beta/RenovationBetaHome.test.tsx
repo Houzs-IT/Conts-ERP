@@ -100,7 +100,7 @@ describe("Beta Home", () => {
   // Known failure: also fails on main (see PR 1693 body, Known failures).
   it.skip("shows the title, counts, tabs and rows as the mockup does", async () => {
     renderAt("/renovation/projects?brand=Dream%20Crafter");
-    expect(await screen.findByRole("heading", { name: "All projects" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Projects" })).toBeTruthy();
     expect(screen.getAllByText("3 projects").length).toBeGreaterThan(0);
     const row = within(await screen.findByRole("group", { name: "Project stages" })).getAllByRole("button");
     expect(row.map((t) => t.getAttribute("aria-label"))).toEqual(["Sales order: 0 projects", "Design: 3 projects", "Ordering: 0 projects", "Renovation: 0 projects", "Handover: 0 projects", "Closed: 0 projects"]);
@@ -115,7 +115,7 @@ describe("Beta Home", () => {
 
   it("lists the newest project first, and keeps the order chosen in the address", async () => {
     renderAt("/renovation/projects?brand=Dream%20Crafter");
-    await screen.findByRole("heading", { name: "All projects" });
+    await screen.findByRole("heading", { name: "Projects" });
     const names = (): string[] => within(screen.getByRole("table")).getAllByRole("link").map((a) => String(a.textContent));
     expect(names()).toEqual(["Bukit Jalil The Park 2", "Seri Riana C-12-03", "Baron C-20-08"]);
     fireEvent.change(screen.getByRole("combobox", { name: "Sort projects" }), { target: { value: "due" } });
@@ -124,7 +124,7 @@ describe("Beta Home", () => {
 
   it("sorts oldest first from the address and offers every sort", async () => {
     renderAt("/renovation/projects?brand=Dream%20Crafter&sort=oldest");
-    await screen.findByRole("heading", { name: "All projects" });
+    await screen.findByRole("heading", { name: "Projects" });
     const box = screen.getByRole("combobox", { name: "Sort projects" }) as HTMLSelectElement;
     expect(Array.from(box.options).map((o) => o.textContent)).toEqual(["Newest first", "Oldest first", "Due soonest", "Handover soonest", "Building A-Z"]);
     expect(within(screen.getByRole("table")).getAllByRole("link").map((a) => a.textContent)).toEqual(["Baron C-20-08", "Seri Riana C-12-03", "Bukit Jalil The Park 2"]);
@@ -136,7 +136,7 @@ describe("Beta Home", () => {
 
   it("lists every brand; the Brand filter leaves off a The Conts project and keeps one with no brand", async () => {
     renderAt("/renovation/projects");
-    await screen.findByRole("heading", { name: "All projects" });
+    await screen.findByRole("heading", { name: "Projects" });
     expect(screen.getByText("Skyline Embassy B-3-1")).toBeTruthy();
     expect(screen.getAllByText("4 projects").length).toBeGreaterThan(0);
     fireEvent.change(screen.getByRole("combobox", { name: "Filter by brand" }), { target: { value: "Dream Crafter" } });
@@ -146,7 +146,7 @@ describe("Beta Home", () => {
 
   it("finds a project as you type, by unit, client, code, SO number or person, and keeps it in the address", async () => {
     renderAt("/renovation/projects?brand=Dream%20Crafter&q=c-12");
-    await screen.findByRole("heading", { name: "All projects" });
+    await screen.findByRole("heading", { name: "Projects" });
     expect(screen.getByRole("status").textContent).toBe("1 of 3");
     expect(within(screen.getByRole("table")).getAllByRole("link").map((a) => a.textContent)).toEqual(["Seri Riana C-12-03"]);
     const box = screen.getByRole("searchbox", { name: "Search projects" });
@@ -171,7 +171,7 @@ describe("Beta Home", () => {
 
   it("filters by the current Design step; picking the lit step again shows every project", async () => {
     renderAt("/renovation/projects?brand=Dream%20Crafter");
-    await screen.findByRole("heading", { name: "All projects" });
+    await screen.findByRole("heading", { name: "Projects" });
     const names = (): string[] => within(screen.getByRole("table")).getAllByRole("link").map((a) => String(a.textContent));
     const step = (name: RegExp) => screen.getByRole("button", { name });
     // Pressing Design lights it and opens its second layer; a Design step then filters within it.
@@ -198,7 +198,7 @@ describe("Beta Home", () => {
     h.row[ids[0]!] = { step: { key: "renovation", label: "Renovation" }, renovationCategories: [{ code: "WORKS", done: false }, { code: "LIGHTING", done: true }] };
     h.row[ids[1]!] = { step: { key: "renovation", label: "Renovation" }, renovationCategories: [{ code: "LIGHTING", done: false }] };
     renderAt("/renovation/projects?brand=Dream%20Crafter");
-    await screen.findByRole("heading", { name: "All projects" });
+    await screen.findByRole("heading", { name: "Projects" });
     const names = (): string[] => within(screen.getByRole("table")).getAllByRole("link").map((a) => String(a.textContent));
     fireEvent.click(await screen.findByRole("button", { name: "Renovation: 2 projects" }));
     // Every catalog category is offered, counted by the Renovation projects where it is not complete.
@@ -218,7 +218,7 @@ describe("Beta Home", () => {
   it("leaves the stages uncounted until they are read, not at 0 projects", async () => {
     h.stages = () => new Promise(() => undefined);
     renderAt("/renovation/projects");
-    await screen.findByRole("heading", { name: "All projects" });
+    await screen.findByRole("heading", { name: "Projects" });
     expect(stageButtons()).toHaveLength(6);
     expect(stageButtons().every((b) => b.disabled && b.getAttribute("aria-label")?.endsWith(": not counted"))).toBe(true);
     expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Stage filter" }).disabled).toBe(true);
@@ -252,7 +252,7 @@ describe("Beta Home", () => {
     window.localStorage.clear();
     window.localStorage.setItem("dt:hidden:projects-home-step-w3d", JSON.stringify(["created"]));
     renderAt("/renovation/projects?brand=Dream%20Crafter");
-    await screen.findByRole("heading", { name: "All projects" });
+    await screen.findByRole("heading", { name: "Projects" });
     const heads = (): string[] => within(screen.getByRole("table")).getAllByRole("columnheader").map((c) => c.textContent ?? "");
     expect(heads().some((t) => t.includes("Created"))).toBe(true);
     fireEvent.click(await screen.findByRole("button", { name: /^Design:/ }));

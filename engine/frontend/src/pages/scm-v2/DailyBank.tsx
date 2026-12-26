@@ -178,7 +178,7 @@ export const DailyBank = () => {
           border: '1px dashed var(--c-line, rgba(34,31,32,0.3))',
           borderRadius: 'var(--radius-md)',
         }} className="space-y-1">
-          <b>Settlement in transit (by acquirer)</b>
+          <b>Card money not paid in yet</b>
           {board.transit.map((t) => (
             <div key={t.accountCode} style={{ fontSize: 'var(--fs-13)', display: 'flex', gap: 'var(--space-3)' }}>
               <span className={styles.codeChip}>{t.acquirerCode}</span>
@@ -247,7 +247,7 @@ const drawBoard = (b: DailyBankBoard): HTMLCanvasElement => {
   }
 
   if (b.transit.length > 0) {
-    text('Settlement in transit (by acquirer):', P, { bold: true, size: 14 });
+    text('Card money not paid in yet:', P, { bold: true, size: 14 });
     nl();
     for (const t of b.transit) {
       text(`${t.acquirerCode}  ${t.accountName}`, P + 14, { size: 13 });

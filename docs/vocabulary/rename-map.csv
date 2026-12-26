@@ -677,7 +677,7 @@ Accounting · AP Aging / Accounting · AR Aging,Creditor ageing / Debtor ageing,
 All supplier controls / All customer controls,All supplier accounts / All customer accounts,(say what it is),reword,2026-12-26,engine/frontend/src/pages/scm-v2
 CN / DN / SCN (filter chips),Credit note / Debit note / Supplier credit note,(say what it is),swap,2026-12-26,engine/frontend/src/pages/scm-v2/CreditNotes.tsx
 acquirer / Untagged bank,card company / Card money not paid in yet,(say what it is),reword,2026-12-26,engine/frontend/src/pages/scm-v2/DailyBank.tsx
-On the chart's own tree / L1 L2 L3 / BALANCED,"Accounts / Summary, Detail / Total liabilities and equity",(say what it is),reword,2026-12-26,engine/frontend/src/pages/scm-v2 (balance sheet)
+On the chart's own tree / L1 L2 L3 / BALANCED,"Accounts / Level 1, Level 2 ... / Total liabilities and equity (balanced)",(say what it is),reword,2026-12-26,engine/frontend/src/pages/scm-v2/Reports.tsx; engine/frontend/src/pages/scm-v2/ReportLayoutTree.tsx; engine/frontend/src/vendor/scm/lib/report-monthly.ts
 Bind / Not bound / bound (item groups),Set accounts / Not set / set,(say what it is),reword,2026-12-26,engine/frontend/src/pages/scm-v2 (item group accounts)
 Log out,Sign out,Sign in / Sign out,swap,2026-12-26,src/pages/AccountPage.tsx; src/components (account menu)
 Guest paid (reservation drawer),Guest total,Guest total,swap,2026-12-26,src/components/booking/BookingDrawer.tsx
