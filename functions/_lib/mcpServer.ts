@@ -61,6 +61,7 @@ import { checkReadAlarm, sizeOf } from './mcpReadAlarm';
 import { CONTS4_TOOLS, runConts4Tool } from './mcpConts4Tools';
 import { GET_DOCUMENT_TOOLS, runGetDocumentTool } from './mcpGetDocumentTools';
 import { AUDIT_TRAIL_TOOLS, runAuditTrailTool } from './mcpAuditTrailTool';
+import { METRIC_DEFINITION_TOOL, metricDefinition } from './mcpMetrics';
 import { HOWTO_TOOLS, SCREEN_TOOLS, SHOW_ME_TOOLS, runHowtoTool } from './mcpHowtoTools';
 import { BAD_MONTH, argRefusal } from './mcpArgs';
 import { LIMIT_UNKNOWN_TEXT, RATE_LIMITED_STATUS, limitVerdict, todayStays } from './mcpMore';
@@ -105,6 +106,7 @@ Quick answers give money in RM. In erp_get replies money is in sen (RM x 100) wh
 If a call says "not available to your role" or names a missing access, tell the person their account does not have access to that data.
 HELP ("how do I...", "where is...", "what does X mean", an error message): how_to {question} gives click-by-click steps with ERP links for the person's own company (The Conts' short-stay rental, or Dream Crafter's renovation); end-to-end chains (a reservation to the owner's payout, a renovation project from quotation to handover) come back as one flow. module_overview {module} explains a module; glossary {term} explains a term or abbreviation; explain_error {text} explains an ERP error message (read it off a screenshot if needed); onboarding {role} gives a new starter's first-week reading path. "Where do I open X?": where_is {thing} (sidebar path + a link that outlines the button). What a screen or button does: explain_screen. "Show me where": show_me {guide_id, step} or {path, label} returns a screenshot of The Conts' screen (test data: say so) with the button's box, the same picture with a red box drawn on it (as an attached SVG file), and the live-page link that outlines the button.
 SCREENSHOTS: when the person sends a screenshot or photo of the ERP, read the address bar (the path after the domain, e.g. /owners/payouts) and the visible button, tab and heading labels, then call explain_screen {path, visible_text: [labels]}. Explain the page from its answer, not from guesses; point at buttons by their exact label and give the link. Follow the guide's steps and labels exactly; if canDo is false, tell the person to ask their supervisor or management for the permission. Guides are in English; answer in the person's language.
+WHAT A FIGURE MEANS: metric_definition {id or question} says how a quick answer's figure is worked out, where it is read from, how fresh it is and who looks after it. A figure it does not list is not defined: say so, never work one out from other numbers.
 WRONG NUMBER: when the person says a number they see in the ERP disagrees with a number you gave, call report_wrong_answer {question, mcp_value, staff_value, metric_id?, call_id?, note?} once. It files an IT request (no confirmation needed, nothing in the ERP changes); tell them the IT request number it returns. If it says IT must set the hub key, tell them exactly that.`;
 
 const RO = { readOnlyHint: true, openWorldHint: false };
@@ -158,6 +160,7 @@ const TOOLS = [
   ...MORE_TOOLS,
   ...CONTS4_TOOLS,
   ...HOWTO_TOOLS,
+  METRIC_DEFINITION_TOOL,
   ...SCREEN_TOOLS,
   ...SHOW_ME_TOOLS,
   ...ACTION_TOOLS,
@@ -435,6 +438,10 @@ async function callTool(request: Request, env: Env, waitUntil: (p: Promise<unkno
       question = o.questionRedacted;
       metricIds = o.metricIds;
       result = o.ok && o.structured ? text(JSON.stringify({ message: o.text, ...o.structured })) : text(o.text, !o.ok);
+    } else if (name === METRIC_DEFINITION_TOOL.name) {
+      const o = metricDefinition(args);
+      ({ note, target } = o);
+      result = text(JSON.stringify(o.body));
     } else if (name === 'whoami') {
       const actions = (await mcpActionsReady(env)) && (await actionsEnabled(env));
       const sw = actions && (await writeKindsReady(env)) ? await writeSwitches(env) : null;

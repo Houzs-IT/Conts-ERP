@@ -316,3 +316,12 @@ What a person reads (chat card, approval page, refusals, results) is written in 
 words, money as RM, dates as the screens show them, names instead of ids where the record can be read. The words are in
 `functions/_lib/mcpWords.ts`; codes (action ids, field keys) travel in separate fields of the answer.
 `src/lib/mcpWords.test.mjs` walks every open action and fails on a code in a card.
+
+## What a figure means (`metric_definition`)
+
+One read tool, open to every connected person, that says for each figure of the quick answers what it means, how it is
+worked out, where it is read from, how fresh it is and who looks after it: occupancy, earnings, money owed to
+us, what we owe, vacancy, reservation pace, cancellations, channel mix and the owner statement. The entries are in
+`functions/_lib/mcpMetrics.ts`, each naming the code it was written from (`computedIn`); change the calculation and
+change the entry in the same request. A figure that is not listed answers "not defined", and the question is kept with
+the unanswered help questions under System, AI Connector.
