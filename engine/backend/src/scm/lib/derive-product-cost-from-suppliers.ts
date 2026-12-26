@@ -294,7 +294,8 @@ export function comparableCostSen(
 /** A SKU's main supplier: the binding marked main, else the first one (the rule customerGoodsCodes in
  *  renovation-flow-rules.ts uses to call a SKU customer-supplied). */
 export function mainSupplierIdOf(bindings: ReadonlyArray<Pick<SupplierBindingCost, 'supplier_id' | 'is_main_supplier'>>): string | null {
-  return (bindings.find((b) => b.is_main_supplier) ?? bindings[0])?.supplier_id ?? null;
+  if (bindings.length === 0) return null;
+  return (bindings.find((b) => b.is_main_supplier) ?? bindings[0]).supplier_id;
 }
 
 /**
