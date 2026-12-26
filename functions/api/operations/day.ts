@@ -1,13 +1,20 @@
 import { type Env, all, json, fail, nowIso } from '../../_lib/db';
 import { requireSession, isFieldRole } from '../../_lib/auth';
-import { MYT_DATE } from '../../_lib/ops';
+import { MYT_DATE, SHEET_CLEANER } from '../../_lib/ops';
 import { CLEAN_KINDS_SQL, LIVE_STAY_SQL, windowsOnDay, mytToday, isDay } from '../../_lib/cleaning';
 import { hasAssigneeUser, jobPlaceJoin } from '../../_lib/maintenance';
 import { hasPassKeyJobs } from '../../_lib/passKeyJobs';
+import { nightStatus } from '../../_lib/unitNight';
 
 // The last time the booking was moved into a state, from the audit trail: when the guest was recorded in or out.
 const MOVED_AT = (state: string) => `(SELECT a.occurred_at FROM audit_log a WHERE a.entity_table = 'reservations' AND a.entity_id = r.id
   AND a.action = 'reservation.status' AND a.after_state LIKE '%"state":"${state}"%' ORDER BY a.occurred_at DESC LIMIT 1)`;
+
+const cleanDay = (t: string) => MYT_DATE(`COALESCE(${t}.scheduled_for, ${t}.due_at, ${t}.created_at)`);
+/** A cleaning job on unit `unit` not done yet and dated on or before `day` (SQL expressions): the same jobs the Cleaning
+ *  board shows for today, its own and those carried over from earlier days. */
+const OPEN_CLEAN = (t: string, unit: string, day: string) =>
+  `${t}.unit_id = ${unit} AND ${t}.kind IN ${CLEAN_KINDS_SQL} AND ${t}.state != 'resolved' AND ${cleanDay(t)} <= ${day}`;
 
 /** GET /api/operations/day?date= — the Today screen, in the same terms as Cleaning: guests arriving (with the
  *  state of their unit's clean, and when they were recorded in), guests leaving (and when they left), the day's
@@ -30,7 +37,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     all<any>(env, `
     SELECT r.id, r.state, r.channel, r.check_in_time, r.check_out, r.guests_count, u.id AS unit_id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, u.readiness,
            p.id AS property_id, p.name AS property_name, COALESCE(NULLIF(g.full_name, ''), CASE WHEN r.channel = 'owner_stay' THEN 'Owner stay' ELSE 'Guest' END) AS guest_name,
-           (SELECT t.state FROM tasks t WHERE t.unit_id = r.unit_id AND t.kind IN ${CLEAN_KINDS_SQL} AND ${when} = r.check_in ORDER BY t.created_at DESC LIMIT 1) AS clean_state,
+           -- A clean still open on the unit (one under way first), else the clean of the check-in day: an older job nobody
+           -- finished leaves the unit not ready for the guest either.
+           COALESCE((SELECT t.state FROM tasks t WHERE ${OPEN_CLEAN('t', 'r.unit_id', 'r.check_in')} ORDER BY (t.state = 'in_progress') DESC, ${when}, t.created_at LIMIT 1),
+             (SELECT t.state FROM tasks t WHERE t.unit_id = r.unit_id AND t.kind IN ${CLEAN_KINDS_SQL} AND ${when} = r.check_in ORDER BY t.created_at DESC LIMIT 1)) AS clean_state,
            ${MOVED_AT('checked_in')} AS arrived_at, ${passKeyColumns}
     FROM reservations r JOIN units u ON u.id = r.unit_id JOIN properties p ON p.id = u.property_id LEFT JOIN guests g ON g.id = r.guest_id
     ${passKeyJoin}
@@ -145,18 +155,26 @@ async function maintenanceOnDay(env: Env, date: string, today: string) {
   }).sort((a, b) => Number(a.progress === 'done') - Number(b.progress === 'done') || rank[a.why] - rank[b.why]);
 }
 
-/** Units with nobody staying the night of `date`, and whether each can take a guest: ready, needs a clean first (a guest
- *  leaves that day, or it is dirty or being cleaned now), or blocked for repair. */
+/** Units with nobody staying the night of `date`, and whether each can take a guest (functions/_lib/unitNight.ts): ready
+ *  only with no cleaning job still open on it, needs a clean first (an open job, a guest leaving that day, or the unit
+ *  marked dirty), being cleaned now, or blocked for repair. */
 async function availableOnNight(env: Env, date: string, today: string) {
-  const when = MYT_DATE('COALESCE(t.scheduled_for, t.due_at, t.created_at)');
+  const when = cleanDay('t');
   const rows = await all<any>(env, `
     SELECT u.id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, u.readiness, u.bedrooms, u.max_guests, p.id AS property_id, p.name AS property_name,
            k.title AS block_title, k.id IS NOT NULL AS blocked,
            (SELECT m.title FROM maintenance_issues m WHERE m.unit_id = u.id AND m.state != 'resolved' AND m.blocks_unit = 1 ORDER BY m.reported_at DESC LIMIT 1) AS repair_title,
            l.check_out_time AS leaves_at, l.out AS guest_out, l.id IS NOT NULL AS leaving,
            (SELECT t.state FROM tasks t WHERE t.unit_id = u.id AND t.kind IN ${CLEAN_KINDS_SQL} AND ${when} = ? ORDER BY t.created_at DESC LIMIT 1) AS clean_state,
+           oc.day AS open_day, oc.assigned AS open_assigned, oc.started AS open_started,
            (SELECT MIN(n.check_in) FROM reservations n WHERE n.unit_id = u.id AND ${LIVE_STAY_SQL('n')} AND n.check_in > ?) AS next_check_in
     FROM units u JOIN properties p ON p.id = u.property_id
+    LEFT JOIN LATERAL (
+      SELECT ${when} AS day, (t.cleaner_id IS NOT NULL OR t.assignee_id IS NOT NULL OR ${SHEET_CLEANER('t')} IS NOT NULL) AS assigned,
+             EXISTS (SELECT 1 FROM tasks s WHERE ${OPEN_CLEAN('s', 'u.id', '?')} AND s.state = 'in_progress') AS started
+      FROM tasks t WHERE ${OPEN_CLEAN('t', 'u.id', '?')}
+      ORDER BY 1, t.created_at LIMIT 1
+    ) oc ON TRUE
     LEFT JOIN LATERAL (
       SELECT b.id, COALESCE(m.title, b.notes) AS title FROM reservations b LEFT JOIN maintenance_issues m ON m.id = b.maintenance_issue_id
       WHERE b.unit_id = u.id AND b.channel = 'maintenance_block' AND b.state NOT IN ('cancelled','no_show') AND b.check_in <= ? AND b.check_out > ?
@@ -168,16 +186,15 @@ async function availableOnNight(env: Env, date: string, today: string) {
     ) l ON TRUE
     WHERE NOT EXISTS (SELECT 1 FROM reservations r WHERE r.unit_id = u.id AND ${LIVE_STAY_SQL('r')} AND r.state != 'checked_out'
                       AND r.check_in <= ? AND r.check_out > ?)
-    ORDER BY p.name, u.unit_number`, date, date, date, date, date, date, date);
+    ORDER BY p.name, u.unit_number`, ...Array<string>(9).fill(date));
   return rows.map(u => {
-    let status: 'ready' | 'needs_cleaning' | 'cleaning' | 'blocked';
-    let note: string | null = null;
-    if (u.blocked || u.readiness === 'maintenance' || u.readiness === 'blocked') { status = 'blocked'; note = u.block_title ?? u.repair_title ?? null; }
-    else if (u.clean_state === 'resolved') status = 'ready';
-    else if (u.clean_state === 'in_progress' || (date === today && u.readiness === 'cleaning')) status = 'cleaning';
-    else if (u.leaving) { status = 'needs_cleaning'; note = u.guest_out ? 'Guest out' : `Guest leaves ${u.leaves_at || '11:00'}`; }
-    else if (['dirty', 'inspection', 'occupied', 'cleaning'].includes(u.readiness)) status = 'needs_cleaning';
-    else status = 'ready';
+    const { status, note } = nightStatus({
+      blocked: !!u.blocked || u.readiness === 'maintenance' || u.readiness === 'blocked', blockNote: u.block_title ?? u.repair_title ?? null,
+      readiness: u.readiness, tonight: date === today, today,
+      leaving: !!u.leaving, guestOut: !!u.guest_out, leavesAt: u.leaves_at ?? null,
+      openClean: u.open_day ? { day: u.open_day, assigned: !!u.open_assigned, started: !!u.open_started } : null,
+      cleanedThatDay: u.clean_state === 'resolved',
+    });
     return {
       unitId: u.id, unitNumber: u.unit_number, buildingId: u.property_id, propertyName: u.property_name,
       bedrooms: Number(u.bedrooms ?? 0), maxGuests: Number(u.max_guests ?? 0), status, note, nextCheckIn: u.next_check_in ?? null,

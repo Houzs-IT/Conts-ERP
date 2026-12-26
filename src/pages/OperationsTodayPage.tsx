@@ -61,6 +61,10 @@ const FREE: Record<Free, { label: string; tone: AnyTone }> = {
 };
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const units = (n: number) => count(n, 'unit');
+/** A cleaning job still open on the arriving guest's unit (the server reads older jobs nobody finished too). */
+const cleanOpen = (a: Arrival) => !!a.cleanState && a.cleanState !== 'resolved';
+/** The unit's state for an arrival: an open clean wins over the unit's own status, as on the free units below. */
+const arrivalUnit = (a: Arrival) => (cleanOpen(a) ? (a.cleanState === 'in_progress' ? 'cleaning' : 'dirty') : a.readiness);
 // back=today puts a "Back to Today" link on Reservations, which has no other way back but the browser's.
 const reservationLink = (id: string) => `/reservations/bookings?open=${encodeURIComponent(id)}&back=today`;
 
@@ -120,7 +124,7 @@ export default function OperationsTodayPage() {
       <StatRow cols={5}>
         <StatTile label="Check-ins" value={data ? String(data.arrivals.length) : undefined}
           // vocab-ok: data.arrivals is an API field name, not a word on screen
-          hint={data ? (isToday ? `${arrived} arrived · ${units(data.arrivals.filter(a => a.state === 'confirmed' && a.readiness === 'ready' && (!a.cleanState || a.cleanState === 'resolved')).length)} ready` : `${units(data.arrivals.filter(a => a.readiness === 'ready').length)} ready now`) : undefined} />
+          hint={data ? (isToday ? `${arrived} arrived · ${units(data.arrivals.filter(a => a.state === 'confirmed' && arrivalUnit(a) === 'ready').length)} ready` : `${units(data.arrivals.filter(a => arrivalUnit(a) === 'ready').length)} ready now`) : undefined} />
         <StatTile label="Checkouts" value={data ? String(data.departures.length) : undefined} hint={isToday ? `${out} out so far` : undefined} />
         <StatTile label="Cleaning jobs done" value={c ? `${c.done} / ${c.total}` : undefined} hint={c ? `${c.ready} ready to clean · ${c.cleaning} in progress${c.unassigned ? ` · ${c.unassigned} unassigned` : ''}` : undefined} hintTone={c?.unassigned ? 'critical' : undefined} onClick={() => navigate('/operations/cleaning')} />
         <StatTile label={pick === 'today' ? 'Maintenance today' : 'Maintenance tomorrow'} value={data ? String(openJobs.length) : undefined}
@@ -152,7 +156,7 @@ export default function OperationsTodayPage() {
         </Panel>
         <Panel title="Check-ins" count={data?.arrivals.length} loading={loading && !data} empty="Nobody checks in on this day.">
           {data?.arrivals.map(a => {
-            const r = unitReady[a.readiness] ?? { label: a.readiness, tone: 'neutral' as AnyTone };
+            const r = unitReady[arrivalUnit(a)] ?? { label: a.readiness, tone: 'neutral' as AnyTone };
             const inside = a.state === 'checked_in' || a.state === 'checked_out';
             const canArrive = isToday && a.state === 'confirmed' && a.channel !== 'owner_stay';
             return (
