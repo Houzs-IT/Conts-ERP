@@ -30,7 +30,8 @@ describe("a stage picked in Change to", () => {
   test("says where the case went, and Undo asks to move it back", () => {
     const onUndo = vi.fn();
     render(<WorkflowCard currentStage="pending_solution" stages={STAGES} transitioning={false} onChange={() => {}} moved="pending_solution" onUndo={onUndo} />);
-    expect(screen.getByRole("status").textContent).toContain("Moved to Pending Solution.");
+    // The same word as the Change to list beside it (the short name), never a second name for one stage (W2-32).
+    expect(screen.getByRole("status").textContent).toContain("Moved to Solution.");
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(onUndo).toHaveBeenCalledTimes(1);
   });

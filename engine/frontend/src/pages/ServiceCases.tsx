@@ -5899,7 +5899,7 @@ export function WorkflowCard({
       </div>
       {moved && (
         <div role="status" className="-mt-2 mb-4 flex flex-wrap items-center gap-x-2 text-[12.5px] text-ink">
-          <span>Moved to {stages.find((s) => s.id === moved)?.long ?? caseStageLabel(moved)}.</span>
+          <span>Moved to {stages.find((s) => s.id === moved)?.short ?? caseStageLabel(moved)}.</span>
           {onUndo && (
             <button type="button" onClick={onUndo} disabled={transitioning} className="font-semibold text-primary hover:underline disabled:opacity-60">
               Undo
