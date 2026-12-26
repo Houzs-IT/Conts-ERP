@@ -1,3 +1,13 @@
+-- APPLIED to production on 19 Dec 2026 (16:05 Malaysian time) as migration 0507_cleaning_invoices_team
+-- (migrate-production.yml, --only=0507_cleaning_invoices_team, the dry run first, which had it as the only one pending),
+-- after #1833 was merged. Kept here, not in migrations-pg: a one-off change of production rows; public.pos_migrations
+-- keeps its row. The run ended green ("Applied 1."):
+-- "0507: 28 lines of 14 cleaning entries put in Rental, the income in Cleaning; 0 mixed invoices left alone".
+-- The engine was deployed after it (deploy-engine-production.yml, part=both, green): from then on a cleaning invoice and
+-- the payments on it name their department and team as they are posted.
+-- Confirmed before it ran: the owner, 19 Dec 2026, yes to giving the booked ones their team, then to merging #1833.
+-- Checked after (read only): the lines written differ from before in their department and team alone, no other line of
+-- the ledger moved, and no cleaning invoice in the books is left in Supply chain.
 -- 0507_cleaning_invoices_team: the cleaning invoices already in the books go to the team that earned them: Rental, its
 -- Cleaning team. The owner, 19 Dec 2026, asked whether the ones already booked should be given the team too: yes.
 --
