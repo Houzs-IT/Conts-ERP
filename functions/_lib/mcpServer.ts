@@ -136,7 +136,7 @@ const TOOLS = [
   { name: 'whoami', title: 'Who am I connected as', description: 'The ERP account this connection uses.', inputSchema: NO_ARGS, annotations: RO },
   { name: 'list_modules', title: 'List ERP modules', description: 'The ERP modules (API path prefixes) with how many read endpoints each has. Use when no quick answer fits.', inputSchema: NO_ARGS, annotations: RO },
   {
-    name: 'list_endpoints', title: 'List read endpoints',
+    name: 'list_endpoints', title: 'List what a module can read',
     description: 'Every readable GET address under a module prefix (e.g. /api/reservations), with :id style placeholders.',
     inputSchema: { type: 'object', properties: { prefix: { type: 'string', description: 'Module prefix from list_modules' } }, required: ['prefix'], additionalProperties: false },
     annotations: RO,
