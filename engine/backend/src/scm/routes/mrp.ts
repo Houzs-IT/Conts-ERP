@@ -99,7 +99,7 @@ import { SO_TERMINAL_STATES } from '../shared/so-terminal-states';
 import { isDefaultMrpView, readMrpSnapshot, refreshMrpSnapshot } from '../lib/mrp-snapshot';
 import { allocSourceOf, allocSourceCoveringPo, type AllocSource } from '../shared/mrp-alloc-source';
 import { isHardBoundLine, HARD_BOUND_COMPANY_ID } from '../lib/so-stock-allocation';
-import { isUnitBoundCategory } from '../lib/unit-bound-sku';
+import { isDoneOnReceiptCategory, isUnitBoundCategory } from '../lib/unit-bound-sku';
 import { effectiveNoPo, isRenoSystemCode } from '../lib/in-house-service';
 import { customizedKey, isCustomizedLine } from '../lib/so-line-customized';
 import { isOnSiteWarehouse } from '../lib/non-selling-warehouse';
@@ -431,6 +431,8 @@ export type MrpLine = {
      supplier can't change). NULL for stock / shortage lines. */
   poSupplierId: string | null;
   poSupplierName: string | null;
+  /** Works or a bought service whose own purchase order is received in full: the work is done. Absent otherwise. */
+  done?: true;
 };
 
 export type MrpSku = {
@@ -1629,6 +1631,10 @@ export async function computeMrp(
         ? Math.min(need, dedicatedReceivedByLine.get(r.id) ?? 0)
         : drawBucketStock(bucketStock, batchClaims.qtyByLine.get(r.id) ?? 0, need);
       need -= fromStock;
+      /* Works and a bought service keep no stock, so their own purchase order received in full is the job finished, not
+         units held for the line (walk W3-16, 26 Dec 2026: RN-PLASTER_CEILING read "Stock 0" while its lines were chipped
+         "stock"). Such a line reads Done and leaves Qty Needed; `source` stays `stock` for every other reader. */
+      const done = bound && fromStock >= eff && isDoneOnReceiptCategory(prod?.category);
 
       let poNumber: string | null = null;
       let poEta: string | null = null;
@@ -1666,7 +1672,7 @@ export async function computeMrp(
         undatedShortageUnits += need;
         if (!includeUndated) continue;
       }
-      qtyNeeded += eff;
+      if (!done) qtyNeeded += eff;
 
       /* need>0 → still uncovered (SHORT). need==0 → covered by a pooled PO
          (poNumber set) or by stock. The rule is the shared module, because the
@@ -1692,6 +1698,7 @@ export async function computeMrp(
         poEta,
         shortageQty: need,
         stockQty: fromStock, // on-hand units this line consumed (assigned-stock signal)
+        ...(done ? { done: true as const } : {}),
         // Only covered-by-PO lines carry a read-only supplier; stock/shortage = null.
         poSupplierId: source === 'po' ? poSupplierId : null,
         poSupplierName: source === 'po' && poSupplierId ? (supplierNameById.get(poSupplierId) ?? null) : null,

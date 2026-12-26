@@ -48,6 +48,8 @@ export type MrpLine = {
      NULL on stock / shortage lines. */
   poSupplierId: string | null;
   poSupplierName: string | null;
+  /* Works or a bought service whose own purchase order is received in full: the work is done (walk W3-16). */
+  done?: boolean;
 };
 
 export type MrpSku = {
