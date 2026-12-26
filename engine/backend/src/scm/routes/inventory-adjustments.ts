@@ -59,6 +59,7 @@ import { scmDb, companyScope, CENTRALISED, type ScopedDb } from '../lib/scopedDb
 import { mintMonthlyDocNo, insertWithDocNoRetry, docMonthTag } from '../lib/doc-no';
 import { paginateAll, chunkIn } from '../lib/paginate-all';
 import { refuseWithoutWriting } from '../lib/no-write-refusal';
+import { validateItemCodes } from '../lib/validate-item-codes';
 import {
   linesFromBody,
   parseAdjustmentLines,
@@ -66,6 +67,7 @@ import {
   bucketKeyOf,
   bucketLabel,
   writtenOffUnitCostSen,
+  notASkuRefusal,
   type AdjustmentLine,
   type Bucket,
   type BucketDelta,
@@ -265,6 +267,8 @@ inventoryAdjustments.post('/', async (c) => {
   if (!co.ok) return refuseWithoutWriting(c, co.refusal, 409);
   const whCheck = await assertWarehouseInCompany(c.get('supabase'), warehouseId, co.companyId);
   if (!whCheck.ok) return refuseWithoutWriting(c, whCheck.body, whCheck.status);
+  const skuCheck = await validateItemCodes(c.get('supabase'), lines.map((l) => l.item_code), co.companyId);
+  if (!skuCheck.ok) return refuseWithoutWriting(c, notASkuRefusal(skuCheck.unknown), 400);
 
   const deltas = bucketDeltas([], lines);
   let reads: LotReads;
@@ -434,6 +438,11 @@ inventoryAdjustments.patch('/:id', async (c) => {
     )).select('id, item_code, qty, reason_code, product_name, variants, description2').eq('stock_adjustment_id', id).order('line_no');
     if (olErr) return c.json({ error: 'load_failed', reason: olErr.message }, 500);
     oldLines = ol as unknown as typeof oldLines;
+    /* A code the document already holds stays editable (an old line whose SKU was renamed or retired); a code it brings
+       in must be a SKU. */
+    const held = new Set(oldLines.map((l) => l.item_code));
+    const skuCheck = await validateItemCodes(c.get('supabase'), lines.map((l) => l.item_code).filter((code) => !held.has(code)), co.companyId);
+    if (!skuCheck.ok) return c.json(notASkuRefusal(skuCheck.unknown), 400);
 
     /* What the document has ALREADY moved is read from the ledger, not from
        its old lines: the movements are the truth about stock, and after an
