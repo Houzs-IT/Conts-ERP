@@ -173,3 +173,29 @@ test('without "Keep me signed in" the cookie goes with the browser and ends afte
   const kept = await A.signSession('zztest-secret', who, 7 * 24, 30);
   assert.match(A.cookie(request, kept, 3600), /Max-Age=3600/);
 });
+
+test('a right password at a sign-in is stored again in the stronger form; a current one is left alone', async () => {
+  const old = oldHash('ZZTEST-Old-1');
+  const { env, ran } = envWith();
+  await A.upgradeHash(env, 'ZZ1', 'ZZTEST-Old-1', old);
+  const [write] = ran.filter(r => /SET password_hash/.test(r.sql));
+  assert.match(write.params[0], /^pbkdf2\$6x100000\$/);
+  assert.equal(await A.verifyPassword('ZZTEST-Old-1', write.params[0]), true);
+  assert.deepEqual(write.params.slice(1), ['ZZ1', old], 'only over the value that was checked');
+  ran.length = 0;
+  await A.upgradeHash(env, 'ZZ1', 'ZZTEST-Old-1', write.params[0]);
+  assert.equal(ran.length, 0);
+});
+
+test('the password sign-in stores an old form again, and only when the password is right', async () => {
+  const stored = oldHash('ZZTEST-Old-1');
+  const user = { id: 'ZZ1', email: 'zztest@example.test', full_name: 'ZZTEST', password_hash: stored, role: 'operations_staff', must_change_password: 0, failed_attempts: 0, locked_until: null, is_active: 1, totp_enabled_at: '2026-01-01' };
+  const Login = await import('../../functions/api/auth/login.ts');
+  const writes = async password => {
+    const { env, ran } = envWith([[/FROM users WHERE email/, [user]], [/failed_attempts = CASE/, [{ failed_attempts: 1, locked_until: null }]]]);
+    await Login.onRequestPost({ request: new Request('https://erp.example/api/auth/login', { method: 'POST', body: JSON.stringify({ email: user.email, password }) }), env });
+    return ran.filter(r => /SET password_hash/.test(r.sql)).length;
+  };
+  assert.equal(await writes('ZZTEST-Old-1'), 1);
+  assert.equal(await writes('ZZTEST-wrong'), 0);
+});

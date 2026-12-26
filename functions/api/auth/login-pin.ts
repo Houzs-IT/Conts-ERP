@@ -1,5 +1,5 @@
 import { type Env, one, json, fail } from '../../_lib/db';
-import { verifyPassword, securitySettings } from '../../_lib/auth';
+import { upgradeHash, verifyPassword, securitySettings } from '../../_lib/auth';
 import { doorFor, doorRefusal } from '../../_lib/door';
 import { addressRefusal, logLogin, signChallenge, twoFactorAvailable, twoFactorTables } from '../../_lib/twoFactor';
 import { completeSignIn, takeTry, tryFailed, tryReleased, type SignInUser } from '../../_lib/signIn';
@@ -50,6 +50,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     await logLogin(env, request, { userId: user.id, email: tried, result: 'inactive', method: 'pin' });
     return fail('ACCOUNT_INACTIVE', 'This account is switched off. Ask the office to switch it back on.', 403);
   }
+
+  await upgradeHash(env, user.id, pin, user.password_hash);
 
   const refusal = doorRefusal(doorFor(request), user.role);
   if (refusal) {

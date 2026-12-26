@@ -325,8 +325,7 @@ export function readCookie(req: Request) {
  * work is done in rounds, each round's result being the next one's key. Two stored forms, both accepted:
  *   pbkdf2$100000$<salt>$<hash>     one round: what every account had until 26 Dec 2026, and what the scripts still write
  *   pbkdf2$6x100000$<salt>$<hash>   six rounds: every password and PIN set since
- * An old one stays as it is until its owner next changes it (rewriting it at sign-in would lock those people out if this
- * release had to be taken back).
+ * A right password or PIN typed at a sign-in is stored again in the six-round form (upgradeHash).
  */
 const ROUND_ITERATIONS = 100000;
 const ROUNDS = 6;
@@ -361,6 +360,17 @@ export async function verifyPassword(password: string, stored: string | null | u
   const { first, last } = await stretch(password, salt);
   const right = timingSafeEqualStr(m?.[1] === OLD_FORM ? first : last, m?.[3] ?? '0'.repeat(64));
   return !!m && right;
+}
+
+/** After a right password or PIN at a sign-in: one still stored the one-round way is stored again in the current form.
+ *  Only over the value that was checked, so a change made meanwhile stands, and it never fails the sign-in. */
+export async function upgradeHash(env: Env, userId: string, password: string, stored: string): Promise<void> {
+  if (!stored.startsWith(`${OLD_FORM}$`)) return;
+  try {
+    await run(env, 'UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?', await hashPassword(password), userId, stored);
+  } catch (e) {
+    console.error('upgradeHash failed', e);
+  }
 }
 
 /** Guard for every non-public endpoint. 401 unauthenticated, 403 not permitted. */

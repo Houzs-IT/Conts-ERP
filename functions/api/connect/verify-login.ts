@@ -1,5 +1,5 @@
 import { type Env, one, run, json, fail, nowIso } from '../../_lib/db';
-import { securitySettings, timingSafeEqualStr, verifyPassword } from '../../_lib/auth';
+import { securitySettings, timingSafeEqualStr, upgradeHash, verifyPassword } from '../../_lib/auth';
 import { ADDRESS_FAILURE_LIMIT, CONNECT_FAILURE_LIMIT, addressRefusal, decryptSecret, logLogin, matchTotp, readChallenge, signChallenge, twoFactorTables, useBackupCode } from '../../_lib/twoFactor';
 import { takeTry, tryFailed, tryReleased } from '../../_lib/signIn';
 import { PIN_ROLES } from '../../_lib/fieldPin';
@@ -115,6 +115,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     await logLogin(env, from, { userId: u.id, email: address, result: 'inactive', method: 'password' });
     return fail('ACCOUNT_INACTIVE', 'This Conts account is inactive.', 403);
   }
+  await upgradeHash(env, u.id, password, u.password_hash);
   const refusedHere = notForConnect(u);
   if (refusedHere || u.totp_enabled_at) await tryReleased(env, u.id);
   if (refusedHere) return refusedHere;
