@@ -84,7 +84,7 @@ interface IntegrationRow { provider: string; state: string; lastSyncedAt: string
 const SYNC_CHIP: Record<string, { label: string; tone: Tone }> = {
   connected: { label: 'Connected', tone: 'success' },
   degraded: { label: 'Errors', tone: 'warning' },
-  not_connected: { label: 'Not linked', tone: 'neutral' },
+  not_connected: { label: 'Not connected', tone: 'neutral' },
   expired: { label: 'Expired', tone: 'critical' },
   failed: { label: 'Failed', tone: 'critical' },
 };
@@ -829,7 +829,7 @@ function CalendarBoard() {
                                 <>
                                   <ChannelMark ch={r.mark} size={16} />
                                   <span className="md:hidden text-ink font-medium whitespace-nowrap overflow-hidden text-ellipsis">{r.short}</span>
-                                  <span className="hidden md:inline text-ink font-medium whitespace-nowrap overflow-hidden text-ellipsis" title={r.label}>{chip ? r.short : r.label}</span>
+                                  <span className="hidden md:inline text-ink font-medium whitespace-nowrap overflow-hidden text-ellipsis" title={r.label}>{r.label}</span>
                                   {chip && (
                                     <span className="hidden md:inline-block text-caption font-semibold px-1.5 rounded-full leading-[17px] whitespace-nowrap"
                                       style={{ background: TONE[chip.tone].bg, color: TONE[chip.tone].fg }}
