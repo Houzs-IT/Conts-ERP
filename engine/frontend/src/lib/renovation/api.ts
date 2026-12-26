@@ -4,7 +4,7 @@
    terms and letterheads. */
 
 import { useMemo } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useDocByRef, useDocNumberInAddress, type DocRefSpec } from '../docRef';
 import { authedFetch, humanApiError } from '../../vendor/scm/lib/authed-fetch';
 import type { RenoLineKind } from '../../vendor/shared/renovation-money';
@@ -324,6 +324,13 @@ const quotationRef = (rev: number | undefined): DocRefSpec<QuotationView> => ({
 export function useQuotation(ref: string | undefined, rev?: number) {
   const spec = useMemo(() => quotationRef(rev), [rev]);
   return useDocByRef(spec, ref ?? null);
+}
+
+/** Reads a saved quotation into the cache its page reads, so the page opens drawn after Save as Draft instead of on
+ *  "Loading quotation…" (walk W1-16). */
+export function prefetchQuotation(client: QueryClient, id: string): Promise<void> {
+  const spec = quotationRef(undefined);
+  return client.prefetchQuery({ queryKey: spec.detailKey(id), queryFn: () => spec.fetchDetail(id), staleTime: 30_000 });
 }
 
 export function useQuotationNumberInAddress(ref: string | undefined, rev: number | undefined, view: QuotationView | undefined): void {

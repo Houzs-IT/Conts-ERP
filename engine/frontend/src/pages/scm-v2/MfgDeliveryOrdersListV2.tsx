@@ -13,6 +13,7 @@
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { conditionDateRange } from "../../components/dataTableConditionFilters";
+import { Skeleton } from "../../components/Skeleton";
 import { DO_TYPE_TABS, statusFor, doCancellableStatus, type StatusTab, type TypeTab } from "./do-list-status";
 import { deliveryOrderRowMenu } from "./row-menus";
 import { doCountsAsInvoiceable, doCountsAsDelivered } from "../../vendor/shared/do-shipped-states";
@@ -304,15 +305,39 @@ function ViewToggle({
 
 // ─── Cards grid (shared shape with SO V2 — only fields differ) ─────────────
 
-function CardsGrid({ rows, onOpen }: { rows: DoRow[]; onOpen: (r: DoRow) => void }) {
+/** The empty line under the delivery orders (walk W1-28): someone who sees only their own sales orders is told so, and
+ *  a filter is named only when one is on. */
+export function doEmptyText(o: { filtered: boolean; ownOnly: boolean }): string {
+  if (o.filtered) return "No delivery orders match these filters.";
+  return o.ownOnly ? "No delivery orders for your sales orders yet." : "No delivery orders yet.";
+}
+
+function CardsGrid({ rows, onOpen, loading, filtered, ownOnly, onClearFilters }: {
+  rows: DoRow[]; onOpen: (r: DoRow) => void; loading: boolean; filtered: boolean; ownOnly: boolean; onClearFilters: () => void;
+}) {
+  // Nothing is said about an empty list before the first answer is in.
+  if (loading && rows.length === 0) {
+    return (
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label="Loading delivery orders">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="rounded-lg border border-border bg-surface px-4 py-4 shadow-stone">
+            <Skeleton className="h-3.5 w-1/3" />
+            <Skeleton className="mt-3 h-4 w-2/3" />
+            <Skeleton className="mt-2 h-3.5 w-1/2" />
+          </div>
+        ))}
+      </div>
+    );
+  }
   if (rows.length === 0) {
     return (
       <div className="rounded-lg border border-dashed border-border bg-surface px-6 py-16 text-center shadow-stone">
-        <div className="text-[13px] font-semibold text-ink">No delivery orders</div>
-        <div className="mt-1 text-[12px] text-ink-muted">
-          No orders match the current filters. Try Reset layout to clear the search
-          and status tabs.
-        </div>
+        <div className="text-[13px] font-semibold text-ink">{doEmptyText({ filtered, ownOnly })}</div>
+        {filtered && (
+          <button type="button" onClick={onClearFilters} className="mt-2 text-[12px] font-semibold text-primary hover:underline">
+            Clear filters
+          </button>
+        )}
       </div>
     );
   }
@@ -999,6 +1024,14 @@ export function MfgDeliveryOrdersListV2() {
   };
   const filtersActive =
     status !== "all" || doType !== "all" || view !== "table" || search.trim().length > 0;
+  // The filters an empty card list can be cleared of; the table or cards view is kept.
+  const cardsFiltered = status !== "all" || doType !== "all" || search.trim().length > 0;
+  const clearCardFilters = () => {
+    const next = new URLSearchParams(params);
+    for (const k of ["status", "type", "q", "page"]) next.delete(k);
+    setParams(next, { replace: true });
+  };
+  const ownOnly = data?.ownOnly === true;
 
   const onPullToRefresh = async () => {
     await Promise.all([
@@ -1750,7 +1783,7 @@ export function MfgDeliveryOrdersListV2() {
         ) : searchTransition.resultsAreStale ? (
           <SearchPendingPanel label={searchTransition.statusText} />
         ) : (
-          <CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />
+          <CardsGrid rows={rows} onOpen={(r) => setSelected(r)} loading={isLoading} filtered={cardsFiltered} ownOnly={ownOnly} onClearFilters={clearCardFilters} />
         )}
         {!searchTransition.resultsAreStale && <div className="pb-24">
           <ListPager
@@ -1859,7 +1892,7 @@ export function MfgDeliveryOrdersListV2() {
               emptyLabel={
                 filtersActive
                   ? "No delivery orders match — try Reset layout to clear filters."
-                  : "No delivery orders yet."
+                  : doEmptyText({ filtered: false, ownOnly })
               }
               search={{
                 value: search,
@@ -1913,7 +1946,7 @@ export function MfgDeliveryOrdersListV2() {
               <ListErrorPanel message={(error as Error).message} />
             ) : searchTransition.resultsAreStale ? (
               <SearchPendingPanel label={searchTransition.statusText} />
-            ) : <><CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />
+            ) : <><CardsGrid rows={rows} onOpen={(r) => setSelected(r)} loading={isLoading} filtered={cardsFiltered} ownOnly={ownOnly} onClearFilters={clearCardFilters} />
             <ListPager
               page={page}
               pageSize={pageSize}

@@ -46,7 +46,8 @@ import { useRenovationDraft } from '../../lib/renovation/renovationFormDraft';
 import { useFormDraft } from '../../lib/formDraft';
 import { FormDraftBar } from '../../components/FormDraftBar';
 import { RenovationDraftBanner } from '../renovation/renovationDraftBanner';
-import { useQuery as useTanstackQuery } from '@tanstack/react-query';
+import { useQuery as useTanstackQuery, useQueryClient } from '@tanstack/react-query';
+import { useToastOptional } from '../../hooks/useToast';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Camera, ChevronDown, Package, Save, X } from 'lucide-react';
 import { AddLineButton } from '../../vendor/scm/components/AddLineButton';
@@ -136,7 +137,7 @@ import { CustomerBlock } from '../projects/renovation/CustomerBlock';
 import { RenovationSoRooms, roomLayoutKey, roomLayoutOf } from './RenovationSoRooms';
 import { autoRoomsPlan, moveKeyNear, placeRows } from '../renovation/roomSections';
 import {
-  instalmentsForSave, refusalOf, renoSend, saveSoInstalments, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTemplates,
+  instalmentsForSave, prefetchQuotation, refusalOf, renoSend, saveSoInstalments, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTemplates,
   type DocHeader, type DocSection, type Instalment,
 } from '../../lib/renovation/api';
 import { useStartingTerms } from '../../lib/renovation/paymentTerms';
@@ -204,6 +205,8 @@ function quoteCardsMoney(sections: DocSection[], header: DocHeader): { sections:
 export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean } = {}) => {
   const navigate = useNavigate();
   const notify = useNotify();
+  const queryClient = useQueryClient();
+  const toast = useToastOptional();
   /* Copy-to-new-SO: ?copyFrom=<docNo> seeds this form from an existing SO
      (customer + line items only — dates, payments, customer SO ref, doc no
      and status are intentionally left blank so the operator starts fresh). */
@@ -1728,7 +1731,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       const sections = discounted?.sections;
       const num = (t: string) => (t.trim() === '' || Number.isNaN(Number(t.replace(/,/g, ''))) ? null : Number(t.replace(/,/g, '')));
       const bedrooms = parseBedrooms(renoInfo.bedrooms);
-      const r = await renoSend<{ id: string }>('/quotations', 'POST', {
+      const r = await renoSend<{ id: string; quoteNo?: string }>('/quotations', 'POST', {
         projectId: renoInfo.projectId, brandId: quoteBrandId, templateId: quoteTemplateId || null,
         header: {
           customerName: debtorName, customerPhone: phone, customerEmail: email, building: renoInfo.building, unitNo: renoInfo.unitNo,
@@ -1739,6 +1742,9 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
         },
         ...(sections ? { sections: sectionsForSave(sections) } : {}),
       });
+      // The saved quotation is read while this form still shows, so its page opens drawn; a failed read leaves that page to load it.
+      await prefetchQuotation(queryClient, r.id).catch(() => undefined);
+      toast?.success(`${r.quoteNo ?? 'The quotation'} saved as a draft.`);
       navigate(`/scm/renovation/quotations/${r.id}`);
     } catch (e) {
       void notify({ title: 'The quotation did not save', body: refusalOf(e).message, tone: 'error' });
@@ -2709,7 +2715,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
               navigate(`/scm/renovation/quotations/${quoteId}`);
             }}><X {...ICON} /> Cancel</Button>
             {quoteEditable && (
-              <Button disabled={quoteSave.isPending} onClick={() => { void saveSavedQuotation().then((v) => { if (v !== null) navigate(`/scm/renovation/quotations/${quoteId}`); }); }}>
+              <Button disabled={quoteSave.isPending} onClick={() => { void saveSavedQuotation().then((v) => { if (v !== null) { toast?.success(`${quoteView.revision.docNo} saved.`); navigate(`/scm/renovation/quotations/${quoteId}`); } }); }}>
                 <Save {...ICON} /> {quoteSave.isPending ? 'Saving…' : 'Save'}
               </Button>
             )}
