@@ -2,7 +2,7 @@
 // facts raise which job, whose desk it is on, how long it has waited, and the month's checklist.
 
 import { describe, it, expect } from 'vitest';
-import { addDays, bankName, buildFinanceTodo, raiseJobs, BUILT_IN_RULES, type TodoFacts, type TodoViewer } from './finance-todo';
+import { addDays, bankName, buildFinanceTodo, raiseJobs, voucherDone, BUILT_IN_RULES, type TodoFacts, type TodoViewer } from './finance-todo';
 
 const TODAY = '2026-11-02';
 
@@ -211,6 +211,17 @@ describe('the page', () => {
     const tb = (d: number) => buildFinanceTodo(facts({ trialBalanceDiffSen: d }), FINANCE).checklist.items.find((c) => c.key === 'trial-balance');
     expect(tb(0)).toMatchObject({ value: '0.00', state: 'ok', detail: 'Debits equal credits' });
     expect(tb(-1_250)).toMatchObject({ value: '12.50', state: 'late', detail: 'Debits and credits differ' });
+  });
+
+  it('a voucher counts once in done today, however many of its steps were today (walk W5-42)', () => {
+    const today = (at: unknown) => String(at ?? '').startsWith(TODAY);
+    const clock = (at: unknown) => String(at).slice(11, 16);
+    const pv = { id: 'pv-1', pvNumber: 'TC-PV-2611-001', payee: 'Kian', checkedAt: `${TODAY}T09:05`, approvedAt: `${TODAY}T10:00`, postedAt: `${TODAY}T11:40` };
+    expect(voucherDone(pv, today, clock)).toEqual({ key: 'pv:pv-1', text: 'Checked, approved and posted Kian', ref: 'TC-PV-2611-001', at: '11:40' });
+    expect(voucherDone({ ...pv, checkedAt: '2026-11-01T17:00' }, today, clock)?.text).toBe('Approved and posted Kian');
+    expect(voucherDone({ ...pv, approvedAt: null, postedAt: null }, today, clock)).toMatchObject({ text: 'Checked Kian', at: '09:05' });
+    expect(voucherDone({ ...pv, checkedAt: null, approvedAt: null, postedAt: '2026-11-01T17:00' }, today, clock)).toBeNull();
+    expect(voucherDone({ ...pv, payee: null }, today, clock)?.text).toBe('Checked, approved and posted voucher');
   });
 
   it('done today is newest first, and a failed read is carried to the page', () => {
