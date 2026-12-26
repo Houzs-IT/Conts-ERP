@@ -13,7 +13,7 @@ import { useToast } from '../components/Toast';
 import { StaleBanner, TableSkeleton } from '../components/DataState';
 import { DataTable, type Column } from '../components/DataTable';
 import { useApi } from '../lib/useApi';
-import { channelCard, failureBanner, firstPaintReady } from '../lib/dashboardPaint';
+import { channelCard, failureBanner, FIRST_PAINT_WAIT_MS, firstPaintReady } from '../lib/dashboardPaint';
 import { useCrew } from '../lib/useCrew';
 import { useSession } from '../lib/session';
 import { api, ApiFailure, notifyFailure } from '../lib/api';
@@ -395,6 +395,7 @@ export default function DashboardPage() {
   const answered = firstPaintReady(seesPortfolio ? [kpi, trend, today, exc, portfolio, channels] : [kpi, trend, today, exc]);
   const [painted, setPainted] = useState(answered);
   useEffect(() => { if (answered) setPainted(true); }, [answered]);
+  useEffect(() => { const t = setTimeout(() => setPainted(true), FIRST_PAINT_WAIT_MS); return () => clearTimeout(t); }, []);
   const ready = painted || answered;
   const tp = ready ? trendRead : EMPTY_TREND;
   const money = (sen: number) => tp === EMPTY_TREND ? '—' : rm(sen);

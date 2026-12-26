@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { firstPaintReady, channelCard, failureBanner } = await import('./dashboardPaint.ts');
+const { firstPaintReady, FIRST_PAINT_WAIT_MS, channelCard, failureBanner } = await import('./dashboardPaint.ts');
 
 const waiting = { data: null, loading: true, error: null };
 const answered = (data = {}) => ({ data, loading: false, error: null });
@@ -18,6 +18,11 @@ test('the page waits for every first read, then paints once', () => {
   assert.equal(firstPaintReady([{ data: {}, loading: true, error: null }]), true);
   // A read the person is not given (path null) is not loading.
   assert.equal(firstPaintReady([{ data: null, loading: false, error: null }]), true);
+});
+
+test('one slow read holds the page back only briefly', () => {
+  // Past this wait the groups that answered paint; the read still out keeps its own skeleton (DashboardPage).
+  assert.ok(FIRST_PAINT_WAIT_MS > 0 && FIRST_PAINT_WAIT_MS <= 2000);
 });
 
 test('the channel card says nothing before the first answer, and never "none" for a failed read', () => {

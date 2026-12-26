@@ -8,6 +8,10 @@ export function firstPaintReady(reads: readonly Read[]): boolean {
   return reads.every(r => r.data !== null || r.error !== null || !r.loading);
 }
 
+/** The longest the Dashboard holds its groups back for that one paint. Past it, the groups that have answered paint and a
+ *  read still out keeps its own skeleton, so one slow read never holds the whole page. */
+export const FIRST_PAINT_WAIT_MS = 1500;
+
 /** What "Where reservations come from" shows (walk W7-7): nothing is said before the first answer, a failed read says
  *  so, a person the server does not give channel money says that, and an empty month says it has no reservations. */
 export type ChannelCard = 'waiting' | 'failed' | 'restricted' | 'empty' | 'rows';
