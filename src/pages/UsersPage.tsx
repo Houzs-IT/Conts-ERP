@@ -33,6 +33,7 @@ import { deliveryToast } from '../lib/emailDelivery';
 import Icon from '../components/Icon';
 import { hasRealEmail } from '../lib/pin';
 import { isFieldRole } from '../lib/fieldRoles';
+import { ACCOUNT_STATE, accountState, neverSignedIn } from '../lib/accountState';
 
 /* ------------------------------------------------------------------ *
  * Users and roles — three tabs (routes.json → SYSTEM → UsersPage):
@@ -96,19 +97,9 @@ const FALLBACK: Payload = {
   ],
 };
 
-/** An account that was invited and never signed in: the invitation can be sent again or cancelled. */
-const neverSignedIn = (u: Row): boolean => u.mustChangePassword && !u.lastLoginAt;
-
-/** Invited but never signed in is a distinct state from active — an account on
- *  a temporary password is a security item, not a neutral one. Owners are portal
- *  users, never part of the staff account states. */
-function status(u: Row): { label: string; tone: Tone } {
-  if (!u.isActive) return { label: 'Inactive', tone: 'neutral' };
-  if (u.isLocked) return { label: 'Locked', tone: 'critical' };
-  if (u.role === 'owner') return neverSignedIn(u) ? { label: 'Has not signed in yet', tone: 'warning' } : { label: 'Portal only', tone: 'neutral' };
-  if (u.mustChangePassword && !u.lastLoginAt) return { label: 'Invited', tone: 'warning' };
-  return { label: 'Active', tone: 'success' };
-}
+/** The account's state (src/lib/accountState.ts), the same rule System health counts by. An account invited and never
+ *  signed in (neverSignedIn) can have its invitation sent again or cancelled. */
+const status = (u: Row): { label: string; tone: Tone } => ACCOUNT_STATE[accountState(u)];
 
 const isFieldLogin = (u: Pick<Row, 'role'>): boolean => isFieldRole(u.role);
 // A locked invitee still counts: they need the invitation, and sending it again unlocks them. Owners are not staff invitees.

@@ -28,8 +28,13 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     : [];
   const extraOf = new Map<string, { positionId: string; departmentId: string }[]>();
   for (const r of extraRows) extraOf.set(r.user_id, [...(extraOf.get(r.user_id) ?? []), { positionId: r.position_id, departmentId: r.department_id }]);
+  // The position and department by their ids, as Permissions files people (walk W8-22: a person whose position text was
+  // empty read "No position" here and "Sales Executive" there). The text columns, kept for the engine's pickers, only
+  // fill in for an account placed before the managed list.
+  const placeName = (table: 'positions' | 'departments', idColumn: string, text: string) =>
+    `${job ? 'COALESCE(' : '('}(SELECT x.name FROM ${table} x WHERE x.id = users.${idColumn})${job ? `, users."${text}"` : ''}) AS "${text}"`;
   const rows = await all<any>(env, `
-    SELECT id, full_name, email, phone, ${emp ? 'employee_id' : 'NULL AS employee_id'}, ${job ? 'department, position' : 'NULL AS department, NULL AS position'}, ${side ? 'side' : "'both' AS side"}, role, department_id, position_id, manager_id, is_active, must_change_password, last_login_at, locale, created_at,
+    SELECT id, full_name, email, phone, ${emp ? 'employee_id' : 'NULL AS employee_id'}, ${placeName('departments', 'department_id', 'department')}, ${placeName('positions', 'position_id', 'position')}, ${side ? 'side' : "'both' AS side"}, role, department_id, position_id, manager_id, is_active, must_change_password, last_login_at, locale, created_at,
       COALESCE(locked_until::timestamptz > now(), false) AS is_locked, ${totp ? 'totp_enabled_at IS NOT NULL' : 'false'} AS two_step,
       (SELECT max(a.occurred_at) FROM audit_log a WHERE a.entity_table = 'users' AND a.entity_id = users.id
          AND a.action IN ('user.invite', 'user.resend_invite')) AS last_invited_at

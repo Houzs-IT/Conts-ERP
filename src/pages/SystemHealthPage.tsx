@@ -10,13 +10,14 @@ import { DataTable, type Column } from '../components/DataTable';
 import { cx } from '../lib/design-tokens';
 import { BUILD_ID } from '../lib/buildId';
 import { StatRow, StatTile, Segmented } from '../components/Metric';
+import { SLOW_MS, VERY_SLOW_MS, fmtMs, healthBand, needsAttention, notSetUp, notSetUpLine } from '../lib/healthBand';
 
 // System Health, laid out like the Hookka /admin/health page so the two can be moved between systems:
 // a status banner, a grid of stat cards fed by one live payload, then the audit feed with its range and
 // "sensitive only" switches. The audit feed is also the system's audit trail: a row opens to its before/after. `db`, `r2` and `counts` are the shared core; `checks` are this system's own.
 
 type Status = 'ok' | 'warning' | 'critical' | 'off';
-interface Check { key: string; label: string; value: string; status: Status; summary: string; detail?: string; link?: { label: string; path: string } }
+interface Check { key: string; label: string; value: string; status: Status; summary: string; detail?: string; link?: { label: string; path: string }; notSetUp?: boolean }
 interface LivePayload {
   ok: boolean; time: string;
   db: { ok: boolean; latency_ms: number; error?: string };
@@ -31,10 +32,7 @@ interface AuditFeed { total: number; data: AuditRow[]; summary: { byAction: { ac
 
 type Range = '24h' | '7d' | '30d' | '90d';
 const RANGES: Range[] = ['24h', '7d', '30d', '90d'];
-// A warm database ping is well under a second; a pooled connection that went cold takes several.
-const SLOW_MS = 2500, VERY_SLOW_MS = 6000;
 const REFRESH_MS = 60_000;
-const fmtMs = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`);
 const words = (s: string) => s.replace(/[._]/g, ' ');
 
 type CardTone = 'neutral' | 'warning' | 'critical';
@@ -132,20 +130,14 @@ export default function SystemHealthPage() {
   const d = live.data;
   const banner = useMemo<{ tone: BannerTone; label: string; detail: string }>(() => {
     if (!d) return live.error ? { tone: 'red', label: 'The health check itself could not run', detail: live.error } : { tone: 'loading', label: 'Checking…', detail: '' };
-    const detail = `DB ${fmtMs(d.db.latency_ms)} · Storage ${d.r2.bound ? fmtMs(d.r2.latency_ms) : '—'} · ${count(d.counts.users_active)} active users`;
-    if (!d.db.ok) return { tone: 'red', label: 'Database unreachable', detail: d.db.error || detail };
-    if (d.db.latency_ms >= VERY_SLOW_MS) return { tone: 'red', label: `Database very slow (${fmtMs(d.db.latency_ms)})`, detail };
-    const down = [d.r2.bound && !d.r2.ok ? 'File storage' : '', ...d.checks.filter(c => c.status === 'critical').map(c => c.label)].filter(Boolean);
-    if (down.length) return { tone: 'red', label: `${down.join(' + ')} not working`, detail: d.checks.find(c => c.status === 'critical')?.detail ?? detail };
-    const warn = d.checks.filter(c => c.status === 'warning').map(c => c.label);
-    if (d.db.latency_ms >= SLOW_MS) return { tone: 'amber', label: 'Investigate: database connection warming up', detail };
-    if (warn.length) return { tone: 'amber', label: `Needs attention: ${warn.join(', ')}`, detail };
-    return { tone: 'green', label: 'All systems normal', detail };
+    return healthBand(d);
   }, [d, live.error]);
 
   const rows = feed.data?.data ?? [];
   const open = rows.find(r => r.id === openRow) ?? null;
-  const attention = d?.checks.filter(c => c.detail && (c.status === 'warning' || c.status === 'critical' || c.status === 'off')) ?? [];
+  // The same checks the band names (src/lib/healthBand.ts); integrations never set up have their own neutral line.
+  const attention = d ? needsAttention(d.checks) : [];
+  const unset = d ? notSetUp(d.checks) : [];
 
   return (
     <>
@@ -154,6 +146,9 @@ export default function SystemHealthPage() {
         actions={<Button size="sm" variant="secondary" icon={<Icon name="RefreshCw" size="sm" />} loading={live.loading && !!d} onClick={() => { reloadLive(); reloadFeed(); }}>Refresh</Button>} />
 
       <HealthBanner tone={banner.tone} label={banner.label} detail={banner.detail} />
+      {d && unset.length > 0 && (
+        <p className="m-0 text-meta text-muted-ink" title={unset.map(c => `${c.label}: ${c.detail ?? c.summary}`).join('\n')}>{notSetUpLine(d.checks)}</p>
+      )}
 
       {live.loading && !d && <div className={panel}><TableSkeleton rows={4} cols={4} /></div>}
 
@@ -165,7 +160,7 @@ export default function SystemHealthPage() {
             <Tile label="File storage" value={d.r2.bound ? fmtMs(d.r2.latency_ms) : '—'} hint={d.r2.bound ? (d.r2.ok ? 'Reachable' : 'Unreachable') : 'Not connected'}
               tone={d.r2.bound && !d.r2.ok ? 'critical' : undefined} />
             <Tile label="Active users" value={count(d.counts.users_active)}
-              hint={`${count(d.counts.users_invited)} invited · ${count(d.counts.users_disabled)} disabled${d.counts.users_locked ? ` · ${count(d.counts.users_locked)} locked` : ''}`}
+              hint={`${count(d.counts.users_invited)} invited · ${count(d.counts.users_disabled)} switched off${d.counts.users_locked ? ` · ${count(d.counts.users_locked)} locked` : ''}`}
               hintTone={d.counts.users_locked ? 'warning' : undefined} onClick={() => navigate('/system/users')} />
             <Tile label="History 24h" value={count(d.counts.audit_24h)} hint={`${count(d.counts.audit_7d)} in 7d · ${count(d.counts.sensitive_24h)} sensitive today`} />
             {d.checks.map(c => (
@@ -181,7 +176,7 @@ export default function SystemHealthPage() {
                 {attention.map(c => (
                   <div key={c.key} className="flex items-start gap-3 text-copy flex-wrap">
                     <span className="w-[170px] flex-none font-semibold" style={{ color: INK[CHECK_TONE[c.status]] }}>{c.label}</span>
-                    <span className="flex-1 min-w-[240px] text-ink-2">{c.detail}</span>
+                    <span className="flex-1 min-w-[240px] text-ink-2">{c.detail ?? c.summary}</span>
                     {c.link && <Button size="sm" variant="tertiary" onClick={() => navigate(c.link!.path)}>{c.link.label}</Button>}
                   </div>
                 ))}
