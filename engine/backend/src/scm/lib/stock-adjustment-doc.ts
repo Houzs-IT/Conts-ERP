@@ -98,6 +98,17 @@ export function parseAdjustmentLines(raw: unknown[]): LinesParse {
   return { ok: true, lines };
 }
 
+/** The refusal for codes that are not SKUs (experience walk W4-18: "ACC-HKA-LONG", the SKU is ACC-HKA-LONGPILLOW, took a
+    piece of stock no screen shows). Owner decision C6: only a catalogued SKU goes on a document. */
+export function notASkuRefusal(codes: readonly string[]): { error: 'unknown_item_code'; message: string; unknown: string[] } {
+  const named = codes.length === 1 ? codes[0] : `${codes.slice(0, -1).join(', ')} and ${codes[codes.length - 1]}`;
+  return {
+    error: 'unknown_item_code',
+    message: codes.length === 1 ? `${named} is not a SKU. Pick one from the list.` : `${named} are not SKUs. Pick them from the list.`,
+    unknown: [...codes],
+  };
+}
+
 export type BucketRow = { item_code: string; variant_key: string | null; batch_no: string | null; qty: number };
 export type Bucket = { item_code: string; variant_key: string; batch_no: string | null };
 

@@ -19,6 +19,8 @@ import type { Env, Variables } from '../env';
 function makeSb() {
   return Object.assign(
     fakeSb({
+      // Only a SKU takes stock (inventoryAdjustmentUnknownSku.test.ts): both codes are in the catalogue.
+      mfg_products: [{ code: 'CH-1', company_id: 1, status: 'ACTIVE' }, { code: 'CH-2', company_id: 1, status: 'ACTIVE' }],
       warehouses: [{ id: 'wh-1', code: 'KL', company_id: 1 }],
       stock_adjustments: [
         { id: 'sa-1', adjustment_no: 'TC-SA-2610-001', warehouse_id: 'wh-1', notes: null, company_id: 1,
