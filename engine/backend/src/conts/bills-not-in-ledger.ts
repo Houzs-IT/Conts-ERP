@@ -9,8 +9,10 @@
 import { chunkIn, paginateAll } from '../scm/lib/paginate-all';
 import { toMyrSen } from '../scm/lib/fx';
 
+/* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client and its rows, untyped throughout the acc layer */
 type Row = Record<string, any>;
 type Db = { from: (table: string) => any };
+/* eslint-enable @typescript-eslint/no-explicit-any */
 type Fail = { ok: false; reason: string };
 
 export type BillKind = 'PI' | 'API';
@@ -46,7 +48,7 @@ export async function journalledBills(sb: Db, companyId: number, docs: Array<{ k
       sb.from('journal_entries').select('id, source_doc_no').eq('company_id', companyId).eq('source_type', kind)
         .eq('posted', true).eq('reversed', false).in('source_doc_no', batch).order('id').range(from, to));
     if (error) return { ok: false, reason: `journal_entries: ${error.message}` };
-    for (const j of data ?? []) if (j.source_doc_no) has.add(key(kind, String(j.source_doc_no)));
+    for (const j of data) if (j.source_doc_no) has.add(key(kind, String(j.source_doc_no)));
   }
   return { ok: true, has };
 }
