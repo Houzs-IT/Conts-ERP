@@ -3,6 +3,7 @@ import {
   deriveProductCostFromSuppliers,
   resolveProductCostAnchor,
   comparableCostSen,
+  mainSupplierIdOf,
   type DeriveResult,
   type SupplierBindingCost,
 } from './derive-product-cost-from-suppliers';
@@ -310,5 +311,29 @@ describe('comparableCostSen — the History supplier-price direction scalar', ()
     const before = comparableCostSen('ACCESSORY', { unit_price_sen: 1500, price_matrix: null });
     const after = comparableCostSen('ACCESSORY', { unit_price_sen: 1800, price_matrix: null });
     expect(after).toBeGreaterThan(before);
+  });
+});
+
+/* Experience walk W3-8: a customer-supplied SKU (main supplier CUSTOMER) whose cost is 0 by design showed a red
+   "Missing price · binding gap". Like a service item, it is its own state, never "empty". */
+describe('resolveProductCostAnchor — a customer-supplied SKU', () => {
+  it('is "customer" with cost 0, whatever its bindings carry, never a gap', () => {
+    for (const bindings of [[], [b({ supplier_id: 'cust', is_main_supplier: true, unit_price_sen: null })], [b({ supplier_id: 'cust', unit_price_sen: 0 })]]) {
+      const r = resolveProductCostAnchor('OTHERS', bindings, { customerSupplied: true });
+      expect(r.state).toBe('customer');
+      expect(r.reason).toBeNull();
+      expect(r.costSen).toBe(0);
+      expect(r.anchorSupplierId).toBeNull();
+    }
+  });
+
+  it('the same SKU not customer-supplied is still a gap', () => {
+    expect(resolveProductCostAnchor('OTHERS', [b({ supplier_id: 'cust', unit_price_sen: null })]).state).toBe('empty');
+  });
+
+  it('the main supplier is the one marked main, else the first binding', () => {
+    expect(mainSupplierIdOf([b({ supplier_id: 'a' }), b({ supplier_id: 'cust', is_main_supplier: true })])).toBe('cust');
+    expect(mainSupplierIdOf([b({ supplier_id: 'a' }), b({ supplier_id: 'cust' })])).toBe('a');
+    expect(mainSupplierIdOf([])).toBeNull();
   });
 });

@@ -27,4 +27,10 @@ describe('costMarker', () => {
     const none = render(<>{costMarker(undefined)}</>);
     expect(none.container.textContent).toBe('');
   });
+
+  it('customer-supplied (cost 0 by design) -> no Gap chip, no marker', () => {
+    const { container } = render(<>{costMarker('customer')}</>);
+    expect(container.textContent).toBe('');
+    expect(container.querySelector('[title]')).toBeNull();
+  });
 });
