@@ -321,6 +321,12 @@ describe("Beta project workspace", () => {
     expect(within(dlg).getByText("After · 0")).toBeTruthy();
   });
 
+  /* Experience walk W2-25: "+ Report a problem" on the Defects queue lands here with ?report=1. */
+  it("opens the report form at once when the Defects queue sent the person to report a problem", async () => {
+    open("/renovation/projects/7?tab=defects&report=1");
+    expect(await screen.findByRole("form", { name: "Report a problem" })).toBeTruthy();
+  });
+
   it("asks for the area from the project's areas, with Other for one typed by hand", async () => {
     open("/renovation/projects/7?tab=defects");
     fireEvent.click(await screen.findByRole("button", { name: /Report a problem/ }));
