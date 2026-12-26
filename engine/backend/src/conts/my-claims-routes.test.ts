@@ -423,7 +423,7 @@ describe('payment requests', () => {
     // A second asker's request, paid on the same voucher by one of its lines, with a paper of its own.
     sb.tables.payment_requests.push({ ...sb.tables.payment_requests[0], id: 'REQ-B', request_no: 'PRQ-2612-099', requester_user_id: 'u-someone-else' });
     sb.tables.payment_request_files.push({ id: 'PRF-B', request_id: 'REQ-B', r2_key: 'requests/b.pdf', file_name: 'their-bill.pdf', mime: 'application/pdf' });
-    const ownPaper = sb.tables.payment_request_files.find((f: { request_id: string }) => f.request_id === made.id) as { file_name: string; mime: string };
+    const ownPaper = sb.tables.payment_request_files.find((f) => f.request_id === made.id) as { file_name: string; mime: string };
     sb.tables.payment_vouchers.push({ id: 'PV1', company_id: CO, pv_number: 'TC-PV-2612-001', status: 'POSTED', payment_request_id: made.id, submitted_at: null });
     sb.tables.payment_voucher_lines = [
       { id: 'L1', pv_id: 'PV1', company_id: CO, payment_request_id: made.id, staff_receipt_id: null, amount_sen: 100 },
