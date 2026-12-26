@@ -227,9 +227,11 @@ const VariantSelect = ({
 // rules of hooks forbid a variable-length loop of hook calls, so each repeated
 // row has to be its own component.
 function AdjustmentLineRow({
-  line, warehouseId, allSkus, maint, specialsPools, setLine, removeLine, canRemove, reportState, canEnterCost, notSku,
+  line, warehouseId, allSkus, maint, specialsPools, setLine, removeLine, canRemove, reportState, canEnterCost, notSku, saved = false,
 }: {
   line: LineDraft;
+  /** The adjustment was just saved: the form stays on screen, read-only. */
+  saved?: boolean;
   /** The typed code is not a SKU: said under the box once the person leaves it. */
   notSku: boolean;
   warehouseId: string;
@@ -283,9 +285,18 @@ function AdjustmentLineRow({
     return row.qty ?? 0;
   }, [warehouseId, line.itemCode, breakdown.data, breakdown.isLoading]);
 
+  // Saved: the preview keeps the balance it was saved against. The refreshed balance already holds this line, and
+  // "1 + 1 = 2" read as if the line were to be added again (walk W4-19).
+  const [savedAgainst, setSavedAgainst] = useState<{ balance: number | null } | null>(null);
+  useEffect(() => {
+    if (saved && !savedAgainst) setSavedAgainst({ balance: currentBalance });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- captured once, at the save; later reads must not move it.
+  }, [saved]);
+  const shownBalance = savedAgainst ? savedAgainst.balance : currentBalance;
+
   // qty is already signed, so the resulting balance is a straight add — less
   // what this line already moved when it was saved (0 on a new line).
-  const resultingBalance: number | null = currentBalance == null ? null : currentBalance + line.qty - line.origQty;
+  const resultingBalance: number | null = shownBalance == null ? null : shownBalance + line.qty - line.origQty;
   const willGoNegative = resultingBalance != null && resultingBalance < 0;
   // DECREASE gate — when there are open lots, the operator must say which one
   // the stock comes out of (so the right variant/batch is reduced). Mirrors the
@@ -492,19 +503,19 @@ function AdjustmentLineRow({
               flexWrap: 'wrap',
             }}>
               <span>
-                Current balance:{' '}
+                {savedAgainst ? 'Balance before' : 'Current balance'}:{' '}
                 <strong style={{ color: 'var(--c-ink)', fontFamily: 'var(--font-mono)' }}>
-                  {breakdown.isLoading ? '…' : (currentBalance ?? 0).toLocaleString('en-MY')} PCS
+                  {breakdown.isLoading && !savedAgainst ? '…' : (shownBalance ?? 0).toLocaleString('en-MY')} PCS
                 </strong>
               </span>
               {resultingBalance != null && line.qty !== 0 && (
                 <span>
-                  Resulting balance:{' '}
+                  {savedAgainst ? 'Balance after' : 'Resulting balance'}:{' '}
                   <strong style={{
                     color: willGoNegative ? 'var(--c-festive-b, #B8331F)' : 'var(--c-ink)',
                     fontFamily: 'var(--font-mono)',
                   }}>
-                    {(currentBalance ?? 0).toLocaleString('en-MY')}
+                    {(shownBalance ?? 0).toLocaleString('en-MY')}
                     {line.origQty !== 0 && <>{' '}{line.origQty > 0 ? '−' : '+'}{' '}{Math.abs(line.origQty).toLocaleString('en-MY')} saved</>}
                     {' '}{line.qty >= 0 ? '+' : '−'}{' '}{magnitude.toLocaleString('en-MY')}
                     {' = '}{resultingBalance.toLocaleString('en-MY')} PCS
@@ -961,6 +972,7 @@ const StockAdjustmentForm = ({ onStartNew, existing }: { onStartNew: () => void;
                   canRemove={lines.length > 1}
                   reportState={reportState}
                   canEnterCost={canEnterCost}
+                  saved={Boolean(saved)}
                   notSku={isNotASku(ln, skuCodes)}
                 />
               ))}

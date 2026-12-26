@@ -204,7 +204,17 @@ describe('RenovationNewSku', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Kitchen' } });
     fireEvent.click(screen.getByText('Create SKU'));
     expect(h.create).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert').textContent).toMatch(/sub-category/);
+    expect(screen.getByRole('alert').textContent).toBe('Fill in Sub-category.');
+  });
+  test('names every missing field at once, marks each, and the sentence follows what is typed (walk W3-11)', () => {
+    wrap(<RenovationNewSku initialGroup="WORKS" initialSub={null} onClose={() => {}} onCreated={() => {}} />);
+    fireEvent.click(screen.getByText('Create SKU'));
+    expect(h.create).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toBe('Fill in 3 fields: Code, Name and Trade.');
+    for (const label of ['Code', 'Name', 'Trade *']) expect(screen.getByLabelText(label).getAttribute('aria-invalid')).toBe('true');
+    fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'EL-PT' } });
+    expect(screen.getByRole('alert').textContent).toBe('Fill in 2 fields: Name and Trade.');
+    expect(screen.getByLabelText('Code').getAttribute('aria-invalid')).toBeNull();
   });
 });
 

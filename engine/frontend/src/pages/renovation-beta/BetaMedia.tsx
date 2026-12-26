@@ -360,7 +360,7 @@ export function MediaPicker({ files, onChange, label = "Photos or videos", requi
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
       <label style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 2, minHeight: 64, padding: 8, border: `1.5px dashed ${BETA.dash}`, borderRadius: MEDIA_RADIUS, textAlign: "center", cursor: "pointer", fontWeight: 600, fontSize: 14 }}>
-        {label}{required ? "" : " (optional)"}
+        {label}{required ? " (required)" : " (optional)"}
         <span style={{ fontSize: 12, fontWeight: 400, color: BETA.muted }}>{files.length ? `${files.length} picked · tap to add more` : "Tap to take or choose several"}</span>
         <span style={{ fontSize: 11, fontWeight: 400, color: BETA.muted }}>{MEDIA_LIMIT_TEXT}</span>
         <input type="file" multiple accept={MEDIA_ACCEPT} className="sr" aria-label={label} onChange={(e) => { add(e.target.files); e.target.value = ""; }} />

@@ -3,7 +3,7 @@
    cost on the supplier binding, so none are asked here. A photo-group SKU is
    created INACTIVE and the drawer says it needs a photo; Works / Service SKUs are
    active at once. */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { Button } from '../../../components/Button';
 import { useNotify } from '../../../vendor/scm/components/NotifyDialog';
@@ -12,6 +12,7 @@ import { genericSkus, type CatalogGroup } from '../../../vendor/shared/renovatio
 import { useRenovationCatalog } from '../../../vendor/scm/lib/renovation-catalog-queries';
 import { CatalogCategoryPicker } from './CatalogCategoryPicker';
 import { UomSelect } from './UomSelect';
+import { MISSING_FIELD_STYLE, missingFieldsMessage, scrollToFirstMissing } from '../../../lib/missingFields';
 import styles from '../Products.module.css';
 
 const defaultUom = (sub: string | null) => genericSkus().find((g) => g.sub === sub)?.uom ?? 'UNIT';
@@ -42,12 +43,21 @@ export function RenovationNewSku({
   const pickable = catalog.pickableUoms(null);
   const unit = pickable.some((u) => u.code === uom) ? uom : 'UNIT';
   const [error, setError] = useState<string | null>(null);
+  /* Every missing field at once, marked at the field, and the sentence follows what is typed (walk W3-11: one message at
+     a time at the bottom, still there after the code was filled). */
+  const [tried, setTried] = useState(false);
+  const needsSub = catalog.pickable(group).length > 0;
+  const lacking = [!code.trim() && 'Code', !name.trim() && 'Name', needsSub && !sub && (group === 'WORKS' ? 'Trade' : 'Sub-category')];
+  const lackingMessage = tried ? missingFieldsMessage(lacking) : null;
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => { if (attempt) scrollToFirstMissing(bodyRef.current); }, [attempt]);
+  const markIf = (bad: boolean) => (tried && bad ? { 'aria-invalid': true as const, style: MISSING_FIELD_STYLE } : {});
 
   const submit = () => {
     setError(null);
-    if (!code.trim()) return setError('Code is required.');
-    if (!name.trim()) return setError('Name is required.');
-    if (!sub && catalog.pickable(group).length > 0) return setError(group === 'WORKS' ? 'Choose the trade.' : 'Choose the sub-category.');
+    setTried(true);
+    if (missingFieldsMessage(lacking)) { setAttempt((n) => n + 1); return; }
     create.mutate(
       {
         code: code.trim(),
@@ -75,20 +85,21 @@ export function RenovationNewSku({
           <h2 className={styles.drawerTitle}>New SKU</h2>
           <button type="button" aria-label="Close" className={styles.iconBtn} onClick={onClose}><X size={16} strokeWidth={1.75} /></button>
         </header>
-        <div className={styles.drawerBody}>
+        <div ref={bodyRef} className={styles.drawerBody}>
           <div className={styles.formGrid}>
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Code *</span>
-              <input aria-label="Code" className={styles.fieldInput} value={code} onChange={(e) => setCode(e.target.value)} />
+              <input aria-label="Code" className={styles.fieldInput} value={code} onChange={(e) => { setCode(e.target.value); setError(null); }} {...markIf(!code.trim())} />
             </label>
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Name *</span>
-              <input aria-label="Name" className={styles.fieldInput} value={name} onChange={(e) => setName(e.target.value)} />
+              <input aria-label="Name" className={styles.fieldInput} value={name} onChange={(e) => { setName(e.target.value); setError(null); }} {...markIf(!name.trim())} />
             </label>
             <CatalogCategoryPicker
               idPrefix="new-sku"
               group={group}
               sub={sub}
+              subMissing={tried && needsSub && !sub}
               onChange={(n) => {
                 setGroup(n.group);
                 setSub(n.sub);
@@ -112,7 +123,7 @@ export function RenovationNewSku({
               <input aria-label="Description" className={styles.fieldInput} value={description} onChange={(e) => setDescription(e.target.value)} />
             </label>
           </div>
-          {error && <p role="alert" className="mt-3 text-[12px] text-red-700">{error}</p>}
+          {(lackingMessage ?? error) && <p role="alert" className="mt-3 text-[12px] text-red-700">{lackingMessage ?? error}</p>}
         </div>
         <footer className={styles.drawerFooter}>
           <Button variant="secondary" onClick={onClose}>Cancel</Button>

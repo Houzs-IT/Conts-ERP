@@ -145,6 +145,16 @@ describe("one Sales Order page", () => {
     expect(screen.getByTestId("card-new")).toBeTruthy();
   });
 
+  /* Walk W1-23: adding a line flashed "Can't save - 1 to fix" at once and pushed Save onto a second row. */
+  it("a line just added does not show Can't save until Save is pressed; Save then names it", () => {
+    mount();
+    fireEvent.click(button(/^add line$/i));
+    expect(screen.getByTestId("card-new")).toBeTruthy();
+    expect(screen.queryByText(/Can't save/)).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: /^save$/i })[0]);
+    expect(screen.getByText(/Can't save — 1 to fix/)).toBeTruthy();
+  });
+
   it("the save check judges the typed customer name, not the blank saved one", async () => {
     localStorage.setItem("auth:token", "test-token");
     mount(`/scm/sales-orders/${DOC}?edit=1`, { ...header, debtor_name: "" });

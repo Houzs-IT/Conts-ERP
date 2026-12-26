@@ -26,6 +26,8 @@ const DOC: StockAdjustmentDoc = {
 };
 
 let failNextUpdate: Error | null = null;
+/* What the stock read answers for a SKU; a test moves it to stand for the refresh after a save. */
+let balanceNow = 0;
 let currentDoc: StockAdjustmentDoc = DOC;
 const updateCalls: Array<{ notes?: string | null; expectedUpdatedAt?: string; lines?: Array<{ itemCode: string; qty: number; variantKey?: string | null }> }> = [];
 vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 1 }, can: () => false }) }));
@@ -36,7 +38,7 @@ vi.mock('../../vendor/scm/lib/stock-queries', async (importOriginal) => ({
   // The bucket the -3 came out of is EMPTY now: nothing open to take from.
   useInventoryBuckets: () => ({ data: [], isLoading: false }),
   useInventoryProductBreakdown: (itemCode: string | null) => ({
-    data: { balances: itemCode ? [{ warehouse_id: 'w1', item_code: itemCode, qty: 0 }] : [] },
+    data: { balances: itemCode ? [{ warehouse_id: 'w1', item_code: itemCode, qty: balanceNow }] : [] },
     isLoading: false,
   }),
   useStockAdjustment: () => ({ isPending: false, mutateAsync: async () => ({ id: 'x', adjustmentNo: 'x' }) }),
@@ -82,6 +84,7 @@ import { StockAdjustmentEdit } from './StockAdjustmentNew';
 
 afterEach(() => {
   currentDoc = DOC;
+  balanceNow = 0;
   updateCalls.length = 0;
   notify.mockClear();
   localStorage.clear();
@@ -167,5 +170,42 @@ describe('Stock adjustment is a document (BUG-66)', () => {
     expect(arg.body).toContain('"CH-1"');
     // Nothing sent: the server never sees a body that silently leaves CH-1 out.
     expect(updateCalls).toHaveLength(0);
+  });
+});
+
+describe('the saved adjustment says what was saved (walk W4-19)', () => {
+  test('a found line shows the unit cost it was entered at, and the way out reads Back to list', () => {
+    currentDoc = { ...DOC, lines: DOC.lines.map((l) => (l.qty > 0 ? { ...l, unit_cost_sen: 500 } : l)) };
+    draw('/scm/stock-adjustments/sa-1');
+    expect(screen.getByText('RM 5.00 each')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Back to list/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Close$/ })).toBeNull();
+  });
+
+  test('no cost given (a caller who does not see cost): nothing is shown in its place', () => {
+    draw('/scm/stock-adjustments/sa-1');
+    expect(screen.queryByText(/each$/)).toBeNull();
+  });
+
+  test('after Save the preview keeps the balance it was saved against, not the refreshed one', async () => {
+    const tree = (
+      <MemoryRouter initialEntries={['/scm/stock-adjustments/sa-1/edit']}>
+        <Routes><Route path="/scm/stock-adjustments/:id/edit" element={<StockAdjustmentEdit />} /></Routes>
+      </MemoryRouter>
+    );
+    const view = render(tree);
+    const qty = document.querySelector('tbody input[aria-label="Qty for CH-2"]') as HTMLInputElement;
+    fireEvent.focus(qty);
+    fireEvent.change(qty, { target: { value: '3' } });
+    // Before the save: 0 on hand, the 2 this line saved come off, the 3 go on.
+    expect(screen.getByText(/= 1 PCS/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Save Changes/ }));
+    await screen.findByRole('dialog');
+    // The read after the save already holds the line; read again, the preview must not add it a second time.
+    balanceNow = 3;
+    view.rerender(tree);
+    expect(screen.getAllByText(/Balance before/).length).toBe(2);
+    expect(screen.getByText(/= 1 PCS/)).toBeTruthy();
+    expect(screen.queryByText(/= 4 PCS/)).toBeNull();
   });
 });

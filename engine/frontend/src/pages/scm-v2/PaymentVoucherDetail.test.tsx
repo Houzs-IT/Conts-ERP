@@ -241,6 +241,21 @@ describe('a plain voucher: each line says what it is for', () => {
     }
   });
 
+  /* Walk W5-18: Edit offered every account as Paid From, then the save refused "1010 ... is not a bank / cash account". */
+  test('Edit offers only money accounts as Paid From, as the new voucher does', async () => {
+    shown.detail = MIXED;
+    try {
+      draw();
+      const paidFrom = await screen.findByLabelText(/Paid From/) as HTMLInputElement;
+      fireEvent.focus(paidFrom);
+      expect(screen.getByText('310-0020 · CASH AT BANK - HLBB')).toBeTruthy();
+      expect(screen.queryByText(/400-0000/)).toBeNull();
+      expect(screen.queryByText(/900-A002 · Advertisement/)).toBeNull();
+    } finally {
+      shown.detail = DETAIL;
+    }
+  });
+
   /* Review 2 Nov 2026: before this change a voucher's one project was stamped on every line, and a Rental line's unit
      was optional. Such a voucher opened and saved without touching its lines must send every line back as it was. */
   test('an older voucher with its project on every line saves every line unchanged; no unit or project is asked for', async () => {
