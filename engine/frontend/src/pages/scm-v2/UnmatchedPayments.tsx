@@ -207,7 +207,7 @@ export const UnmatchedPayments = () => {
       <FileText size={14} strokeWidth={1.75} /> PDF
     </Button>
   );
-  const chipClass = (active: boolean) => `whitespace-nowrap rounded px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider ${active
+  const chipClass = (active: boolean) => `whitespace-nowrap rounded px-3 py-1.5 text-[11px] font-semibold ${active
     ? 'bg-primary text-white shadow-sm' : 'text-ink-secondary hover:bg-primary-soft hover:text-primary'}`;
 
   return (

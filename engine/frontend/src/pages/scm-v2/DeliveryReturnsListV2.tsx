@@ -1550,9 +1550,9 @@ export function DeliveryReturnsListV2() {
             />
             <StatCard compact
               pending={statsPending} {...statsFail}
-              label="Pending"
+              label="Waiting for refund"
               value={stats.pendingCount.toLocaleString("en-MY")}
-              subtitle="Received · awaiting refund"
+              subtitle="Open or inspected, not refunded yet"
               tone="warning"
             />
             <StatCard compact

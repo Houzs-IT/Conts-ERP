@@ -145,14 +145,13 @@
   border-radius: var(--radius-pill);
 }
 
+/* Shows the status as written, in sentence case: forced capitals read as a raw code (experience walk, 26 Dec 2026). */
 .statusPill {
   display: inline-flex;
   align-items: center;
   font-family: var(--font-button);
   font-size: var(--fs-10);
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   padding: 2px 8px;
   border-radius: var(--radius-pill);
 }

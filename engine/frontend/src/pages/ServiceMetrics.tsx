@@ -67,12 +67,12 @@ function ncrLabel(k: string) {
 const DRILL_LABELS: Record<string, string> = {
   pending_review: "Pending Review — cases",
   aging: "Aging > 3 days — cases stuck in a stage",
-  breach_now: "SLA Breached now — open cases past deadline",
+  breach_now: "Past deadline now — open cases past their deadline",
   open_now: "Open — cases still in progress",
   total_period: "Total cases in period",
   closed_period: "Closed cases in period",
-  breach_period: "SLA Breached in period",
-  qa_passed: "QA Passed — manager-signed-off cases",
+  breach_period: "Past deadline in this period",
+  qa_passed: "Signed off by a manager — closed cases",
   opening_count: "Opening cases — all open",
   over_1_month: "Open ≥ 30 days",
   over_3_weeks: "Open 21–29 days",
@@ -223,7 +223,7 @@ export function ServiceMetrics() {
         <StatCard
           label="Review"
           value={s?.pending_review_count != null ? s.pending_review_count.toLocaleString() : "—"}
-          subtitle="Cases awaiting triage"
+          subtitle="Waiting for first review"
           tone={(s?.pending_review_count ?? 0) > 0 ? "warning" : "default"}
           onClick={() => setDrill({ metric: "pending_review" })}
         />
@@ -235,7 +235,7 @@ export function ServiceMetrics() {
           onClick={() => setDrill({ metric: "aging" })}
         />
         <StatCard
-          label="SLA Breached (now)"
+          label="Past deadline (now)"
           value={s?.breach_count != null ? s.breach_count.toLocaleString() : "—"}
           subtitle="Past deadline, not yet closed"
           tone={(s?.breach_count ?? 0) > 0 ? "error" : "default"}
@@ -261,7 +261,7 @@ export function ServiceMetrics() {
       <SectionHeader
         icon={<Gauge size={15} />}
         title="This period"
-        hint={`${PERIOD_LABEL[since]} · ${since}d window`}
+        hint={`${PERIOD_LABEL[since]}: the last ${since} days`}
       />
       <DashboardGrid cols={4}>
         <StatCard
@@ -278,7 +278,7 @@ export function ServiceMetrics() {
           onClick={() => setDrill({ metric: "closed_period" })}
         />
         <StatCard
-          label="SLA Breached"
+          label="Past deadline"
           value={h?.breached != null ? h.breached.toLocaleString() : "—"}
           subtitle="Open cases past deadline"
           tone={(h?.breached ?? 0) > 0 ? "error" : "default"}
@@ -293,9 +293,9 @@ export function ServiceMetrics() {
 
       <DashboardGrid cols={3}>
         <StatCard
-          label="QA Passed"
+          label="Signed off"
           value={h?.qa_passed != null ? h.qa_passed.toLocaleString() : "—"}
-          subtitle="Cases with manager sign-off"
+          subtitle="Closed cases a manager signed off"
           onClick={() => setDrill({ metric: "qa_passed" })}
         />
         <StatCard
@@ -310,9 +310,9 @@ export function ServiceMetrics() {
           subtitle="Created → closed"
         />
         <StatCard
-          label="Avg E2E Lead Time"
+          label="Average days, report to close"
           value={s?.avg_e2e_days != null ? `${s.avg_e2e_days.toFixed(1)}d` : "—"}
-          subtitle="Created → closed (all stages)"
+          subtitle="Across every stage"
         />
       </DashboardGrid>
 
@@ -451,7 +451,7 @@ export function ServiceMetrics() {
             },
             { key: "cases", label: "Cases", align: "right", width: "90px", getValue: (s) => s.total_cases, render: (s) => <span className="font-mono">{s.total_cases}</span> },
             { key: "closed", label: "Closed", align: "right", width: "90px", getValue: (s) => s.closed_cases, render: (s) => <span className="font-mono text-synced">{s.closed_cases}</span> },
-            { key: "breached", label: "Breached", align: "right", width: "100px", getValue: (s) => s.breached, render: (s) => <span className={cn("font-mono", s.breached > 0 ? "font-bold text-err" : "text-ink-muted")}>{s.breached}</span> },
+            { key: "breached", label: "Past deadline", align: "right", width: "100px", getValue: (s) => s.breached, render: (s) => <span className={cn("font-mono", s.breached > 0 ? "font-bold text-err" : "text-ink-muted")}>{s.breached}</span> },
             {
               key: "avg", label: "Avg Resolution", align: "right", width: "130px",
               getValue: (s) => s.avg_resolution_hours ?? -1,
@@ -792,11 +792,11 @@ function StageFunnel({ data }: { data: AssrSummaryV31["stage_funnel"] }) {
       {/* Summary strip — the takeaway before scanning rows. */}
       <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
         <span className="text-[11px] text-ink-muted">
-          <b className="text-[17px] font-bold text-ink">{totalOpen}</b> open in pipeline
+          <b className="text-[17px] font-bold text-ink">{totalOpen}</b> open
         </span>
         {totalBreached > 0 && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-err/10 px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-err">
-            {totalBreached} breached
+          <span className="inline-flex items-center gap-1 rounded-full bg-err/10 px-2 py-0.5 text-[10.5px] font-bold text-err">
+            {totalBreached} past deadline
           </span>
         )}
       </div>
@@ -875,7 +875,7 @@ function StageFunnel({ data }: { data: AssrSummaryV31["stage_funnel"] }) {
           <span className="inline-block h-2 w-2 rounded-sm bg-[#3f6b53]/75" /> On track
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="inline-block h-2 w-2 rounded-sm bg-err/75" /> SLA breached
+          <span className="inline-block h-2 w-2 rounded-sm bg-err/75" /> Past deadline
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="rounded-full bg-surface px-1 text-[8px] font-bold uppercase tracking-wider text-[#3f6b53] ring-1 ring-[#3f6b53]/40">

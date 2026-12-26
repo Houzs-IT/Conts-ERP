@@ -12,7 +12,7 @@
 import { todayMyt } from '../../vendor/scm/lib/dates';
 import { PO_ESTIMATE_DELIVERY_DATE_LABELS } from '../../vendor/scm/lib/po-line-export-columns';
 import { fmtSen, fmtDateOrDash } from '../../vendor/shared/format';
-import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
+import { statusLabel } from '../../vendor/scm/lib/status-pill';
 import { soRefOfStamp, type SoRefStamp } from '../../lib/so-ref-search';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -316,13 +316,14 @@ const MODULE_COLUMNS: Record<OutstandingModule, ColSpec[]> = {
   ],
 };
 
-const cellText = (spec: ColSpec, r: OutRow): string => {
+const cellText = (spec: ColSpec, r: OutRow, module: OutstandingModule): string => {
   const v = r[spec.key];
   if (spec.kind === 'money') return fmtRm(Number(v) || 0);
   if (spec.kind === 'qty')   return Number(v).toLocaleString();
   if (spec.kind === 'date')  return fmtDateOrDash(v ? String(v) : null);
-  /* A status reads as words ("Reno confirmed"), never the stored key. */
-  if (spec.key === 'status') return humaniseStatusKey(v == null ? null : String(v));
+  /* A status reads in the dictionary's words for that document (a sales order at RENO_CONFIRMED reads "Contract
+     confirmed", as on the sales order list), never the stored key (W5-40). The module values are the document types. */
+  if (spec.key === 'status') return statusLabel(module, v == null ? null : String(v));
   return String(v ?? '—');
 };
 
@@ -348,8 +349,8 @@ const ModuleTable = ({
           : String(r[spec.key] ?? ''),
       render: (r: KeyedRow) =>
         spec.overdue && isPastDue(String(r[spec.key] ?? ''), spec.overdue(r))
-          ? <span className={OVERDUE_CLASS} title="Past due">{cellText(spec, r)}</span>
-          : cellText(spec, r),
+          ? <span className={OVERDUE_CLASS} title="Past due">{cellText(spec, r, module)}</span>
+          : cellText(spec, r, module),
     }));
     cols.push({
       key: '__open__',
@@ -385,7 +386,7 @@ const ModuleTable = ({
     /* The SO / DO / SI rows also carry their order's customer reference
        (stamped server-side), which the search matches without a column. */
     return keyedRows.filter((r) =>
-      specs.some((spec) => cellText(spec, r).toLowerCase().includes(term))
+      specs.some((spec) => cellText(spec, r, module).toLowerCase().includes(term))
       || soRefOfStamp(r as SoRefStamp).toLowerCase().includes(term),
     );
   }, [keyedRows, search, module]);

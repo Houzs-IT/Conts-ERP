@@ -18,6 +18,11 @@ import { alertsOf, completionShown, costLeftSen, expectedGpSen, gpToDateSen, kpi
 import { AlertSettingsPanel, CostChanges, ExpectedCostDialog, NeedsReview } from "./RenoCostReview";
 import { RenoCloseOut } from "./RenoCloseOut";
 import { CHANGE_KEY, useCostAlerts } from "./renoCostReviewQueries";
+import { STAGE_LABEL as RENO_STAGE_LABEL } from "../vendor/shared/renovation-stages";
+import { humaniseStatusKey, statusLabel } from "../vendor/scm/lib/status-pill";
+
+const statusWord = (r: { stage: string | null; status: string }): string =>
+  (r.stage ? (RENO_STAGE_LABEL as Readonly<Record<string, string | undefined>>)[r.stage] ?? humaniseStatusKey(r.stage) : statusLabel("so", r.status));
 
 type Tab = "projects" | "review" | "changes" | "closeout";
 
@@ -91,7 +96,8 @@ const COLUMNS: Column<RenoProjectRow>[] = [
     { key: "salesperson", label: "Salesperson", defaultHidden: true, render: (r) => r.salesperson ?? "—", getValue: (r) => r.salesperson ?? "" },
     { key: "brand", label: "Brand", defaultHidden: true, render: (r) => r.brand ?? "—", getValue: (r) => r.brand ?? "" },
     { key: "kind", label: "Type", defaultHidden: true, render: (r) => (r.kind === "INHOUSE_RENOVATION" ? "In-house renovation" : "Renovation"), getValue: (r) => r.kind },
-    { key: "status", label: "Status", render: (r) => r.stage ?? r.status.replace(/^RENO_/, "").replace(/_/g, " ").toLowerCase(), getValue: (r) => r.stage ?? r.status },
+    /* The project stage in words, or the contract status in the sales order list's words; it printed the stored "design" (W6-21). */
+    { key: "status", label: "Status", render: (r) => statusWord(r), getValue: (r) => statusWord(r) },
     { key: "handover", label: "Handover", defaultHidden: true, render: (r) => r.handoverDate ?? "—", getValue: (r) => r.handoverDate ?? "" },
     {
       key: "completionBp", label: "Completion %", align: "right", description: "Cost booked against the expected cost. A dash: no expected cost yet.",

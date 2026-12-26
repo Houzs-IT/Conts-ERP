@@ -184,7 +184,8 @@ export const OfficialReceipts = () => {
   const [shown, setShown] = useState<ReceiptRow[]>([]);
   const totalSen = shown.reduce((s, r) => s + Number(r.amount_sen), 0);
   const columns = useMemo<Column<ReceiptRow>[]>(() => [
-    { key: 'or', label: 'OR No', render: (r) => <b>{r.or_number}</b>, getValue: (r) => r.or_number },
+    /* A receipt waiting for finance has no number yet; the draft code it carries (TC-DraftOR-...) is not one (W6-10). */
+    { key: 'or', label: 'OR No', render: (r) => (r.status === 'FORMAL' ? <b>{r.or_number}</b> : <span className="text-ink-muted">Not issued yet</span>), getValue: (r) => r.or_number },
     {
       key: 'status', label: 'Status',
       /* The words Money received uses for the same payment (conts/customerMoneyWords.ts). */
@@ -236,7 +237,7 @@ export const OfficialReceipts = () => {
       )}
       <PageHeader eyebrow="Finance" title="Official receipts" />
       <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-        {([['', 'All'], ['DRAFT', 'Waiting for confirmation'], ['FORMAL', 'Confirmed']] as const).map(([v, label]) => (
+        {([['', 'All'], ['DRAFT', 'Waiting for finance to confirm'], ['FORMAL', 'Confirmed']] as const).map(([v, label]) => (
           <button key={v || 'all'} type="button" className="max-sm:min-h-11" style={btn(status === v)} onClick={() => setStatus(v)}>{label}</button>
         ))}
         <input type="month" value={month} aria-label="Receipts month" onChange={(e) => setMonth(e.target.value)} className="max-sm:min-h-11"

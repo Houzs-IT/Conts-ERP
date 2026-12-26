@@ -353,7 +353,7 @@ export const StockTakeDetail = () => {
 
   const matchAllToSystem = async () => {
     if (!(await askConfirm({
-      title: 'Fill EVERY counted qty with the system qty?',
+      title: 'Fill every counted qty with the system qty?',
       body: 'This sets variance to 0 for all lines.',
       confirmLabel: 'Fill all',
     }))) return;
@@ -410,20 +410,22 @@ export const StockTakeDetail = () => {
 
   const onPost = async () => {
     if (!id) return;
-    if (dirty) { notify({ title: 'Save your counts before posting.', tone: 'error' }); return; }
+    if (dirty) { notify({ title: 'Save your counts before confirming.', tone: 'error' }); return; }
     const summary = blindActive
       /* Blind counter: the variance figures are exactly what they must not
          see before posting, so the confirm speaks only of coverage. */
       ? `Lines: ${totals.totalLines} (${totals.counted} counted, ${totals.uncounted} untouched)\n` +
-        `Blind count — variances are revealed after posting.`
+        `Blind count — the differences show after you confirm.`
       : `Lines: ${totals.totalLines} (${totals.counted} counted, ${totals.uncounted} untouched)\n` +
         `Variance lines: ${totals.nonZeroVarianceLines}\n` +
         `Net variance: ${totals.varianceNet > 0 ? '+' : ''}${totals.varianceNet}\n` +
         `Estimated gain / loss: ${fmtSignedRM(totals.valueNetSen)}`;
     const proceed = await askConfirm({
-      title: 'Post this stock take?',
-      body: `${summary}\n\nOne ADJUSTMENT movement will be written per non-zero-variance line. Untouched lines (no counted qty) are skipped.`,
-      confirmLabel: 'Post',
+      title: 'Confirm this stock take?',
+      body: `${summary}\n\n${blindActive
+        ? 'Stock changes on every counted line that differs from the system.'
+        : `Stock will change on ${totals.nonZeroVarianceLines} line${totals.nonZeroVarianceLines === 1 ? '' : 's'}.`} Lines you did not count stay as they are.`,
+      confirmLabel: 'Confirm',
     });
     if (!proceed) return;
     post.mutate(id, {
@@ -431,8 +433,8 @@ export const StockTakeDetail = () => {
         detail.refetch();
         if (res.movementErrors && res.movementErrors.length > 0) {
           notify({
-            title: 'Stock take posted, but adjustment write failed',
-            body: `${res.movementErrors.join('\n')}\n\nFix manually via Stock Adjustments.`,
+            title: 'Stock take confirmed, but the stock did not change',
+            body: `${res.movementErrors.join('\n')}\n\nCorrect it with a stock adjustment.`,
             tone: 'error',
           });
         } else {
@@ -440,17 +442,17 @@ export const StockTakeDetail = () => {
             ? `\nRacks were NOT updated: ${res.rackError} — move them on Racks & Bins.`
             : `${res.racksMoved ? `\n${res.racksMoved} rack placement${res.racksMoved === 1 ? '' : 's'} updated.` : ''}` +
               `${res.racksSkipped?.length ? `\nRacks left as they were (a counted line had no rack): ${res.racksSkipped.join(', ')}.` : ''}`;
-          notify({ title: 'Posted', body: `${res.movementsWritten} adjustment movement${res.movementsWritten === 1 ? '' : 's'} written.${rackNote}` });
+          notify({ title: 'Confirmed', body: `Stock changed on ${res.movementsWritten} line${res.movementsWritten === 1 ? '' : 's'}.${rackNote}` });
         }
       },
-      onError: (err) => notify({ title: 'Post failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+      onError: (err) => notify({ title: 'Not confirmed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
     });
   };
 
   const onCancel = async () => {
     if (!id) return;
     if (!(await askConfirm({
-      title: 'Cancel this OPEN stock take?',
+      title: 'Cancel this open stock take?',
       body: 'It will be marked cancelled and locked.',
       confirmLabel: 'Cancel take',
       danger: true,
@@ -464,9 +466,9 @@ export const StockTakeDetail = () => {
   const onReverse = async () => {
     if (!id) return;
     const proceed = await askConfirm({
-      title: 'Undo this posted stock take?',
+      title: 'Undo this confirmed stock take?',
       body:
-        'The stock changes it made will be reversed — every item goes back to the quantity it had before this count was posted. ' +
+        'The stock changes it made will be reversed — every item goes back to the quantity it had before this count was confirmed. ' +
         'This count will then be marked Cancelled and locked.\n\n' +
         'To count again, start a new stock take.',
       confirmLabel: 'Undo',
@@ -496,7 +498,7 @@ export const StockTakeDetail = () => {
   const onDelete = async () => {
     if (!id) return;
     if (!(await askConfirm({
-      title: 'Delete this OPEN stock take permanently?',
+      title: 'Delete this open stock take permanently?',
       body: 'The count sheet will be lost.',
       confirmLabel: 'Delete',
       danger: true,
@@ -564,7 +566,7 @@ export const StockTakeDetail = () => {
                     <Save {...ICON} /> {update.isPending ? 'Saving…' : 'Save Counts'}
                   </Button>
                   <Button variant="primary" size="md" onClick={onPost} disabled={post.isPending || dirty}>
-                    <Send {...ICON} /> {post.isPending ? 'Posting…' : 'Post'}
+                    <Send {...ICON} /> {post.isPending ? 'Confirming…' : 'Confirm'}
                   </Button>
                 </>
               )}
@@ -1077,7 +1079,7 @@ export const StockTakeDetail = () => {
               <AlertTriangle size={16} strokeWidth={1.75} style={{ flexShrink: 0, marginTop: 2 }} />
               <span>
                 <strong>{totals.uncounted} line{totals.uncounted === 1 ? '' : 's'} untouched.</strong>
-                {' '}On Post these are skipped (no adjustment written).{' '}
+                {' '}On Confirm these stay as they are.{' '}
                 {blindActive ? 'Type a count to include them.' : 'Click "Match" or type a count to include them.'}
               </span>
             </div>
