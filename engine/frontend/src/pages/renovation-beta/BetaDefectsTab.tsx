@@ -16,12 +16,15 @@ import { WS, WsBtn, WsDialog, WsEmpty, WsField, WsPageHead, btnStyle, inputStyle
 import { uploadAll } from "./renovationBetaMediaApi";
 import { sendReminder, tradeLabel, useGuarded, TRADE_LABEL, type BetaTabProps } from "./betaShared";
 import { BETA_TRADES, betaApi, type BetaTrade } from "./renovationBetaApi";
-import { dayMonth, dayMonthYear, defectColumn, defectDaysLate, mytDay, snagProgress, type DefectColumn } from "./renovationBetaModel";
+import { dayMonth, dayMonthYear, defectColumn, defectDaysLate, mytDay, paymentTotals, snagProgress, type DefectColumn } from "./renovationBetaModel";
 import { betaSiteApi, type DefectMediaFile, type DefectPatch, type DefectTicket } from "./renovationBetaSiteApi";
 import { dueLine, overdueCount, ticketColumns } from "./renovationBetaSiteModel";
 import { BETA, TONES } from "./renovationBetaTheme";
 import { BetaLoading } from "./BetaLoading";
 import { BetaHandoverDialog } from "./BetaHandoverDialog";
+import { handoverStillOpen } from "./handoverStillOpen";
+import { handoverApi } from "./renovationBetaHandoverApi";
+import { currentCheck } from "./renovationBetaHandoverModel";
 import { BetaHandoverChecklist } from "./BetaHandoverChecklist";
 
 /** Column header colours: amber for the contractor's turn, blue for the check, green for done. */
@@ -57,6 +60,8 @@ export function BetaDefectsTab(p: BetaTabProps): ReactElement {
   const { projectId, today, detail, canWrite } = p;
   const q = useQuery(["renovation-beta", "defects", projectId], () => betaSiteApi.defects(projectId), [projectId]);
   const site = useQuery(["renovation-beta", "site", projectId], () => betaSiteApi.site(projectId), [projectId]);
+  // The same read the Handover check section makes (one request between them): the dialog says what it leaves unmarked.
+  const checks = useQuery(["renovation-beta", "handover-checks", projectId], () => handoverApi.checks(projectId), [projectId]);
   const [params, setParams] = useSearchParams();
   /* "+ Report a problem" on the Defects queue opens this tab with ?report=1 (experience walk W2-25): the form opens at
      once, and the address forgets it so a refresh or Back does not open it again. */
@@ -132,7 +137,13 @@ export function BetaDefectsTab(p: BetaTabProps): ReactElement {
         )}
       </section>
 
-      {handingOver && <BetaHandoverDialog projectId={projectId} customerName={detail.project.customer_name ?? null} onClose={() => setHandingOver(false)} onDone={(t) => { setHandingOver(false); p.onDone(t); }} />}
+      {handingOver && <BetaHandoverDialog projectId={projectId} customerName={detail.project.customer_name ?? null} onClose={() => setHandingOver(false)} onDone={(t) => { setHandingOver(false); p.onDone(t); }}
+        stillOpen={q.data && !checks.loading ? handoverStillOpen({
+          openDefects: total - closed,
+          check: checks.data?.ready ? currentCheck(checks.data.checks) : null,
+          checksShown: checks.data?.ready === true,
+          toCollectSen: paymentTotals(p.workspace.payments)?.outstandingSen ?? null,
+        }) : null} />}
       {open && <TicketDialog key={open.id} t={open} p={p} areas={areas} onClose={() => setOpenId(null)} />}
     </>
   );

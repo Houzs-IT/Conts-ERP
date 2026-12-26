@@ -3298,31 +3298,9 @@ function DetailContent({
     setOpenStage(s);
   }, [detail.data?.case?.stage]);
 
-  // Mig 106 — Service Admin opening a case that's still on
-  // pending_review auto-advances it to under_verification. The server
-  // gates on write permission so read-only viewers don't kick the
-  // stage. Fire once per case after the detail loads; if the case
-  // actually advanced, reload the detail so the panel reflects the
-  // new stage without a manual refresh.
-  const openedRef = useRef<number | null>(null);
-  useEffect(() => {
-    const c = detail.data?.case;
-    if (!c || c.stage !== "pending_review") return;
-    if (openedRef.current === c.id) return;
-    openedRef.current = c.id;
-    (async () => {
-      try {
-        const res = await api.post<{ advanced: boolean }>(`/api/assr/${c.id}/mark-opened`);
-        if (res.advanced) {
-          detail.reload();
-          onUpdated();
-        }
-      } catch {
-        // silent-write-ok: this also fires for callers WITHOUT the permission,
-      // where a 403 is the expected answer and nothing on screen depends on it.
-      }
-    })();
-  }, [detail.data]);
+  // Conts: opening a case no longer moves it (Houzs mig 106 advanced a case on Pending Review when Service Admin opened
+  // it). The timeline read "Status changed to Solution - auto-advanced when Service Admin opened the case" for a case
+  // nobody had worked (walk W2-33); a stage now moves only when someone moves it.
   const users = useQuery<{ id: number; name: string; department_name?: string }[]>("/api/users#unwrapped",
     () => api.get<any>("/api/users").then((r: any) => r.users ?? r.data ?? r ?? []),
     []
@@ -3428,17 +3406,36 @@ function DetailContent({
     onUpdated();
   }
 
-  async function transition(stage: AssrStage) {
+  async function moveTo(stage: AssrStage): Promise<boolean> {
     setTransitioning(true);
     try {
       await api.post(`/api/assr/${id}/transition`, { stage });
       detail.reload();
       onUpdated();
+      return true;
     } catch (e: any) {
       toast.error(e?.message || "Transition failed");
+      return false;
     } finally {
       setTransitioning(false);
     }
+  }
+  async function transition(stage: AssrStage): Promise<void> {
+    await moveTo(stage);
+  }
+  /* A move picked in "Change to" says where the case went, with Undo, instead of changing silently (walk W2-33). */
+  const [moved, setMoved] = useState<{ from: AssrStage; to: AssrStage } | null>(null);
+  useEffect(() => setMoved(null), [id]);
+  async function moveByHand(stage: AssrStage) {
+    const from = detail.data?.case.stage;
+    if (!from || stage === from) return;
+    if (await moveTo(stage)) setMoved({ from, to: stage });
+  }
+  async function undoMove() {
+    if (!moved) return;
+    const back = moved.from;
+    setMoved(null);
+    await moveTo(back);
   }
 
   // Auto-stage-transition watcher (TODO item 5). When the predicate
@@ -3770,7 +3767,9 @@ function DetailContent({
               currentStage={c.stage}
               stages={activeStages}
               transitioning={transitioning}
-              onChange={(s) => (s === "voided" ? setShowVoidPrompt(true) : transition(s))}
+              onChange={(s) => (s === "voided" ? setShowVoidPrompt(true) : void moveByHand(s))}
+              moved={moved && moved.to === c.stage ? moved.to : null}
+              onUndo={() => void undoMove()}
               disabled={!!c.archived_at}
               subStatus={caseSubStatus(c)}
               onSubChange={(k) => { patch({ sub_status: k }).catch((e: unknown) => toast.error(e instanceof Error ? e.message : "Couldn't switch sub-status")); }}
@@ -5808,17 +5807,22 @@ function caseSubStatus(c: any): { key: string; label: string } | null {
   return assrSubStatus(c?.stage, c?.sub_status ?? null);
 }
 
-function WorkflowCard({
+export function WorkflowCard({
   currentStage,
   stages,
   transitioning,
   onChange,
+  moved,
+  onUndo,
   disabled,
   subStatus,
   onSubChange,
   voidReason,
 }: {
   currentStage: AssrStage;
+  /** The stage the person just moved the case to, said once with Undo. */
+  moved?: AssrStage | null;
+  onUndo?: () => void;
   // PR 4 — pass the filtered active-stage list. Internal resolution
   // methods drop Supplier Pickup + Item Ready → 5 dots instead of 7.
   stages: typeof DETAIL_STAGES;
@@ -5893,6 +5897,16 @@ function WorkflowCard({
           )}
         </div>
       </div>
+      {moved && (
+        <div role="status" className="-mt-2 mb-4 flex flex-wrap items-center gap-x-2 text-[12.5px] text-ink">
+          <span>Moved to {stages.find((s) => s.id === moved)?.long ?? caseStageLabel(moved)}.</span>
+          {onUndo && (
+            <button type="button" onClick={onUndo} disabled={transitioning} className="font-semibold text-primary hover:underline disabled:opacity-60">
+              Undo
+            </button>
+          )}
+        </div>
+      )}
       {isVoided ? (
         <div className="flex items-center gap-3 rounded-lg border border-err/30 bg-err/5 px-4 py-3">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-err/15 text-[15px] font-bold text-err">

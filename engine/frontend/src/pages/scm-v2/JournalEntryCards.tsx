@@ -27,6 +27,9 @@ import {
   type JournalEntry, type JournalEntryLine, type JeLineIn,
 } from '../../vendor/scm/lib/accounting-queries';
 import { useEditJournalEntry, useReverseJournalEntry } from './accounting-phase1-queries';
+import { journalBalanceWord, journalPostQuestion } from './journalPostText';
+import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
+import { useToastOptional } from '../../hooks/useToast';
 import { fmtSen, fmtDateOrDash } from '../../vendor/shared/format';
 import { byText } from '../../vendor/scm/lib/sort-options';
 import { DateField } from '../../vendor/scm/components/DateField';
@@ -219,6 +222,7 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
   }, [lines]);
 
   const problems = useMemo(() => journalSaveProblems(lines, totals), [lines, totals]);
+  const balance = journalBalanceWord(totals);
   const canSave = problems.length === 0;
   const [showWhy, setShowWhy] = useState(false);
 
@@ -227,6 +231,7 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
     setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
 
   const pending = createM.isPending || editM.isPending;
+  const toast = useToastOptional();
   const submit = () => {
     const body = {
       entryDate,
@@ -247,8 +252,17 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
             : {}),
         })),
     };
-    if (editing) editM.mutate({ id: editing.id, ...body }, { onSuccess: onDone });
-    else createM.mutate(body, { onSuccess: onDone });
+    /* The form closes on a save, so the number it was saved under is said (walk W6-14: it just closed). */
+    if (editing) {
+      editM.mutate({ id: editing.id, ...body }, {
+        onSuccess: (r) => {
+          toast?.success(r.replaced ? `${r.replaced.originalJeNo} reversed; the corrected entry is posted as ${r.journalEntry.je_no}.` : `Draft ${r.journalEntry.je_no} saved.`);
+          onDone();
+        },
+      });
+    } else {
+      createM.mutate(body, { onSuccess: (r) => { toast?.success(`Draft ${r.journalEntry.je_no} saved.`); onDone(); } });
+    }
   };
 
   return (
@@ -321,9 +335,9 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
         <button type="button" style={btnStyle()} onClick={() => setLines((ls) => [...ls, { ...EMPTY_LINE, ...nextLineSub(ls.map((x) => ({ department: x.department, subDepartmentId: x.subDepartmentId ?? null }))) }])}>Add line</button>
         <span style={{ fontSize: 'var(--fs-13)' }}>
           Dr {fmt(totals.dr)} · Cr {fmt(totals.cr)} ·{' '}
-          {totals.dr === totals.cr && totals.dr > 0 && !totals.bad
-            ? <b style={{ color: 'var(--c-secondary-a, #2F5D4F)' }}>balanced</b>
-            : <b style={{ color: 'var(--c-festive-b, #B8331F)' }}>{totals.bad ? 'invalid amounts' : 'not balanced'}</b>}
+          {balance.tone === 'quiet'
+            ? <span style={{ color: 'var(--fg-muted)' }}>{balance.word}</span>
+            : <b style={{ color: balance.tone === 'good' ? 'var(--c-secondary-a, #2F5D4F)' : 'var(--c-festive-b, #B8331F)' }}>{balance.word}</b>}
         </span>
         <button type="button" style={{ ...btnStyle(true), ...(!canSave || pending ? { opacity: 0.45, cursor: 'not-allowed' } : {}) }} disabled={!canSave || pending} onClick={submit}>
           {pending ? 'Saving…' : editing?.posted ? 'Save & post' : 'Save draft'}
@@ -347,6 +361,23 @@ export const JeDetailCard = ({ id, onClose, onCopy, onEdit }: { id: string; onCl
   const je = q.data?.journalEntry;
   const lines = q.data?.lines ?? [];
   const nameOf = useMemo(() => new Map((accounts.data?.accounts ?? []).map((a) => [a.account_code, a.account_name])), [accounts.data]);
+  const askConfirm = useConfirm();
+  const toast = useToastOptional();
+  /* Post writes to the books, so it asks once and says what goes in (walk W6-14: one click posted). */
+  const post = async (entry: JournalEntry) => {
+    const question = journalPostQuestion(entry, lines, nameOf);
+    const ok = await askConfirm({
+      title: question.title,
+      body: (
+        <div style={{ display: 'grid', gap: 4 }}>
+          {question.lines.map((l, i) => <div key={i} style={{ fontVariantNumeric: 'tabular-nums' }}>{l}</div>)}
+          <div style={{ marginTop: 6 }}>{question.after}</div>
+        </div>
+      ),
+      confirmLabel: 'Post',
+    });
+    if (ok) postM.mutate(id, { onSuccess: () => toast?.success(`${entry.je_no} posted to the books.`) });
+  };
 
   return (
     <div style={cardStyle} className="space-y-3">
@@ -362,7 +393,7 @@ export const JeDetailCard = ({ id, onClose, onCopy, onEdit }: { id: string; onCl
             <span style={{ flex: 1 }} />
             {je.source_type === 'MANUAL' && !je.posted && !je.reversed && (
               <button type="button" style={btnStyle(true)} disabled={postM.isPending}
-                onClick={() => postM.mutate(id)}>
+                onClick={() => void post(je)}>
                 {postM.isPending ? 'Posting…' : 'Post'}
               </button>
             )}
