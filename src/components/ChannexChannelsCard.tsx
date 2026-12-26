@@ -88,7 +88,7 @@ export default function ChannexChannelsCard({ unitId, linked, canManage, onChang
       {confirmDialog}
       <div className="pt-[18px] px-[22px] pb-[14px] flex items-center justify-between gap-3">
         <span className="text-heading font-semibold">Channels</span>
-        <StatusBadge tone={linked ? 'success' : 'neutral'} label={linked ? 'In Channex' : 'Not in Channex'} />
+        <StatusBadge tone={linked ? 'success' : 'neutral'} label={linked ? 'Set up for channels' : 'Not set up for channels'} />
       </div>
       <div className="px-[22px] pb-[18px] flex flex-col gap-3 text-[13px] text-muted-ink">
         {linked ? (

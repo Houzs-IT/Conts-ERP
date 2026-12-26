@@ -54,7 +54,7 @@ export const STATUS_VOCAB = {
   /** Staff sheet UNIT (23 Oct 2026): ready green, occupied blue, cleaning and maintenance yellow, blocked red. */
   readiness: {
     occupied: { label: 'Occupied', tone: 'info' },
-    dirty: { label: 'Dirty', tone: 'warning' },
+    dirty: { label: 'Needs cleaning', tone: 'warning' },
     cleaning: { label: 'Cleaning', tone: 'warning' },
     inspection: { label: 'Inspection', tone: 'warning' },
     ready: { label: 'Ready', tone: 'success' },
