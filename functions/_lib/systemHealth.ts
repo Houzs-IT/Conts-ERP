@@ -67,6 +67,25 @@ export async function screenCrashes(env: Env): Promise<Check> {
   });
 }
 
+/** The size of the database, for the trend the IT Hub keeps of it. There is no agreed limit, so it never raises
+ *  anything; a size that cannot be read is "off", not a fault of the system. */
+export async function databaseSize(env: Env): Promise<Check> {
+  const card = (c: Omit<Check, 'key' | 'label'>): Check => ({ key: 'db_size', label: 'Database size', ...c });
+  const s = await one<{ bytes: number }>(env, 'SELECT pg_database_size(current_database()) AS bytes').catch(() => null);
+  if (!s?.bytes) return card({ value: '—', status: 'off', summary: 'Could not be read' });
+  return card({ value: `${(s.bytes / 1024 ** 3).toFixed(1)} GB`, status: 'ok', summary: 'Size of the whole database today' });
+}
+
+/** Email sends in the last 24 hours. A failed send keeps no time of failure, so it is dated by when it was queued. */
+export async function emails24h(env: Env): Promise<Check> {
+  const s = await one<{ sent: number; failed: number }>(env, `
+    SELECT count(*) FILTER (WHERE state = 'sent' AND sent_at >= ?)::int AS sent,
+           count(*) FILTER (WHERE state = 'failed' AND queued_at >= ?)::int AS failed
+    FROM notification_log WHERE channel = 'email'`, ago(DAY), ago(DAY));
+  const sent = s?.sent ?? 0, failed = s?.failed ?? 0;
+  return { key: 'emails_24h', label: 'Emails (24 h)', value: String(sent), status: failed > 0 ? 'warning' : 'ok', summary: `${sent} sent · ${failed} failed` };
+}
+
 /** Asks a provider for something harmless with the key; never throws. */
 async function askWithKey(url: string, headers: Record<string, string>): Promise<{ answer: KeyAnswer; status: number; name?: string }> {
   try {
@@ -255,7 +274,8 @@ export async function measureHealth(env: Env, origin: string) {
   const lastDay = problems.filter(p => p.at >= ago(DAY)).length;
   const errors: Check = { key: 'problems', label: 'Problems 24h', value: String(lastDay), status: lastDay > 0 ? 'warning' : 'ok', summary: `${problems.length} in 7 days` };
 
-  const checks = [...await Promise.all([email, channex, bookings, queue, whatsapp, hostplatform, jobs, channelStatus(env), guarded('screens', 'Screen crashes (24 h)', () => screenCrashes(env))]), errors];
+  const checks = [...await Promise.all([email, channex, bookings, queue, whatsapp, hostplatform, jobs, channelStatus(env), guarded('screens', 'Screen crashes (24 h)', () => screenCrashes(env)),
+    guarded('emails_24h', 'Emails (24 h)', () => emails24h(env)), databaseSize(env)]), errors];
   const ok = db.ok && !(r2.bound && !r2.ok) && !checks.some(c => c.status === 'critical');
   return { ok, time: nowIso(), db, r2, counts, checks, problems };
 }
