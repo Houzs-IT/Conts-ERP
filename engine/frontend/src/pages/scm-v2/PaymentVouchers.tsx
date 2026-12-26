@@ -26,6 +26,7 @@ import { StatusPill } from '../../vendor/scm/components/StatusPill';
 import { statusLabel } from '../../vendor/scm/lib/status-pill';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
+import { setupPageOf, type SetupPage } from '../../conts/setupPages';
 import { useAuth as useHouzsAuth } from '../../auth/AuthContext';
 import { fmtDateOrDash, fmtMoneySen } from '@2990s/shared';
 import styles from './Suppliers.module.css';
@@ -410,6 +411,7 @@ export const PaymentVouchers = () => {
     }
     setBatchRunning(true);
     const failures: string[] = [];
+    let fix: SetupPage | null = null;
     let done = 0;
     const mut = kind === 'prepare' ? preparePv : kind === 'check' ? checkPv : approvePv;
     for (const r of targets) {
@@ -418,6 +420,7 @@ export const PaymentVouchers = () => {
         done += 1;
       } catch (e) {
         failures.push(`${r.pv_number}: ${e instanceof Error ? e.message : 'Something went wrong.'}`);
+        fix = fix ?? setupPageOf(e);
       }
     }
     setBatchRunning(false);
@@ -426,6 +429,7 @@ export const PaymentVouchers = () => {
       title: `${done} of ${targets.length} ${kind === 'prepare' ? 'prepared' : kind === 'check' ? 'checked' : 'approved & posted'}`,
       body: failures.length > 0 ? failures.join('\n') : 'Nothing refused.',
       tone: failures.length > 0 ? 'error' : 'info',
+      ...(fix ? { link: { label: 'Set it now', to: fix.to } } : {}),
     });
   };
 

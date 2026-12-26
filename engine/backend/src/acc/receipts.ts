@@ -305,7 +305,7 @@ export async function formaliseReceipt(
     return {
       ok: false,
       status: 'bank_letter_missing',
-      reason: `${input.accountCode} has no series letter yet — set one on the Voucher numbering card (Reconciliation setup), then confirm again.`,
+      reason: `${input.accountCode} has no voucher letter yet, so the payment was not confirmed. Set its letter on Bank and voucher numbering, then confirm again.`,
     };
   }
 

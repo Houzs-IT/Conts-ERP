@@ -15,8 +15,9 @@ import { describe, expect, test, vi } from 'vitest';
 
 /* Hoisted with the mocks that read them (vi.mock factories run before the
    file's own consts exist). */
-const { updateAsync, linesAsync, idle, DETAIL, shown, notifyMock, seen } = vi.hoisted(() => {
+const { updateAsync, linesAsync, checkAsync, idle, DETAIL, shown, notifyMock, seen } = vi.hoisted(() => {
   const updateAsync = vi.fn(async (_b: Record<string, unknown>) => ({ ok: true }));
+  const checkAsync = vi.fn(async (_id: string): Promise<unknown> => ({ ok: true }));
   const linesAsync = vi.fn(async (_b: Record<string, unknown>) => ({ ok: true, changed: 1, journal: { id: 'je-1', jeNo: 'JE-2611-0100', rewritten: true } }));
   const idle = () => ({ mutateAsync: vi.fn(async () => ({ ok: true })), isPending: false });
   /* The rejected voucher as prod holds it: its formal number kept, every mark
@@ -37,7 +38,7 @@ const { updateAsync, linesAsync, idle, DETAIL, shown, notifyMock, seen } = vi.ho
   const notifyMock = vi.fn();
   /* What the line's paperclip, the print preview and the bills' files were given. */
   const seen: { also: unknown[]; rows: Array<{ label: string; value: ReactNode }>; print: ((a: string) => unknown) | null; pdf: ReturnType<typeof vi.fn>; billFails: boolean } = { also: [], rows: [], print: null, pdf: vi.fn(async () => undefined), billFails: false };
-  return { updateAsync, linesAsync, idle, DETAIL, shown, notifyMock, seen };
+  return { updateAsync, linesAsync, checkAsync, idle, DETAIL, shown, notifyMock, seen };
 });
 /* Conts (finance phase 1.5): the project field reads its own queries; it says here which project it shows and whether
    it can be changed. */
@@ -75,7 +76,7 @@ vi.mock('../../vendor/scm/lib/payment-voucher-queries', async (importOriginal) =
   useUpdatePaymentVoucher: () => ({ mutateAsync: updateAsync, isPending: false }),
   useUpdatePvLines: () => ({ mutateAsync: linesAsync, isPending: false }),
   useCancelPaymentVoucher: idle, useSubmitPaymentVoucher: idle, useWithdrawPaymentVoucher: idle,
-  useCheckPaymentVoucher: idle, useApprovePaymentVoucher: idle, usePostNowPaymentVoucher: idle, useRejectPaymentVoucher: idle, usePostPaymentVoucher: idle,
+  useCheckPaymentVoucher: () => ({ mutateAsync: checkAsync, isPending: false }), useApprovePaymentVoucher: idle, usePostNowPaymentVoucher: idle, useRejectPaymentVoucher: idle, usePostPaymentVoucher: idle,
   useApplyAdvance: idle, useUploadPvFile: idle, useDeletePvFile: idle, useReorderPvFiles: idle,
   useSupplierAdvances: () => ({ data: { advances: [], totalRemainingSen: 0 }, isLoading: false }),
   usePvFiles: () => ({ data: { files: [] }, isLoading: false, refetch: async () => ({ data: { files: [] } }) }),
@@ -508,5 +509,26 @@ describe('the bills a voucher pays bring their files', () => {
       expect(seen.pdf).not.toHaveBeenCalled();
       expect(notifyMock).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining('nothing was printed') }));
     } finally { seen.billFails = false; }
+  });
+});
+
+/* Walk W5-17 (owner, 26 Dec 2026): the refusal named a page no menu had, with no way there. */
+describe('a Check refused for a bank with no voucher letter', () => {
+  test('says why and offers Set it now, opening Bank and voucher numbering', async () => {
+    const sentence = '310-0020 has no voucher letter yet, so the voucher was not checked. Set its letter on Bank and voucher numbering, then check again.';
+    checkAsync.mockImplementationOnce(async () => {
+      throw Object.assign(new Error(sentence), { status: 409, body: JSON.stringify({ error: 'bank_letter_missing', message: sentence }) });
+    });
+    notifyMock.mockClear();
+    shown.detail = { ...DETAIL, paymentVoucher: { ...DETAIL.paymentVoucher, submitted_at: '2026-09-08T01:00:00Z', submitted_by: 'Chew' } };
+    try {
+      draw('/scm/payment-vouchers/pv-9');
+      fireEvent.click(await screen.findByRole('button', { name: 'Check' }));
+      await waitFor(() => expect(notifyMock).toHaveBeenCalledTimes(1));
+      expect(checkAsync).toHaveBeenCalledWith('pv-9');
+      expect(notifyMock.mock.calls[0]![0]).toEqual({ title: 'Check failed', body: sentence, tone: 'error', link: { label: 'Set it now', to: '/scm/settlement-setup' } });
+    } finally {
+      shown.detail = DETAIL;
+    }
   });
 });

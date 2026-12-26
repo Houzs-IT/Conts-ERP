@@ -96,7 +96,10 @@ describe('CHECK mints the formal number', () => {
     const { app, sb } = harness({ acc_bank_letters: [] });
     const res = await check(app);
     expect(res.status).toBe(409);
-    expect(((await res.json()) as { message: string }).message).toContain('Voucher numbering');
+    expect(await res.json()).toEqual({
+      error: 'bank_letter_missing',
+      message: '310-0010 has no voucher letter yet, so the voucher was not checked. Set its letter on Bank and voucher numbering, then check again.',
+    });
     expect(sb.tables.payment_vouchers[0]).toMatchObject({ pv_number: `2990-Draft-${yymm}-001`, checked_at: null });
   });
 

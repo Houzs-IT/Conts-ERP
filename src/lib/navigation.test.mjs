@@ -169,3 +169,19 @@ test('with the dashboard closed, "/" opens a screen the person can open', () => 
   assert.notEqual(path, '/');
   assert.equal(closedTo(path, access), false);
 });
+
+test('Bank and voucher numbering is under Finance > Setup on both sides and opens the page its refusals name', () => {
+  // Owner, 26 Dec 2026 (walk W5-17, W6-7): "has no series letter yet" sent finance to a page no menu had.
+  const everything = navFor('management', true);
+  for (const [side, prefix, s] of [['rental', '/finance', ''], ['supply', '/supply/finance', 'Supply']]) {
+    const setup = everything.filter(g => g.workspace === side).flatMap(g => g.items).find(i => i.key === `finance_setup${s}`);
+    const entry = setup?.children?.find(c => c.label === 'Bank and voucher numbering');
+    assert.equal(entry?.path, `${prefix}/bank-and-voucher-numbering`, side);
+    assert.equal(ENGINE_PATH[entry.path], '/scm/settlement-setup', side);
+    assert.equal(areaOfPath(entry.path), 'ledger', side);
+    assert.equal(workspaceOf(entry.path), side, side);
+  }
+  // "Set it now" inside the engine's frame: the menu follows to the entry on the side the person is on.
+  assert.equal(menuPathFor('/scm/settlement-setup', '/finance/payment-vouchers'), '/finance/bank-and-voucher-numbering');
+  assert.equal(menuPathFor('/scm/settlement-setup', '/supply/finance/official-receipts'), '/supply/finance/bank-and-voucher-numbering');
+});

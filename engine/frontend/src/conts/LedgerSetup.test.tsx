@@ -226,6 +226,8 @@ describe("Ledger setup — Posting rules", () => {
     // Conts: a customer control with sub-accounts could not be posted to.
     expect(rules.getByText(/1 customer or supplier control has sub-accounts/)).toBeTruthy();
     expect(rules.getByText(/Controls with sub-accounts/).parentElement!.textContent).toContain("301-0000");
+    // The page is named as its menu entry and the refusals name it (owner, 26 Dec 2026).
+    expect(rules.getByRole("link", { name: "Bank and voucher numbering" }).getAttribute("href")).toBe("/scm/settlement-setup");
     const bank = rules.getByText("Default bank — receiving").closest("tr")!;
     expect(bank.getAttribute("data-problem")).toBe("not_money");
     expect(bank.textContent).toContain("must be a bank or cash account");

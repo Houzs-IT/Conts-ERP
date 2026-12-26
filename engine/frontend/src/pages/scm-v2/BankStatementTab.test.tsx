@@ -80,7 +80,9 @@ let statementPeriod = { period_from: '2026-08-01', period_to: '2026-08-12' };
 const periodMutate = vi.fn();
 const autoMatchMutate = vi.fn();
 let autoMatchResult: { matched: number; jeNos: string[]; contraPairs: number; bookingComLeft?: string[]; ownersLeft?: string[] } | undefined;
-afterEach(() => { unmatched = []; recon = RECON; lines = [LINE, SPLIT, OTHER]; statementPeriod = { period_from: '2026-08-01', period_to: '2026-08-12' }; });
+/* What bank reconciliation's "This is it, confirm" answered; null: nothing refused. */
+let confirmFailure: unknown = null;
+afterEach(() => { unmatched = []; recon = RECON; lines = [LINE, SPLIT, OTHER]; statementPeriod = { period_from: '2026-08-01', period_to: '2026-08-12' }; confirmFailure = null; });
 
 vi.mock('./bank-queries', async (importOriginal) => ({
   leftForYou: (await importOriginal<typeof import('./bank-queries')>()).leftForYou,
@@ -98,7 +100,7 @@ vi.mock('./bank-queries', async (importOriginal) => ({
   useUploadBankStatement: () => ({ mutate: uploadMutate, isPending: false }),
   useBookBankReceipt: () => ({ mutate: bookMutate, mutateAsync: bookMutateAsync, isPending: false, isError: false, error: null }),
   useMatchBankLine: () => ({ mutate: matchMutate, isPending: false, isError: false, error: null }),
-  useConfirmBankReceipt: () => ({ mutate: vi.fn(), isPending: false, isError: false, error: null, data: undefined }),
+  useConfirmBankReceipt: () => ({ mutate: vi.fn(), isPending: false, isError: confirmFailure != null, error: confirmFailure, data: undefined }),
   useMatchBankGroup: () => ({ mutate: groupMutate, isPending: false, isError: false, error: null }),
   useSetStatementPeriod: () => ({ mutate: periodMutate, isPending: false, isError: false, error: null }),
   useAutoMatchStatement: () => ({ mutate: autoMatchMutate, isPending: false, isError: false, error: null, data: autoMatchResult }),
@@ -911,4 +913,16 @@ describe("an order in an entry's document", () => {
     expect(within(list).getByRole('link', { name: '2990-SO-2609-016' }).getAttribute('href')).toBe('/scm/sales-orders/2990-SO-2609-016');
     expect(within(list).queryByRole('link', { name: '2990-DraftOR-2610-019' })).toBeNull();
   });
+});
+
+/* Walk W6-7 (owner, 26 Dec 2026): a receipt confirmed from the bank goes through the same door as Confirm received, and
+   its refusal named a page no menu had, with no way there. */
+test('a confirm refused for a bank with no voucher letter offers Set it now, opening Bank and voucher numbering', () => {
+  const sentence = '310-0010 has no voucher letter yet, so the payment was not confirmed. Set its letter on Bank and voucher numbering, then confirm again.';
+  confirmFailure = Object.assign(new Error(sentence), { status: 409, body: JSON.stringify({ error: 'bank_letter_missing', message: sentence }) });
+  openStatement();
+  expect(screen.getAllByText(sentence).length).toBeGreaterThan(0);
+  const links = screen.getAllByRole('link', { name: 'Set it now' });
+  expect(links.length).toBeGreaterThan(0);
+  for (const link of links) expect(link.getAttribute('href')).toBe('/scm/settlement-setup');
 });
