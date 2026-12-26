@@ -90,7 +90,7 @@ describe('the Credit & Debit Notes page', () => {
     expect(screen.getByText('2990-SO-2607-019 · DR-2609-001')).toBeTruthy();
     expect(screen.getByText('2990-JE-2609-0007')).toBeTruthy();
     expect(lastList.value).toBe('ALL|ALL');
-    fireEvent.click(screen.getByRole('tab', { name: 'SCN' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Supplier credit note' }));
     expect(lastList.value).toBe('SCN|ALL');
     fireEvent.change(screen.getByLabelText('Note status'), { target: { value: 'POSTED' } });
     expect(lastList.value).toBe('SCN|POSTED');

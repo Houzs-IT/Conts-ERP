@@ -39,7 +39,7 @@ export const LEDGER_SCREENS: readonly LedgerScreen[] = [
   { slug: 'staff-emails', label: 'Staff emails', enginePath: '/scm/staff-emails' },
   { slug: 'limit-requests', label: 'Limit requests', enginePath: '/scm/limit-requests' },
   { slug: 'petty-cash', label: 'Petty cash', enginePath: '/scm/petty-cash' },
-  { slug: 'ap-invoices', label: 'AP invoices', enginePath: '/scm/ap-invoices' },
+  { slug: 'ap-invoices', label: 'Supplier bills', enginePath: '/scm/ap-invoices' },
   { slug: 'supplier-ledger', label: 'Supplier ledger', enginePath: '/scm/party-ledger?kind=creditor' },
   { slug: 'deposit-invoices', label: 'Deposit invoices', enginePath: '/scm/deposit-invoices' },
   { slug: 'other-debtors', label: 'Other debtors', enginePath: '/scm/other-debtors' },

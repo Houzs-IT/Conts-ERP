@@ -351,11 +351,11 @@ describe('the plain Payment Voucher (/new)', () => {
     expect(screen.getByText('New payment voucher')).toBeTruthy();
     expect(screen.getByText('Lines')).toBeTruthy();
     expect(screen.queryByLabelText(/Supplier/)).toBeNull();
-    expect(screen.queryByText('Apply to PI')).toBeNull();
+    expect(screen.queryByText('Bills to pay')).toBeNull();
 
     /* The Paid From combobox: pre-filled with the default bank's label, and
        its open list offers money accounts only — expense and AP are gone. */
-    const paidFrom = screen.getByLabelText(/Paid From/) as HTMLInputElement;
+    const paidFrom = screen.getByLabelText(/Paid from/) as HTMLInputElement;
     expect(paidFrom.value).toBe('310-0010 · Bank — Maybank');
     fireEvent.focus(paidFrom);
     expect(screen.getByText('320-1000 · Cash in hand')).toBeTruthy();
@@ -368,7 +368,7 @@ describe('the plain Payment Voucher (/new)', () => {
     payFromRole = '310-0020';
     try {
       draw('/scm/payment-vouchers/new');
-      expect((screen.getByLabelText(/Paid From/) as HTMLInputElement).value).toBe('310-0020 · Bank — Hong Leong');
+      expect((screen.getByLabelText(/Paid from/) as HTMLInputElement).value).toBe('310-0020 · Bank — Hong Leong');
     } finally {
       payFromRole = null;
     }
@@ -410,7 +410,7 @@ describe('the plain Payment Voucher (/new)', () => {
     /* The operator's own casing beats the print, and the account is what THEY
        saved last time — shown resolved, still editable. */
     expect((screen.getByLabelText(/Payee/) as HTMLInputElement).value).toBe('TNB');
-    expect((screen.getByLabelText('Account (Debit) *') as HTMLInputElement).value).toBe('900-A002 · Advertisement');
+    expect((screen.getByLabelText('Account *') as HTMLInputElement).value).toBe('900-A002 · Advertisement');
   });
 
   /* 普通 payment scan bill 可以 default 放今天吗 → 做 (owner 2026-09-08): the
@@ -540,7 +540,7 @@ describe('the plain Payment Voucher (/new)', () => {
 
   test('the account search actually narrows — 打关键字眼 finds the account', () => {
     draw('/scm/payment-vouchers/new');
-    const paidFrom = screen.getByLabelText(/Paid From/) as HTMLInputElement;
+    const paidFrom = screen.getByLabelText(/Paid from/) as HTMLInputElement;
     fireEvent.focus(paidFrom);
     fireEvent.change(paidFrom, { target: { value: 'cash' } });
     expect(screen.getByText('320-1000 · Cash in hand')).toBeTruthy();

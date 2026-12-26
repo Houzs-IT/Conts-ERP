@@ -281,7 +281,7 @@ export const AgingReport = ({ side }: { side: AgingSide }) => {
           <option value="day">Columns by days</option>
         </select>
         <select aria-label="Accounts" value={control} onChange={(e) => setControl(e.target.value)} style={selectStyle} className={PHONE_TAP_TARGET}>
-          <option value="all">All {side === 'ar' ? 'customer' : 'supplier'} controls</option>
+          <option value="all">All {side === 'ar' ? 'customer' : 'supplier'} accounts</option>
           {hasOther && <option value="trade">All but {side === 'ar' ? 'Other Debtors' : 'Other Creditors'}</option>}
           {accounts.map((a) => <option key={a.code} value={a.code}>{a.code} {a.name}</option>)}
         </select>

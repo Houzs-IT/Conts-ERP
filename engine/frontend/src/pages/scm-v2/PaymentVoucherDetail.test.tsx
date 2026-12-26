@@ -144,7 +144,7 @@ describe('Edit on a DRAFT AP Payment is the AP form, not the plain voucher\'s', 
     await waitFor(() => expect(screen.getByText(/One line, written by the system on save/)).toBeTruthy());
     /* The plain voucher's editor is gone — no debit account to pick, no line to add. */
     expect(screen.queryByText('Add another line')).toBeNull();
-    expect(screen.queryByText('Account (Debit) *')).toBeNull();
+    expect(screen.queryByText('Account *')).toBeNull();
     expect(screen.getByText('Lines (1)')).toBeTruthy();
 
     /* The AP invoice (not a purchase invoice) is listed, marked, prefilled at
@@ -246,7 +246,7 @@ describe('a plain voucher: each line says what it is for', () => {
     shown.detail = MIXED;
     try {
       draw();
-      const paidFrom = await screen.findByLabelText(/Paid From/) as HTMLInputElement;
+      const paidFrom = await screen.findByLabelText(/Paid from/) as HTMLInputElement;
       fireEvent.focus(paidFrom);
       expect(screen.getByText('310-0020 · CASH AT BANK - HLBB')).toBeTruthy();
       expect(screen.queryByText(/400-0000/)).toBeNull();

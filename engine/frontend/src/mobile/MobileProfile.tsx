@@ -895,7 +895,7 @@ function HelpScreen({ onBack }: { onBack: () => void }) {
 
       <div style={sectionLabel}>Guides</div>
       <div style={{ background: "#fff", border: "1px solid var(--line)", borderRadius: 14, overflow: "hidden" }}>
-        {["Creating a Sales Order", "Scanning order slips (OCR)", "Logging a service case"].map((g, i) => (
+        {["Creating a Sales Order", "Scanning order slips", "Logging a service case"].map((g, i) => (
           <div
             key={g}
             style={{ display: "flex", alignItems: "center", gap: 11, width: "100%", padding: "12px 13px", borderTop: i === 0 ? "none" : "1px solid #e3e6e0" }}

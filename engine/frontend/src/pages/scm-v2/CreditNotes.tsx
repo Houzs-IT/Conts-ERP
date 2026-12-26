@@ -127,15 +127,15 @@ export const CreditNotes = () => {
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="Finance" title="Credit & debit notes"
-        description="A credit note to a customer, a debit note to a customer, a credit note from a supplier. Raised as a draft, posted to the ledger, cancelled by contra."
+      <PageHeader eyebrow="Finance" title="Credit / debit notes"
+        description="A credit note to a customer, a debit note to a customer, a credit note from a supplier. Raised as a draft, then posted to the books; cancelling a posted note reverses it."
         primaryAction={<Button size="sm" onClick={() => setForm({ mode: 'new', values: emptyForm() })}><Plus size={16} strokeWidth={1.75} /> New note</Button>} />
       <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'center', flexWrap: 'wrap' }}>
         <div role="tablist" aria-label="Note kind" style={{ display: 'inline-flex', border: '1px solid var(--badge-pill-edge, #e3e1da)', borderRadius: 6, overflow: 'hidden' }}>
           {KIND_TABS.map((k) => (
             <button key={k} type="button" role="tab" aria-selected={kind === k} onClick={() => { setKind(k); goToPage(0); }}
               style={{ padding: '4px 12px', fontSize: 'var(--fs-12)', border: 'none', cursor: 'pointer', background: kind === k ? 'var(--badge-pill-chosen-bg, var(--c-ink, #221f20))' : 'transparent', color: kind === k ? 'var(--badge-pill-chosen-fg, #fff)' : 'inherit' }}>
-              {k === 'ALL' ? 'All' : k}
+              {k === 'ALL' ? 'All' : KIND_WORD[k]}
             </button>
           ))}
         </div>
@@ -203,7 +203,7 @@ const NOTE_COLUMNS: Column<CreditNote>[] = [
   { key: 'number', label: 'Number', render: (n) => <span className={cancelledDocNoClass(n.status)} style={{ fontFamily: 'var(--font-mono)' }}>{n.note_number}</span>, getValue: (n) => n.note_number },
   { key: 'kind', label: 'Kind', render: (n) => n.kind, getValue: (n) => n.kind },
   { key: 'date', label: 'Date', render: (n) => fmtDateOrDash(n.note_date), getValue: (n) => n.note_date, exportFormat: 'date' },
-  { key: 'party', label: 'Party', render: (n) => n.party_name ?? n.party_code ?? '—', getValue: (n) => n.party_name ?? n.party_code ?? '' },
+  { key: 'party', label: 'Customer or supplier', render: (n) => n.party_name ?? n.party_code ?? '—', getValue: (n) => n.party_name ?? n.party_code ?? '' },
   {
     key: 'reference', label: 'Reference',
     render: (n) => [n.so_doc_no, n.source_doc_no].filter(Boolean).join(' · ') || '—',

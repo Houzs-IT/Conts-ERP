@@ -113,7 +113,7 @@ export function Debtors() {
     <div>
       <PageHeader
         title="Debtors"
-        description="Every customer, under its control — the code is opened by itself when an order comes in."
+        description="Every customer with an account. A customer gets one by itself when their first order comes in."
         actions={canWrite ? <Button variant="primary" size="sm" onClick={() => open("new")}><Plus size={16} strokeWidth={1.75} /> New debtor</Button> : undefined}
       />
       <DataTable<Row>
