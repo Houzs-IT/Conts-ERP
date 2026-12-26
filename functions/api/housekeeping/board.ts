@@ -42,6 +42,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
   const stdOut = pick('operations.checkOut', 'ops.check_out', '11:00');
 
   const money = priced ? 't.amount, t.cleaner_pay,' : 'NULL::int AS amount, NULL::int AS cleaner_pay,';
+  // An overdue job finished today stays on today's board as done, so Done counts it instead of it vanishing (walk W7-27).
+  const finishedToday = `${MYT_DATE('t.completed_at')} = ?`;
   // The day's cleans, the external cleans and the guests leaving with no clean go to the database as ONE statement
   // (performance, 12 Nov 2026): a statement that carries a value costs two waits on the request's connection and holds
   // back the ones after it, and these three used to go one after another. Each list comes back as JSON text; every
@@ -83,7 +85,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
     LEFT JOIN guests ng ON ng.id = nxt.guest_id
     LEFT JOIN LATERAL (${LATER_ARRIVAL_SQL('t.unit_id', when)}) later ON nxt.id IS NULL
     WHERE t.kind IN ${CLEAN_KINDS_SQL}
-      AND (${when} = ? OR (? = ? AND ${when} < ? AND t.state != 'resolved'))`;
+      AND (${when} = ? OR (? = ? AND ${when} < ? AND (t.state != 'resolved' OR ${finishedToday})))`;
 
   // External cleans (an address, no unit): their own group on the board, never a unit's cost.
   const externalSql = `
@@ -95,7 +97,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
            row_number() OVER (ORDER BY COALESCE(t.scheduled_for, t.due_at, t.created_at)) AS ord
     FROM tasks t LEFT JOIN users a ON a.id = t.assignee_id LEFT JOIN cleaners cl ON cl.id = t.cleaner_id
     WHERE t.unit_id IS NULL AND t.kind IN ${CLEAN_KINDS_SQL}
-      AND (${when} = ? OR (? = ? AND ${when} < ? AND t.state != 'resolved'))`;
+      AND (${when} = ? OR (? = ? AND ${when} < ? AND (t.state != 'resolved' OR ${finishedToday})))`;
 
   // Guests leaving that day with no clean on the unit: the gap the board must not hide. A checkout whose turnover job
   // is not made yet shows here too (it is planned after the answer, below), since this list comes from the bookings.
@@ -120,7 +122,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
   const [lists, repairs] = await Promise.all([
     one<{ rows: string | null; external: string | null; departures: string | null }>(env,
       `SELECT ${list(rowsSql)} AS rows, ${priced ? list(externalSql) : 'NULL::text'} AS external, ${list(departuresSql)} AS departures`,
-      date, date, today, date, ...(priced ? [date, date, today, date] : []), date),
+      date, date, today, date, today, ...(priced ? [date, date, today, date, today] : []), date),
     windowsOnDay(env, date),
   ]);
   const rows = JSON.parse(lists?.rows ?? '[]') as any[];
