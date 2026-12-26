@@ -64,7 +64,7 @@ export async function payslipPdf(s: PayslipDoc, company: Company): Promise<Uint8
       ? [`Days worked (${s.daysWorked} x ${rm(s.dayRateSen)})`, s.daysWorked * s.dayRateSen]
       : ['Basic salary', s.basicSalarySen],
   ];
-  if (s.absentDays) earnings.push([`Absent ${s.absentDays} ${s.absentDays === 1 ? 'day' : 'days'}`, -s.absenceDeductionSen]);
+  if (s.absentDays) earnings.push([`Absent ${s.absentDays} ${s.absentDays === 1 ? 'day' : 'days'}${(s.beforeJoiningDays ?? 0) > 0 ? ` (${s.beforeJoiningDays} before joining)` : ''}`, -s.absenceDeductionSen]);
   if (s.lateShortHours) earnings.push([`Late / short ${s.lateShortHours} h`, -s.lateShortSen]);
   if (s.otHours) earnings.push([`Overtime ${s.otHours} h`, s.otSen]);
   if (s.sundayHours) earnings.push([`Sunday ${s.sundayHours} h`, s.sundaySen]);

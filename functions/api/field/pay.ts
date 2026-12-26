@@ -7,6 +7,8 @@ import { hasPayroll, NOT_MIGRATED, isPeriod, throughDay, monthInputs, payslipsFo
 
 export interface FieldPayPayload {
   name: string; employeeId: string | null; month: string; today: string; company: Company;
+  /** The person's join date: in the month it falls in, the working days before it are not paid. */
+  joinDate: string | null;
   /** Months with an approved or paid slip, newest first, plus this month. */
   months: string[];
   /** The office's approved or paid slip for the month, when there is one. */
@@ -39,6 +41,6 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     const input = (await monthInputs(env, [me], month, through)).get(me.id);
     if (input) estimate = computePay(input);
   }
-  const payload: FieldPayPayload = { name: me.name, employeeId: me.employeeId, month, today, company: await companyDetails(env), months, payslip: slip, estimate };
+  const payload: FieldPayPayload = { name: me.name, employeeId: me.employeeId, month, today, company: await companyDetails(env), months, payslip: slip, estimate, joinDate: me.joinDate };
   return json(payload);
 };

@@ -35,9 +35,11 @@ export function throughDay(period: string, today = mytToday()): string | null {
 }
 export const periodEnded = (period: string, today = mytToday()): boolean => lastDay(period) < today;
 
-/** Who is on a month's payroll: active people, and anyone who resigned during or after it. */
+/** Who is on a month's payroll: active people, and anyone who resigned during or after it; never someone who joins
+ *  after the month (Hookka leaves a later joiner off the period entirely). */
 export const onPayroll = (e: Employee, period: string): boolean =>
-  e.isActive && e.status === 'active' ? true : e.status === 'resigned' && !!e.resignedAt && e.resignedAt >= `${period}-01`;
+  e.joinDate && e.joinDate > lastDay(period) ? false
+    : e.isActive && e.status === 'active' ? true : e.status === 'resigned' && !!e.resignedAt && e.resignedAt >= `${period}-01`;
 
 /**
  * Everything one month's pay needs, for every person at once (one query per kind, whatever the head count): punches,
@@ -108,6 +110,7 @@ export async function monthInputs(env: Env, people: Employee[], period: string, 
       days, leaves: approved, holidays, advanceSen: advanceBy.get(e.id) ?? 0, penaltySen: penaltyBy.get(e.id) ?? 0,
       ytd: ytdBy.get(e.id) ?? { remunerationSen: 0, epfSen: 0, pcbSen: 0 }, rules,
       lastWorkingDay: e.status === 'resigned' ? e.resignedAt : null,
+      firstWorkingDay: e.joinDate,
     });
   }
   return out;
