@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from './Button';
+import { leaveAloneLabel } from '../lib/dialogWords';
 
 export interface ConfirmSpec {
   title: string;
@@ -9,7 +10,7 @@ export interface ConfirmSpec {
   meta?: ReactNode;
   confirmLabel: string;
   busyLabel?: string;
-  /** The button that backs out. Default "Cancel"; say "Keep booking" where Cancel would be ambiguous. */
+  /** The button that backs out. Default "Cancel", or "Go back" when the title starts with Cancel. */
   cancelLabel?: string;
   /** Destructive or money-moving actions: the confirm button is red. */
   danger?: boolean;
@@ -78,7 +79,7 @@ export function ConfirmDialog({ spec, busy: busyProp, onClose }: { spec: Confirm
           )}
         </div>
         <div className="py-[14px] px-[22px] border-0 border-t border-solid border-line bg-page flex items-center justify-end gap-[9px] flex-wrap">
-          <Button type="button" size="sm" variant="secondary" onClick={onClose} disabled={busy} disabledReason="Working on it.">{spec.cancelLabel ?? 'Cancel'}</Button>
+          <Button type="button" size="sm" variant="secondary" onClick={onClose} disabled={busy} disabledReason="Working on it.">{spec.cancelLabel ?? leaveAloneLabel(spec.title)}</Button>
           {spec.extraActions?.map(a => (
             <Button key={a.label} type="button" size="sm" variant={a.variant ?? 'secondary'} onClick={a.onClick} disabled={busy} disabledReason="Working on it.">{a.label}</Button>
           ))}

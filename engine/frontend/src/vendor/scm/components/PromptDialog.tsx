@@ -19,6 +19,7 @@
 // and null on Cancel / backdrop / a superseding prompt.
 // ----------------------------------------------------------------------------
 
+import { leaveAloneLabel } from '../../../lib/dialogWords';
 import {
   createContext, useCallback, useContext, useEffect, useRef, useState,
   type CSSProperties, type KeyboardEvent, type ReactNode,
@@ -83,7 +84,7 @@ export type PromptDialogProps = PromptOpts & {
 };
 
 export const PromptDialog = ({
-  title, body, defaultValue = '', placeholder, confirmLabel = 'Confirm', cancelLabel = 'Cancel',
+  title, body, defaultValue = '', placeholder, confirmLabel = 'Confirm', cancelLabel = leaveAloneLabel(title),
   validate, multiline, renderField, onConfirm, onCancel,
 }: PromptDialogProps) => {
   const [value, setValue] = useState(defaultValue);

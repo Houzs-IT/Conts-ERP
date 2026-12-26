@@ -1,4 +1,5 @@
 import { useEscapeLayer } from "../lib/escapeStack";
+import { leaveAloneLabel } from "../lib/dialogWords";
 import {
   createContext,
   useCallback,
@@ -176,7 +177,7 @@ function DialogShell({
   const confirmLabel =
     item.opts.confirmLabel ??
     (item.kind === "prompt" ? "OK" : tone === "danger" ? "Confirm" : "OK");
-  const cancelLabel = item.opts.cancelLabel ?? "Cancel";
+  const cancelLabel = item.opts.cancelLabel ?? leaveAloneLabel(item.opts.title ?? (typeof item.opts.message === "string" ? item.opts.message : undefined));
 
   const confirmBtnCls =
     tone === "danger"
