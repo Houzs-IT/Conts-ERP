@@ -76,6 +76,7 @@ async function agingHandler(c: Ctx, side: AgingSide): Promise<Response> {
     controls: loaded.controls,
     differenceSen: totals.balanceSen - booksSen,
     outside: loaded.outside,
+    notInLedger: loaded.notInLedger ?? { count: 0, sen: 0 },
     opening: loaded.opening,
   });
 }

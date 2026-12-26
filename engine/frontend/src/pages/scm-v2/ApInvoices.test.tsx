@@ -36,7 +36,7 @@ let detailStatus = 'DRAFT';
 
 const ROWS = [
   { kind: 'API', id: 'api-1', invoiceNumber: '2990-API-2609-001', supplierId: 'sup-h', supplierCode: '405-H001', supplierName: 'HOUZS VENTURE HOLDING SDN BHD', supplierInvoiceRef: 'HVH-0912', description: 'Rent September', invoiceDate: '2026-09-01', dueDate: '2026-09-30', currency: 'MYR', totalSen: 420_000, paidSen: 0, outstandingSen: 420_000, status: 'DRAFT', projects: ['Astrum R-13-03 renovation'], units: ['SKYLINE A-39-01'] },
-  { kind: 'PI', id: 'pi-1', invoiceNumber: '2990-PI-2607-005', supplierId: 'sup-t', supplierCode: '400-H004', supplierName: 'HOOKKA INDUSTRIES SDN. BHD.', supplierInvoiceRef: null, description: null, invoiceDate: '2026-06-27', dueDate: '2026-07-27', currency: 'MYR', totalSen: 300_000, paidSen: 100_000, outstandingSen: 200_000, status: 'PARTIALLY_PAID' },
+  { kind: 'PI', id: 'pi-1', invoiceNumber: '2990-PI-2607-005', supplierId: 'sup-t', supplierCode: '400-H004', supplierName: 'HOOKKA INDUSTRIES SDN. BHD.', supplierInvoiceRef: null, description: null, invoiceDate: '2026-06-27', dueDate: '2026-07-27', currency: 'MYR', totalSen: 300_000, paidSen: 100_000, outstandingSen: 200_000, status: 'PARTIALLY_PAID', inLedger: false, notInLedgerReason: 'no_journal' },
 ];
 
 const FACETS = {
@@ -137,6 +137,15 @@ describe('both kinds on one list', () => {
     expect(screen.getByText('2990-PI-2607-005').closest('a')!.getAttribute('href')).toBe('/scm/purchase-invoices/pi-1');
     expect(screen.getByText('2990-PI-2607-005').closest('tr')!.textContent).toContain('2,000.00');
     expect(screen.getByText('Rent September')).toBeTruthy();
+  });
+
+  /* W5-28: "Posted, RM 700.00 outstanding" here while the Supplier ledger and Creditor aging said 0. */
+  test('a bill with no journal says "Not in the ledger yet" beside its status; a bill without the flag does not', () => {
+    draw();
+    const unposted = screen.getByText('2990-PI-2607-005').closest('tr')!;
+    expect(unposted.textContent).toContain('Not in the ledger yet');
+    expect(within(unposted).getByText(/Not in the ledger yet/).getAttribute('title')).toContain('Supplier ledger and the Creditor aging do not count it');
+    expect(screen.getByText('2990-API-2609-001').closest('tr')!.textContent).not.toContain('ledger');
   });
 
   test('Project / unit names what each bill is for: the project, then the unit; a purchase invoice shows a dash', () => {

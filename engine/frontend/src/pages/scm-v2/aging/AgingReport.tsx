@@ -160,6 +160,11 @@ export function agingNotes(side: AgingSide, d: AgingReportData): string[] {
   if (d.outside.count > 0) {
     notes.push(`${d.outside.count} migrated ${side === 'ar' ? 'customer' : 'supplier'} invoice(s) are open for ${fmtSenPlain(d.outside.sen)} — they were never booked in this ledger, so they are not in this aging.`);
   }
+  /* A posted bill with no journal is owed on the AP invoices list and absent here: say so, with the amount, so the
+     two screens can be read together (the list marks the same bills "Not in the ledger yet"). */
+  if (side === 'ap' && (d.notInLedger?.count ?? 0) > 0) {
+    notes.push(`Bills not in the ledger yet: ${d.notInLedger!.count}, ${fmtSenPlain(d.notInLedger!.sen)} still owing, across all suppliers. They are posted as documents but have no journal, so they are not in this aging or in the Supplier ledger. AP invoices marks each one “Not in the ledger yet”.`);
+  }
   return notes;
 }
 

@@ -99,6 +99,23 @@ describe('AR / AP aging', () => {
     expect(screen.getAllByText('61-90').length).toBeGreaterThan(0);
   });
 
+  /* W5-28: a bill posted with no journal read "RM 700.00 outstanding" on AP invoices and nothing here. */
+  test('the creditor side says how many bills are not in the ledger yet, and for how much; the debtor side never does', () => {
+    data = { ...data, notInLedger: { count: 2, sen: 120_000 } };
+    const ap = draw('ap');
+    const line = within(screen.getByRole('list', { name: 'Aging notes' })).getByText(/Bills not in the ledger yet: 2, 1,200\.00 still owing/);
+    expect(line.textContent).toContain('not in this aging or in the Supplier ledger');
+    ap.unmount();
+    draw('ar');
+    expect(within(screen.getByRole('list', { name: 'Aging notes' })).queryByText(/Bills not in the ledger yet/)).toBeNull();
+  });
+
+  test('no such bills, no such line', () => {
+    data = { ...data, notInLedger: { count: 0, sen: 0 } };
+    draw('ap');
+    expect(within(screen.getByRole('list', { name: 'Aging notes' })).queryByText(/Bills not in the ledger yet/)).toBeNull();
+  });
+
   test('a failed read says so', () => {
     state.fail = true;
     draw('ap');
