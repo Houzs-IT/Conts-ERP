@@ -64,8 +64,9 @@ export function CategoryRow({ k, score, max, reviews, flagKey }: { k: string; sc
   return (
     <div className="flex items-center gap-3 min-w-0 py-1.5" title={reviews != null ? `${reviews} ${reviews === 1 ? 'score' : 'scores'}` : undefined}>
       <span className={cx('shrink-0', flagged ? 'text-critical' : 'text-ink-2')}><Icon name={CATEGORY_ICON[k] ?? 'Star'} size="sm" /></span>
-      <span className={cx('text-copy flex-1 min-w-0 truncate', flagged && 'text-critical font-medium')}>{categoryLabel(k)}</span>
-      <span className="w-[72px] sm:w-[96px] h-[4px] rounded-full bg-line overflow-hidden shrink-0">
+      {/* The bar gives way before the name does: at a half-width pane the names were cut to one letter (walk W7-12). */}
+      <span className={cx('text-copy min-w-0 truncate', flagged && 'text-critical font-medium')}>{categoryLabel(k)}</span>
+      <span className="flex-1 min-w-[24px] max-w-[96px] ml-auto h-[4px] rounded-full bg-line overflow-hidden">
         <span className={cx('block h-full rounded-full', flagged ? 'bg-critical' : 'bg-ink')} style={{ width: `${score == null ? 0 : Math.max(0, Math.min(1, score / max)) * 100}%` }} />
       </span>
       <span className={cx('w-9 text-right text-copy font-semibold tabular-nums shrink-0', flagged && 'text-critical')}>{score == null ? '–' : score.toFixed(1)}</span>
@@ -73,11 +74,14 @@ export function CategoryRow({ k, score, max, reviews, flagKey }: { k: string; sc
   );
 }
 
-/** Six categories in two columns on a wide screen, one on a phone, Airbnb's order. */
+/** Six categories in two columns where the box is wide enough for every name, one otherwise, Airbnb's order. The box,
+ *  not the screen, decides: beside the overall spread at a half-width pane, two columns cut "Communication" short. */
 export function CategoryGrid({ keys, scores, max, flag }: { keys: readonly string[]; scores: Record<string, { average: number; reviews: number } | undefined>; max: 5 | 10; flag?: boolean }) {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8">
-      {keys.map(k => <CategoryRow key={k} k={k} score={scores[k]?.average ?? null} reviews={scores[k]?.reviews} max={max} flagKey={flag} />)}
+    <div className="@container">
+      <div className="grid grid-cols-1 @min-[28rem]:grid-cols-2 gap-x-8">
+        {keys.map(k => <CategoryRow key={k} k={k} score={scores[k]?.average ?? null} reviews={scores[k]?.reviews} max={max} flagKey={flag} />)}
+      </div>
     </div>
   );
 }

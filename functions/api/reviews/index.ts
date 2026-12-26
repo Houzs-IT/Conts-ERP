@@ -72,7 +72,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   }
   const cond = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
-  const [rows, filtered, sum, stars, units] = await Promise.all([
+  const [rows, filtered, sum, stars, units, perChannel] = await Promise.all([
     all<any>(env, `SELECT ${REVIEW_COLUMNS}, ${cleanColumn(t)}, ${sourceSql(demo, 'v')} AS demo_source ${REVIEW_FROM} ${cond} ORDER BY v.reviewed_at DESC, v.id DESC LIMIT ? OFFSET ?`, ...args, pageSize, (page - 1) * pageSize),
     one<{ n: number }>(env, `SELECT count(*)::int AS n ${REVIEW_FROM} ${cond}`, ...args),
     one<{ n: number; replied: number; failed: number; unmatched: number; bad: number; hidden: number; a: number | null; air: number | null; air_n: number; bdc: number | null; bdc_n: number }>(env, `
@@ -86,6 +86,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     all<{ id: string; label: string; property_id: string | null; property_name: string | null }>(env, `
       SELECT DISTINCT u.id, trim(COALESCE(p.name, '') || ' ' || COALESCE(NULLIF(u.unit_code, ''), u.unit_number)) AS label, p.id AS property_id, p.name AS property_name
       ${REVIEW_FROM} WHERE u.id IS NOT NULL ORDER BY label`),
+    all<{ channel: string; n: number; a: number | null }>(env, `SELECT v.channel, count(*)::int AS n, ROUND(AVG(v.rating)::numeric, 2) AS a FROM ${t.reviews} v GROUP BY 1 ORDER BY 2 DESC, 1`),
   ]);
   const avg = sum?.a;
 
@@ -98,6 +99,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       airbnb: { reviews: sum?.air_n ?? 0, average: sum?.air == null ? null : Number(sum.air), max: 5 },
       booking_com: { reviews: sum?.bdc_n ?? 0, average: sum?.bdc == null ? null : Number(sum.bdc), max: 10 },
     },
+    // Every channel that has reviews, out of 5, so the headline count can name where all of them came from: Agoda and
+    // Direct reviews count in summary.total too (walk W7-12: "6 reviews" beside cards of 2 + 2).
+    channels: perChannel.map(c => ({ channel: c.channel, reviews: Number(c.n), average: c.a == null ? null : Number(c.a) })),
     badMax: BAD_REVIEW_MAX,
     stars: Object.fromEntries(stars.map(s => [s.star, s.n])),
     page, pageSize, total: filtered?.n ?? 0,
