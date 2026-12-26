@@ -42,7 +42,7 @@ describe('a quotation\'s details', () => {
 });
 
 describe('Order info', () => {
-  const info = { building: 'Ava', unitNo: 'A-1', propertyType: '', layoutLabel: '', bedrooms: null, bathrooms: null, builtUpSqft: null, landAreaSqft: null, landSize: '' };
+  const info = { building: 'Ava', unitNo: 'A-1', propertyType: '', layoutLabel: '', bedrooms: '', bathrooms: '', builtUpSqft: '', landAreaSqft: '', landSize: '' };
   it('a quotation has no Payment cell; a sales order keeps it', () => {
     const { unmount } = render(<MemoryRouter><RenovationOrderInfoCells info={info} project={null} /></MemoryRouter>);
     expect(screen.queryByText('Payment')).toBeNull();
