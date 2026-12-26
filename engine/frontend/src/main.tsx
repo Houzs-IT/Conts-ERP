@@ -1,6 +1,7 @@
 import React, { lazy } from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { Routes, Route, Navigate } from "react-router-dom";
+import { AppRouter } from "./routing/AppRouter";
 import App from "./App";
 import "./index.css";
 // Vendored 2990's brand tokens (CSS custom properties only — the global
@@ -314,14 +315,14 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         auto-reloads once on a stale-chunk error after a deploy. */}
     <ChunkReloadBoundary>
     <QueryClientProvider client={queryClient}>
-    <BrowserRouter>
+    <AppRouter>
       <ToastProvider>
        <DialogProvider>
         <RootApp />
         <PwaBanners />
        </DialogProvider>
       </ToastProvider>
-    </BrowserRouter>
+    </AppRouter>
     </QueryClientProvider>
     </ChunkReloadBoundary>
   </React.StrictMode>
