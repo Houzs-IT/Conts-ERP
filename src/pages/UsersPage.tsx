@@ -30,6 +30,7 @@ import type { Department, Tone, UserRole, UserSide } from '../lib/types';
 import { HistoryDisclosure } from '../components/RecordHistory';
 import { RowActions, type RowAction } from '../components/RowActions';
 import { deliveryToast } from '../lib/emailDelivery';
+import { NO_MAIL_INVITE, inviteLine } from '../lib/inviteLine';
 import Icon from '../components/Icon';
 import { hasRealEmail } from '../lib/pin';
 import { isFieldRole } from '../lib/fieldRoles';
@@ -66,8 +67,10 @@ interface Row {
   extraRoles?: { positionId: string; departmentId: string }[];
   managerId: string | null;
   isActive: boolean; mustChangePassword: boolean; isLocked?: boolean; twoStep?: boolean; lastLoginAt: string | null;
-  /** When the newest invitation email went out (audit_log user.invite / user.resend_invite). */
+  /** When the newest invitation was made (audit_log user.invite / user.resend_invite), sent or not. */
   lastInvitedAt?: string | null;
+  /** When the newest invitation email really went out; null when it failed or has not gone yet. */
+  inviteSentAt?: string | null;
 }
 interface Payload { data: Row[]; generatedAt: string; rolesField?: boolean }
 
@@ -112,17 +115,17 @@ function accountsBreakdown(rows: Row[]) {
 }
 const SIGNED_OUT_NOTE = 'They have been signed out on every device. When they sign in with this, they must choose their own password before they can do anything else.';
 const FIRST_PIN_NOTE = 'Give this to them in person. On the field app they sign in with the employee ID and this PIN within 7 days, then choose their own PIN.';
-const NO_MAIL_INVITE = 'To get them in now, use Reset password in their row menu and pass the temporary password on yourself.';
 
-/** When the newest invitation went out, and a Resend button for management. */
+/** Whether the newest invitation email went out, and a Resend button for management. */
 const ACCOUNT_KEYS = new Set(['edit', 'invite', 'on']);
 /** The email, or for a PIN-only login its employee ID. */
 const contactOf = (u: Pick<Row, 'email' | 'employeeId'>): string => (hasRealEmail(u.email) ? u.email : u.employeeId ?? 'No email');
 
 function InviteCell({ u, onResend }: { u: Row; onResend?: () => void }) {
+  const line = inviteLine(u.inviteSentAt, date);
   return (
     <span className="flex items-center gap-2 min-w-0 flex-wrap" onClick={e => e.stopPropagation()}>
-      <span className="text-caption text-muted-ink whitespace-nowrap">{u.lastInvitedAt ? `Sent ${date(u.lastInvitedAt)}` : 'Date unknown'}</span>
+      <span className={cx('text-caption whitespace-nowrap', line.warn ? 'text-warning font-semibold' : 'text-muted-ink')}>{line.text}</span>
       {onResend && (
         <button type="button" onClick={onResend} aria-label={`Resend invitation to ${personName(u.fullName)}`}
           className="inline-flex items-center gap-1 px-1.5 py-0.5 max-md:min-h-11 rounded-control border-none bg-transparent text-caption font-semibold text-ink-2 cursor-pointer hover:bg-muted hover:text-ink [font-family:inherit]">
@@ -259,7 +262,7 @@ export default function UsersPage() {
             : <span className="text-caption text-muted-ink whitespace-nowrap">{u.lastLoginAt ? `Signed in ${date(u.lastLoginAt)}` : 'Never signed in'}</span>}
         </span>
       ) },
-    { key: 'invited', label: 'Invitation sent', type: 'date', value: u => (isInvited(u) ? u.lastInvitedAt ?? null : null), hidden: true, width: 140 },
+    { key: 'invited', label: 'Invitation sent', type: 'date', value: u => (isInvited(u) ? u.inviteSentAt ?? null : null), hidden: true, width: 140 },
     // The menu is read through a ref: its actions depend on state the memoised columns would otherwise hold stale.
     { key: 'actions', label: '', width: 40, align: 'right', noExport: true, sortable: false, filter: false, hideable: false,
       render: u => <RowActions name={personName(u.fullName)} items={actionsRef.current(u)} /> },
@@ -317,7 +320,7 @@ export default function UsersPage() {
       });
       toast(res.delivery === 'sent'
         ? { tone: 'success', title: `Invitation sent to ${fullName.trim()}.`, body: 'A temporary password was emailed. They must change it on first sign-in.' }
-        : { tone: 'warning', title: `${fullName.trim()}'s account was created, but the email was not delivered.`, body: res.reason ?? 'The email service is not connected, so the invitation is waiting to be sent. Ask them to use Forgot password once email works.' });
+        : { tone: 'warning', title: `${fullName.trim()}'s account was created, but the email was not delivered.`, body: `${(res.reason ?? 'The email service is not connected').replace(/\.$/, '')}. ${NO_MAIL_INVITE}` });
       reload();
       resetInvite();
     } catch (err) {
@@ -405,7 +408,7 @@ export default function UsersPage() {
     setConfirm({
       title: `Resend the invitation to ${personName(u.fullName)}?`,
       body: 'They get a fresh temporary password by email. The one in the earlier email stops working.',
-      meta: `Sent to ${u.email}${u.lastInvitedAt ? ` · last sent ${date(u.lastInvitedAt)}` : ''}`, confirmLabel: 'Resend invitation', busyLabel: 'Sending…',
+      meta: `Sent to ${u.email}${u.inviteSentAt ? ` · last sent ${date(u.inviteSentAt)}` : ' · the last email was not sent'}`, confirmLabel: 'Resend invitation', busyLabel: 'Sending…',
       onConfirm: () => resendInvite(u),
     });
   }

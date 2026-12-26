@@ -2,6 +2,14 @@ import { accountOrigin } from './door';
 
 export type InviteAudience = 'staff' | 'owner';
 
+/** When the newest invitation email to an account went out, or NULL when it did not: failed, waiting, or never sent.
+ *  notification_log.sent_at is set only by a send that succeeded (notify.ts, and the scheduled retry). Each invitation
+ *  carries a new temporary password, so only the newest one counts (walk W8-18, 26 Dec 2026: the row read "Sent" when
+ *  the email had failed, because it took the date of the invitation itself). `userId` is the SQL for the account id. */
+export const INVITE_SENT_SQL = (userId: string): string => `(SELECT n.sent_at FROM notification_log n
+  WHERE n.entity_table = 'users' AND n.entity_id = ${userId} AND n.template = 'account.invited'
+  ORDER BY n.queued_at DESC LIMIT 1)`;
+
 const FONT = 'font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif';
 // Email clients ignore the app's theme, so the email carries its own fixed colours (The Conts' ink and accent).
 const C = { page: '#F5F5F3', card: '#FFFFFF', line: '#E6E6E1', ink: '#1F1F1C', muted: '#5F5F5A', accent: '#2F5D50' };
