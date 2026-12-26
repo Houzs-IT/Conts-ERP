@@ -24,6 +24,7 @@ import { renoDbFromD1 } from "./dbBridge";
 import type { FlowStepRow } from "./flow";
 import type { StepSlaView } from "./stepSla";
 import { loadStageInputs } from "./stageLoad";
+import { amendmentStatus, renoVoStatus, voTally, type VoBucket } from "./voWords";
 import type { StageInputs } from "./stageRules";
 
 export interface DbStmt {
@@ -420,7 +421,8 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
           AND g.received_at_site AND g.status::text NOT IN ('CANCELLED', 'DRAFT') AND poi.so_item_id IS NOT NULL
         GROUP BY poi.so_item_id`, ids(pids)),
     loadBilling(db, renoSos, views),
-    loadVoCounts(db, docNos),
+    /* Every sales order of the project, as the VO tab reads them (betaVoPo.ts PROJECT_SO), not only the contracts. */
+    loadVoCounts(db, sos.map((s) => s.doc_no)),
     opts.stage === false ? Promise.resolve(new Map<number, StageInputs>()) : loadStageInputs(db, projects, { billing: views }),
   ]);
 
@@ -456,6 +458,7 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
   const taskLinesBy = groupBy(taskLines, (tl) => projectOfTask.get(Number(tl.task_id)));
   const projectOfDoc = new Map([...sosByProject].flatMap(([id, list]) => list.map((s) => [s.doc_no, id] as const)));
   const linesBy = lineRes.lines ? groupBy(lineRes.lines, (l) => projectOfDoc.get(l.soDocNo)) : null;
+  const allSosBy = groupBy(sos, (s) => Number(s.project_id));
   for (const project of projects) {
     const projectSos = sosByProject.get(project.id) ?? [];
     const so: SoRow | null = projectSos.length > 0 ? projectSos[0] : null;
@@ -490,7 +493,7 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
         const k = keyHolders.find((r) => Number(r.project_id) === project.id);
         return k ? { personId: k.person_id == null ? null : Number(k.person_id), name: k.name, movedOn: k.moved_on } : null;
       })(),
-      vo: so && voRows ? projectSos.reduce((t, s) => { const v = voRows.get(s.doc_no); return v ? { count: t.count + v.count, approved: t.approved + v.approved } : t; }, { count: 0, approved: 0 }) : null,
+      vo: voRows ? (allSosBy.get(project.id) ?? []).reduce((t, s) => { const v = voRows.get(s.doc_no); return v ? { count: t.count + v.count, approved: t.approved + v.approved } : t; }, { count: 0, approved: 0 }) : null,
       stage: stageBy.get(project.id) ?? null,
     });
   }
@@ -506,15 +509,31 @@ function combinedBilling(list: BillingFacts[]): BillingFacts {
   return { ...main, contractSen: add((b) => b.contractSen), receivedTotalSen: add((b) => b.receivedTotalSen), voTotalSen: add((b) => b.voTotalSen) };
 }
 
-/** Variation orders per contract (phase 2's scm.reno_variation_orders), not counting cancelled ones. Null when the table is missing. */
+/** VOs per sales order by the VO tab's own rule (voWords.ts): the renovation VOs and the order's own amendments (one
+    raised by a VO is that VO), approved or draft; closed ones are left out. Null when a table is missing. */
 export async function loadVoCounts(db: Db, docNos: readonly string[]): Promise<Map<string, VoSummary> | null> {
   const out = new Map<string, VoSummary>();
   if (docNos.length === 0) return out;
   try {
-    const res = await rows<{ so_doc_no: string; live: number; approved: number }>(db,
-      `SELECT so_doc_no, count(*) FILTER (WHERE status <> 'CANCELLED')::int AS live, count(*) FILTER (WHERE status = 'APPROVED')::int AS approved
-         FROM scm.reno_variation_orders WHERE so_doc_no IN (SELECT jsonb_array_elements_text(?::text::jsonb)) GROUP BY so_doc_no`, ids(docNos));
-    for (const r of res) out.set(r.so_doc_no, { count: Number(r.live), approved: Number(r.approved) });
+    const res = await rows<{ so_doc_no: string; kind: string; status: string; resolution: string | null; n: number }>(db,
+      `SELECT so_doc_no, kind, status, resolution, count(*)::int AS n FROM (
+         SELECT so_doc_no, 'vo' AS kind, status::text AS status, NULL::text AS resolution
+           FROM scm.reno_variation_orders WHERE so_doc_no IN (SELECT jsonb_array_elements_text(?::text::jsonb))
+         UNION ALL
+         SELECT a.so_doc_no, 'amendment' AS kind, a.status::text AS status, a.resolution
+           FROM scm.so_amendments a
+          WHERE a.so_doc_no IN (SELECT jsonb_array_elements_text(?::text::jsonb))
+            AND NOT EXISTS (SELECT 1 FROM scm.reno_variation_orders v WHERE v.amendment_id = a.id)
+       ) x GROUP BY so_doc_no, kind, status, resolution`, ids(docNos), ids(docNos));
+    const bySo = new Map<string, VoBucket[]>();
+    for (const r of res) {
+      const [, bucket] = r.kind === "vo" ? renoVoStatus(r.status) : amendmentStatus(r.status, r.resolution);
+      bySo.set(r.so_doc_no, [...(bySo.get(r.so_doc_no) ?? []), ...Array.from({ length: Number(r.n) }, () => bucket)]);
+    }
+    for (const [doc, buckets] of bySo) {
+      const t = voTally(buckets);
+      out.set(doc, { count: t.count, approved: t.approved });
+    }
     return out;
   } catch (e) {
     if (isMissingRelation(e)) return null;

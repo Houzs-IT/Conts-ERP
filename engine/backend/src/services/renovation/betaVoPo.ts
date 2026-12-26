@@ -14,6 +14,7 @@ import { isCustomerSupplied, poPickerOffers, voGoesTo } from "../../scm/lib/reno
 import { renoDbFromD1 } from "./dbBridge";
 import { isMissingRelation, type Db } from "./load";
 import { lineVisible, type CategoryScope } from "../categoryAccess";
+import { amendmentStatus, renoVoStatus, voTally, type VoBucket } from "./voWords";
 import {
   amendmentChanges, asObject, describeChange, facetLabel, pairOmitAdd, variantsAsOf, voTopic,
   type ChangeFacet, type ChangeSide, type PairItem,
@@ -29,7 +30,7 @@ const TS = (col: string): string => `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM
 /** The project's live SOs, as a subquery on `so` (the alias the caller joins). */
 const PROJECT_SO = `so.project_id = ? AND so.company_id = ? AND so.status::text <> 'CANCELLED'`;
 
-export type VoBucket = "pending" | "approved" | "closed";
+export { amendmentStatus, renoVoStatus, type VoBucket };
 /** po: we buy it; client: the client buys it (Client PO); works: our own works or service, nothing is bought. */
 export type GoesTo = "po" | "client" | "works";
 
@@ -221,33 +222,6 @@ export function amendmentLineChange(l: AmendmentLineRow): VoLine {
   return { ...base, qty, lineQty: newQty ?? oldQty ?? num(l.cur_qty), amountSen: amount, change, fromItemCode, changes: lineChangeWords(l) };
 }
 
-const AMENDMENT_STATUS: Readonly<Record<string, [string, VoBucket]>> = {
-  REQUESTED: ["Requested", "pending"],
-  SUPPLIER_PENDING: ["Waiting for supplier", "pending"],
-  /* Conts (owner, 24 Oct 2026): a sales order VO has no approval step; it is recorded and applied in one go. */
-  SO_APPROVED: ["Recorded", "approved"],
-  PO_APPROVED: ["Recorded", "approved"],
-  SENT: ["Recorded", "approved"],
-  REJECTED: ["Rejected", "closed"],
-};
-
-export function amendmentStatus(status: string, resolution: string | null): [string, VoBucket] {
-  const s = String(status ?? "").toUpperCase();
-  if (s === "REJECTED" && /withdr/i.test(String(resolution ?? ""))) return ["Withdrawn", "closed"];
-  return AMENDMENT_STATUS[s] ?? [s ? s.charAt(0) + s.slice(1).toLowerCase() : "Requested", "pending"];
-}
-
-const RENO_STATUS: Readonly<Record<string, [string, VoBucket]>> = {
-  DRAFT: ["Draft", "pending"],
-  SENT: ["Sent to client", "pending"],
-  APPROVED: ["Approved", "approved"],
-  CANCELLED: ["Cancelled", "closed"],
-};
-
-export function renoVoStatus(status: string): [string, VoBucket] {
-  return RENO_STATUS[String(status ?? "").toUpperCase()] ?? ["Draft", "pending"];
-}
-
 /** Dashboard numbers: added, deducted and net over approved VOs; the pending VOs' net on its own. */
 export function voTotals(vos: readonly VoRow[]): VoTotals {
   let addedSen = 0;
@@ -264,11 +238,13 @@ export function voTotals(vos: readonly VoRow[]): VoTotals {
   return { addedSen, deductedSen, netSen: addedSen + deductedSen, pendingNetSen };
 }
 
+/** The VO tab's counts, by the tally the project list and Overview use (voWords.ts). */
 export function voCounts(vos: readonly VoRow[]): VoAnswer["counts"] {
+  const t = voTally(vos.map((v) => v.bucket));
   return {
-    pending: vos.filter((v) => v.bucket === "pending").length,
-    approved: vos.filter((v) => v.bucket === "approved").length,
-    closed: vos.filter((v) => v.bucket === "closed").length,
+    pending: t.draft,
+    approved: t.approved,
+    closed: t.closed,
   };
 }
 

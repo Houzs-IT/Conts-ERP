@@ -62,7 +62,7 @@ function VoCell({ r }: { r: MonitorRow }) {
   if (r.openVo) {
     return (
       <DocLink to={`/scm/renovation/variation-orders/${r.openVo.id}`} title={r.openVo.voNo} className="whitespace-nowrap">
-        {r.openVo.count} open{r.vo && r.vo.approved ? `, ${r.vo.approved} approved` : ""}
+        {r.openVo.count} draft{r.vo && r.vo.approved ? `, ${r.vo.approved} approved` : ""}
       </DocLink>
     );
   }
