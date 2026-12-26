@@ -1,5 +1,5 @@
 # Nightly backup of the production Property OS data (schema pos + public.pos_migrations), encrypted and
-# kept for 90 days in the company's private Cloudflare storage, bucket conts-db-backups.
+# kept for 90 days in the Conts ERP Cloudflare account, private bucket conts-db-backups.
 # Needs three repository secrets (docs/DR-RUNBOOK.md says where to click):
 #   PROD_DB_URL         the production database's "Session pooler" connection string (Supabase)
 #   BACKUP_PASSPHRASE   the passphrase the backup is encrypted with; keep a copy outside GitHub
@@ -32,6 +32,15 @@ jobs:
             echo "::error::Repository secret(s) not set:$missing. See docs/DR-RUNBOOK.md, step 1."
             exit 1
           fi
+      - name: Make sure the private storage is there
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.R2_UPLOAD_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 3a9ff01edda85702f9e2649fb340f1cc
+        run: |
+          if ! npx --yes wrangler@4 r2 bucket info conts-db-backups > /dev/null 2>&1; then
+            npx --yes wrangler@4 r2 bucket create conts-db-backups
+            npx --yes wrangler@4 r2 bucket lifecycle add conts-db-backups keep-90-days --expire-days 90 --force
+          fi
       - uses: actions/checkout@v4
         with:
           sparse-checkout: scripts/backup-dump.sh
@@ -54,7 +63,7 @@ jobs:
       - name: Keep it in the private storage
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.R2_UPLOAD_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: 816e457307d7fa0491c2a08a72ad5dcd
+          CLOUDFLARE_ACCOUNT_ID: 3a9ff01edda85702f9e2649fb340f1cc
         run: |
           set -euo pipefail
           file="$(ls backup-out/*.sql.gz.enc)"

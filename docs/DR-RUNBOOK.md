@@ -1,9 +1,9 @@
 # Backups and restoring them
 
 Every night at 02:30 Malaysia time GitHub makes an encrypted copy of all Property OS data (owners, units,
-bookings, statements, payouts, users, settings, the audit trail) and puts it in the company's private
-Cloudflare storage, in the bucket `conts-db-backups`. Each copy is kept for 90 days. Only people who can
-sign in to the company's Cloudflare account can open that bucket.
+bookings, statements, payouts, users, settings, the audit trail) and puts it in the private bucket
+`conts-db-backups` of the **Conts ERP** Cloudflare account. Each copy is kept for 90 days. Only people who can
+sign in to that Cloudflare account can open that bucket.
 
 What is copied: everything in the database schema `pos`, plus `public.pos_migrations` (which database
 updates have been applied). Not copied: the supply chain engine (`scm`) and photos and documents in
@@ -68,7 +68,7 @@ From then on it runs every night by itself. When a scheduled run fails, GitHub e
 
 On a computer with this repository and Node installed:
 
-1. Open https://dash.cloudflare.com , choose the company account, then **R2** > `conts-db-backups`, and
+1. Open https://dash.cloudflare.com , choose the **Conts ERP** account, then **R2** > `conts-db-backups`, and
    download the newest `conts-pos-<date>.sql.gz.enc`.
 2. In the repository folder run:
 
