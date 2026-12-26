@@ -114,6 +114,12 @@ describe("the orders of the people named", () => {
     expect((await ordersOf(scm, [ADA], "")).orders[0].plan).toEqual([]);
   });
 
+  it("says which of the portal's quotations an order was made from, by its reference alone", async () => {
+    const { scm, asked } = book([so("TC-1"), so("TC-2")], { ir_crm_handoffs: [{ so_doc_no: "TC-1", quote_ref: "u1:d9", payload: { customer: { phone: "0123456789" } }, sent_by: "Ada" }, { so_doc_no: null, quote_ref: "u1:d8" }] });
+    expect((await ordersOf(scm, [ADA], "")).orders.map((o) => [o.docNo, o.quoteRef])).toEqual([["TC-1", "u1:d9"], ["TC-2", null]]);
+    expect(asked.find((a) => a.table === "ir_crm_handoffs")?.columns).toBe("so_doc_no, quote_ref");
+  });
+
   it("reads the company from the contract, else the order, else the project, else The Conts", async () => {
     const orders = [so("TC-1", { branding: "The Conts" }), so("TC-2", { branding: "dream crafter" }), so("TC-3", { branding: "AKEMI", project_id: 9 }), so("TC-4", { branding: null })];
     const { scm } = book(orders, { reno_so_contracts: [{ so_doc_no: "TC-1", brand_id: 2 }], projects: [{ id: 9, code: "P9", name: "KL 48", brand: "Dream Crafter" }] });

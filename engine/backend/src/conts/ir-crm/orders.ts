@@ -6,7 +6,8 @@
 //   POST /sales-orders { salespeople, after }  the orders of the people named, 100 at a time, in order of number
 //
 // The portal names the people, so nobody else's orders leave. Of an order go its number, date, status, company, salesperson,
-// customer's name, project, total, what was paid and on which day, its approved variations, and the payments its terms set.
+// customer's name, project, total, what was paid and on which day, its approved variations, the payments its terms set, and the
+// portal's own reference of the quotation it was made from (ir_crm_handoffs), so the portal knows which of its quotations sold.
 // Never a phone, an address, a note, a slip, a cost or a margin: every row is built field by field below.
 //
 // Total, paid and balance are the Sales Orders list's own (mfg_sales_orders_with_payment_totals), so both systems show one figure.
@@ -50,6 +51,8 @@ export interface IrOrder {
   variations: Array<{ no: string; on: string; sen: number }>;
   /** The payments its terms set, in order. Empty while it has no terms. */
   plan: IrBatch[];
+  /** The portal's quotation it was made from, by the portal's own reference; null when it was keyed in here. */
+  quoteRef: string | null;
   updatedAt: string | null;
 }
 export interface IrSalesperson { id: string; name: string; active: boolean; orders: number; email: string | null }
@@ -149,12 +152,13 @@ export async function ordersOf(scm: Scm, people: string[], after: string, batche
   const heads = data as unknown as Row[], docs = heads.map((h) => text(h.doc_no));
   if (!docs.length) return { orders: [], next: null };
 
-  const [bases, contracts, paid, invoices, variations, planOf, brandRows] = await Promise.all([
+  const [bases, contracts, paid, invoices, variations, quotes, planOf, brandRows] = await Promise.all([
     rowsIn(docs, (b, f, t) => scm.from("mfg_sales_orders").select("doc_no, project_id").in("doc_no", b).order("doc_no").range(f, t), "projects of orders"),
     rowsIn(docs, (b, f, t) => scm.from("reno_so_contracts").select("so_doc_no, brand_id").in("so_doc_no", b).order("so_doc_no").range(f, t), "contracts"),
     rowsIn(docs, (b, f, t) => scm.from("mfg_sales_order_payments").select("id, so_doc_no, paid_at, amount_sen").in("so_doc_no", b).order("id").range(f, t), "order payments"),
     rowsIn(docs, (b, f, t) => scm.from("sales_invoices").select("id, so_doc_no, status").in("so_doc_no", b).order("id").range(f, t), "invoices"),
     rowsIn(docs, (b, f, t) => scm.from("reno_variation_orders").select("so_doc_no, vo_no, doc_date, approved_at, net_sen").eq("status", "APPROVED").in("so_doc_no", b).order("vo_no").range(f, t), "variations"),
+    rowsIn(docs, (b, f, t) => scm.from("ir_crm_handoffs").select("so_doc_no, quote_ref").in("so_doc_no", b).order("quote_ref").range(f, t), "quotations"),
     batches(docs),
     scm.schema("public").from("project_brands").select("id, name, side").eq("company_id", COMPANY)
       .then((r: { data: unknown; error: { message: string } | null }) => { if (r.error) throw new Error(`brands: ${r.error.message}`); return (r.data ?? []) as Row[]; }),
@@ -168,6 +172,7 @@ export async function ordersOf(scm: Scm, people: string[], after: string, batche
 
   const money = grouped([...paid, ...receipts.map((r) => ({ ...r, so_doc_no: docOfInvoice.get(text(r.sales_invoice_id)) }))], "so_doc_no");
   const vosOf = grouped(variations, "so_doc_no");
+  const quoteOf = new Map(quotes.map((x) => [text(x.so_doc_no), text(x.quote_ref)]));
   const projectById = new Map(projects.map((p) => [text(p.id), p])), contractOf = new Map(contracts.map((c) => [text(c.so_doc_no), c]));
   const named = brandRows.map((b) => ({ id: text(b.id), name: text(b.name), side: (b.side as string | null) ?? null }));
   const brands = { byId: new Map(named.map((b) => [b.id, b])), byName: new Map(named.map((b) => [key(b.name), b])) };
@@ -182,6 +187,7 @@ export async function ordersOf(scm: Scm, people: string[], after: string, batche
       payments: byDay(money.get(docNo) ?? []),
       variations: (vosOf.get(docNo) ?? []).map((v) => ({ no: text(v.vo_no), on: day(v.doc_date) || day(v.approved_at), sen: sen(v.net_sen) })),
       plan: planOf.get(docNo) ?? [],
+      quoteRef: quoteOf.get(docNo) || null,
       updatedAt: text(h.updated_at) || null,
     };
   });
