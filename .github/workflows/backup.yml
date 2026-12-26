@@ -1,8 +1,9 @@
-# Nightly backup of the production Property OS data (schema pos + public.pos_migrations), kept as an
-# encrypted artifact on this repository for 30 days. No other cloud account is involved.
-# Needs two repository secrets, added by the owner (docs/DR-RUNBOOK.md says where to click):
+# Nightly backup of the production Property OS data (schema pos + public.pos_migrations), encrypted and
+# kept for 90 days in the Conts ERP Cloudflare account, private bucket conts-db-backups.
+# Needs three repository secrets (docs/DR-RUNBOOK.md says where to click):
 #   PROD_DB_URL         the production database's "Session pooler" connection string (Supabase)
 #   BACKUP_PASSPHRASE   the passphrase the backup is encrypted with; keep a copy outside GitHub
+#   R2_UPLOAD_TOKEN     lets this job write to the company's Cloudflare storage
 # Restore: scripts/restore-backup.mjs (docs/DR-RUNBOOK.md).
 name: Nightly database backup
 on:
@@ -21,13 +22,24 @@ jobs:
         env:
           PROD_DB_URL: ${{ secrets.PROD_DB_URL }}
           BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          R2_UPLOAD_TOKEN: ${{ secrets.R2_UPLOAD_TOKEN }}
         run: |
           missing=""
           [ -n "$PROD_DB_URL" ] || missing="$missing PROD_DB_URL"
           [ -n "$BACKUP_PASSPHRASE" ] || missing="$missing BACKUP_PASSPHRASE"
+          [ -n "$R2_UPLOAD_TOKEN" ] || missing="$missing R2_UPLOAD_TOKEN"
           if [ -n "$missing" ]; then
             echo "::error::Repository secret(s) not set:$missing. See docs/DR-RUNBOOK.md, step 1."
             exit 1
+          fi
+      - name: Make sure the private storage is there
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.R2_UPLOAD_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 3a9ff01edda85702f9e2649fb340f1cc
+        run: |
+          if ! npx --yes wrangler@4 r2 bucket info conts-db-backups > /dev/null 2>&1; then
+            npx --yes wrangler@4 r2 bucket create conts-db-backups
+            npx --yes wrangler@4 r2 bucket lifecycle add conts-db-backups keep-90-days --expire-days 90 --force
           fi
       - uses: actions/checkout@v4
         with:
@@ -47,10 +59,16 @@ jobs:
           BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
           PG_BIN: /usr/lib/postgresql/18/bin
         run: bash scripts/backup-dump.sh backup-out
-      - uses: actions/upload-artifact@v4
-        with:
-          name: conts-pos-backup-${{ github.run_number }}
-          path: backup-out/*.sql.gz.enc
-          retention-days: 30
-          if-no-files-found: error
-          compression-level: 0
+      # Stored, then read back and compared: a copy that cannot be read is not a backup.
+      - name: Keep it in the private storage
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.R2_UPLOAD_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 3a9ff01edda85702f9e2649fb340f1cc
+        run: |
+          set -euo pipefail
+          file="$(ls backup-out/*.sql.gz.enc)"
+          name="$(basename "$file")"
+          npx --yes wrangler@4 r2 object put "conts-db-backups/$name" --file "$file" --remote
+          npx --yes wrangler@4 r2 object get "conts-db-backups/$name" --file "$RUNNER_TEMP/back" --remote
+          cmp "$file" "$RUNNER_TEMP/back"
+          echo "::notice title=Backup kept::$name is in the private storage and reads back the same."

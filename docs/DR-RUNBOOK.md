@@ -1,9 +1,9 @@
 # Backups and restoring them
 
 Every night at 02:30 Malaysia time GitHub makes an encrypted copy of all Property OS data (owners, units,
-bookings, statements, payouts, users, settings, the audit trail) and keeps it for 30 days. Nothing else
-needs to be paid for or signed up to: the copies sit on the GitHub repository itself, as "artifacts" of
-the **Nightly database backup** workflow.
+bookings, statements, payouts, users, settings, the audit trail) and puts it in the private bucket
+`conts-db-backups` of the **Conts ERP** Cloudflare account. Each copy is kept for 90 days. Only people who can
+sign in to that Cloudflare account can open that bucket.
 
 What is copied: everything in the database schema `pos`, plus `public.pos_migrations` (which database
 updates have been applied). Not copied: the supply chain engine (`scm`) and photos and documents in
@@ -16,7 +16,7 @@ unreadable, and nobody (including GitHub) can restore it.
 
 ## 1. Set it up (once, about 10 minutes)
 
-You add two secrets to the GitHub repository. Do this yourself; never paste either of them into a chat.
+You add three secrets to the GitHub repository. Do this yourself; never paste either of them into a chat.
 
 **a. Get the database connection string**
 
@@ -45,14 +45,16 @@ lost with it.
    Click **Add secret**.
 4. Click **New repository secret** again. Name: `BACKUP_PASSPHRASE`. Secret: the passphrase from (b).
    Click **Add secret**.
+5. `R2_UPLOAD_TOKEN` is already there (the photo upload uses it too): a Cloudflare API token that may write
+   to R2 storage. If it is ever replaced, the new one needs **Workers R2 Storage: Edit**.
 
 ## 2. Run it once now, by hand
 
 1. Open https://github.com/hookka-dev/Conts-ERP/actions
 2. Click **Nightly database backup** on the left.
 3. Click **Run workflow** (right side), keep branch `main`, click the green **Run workflow**.
-4. Wait about two minutes and refresh. A green tick means it worked. Click the run: at the bottom,
-   under **Artifacts**, there is `conts-pos-backup-<number>`.
+4. Wait about two minutes and refresh. A green tick means it worked: the run page says
+   **Backup kept** with the file name, and the job has read the copy back from the storage to compare it.
 5. Open the **Dump, compress and encrypt** step: the last line says how many tables and rows were copied,
    for example `Backup written: ... 61 tables, 24,310 rows.`
 
@@ -66,8 +68,8 @@ From then on it runs every night by itself. When a scheduled run fails, GitHub e
 
 On a computer with this repository and Node installed:
 
-1. Download the artifact (Actions > the run > Artifacts > `conts-pos-backup-<number>`) and unzip it.
-   Inside is `conts-pos-<date>.sql.gz.enc`.
+1. Open https://dash.cloudflare.com , choose the **Conts ERP** account, then **R2** > `conts-db-backups`, and
+   download the newest `conts-pos-<date>.sql.gz.enc`.
 2. In the repository folder run:
 
    ```
@@ -115,10 +117,12 @@ Cloudflare Hyperdrive at the new database.
 - `.github/workflows/backup.yml` runs `scripts/backup-dump.sh` with the PostgreSQL 18 client: two
   `pg_dump` runs (schema `pos`; table `public.pos_migrations`) as plain SQL INSERTs, the exact row count of
   every table appended as `-- rowcount` comments, `gzip -9`, then `openssl enc -aes-256-cbc -pbkdf2
-  -iter 200000 -md sha256`. Only the encrypted file is uploaded, kept 30 days.
+  -iter 200000 -md sha256`. Only the encrypted file leaves the job: `wrangler r2 object put` into
+  `conts-db-backups` (no public address; the bucket rule `keep-90-days` removes old copies), then read back
+  and compared byte for byte.
 - `scripts/restore-backup.mjs` decrypts the same format in Node (no openssl or psql needed), refuses a target
   that already has `pos` tables unless `--replace`, refuses production without the phrase, restores in one
   transaction (all or nothing), hands every `pos` table to the app's role `pos_app`, then checks the counts.
 - Proven locally on 10 Oct 2026 against a copy of the real-sized data (139 units, 4,288 bookings); the
   table-by-table counts are in the pull request that added this file.
-- Artifacts count towards the repository's GitHub storage; one backup is a few megabytes.
+- One backup is a few megabytes; 90 of them stay well inside Cloudflare's free storage.
