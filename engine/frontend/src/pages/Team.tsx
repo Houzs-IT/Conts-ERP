@@ -32,7 +32,7 @@ import { prepareImageForUpload } from "../lib/imagePipeline";
 import { useAuth } from "../auth/AuthContext";
 import { isSalesDirectorUser } from "../auth/salesAccess";
 import { relativeTime, cn } from "../lib/utils";
-import { inviteExpiry, inviteLink } from "../lib/invitations";
+import { copyInviteLink, inviteExpiry } from "../lib/invitations";
 import { formatPhone } from "../vendor/shared/phone";
 import type { TeamMember, Invitation, Role, Department, Position } from "../types";
 import { MemberOrgPerformance } from "./team/MemberOrgPerformance";
@@ -935,15 +935,6 @@ function MembersTab({
     }
   }
 
-  function copyInviteLink(inv: Invitation) {
-    const link = inviteLink(inv);
-    if (!link) return;
-    navigator.clipboard.writeText(link).then(
-      () => toast.success("Invite link copied to clipboard"),
-      () => toast.error("Couldn't access clipboard")
-    );
-  }
-
   async function resendInvite(inv: Invitation) {
     setResendingId(inv.id);
     try {
@@ -951,13 +942,17 @@ function MembersTab({
         ok: boolean;
         email_sent: boolean;
         email_status?: string;
+        invite_url?: string;
       }>(`/api/users/invitations/${inv.id}/resend`);
       if (res.email_sent) {
-        toast.success(`Invitation emailed to ${inv.email}`);
+        toast.success(`A new invitation link was emailed to ${inv.email}`);
       } else {
-        toast.error(
-          `Email not sent (${res.email_status || "check Settings, Email"}) — use Copy Link instead`
-        );
+        const why = `Email not sent (${res.email_status || "check Settings, Email"}).`;
+        if (res.invite_url && (await copyInviteLink(res.invite_url))) {
+          toast.error(`${why} The new invite link is copied: send it to them yourself.`);
+        } else {
+          await dialog.prompt({ title: "Invite link", message: `${why} Copy this link and send it to them yourself.`, defaultValue: res.invite_url });
+        }
       }
       invites.reload();
     } catch (e: any) {
@@ -1227,7 +1222,7 @@ function MembersTab({
       if (failed === 0) {
         toast.success(`Resent ${sent} invitation${sent === 1 ? "" : "s"}`);
       } else {
-        toast.error(`Resent ${sent}, ${failed} not emailed — use Copy Link on those`);
+        toast.error(`Resent ${sent}, ${failed} not emailed — use Resend on each of those to get a link you can send`);
       }
       clearSelect();
       members.reload();
@@ -1668,10 +1663,8 @@ function MembersTab({
   ];
 
   // ── Pending invitations table (Theme C DataTable) — expiry buckets and
-  //    the copied link come from lib/invitations, shared with the mobile
+  //    the copying come from lib/invitations, shared with the mobile
   //    MobileInvitations card. ──────────────────────────────────────
-  /* No getValue carries token/invite_url — the CSV export must never
-     contain a live invite credential. Copy Link stays a per-row action. */
   const inviteColumns: Column<Invitation>[] = [
     {
       key: "email",
@@ -1810,16 +1803,6 @@ function MembersTab({
                     className={resendingId === inv.id ? "animate-spin" : undefined}
                   />
                 </button>
-                {inviteLink(inv) && <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    copyInviteLink(inv);
-                  }}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 max-sm:h-11 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft/50 hover:text-accent"
-                >
-                  <Copy size={12} />
-                  Copy Link
-                </button>}
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
@@ -5243,7 +5226,6 @@ export function InvitePanel({
     try {
       const res = await api.post<{
         active?: boolean;
-        token?: string;
         email: string;
         invite_url?: string;
         email_sent?: boolean;
@@ -5305,9 +5287,8 @@ export function InvitePanel({
   }
 
   function copyLink() {
-    if (!issued) return;
-    const link =
-      issued.invite_url || `${window.location.origin}/#invite=${issued.token}`;
+    if (!issued?.invite_url) return;
+    const link = issued.invite_url;
     navigator.clipboard.writeText(link).then(
       () => toast.success("Invite link copied"),
       () => toast.error("Couldn't access clipboard")
@@ -5606,7 +5587,7 @@ export function InvitePanel({
               <>
                 We emailed the invitation to{" "}
                 <span className="font-semibold text-ink">{issued.email}</span>.
-                The same link is below if you want to share it directly.
+                If it does not arrive, press Resend in the Pending Invitations list.
               </>
             ) : (
               <>
@@ -5617,18 +5598,19 @@ export function InvitePanel({
               </>
             )}
           </p>
-          <div className="rounded-md border border-border bg-bg p-3">
-            <div className="mb-1 text-[10px] font-semibold uppercase tracking-brand text-ink-muted">
-              Invite Link
-            </div>
-            <div className="break-all font-mono text-[11px] text-ink">
-              {issued.invite_url ||
-                `${window.location.origin}/#invite=${issued.token}`}
-            </div>
-          </div>
-          <Button variant="brass" className="w-full" icon={<Copy size={14} />} onClick={copyLink}>
-            Copy Link
-          </Button>
+          {issued.invite_url && (
+            <>
+              <div className="rounded-md border border-border bg-bg p-3">
+                <div className="mb-1 text-[10px] font-semibold uppercase tracking-brand text-ink-muted">
+                  Invite Link
+                </div>
+                <div className="break-all font-mono text-[11px] text-ink">{issued.invite_url}</div>
+              </div>
+              <Button variant="brass" className="w-full" icon={<Copy size={14} />} onClick={copyLink}>
+                Copy Link
+              </Button>
+            </>
+          )}
           <div className="text-[10px] text-ink-muted">
             The link expires in 14 days. You can also revoke it from the Pending Invitations
             list at any time.

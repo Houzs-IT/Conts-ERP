@@ -24,8 +24,11 @@ describe("a sign-in link is read only by someone who manages accounts", () => {
     expect(mayReadSignInLinks(undefined)).toBe(false);
   });
 
-  test("the invitation list and the sent mail log both ask it", () => {
-    expect(source("users")).toMatch(/canReadLinks \? \{ \.\.\.r, token, invite_url/);
+  test("the invitation list carries no link, and the sent mail log asks it", () => {
+    const list = source("users");
+    const handler = list.slice(list.indexOf('app.get("/invitations"'), list.indexOf('app.delete("/invitations/:id"'));
+    expect(handler).toContain("invitations: rows");
+    expect(handler).not.toMatch(/token|invite_url/);
     expect(source("mail-center").match(/mayReadSignInLinks\(c\.get\("user"\)\)/g)?.length).toBe(3);
   });
 });
