@@ -49,6 +49,8 @@ export type ScopedPo = {
   receivable: boolean;
   candidateLines: number;
   outstandingLines: number;
+  /** An in-house PO received by completing its production order (absent from an older server). */
+  inHouse?: boolean;
 };
 
 /** Mirror of the backend `OutstandingScope`. */
@@ -172,6 +174,14 @@ export function outstandingEmptyReason(input: EmptyReasonInput): string | null {
 
   if (scope && scope.pos.length > 0) {
     const blocked = scope.pos.filter((p) => !p.receivable);
+
+    /* 3b. SCOPED TO IN-HOUSE POs. They are received by completing their production order, never by a goods receipt
+           (experience walk W3-21: offered here, then refused when the receipt was saved). */
+    if (blocked.length === scope.pos.length && blocked.every((p) => p.inHouse)) {
+      const parts = blocked.map((p) => nameOf(p));
+      return `${list(parts)} ${blocked.length === 1 ? 'is an in-house PO. It is' : 'are in-house POs. They are'} received by `
+        + `completing ${blocked.length === 1 ? 'its' : 'their'} production order, not by a goods receipt.`;
+    }
 
     /* 4. SCOPED, THE STATUS EXCLUDES IT, AND THE READ SAW ITS LINES AT ZERO.
           A fully-received order is FINISHED, not obstructed. This branch used to

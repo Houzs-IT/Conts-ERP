@@ -13,7 +13,7 @@ import { voChangeWaiting } from '../lib/renovation-po-change-guard';
 import type { Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
-import { createDraftGrnsFromPoItemsCore, IN_HOUSE_PO_REFUSAL, inHouseReceiptRefused, type GrnFromPoItemsContext } from '../lib/grn-from-po-core';
+import { createDraftGrnsFromPoItemsCore, IN_HOUSE_PO_REFUSAL, inHouseReceiptRefused, poIdsReceivedByProduction, type GrnFromPoItemsContext } from '../lib/grn-from-po-core';
 import { getSupabaseService } from '../../db/supabase';
 import { noteGrnScanAccepted } from '../lib/grn-scan-review';
 import { writeMovements, defaultWarehouseId, reconcileDropshipBatches } from '../lib/inventory-movements';
@@ -1206,7 +1206,8 @@ grns.get('/outstanding-po-items', async (c) => {
         const ids = docs.map((d) => reader.idOf.get(d)).filter((x): x is string => !!x);
         const got = await loadOutstandingPoLines({ sb, scopeQuery, requestedPoIds: ids, isReceivable: isReceivablePo });
         if (got.error !== null) return { lines: [], error: got.error };
-        return { lines: await toOutstandingPoItems(sb, got.rows, effectiveDelivery), error: null };
+        const viaProduction = await poIdsReceivedByProduction(sb, got.rows);
+        return { lines: await toOutstandingPoItems(sb, got.rows.filter((r) => !viaProduction.has(r.purchase_order_id)), effectiveDelivery), error: null };
       },
       docOf: (l) => l.poDocNo,
     });
@@ -1229,7 +1230,14 @@ grns.get('/outstanding-po-items', async (c) => {
   // `!== null`, not truthiness: an empty-string message is falsy, so TS cannot
   // discriminate the union on `if (loaded.error)` and neither can a reader.
   if (loaded.error !== null) return c.json({ error: 'load_failed', reason: loaded.error }, 500);
-  const { rows, scope } = loaded;
+  /* An in-house PO with a production order is received by completing that order: its lines are left out, and a PO the
+     operator scoped to says so (scope.pos[].inHouse) instead of reading as fully received. */
+  const viaProduction = await poIdsReceivedByProduction(sb, loaded.rows);
+  const rows = loaded.rows.filter((r) => !viaProduction.has(r.purchase_order_id));
+  const scope = viaProduction.size === 0 ? loaded.scope : {
+    ...loaded.scope,
+    pos: loaded.scope.pos.map((p) => (viaProduction.has(p.poId) ? { ...p, receivable: false, inHouse: true } : p)),
+  };
 
   /* The wire shape, including the second round trip that resolves each line's
      effective warehouse. Lives beside the read, in the same module, so the

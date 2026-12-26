@@ -1728,6 +1728,9 @@ export function useConfirmPurchaseOrder() {
     onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: ['mfg-purchase-orders'] });
       qc.invalidateQueries({ queryKey: ['mfg-purchase-order-detail', id] });
+      /* Confirming a PO to the in-house team raises its production order (migration 0208): the PO page's chip and its
+         next-step button read these links, and showed "Transfer to Goods Received" until a reload (walk W3-29). */
+      void qc.invalidateQueries({ queryKey: ['production-order-links'] });
     },
     /* Added 2026-08-18 with the retirement of useSubmitPurchaseOrder. This is
        now the ONLY way to commit a draft PO, and /confirm has a refusal an
