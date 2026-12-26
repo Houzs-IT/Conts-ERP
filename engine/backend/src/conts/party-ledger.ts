@@ -5,13 +5,17 @@
 //   GET /accounting/party-ledger?kind=debtor|creditor&code=&from=&to=
 import { canReadBooks } from '../scm/lib/houzs-perms';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
-import { paginateAll } from '../scm/lib/paginate-all';
+import { chunkIn, paginateAll } from '../scm/lib/paginate-all';
 import { isReversalPair } from '../acc/reversal-pairs';
 import { unconfirmedCustomerMoney } from './customer-money';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
 type Ctx = any;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+/* A customer payment's entry names the payment row's id as its document (acc/payments.ts), which no one can look up
+   (walk W5-38: "7b00a08b-..."); finance knows the payment by its official receipt. A row of money moved from a
+   cancelled order (SOCONV) has no receipt of its own, so it shows none and the screen gives the journal's number. */
+const RECEIPT_SOURCE = new Map<string, 'SOPAY' | 'SIPAY'>([['SOPAY', 'SOPAY'], ['SIPAY', 'SIPAY'], ['SOCONV', 'SOPAY']]);
 
 type Line = {
   line_id: number; je_no: string; entry_date: string; source_type: string; source_doc_no: string | null; line_no: number;
@@ -82,6 +86,16 @@ export const partyLedgerHandler = async (c: Ctx): Promise<Response> => {
     for (const j of (data ?? []) as Array<{ je_no: string; narration: string | null }>) narration.set(j.je_no, j.narration);
   }
 
+  const paymentIds = [...new Set(period.filter((l) => RECEIPT_SOURCE.has(l.source_type) && l.source_doc_no).map((l) => String(l.source_doc_no)))];
+  const receipts = await chunkIn<{ payment_source: string; payment_id: string; or_number: string | null }>(paymentIds, (batch, f, t) =>
+    sb.from('acc_official_receipts').select('id, payment_source, payment_id, or_number').eq('company_id', co.companyId).in('payment_id', batch).order('id').range(f, t));
+  if (receipts.error) return c.json({ error: 'load_failed', reason: receipts.error.message }, 500);
+  const receiptNo = new Map(receipts.data.filter((r) => r.or_number).map((r) => [`${r.payment_source}:${r.payment_id}`, String(r.or_number)]));
+  const docOf = (l: Line): string | null => {
+    const source = RECEIPT_SOURCE.get(l.source_type);
+    return source ? receiptNo.get(`${source}:${String(l.source_doc_no ?? '')}`) ?? null : l.source_doc_no;
+  };
+
   let balance = openingSen;
   let dr = 0;
   let cr = 0;
@@ -90,7 +104,7 @@ export const partyLedgerHandler = async (c: Ctx): Promise<Response> => {
     dr += Number(l.debit_sen);
     cr += Number(l.credit_sen);
     return {
-      date: String(l.entry_date).slice(0, 10), jeNo: l.je_no, sourceType: l.source_type, doc: l.source_doc_no,
+      date: String(l.entry_date).slice(0, 10), jeNo: l.je_no, sourceType: l.source_type, doc: docOf(l),
       description: (l.notes && String(l.notes)) || narration.get(l.je_no) || null, account: l.account_code,
       debitSen: Number(l.debit_sen), creditSen: Number(l.credit_sen), balanceSen: balance,
     };
