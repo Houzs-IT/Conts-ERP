@@ -161,7 +161,7 @@ export function QuotationCards({ view, canQuote, editable, sections, header, onH
     <div className="grid grid-cols-1 gap-3 xl:grid-cols-[1fr_300px]">
       <div className="min-w-0 space-y-3">
         <Card title="Quotation details">
-          <HeaderForm header={header} disabled={!editable} brands={[]} brandId={brandId} partyElsewhere discountAsLine onChange={onHeader} />
+          <HeaderForm header={header} disabled={!editable} brands={[]} brandId={brandId} partyElsewhere discountAsLine quotation onChange={onHeader} />
         </Card>
         <Card title="Payment schedule">
           <InstalmentEditor rows={instalments} disabled={!editable} terms={(terms.data?.templates ?? []).filter((t) => t.brandId == null || t.brandId === brandId)}
