@@ -19,6 +19,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { refusalOf, useQuotation, useQuotations, type QuotationListRow } from '../../lib/renovation/api';
 import { fmtDate, rm, StatusPill } from './shared';
 import { quotationLines } from '../scm-v2/renovationQuotationForm';
+import { lineDiscountNote, quotationTotals } from './DocParts';
 import { cn } from '../../lib/utils';
 
 const FILTERS = [
@@ -135,12 +136,14 @@ function Heading({ children }: { children: ReactNode }) {
 }
 
 // Quick view from the list, the same shape as the sales order list's drawer; the editor stays the full page.
-function QuotationDrawer({ row, onClose }: { row: QuotationListRow | null; onClose: () => void }) {
+export function QuotationDrawer({ row, onClose }: { row: QuotationListRow | null; onClose: () => void }) {
   const navigate = useNavigate();
   const view = useQuotation(row?.id);
   const rev = view.data?.revision;
   const h = rev?.header;
-  const t = rev?.totals;
+  /* The figures every quotation screen shows and the PDF prints (DocParts quotationTotals). */
+  const t = rev ? quotationTotals(rev.sections, rev.header.docDiscountSen) : null;
+  const note = t ? lineDiscountNote(t.lineDiscountSen) : null;
   const openFull = () => row && navigate(`/scm/renovation/quotations/${row.id}`);
   return (
     <ResizableDetailDrawer open={!!row} onClose={onClose} ariaLabel={row ? `Quotation ${row.docNo}` : 'Quotation details'}>
@@ -209,13 +212,14 @@ function QuotationDrawer({ row, onClose }: { row: QuotationListRow | null; onClo
             </div>
 
             <div className="mt-4 space-y-1.5 rounded-lg border border-border bg-surface px-5 py-4 text-[12px]">
-              {t && t.totalDiscountSen > 0 && <>
-                <div className="flex justify-between"><span className="text-ink-muted">List price</span><span className="font-money font-semibold">{rm(t.listSen)}</span></div>
-                <div className="flex justify-between"><span className="text-ink-muted">Discounts</span><span className="font-money font-semibold text-err">-{rm(t.totalDiscountSen)}</span></div>
+              {t && <>
+                <div className="flex justify-between"><span className="text-ink-muted">Subtotal</span><span className="font-money font-semibold">{rm(t.subtotalSen)}</span></div>
+                {note && <div className="-mt-1 text-[11.5px] text-ink-muted">{note}</div>}
+                <div className="flex justify-between"><span className="text-ink-muted">Total discount</span><span className="font-money font-semibold">{rm(t.totalDiscountSen)}</span></div>
               </>}
               <div className="flex justify-between">
                 <span className="text-[13px] font-semibold text-ink">Total</span>
-                <span className="font-money text-[15px] font-bold text-ink">{rm(t?.finalSen ?? row.totalSen)}</span>
+                <span className="font-money text-[15px] font-bold text-ink">{rm(t?.totalSen ?? row.totalSen)}</span>
               </div>
             </div>
           </div>

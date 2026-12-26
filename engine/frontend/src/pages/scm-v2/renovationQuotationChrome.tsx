@@ -14,6 +14,7 @@ import {
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { useConvertAskingCustomer } from '../renovation/useCustomerForSo';
 import { HeaderForm, InstalmentEditor, totalsOfSections, TotalsCard } from '../renovation/DocParts';
+import { discountLinesToHeader } from './renovationQuotationForm';
 import { QuotationSoPrint } from './renovationQuotationPrint';
 import { Card, ErrorBanner, todayIso } from '../renovation/shared';
 import { SaveAsPackageDialog } from '../renovation/renovationPackagePick';
@@ -141,6 +142,13 @@ export function QuotationNotices({ view, editable }: { view: QuotationView; edit
   }
   if (editable || revision.revNo !== quotation.currentRev || quotation.status === 'DRAFT') return null;
   return <div className="rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">This revision is {quotation.status.toLowerCase()}; start a new revision to change it.</div>;
+}
+
+/** The new quotation's totals: the same card the edit form shows, with the Discount lines taken as the total discount
+    the way the save stores them (experience walk W1-3: the new form showed only a Subtotal). */
+export function QuotationFormTotals({ sections }: { sections: DocSection[] }) {
+  const d = discountLinesToHeader(sections, { docDiscountSen: 0, docDiscountLabel: '' });
+  return <TotalsCard sections={d.sections} docDiscountSen={d.docDiscountSen} />;
 }
 
 /** Under the lines: print details, payment terms, files and the totals as the quotation prints them. */

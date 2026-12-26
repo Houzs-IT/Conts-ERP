@@ -19,6 +19,30 @@ import { fmtDate } from '../renovation/shared';
 
 const pdfText = (t: string): string => t.replace(/—/g, '-');
 
+/** The lines a quotation or VO sends to the shared sales-order PDF, with the document discount as its RENO-DISCOUNT line
+    (the PDF prints it under Subtotal as Total discount), and the total due. */
+export function quotationPrintItems(sections: readonly DocSection[], header: Pick<DocHeader, 'docDiscountSen' | 'docDiscountLabel'>, kind: 'QUOTATION' | 'VARIATION_ORDER' = 'QUOTATION') {
+  const { rows } = quotationLines(sections);
+  const items: Array<QuotationLine & { item_group: string; variants: Record<string, unknown> | null }> = rows.map((r) => {
+    /* An omitted line takes money off: its price prints as a minus, as its amount does. */
+    if (kind === 'VARIATION_ORDER' && Number(r.total_sen) < 0) {
+      const unit = -Math.abs(Number(r.unit_price_sen));
+      return { ...r, unit_price_sen: unit, discount_sen: Math.max(0, Math.round(Math.abs(unit * Number(r.qty))) - Math.abs(Number(r.total_sen))), item_group: 'RENOVATION', variants: r.variants ?? null };
+    }
+    return { ...r, item_group: 'RENOVATION', variants: r.variants ?? null };
+  });
+  /* The document discount prints as a line of its own, as the sales order carries it once converted. A VO that takes
+     discount off passes it negative, so the line adds to the total. */
+  if (header.docDiscountSen !== 0) {
+    items.push({
+      id: 'quote-discount', item_code: 'RENO-DISCOUNT', description: header.docDiscountLabel || 'Total discount', description2: null, uom: 'LOT', qty: 1,
+      unit_price_sen: -header.docDiscountSen, discount_sen: 0, total_sen: -header.docDiscountSen, item_group: 'RENOVATION', variants: null,
+    });
+  }
+  const netSen = rows.reduce((sum, r) => sum + Number(r.total_sen ?? 0), 0);
+  return { items, totalSen: netSen - (header.docDiscountSen || 0) };
+}
+
 export function QuotationSoPrint({ open, onClose, docNo, status, header, sections, instalments, brand, kind = 'QUOTATION', reference = null }: {
   /** A variation order prints on this same PDF too (owner, 17 Nov 2026: "VO 的也是要一样"). */
   kind?: 'QUOTATION' | 'VARIATION_ORDER';
@@ -52,26 +76,10 @@ export function QuotationSoPrint({ open, onClose, docNo, status, header, section
   }, [catalogQ.data, rows, catalogNames.groups, catalogNames.all]);
   const printRooms: SoPrintRooms | undefined = rooms.order.length > 0 ? rooms : undefined;
   const pdfRooms = printLayout === 'item' ? undefined : printLayout === 'category' ? categoryView ?? printRooms : printRooms;
-  const netSen = rows.reduce((sum, r) => sum + Number(r.total_sen ?? 0), 0);
-  const totalSen = netSen - (header.docDiscountSen || 0);
+  const { totalSen } = useMemo(() => quotationPrintItems(sections, header, kind), [sections, header, kind]);
 
   const run = async (action: PdfAction) => {
-    const items: Array<QuotationLine & { item_group: string; variants: Record<string, unknown> | null }> = rows.map((r) => {
-      /* An omitted line takes money off: its price prints as a minus, as its amount does. */
-      if (kind === 'VARIATION_ORDER' && Number(r.total_sen) < 0) {
-        const unit = -Math.abs(Number(r.unit_price_sen));
-        return { ...r, unit_price_sen: unit, discount_sen: Math.max(0, Math.round(Math.abs(unit * Number(r.qty))) - Math.abs(Number(r.total_sen))), item_group: 'RENOVATION', variants: r.variants ?? null };
-      }
-      return { ...r, item_group: 'RENOVATION', variants: r.variants ?? null };
-    });
-    /* The document discount prints as a line of its own, as the sales order carries it once converted. A VO that takes
-       discount off passes it negative, so the line adds to the total. */
-    if (header.docDiscountSen !== 0) {
-      items.push({
-        id: 'quote-discount', item_code: 'RENO-DISCOUNT', description: header.docDiscountLabel || 'Total discount', description2: null, uom: 'LOT', qty: 1,
-        unit_price_sen: -header.docDiscountSen, discount_sen: 0, total_sen: -header.docDiscountSen, item_group: 'RENOVATION', variants: null,
-      });
-    }
+    const { items } = quotationPrintItems(sections, header, kind);
     const [address1 = '', address2 = '', address3 = '', address4 = ''] = (header.siteAddress ?? '').split('\n');
     const soHeader = {
       doc_no: docNo, so_date: header.docDate, status, debtor_code: null, debtor_name: header.customerName, agent: null,

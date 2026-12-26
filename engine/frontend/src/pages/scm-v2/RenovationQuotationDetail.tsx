@@ -25,6 +25,7 @@ import { RenovationOrderInfoCells } from './RenovationSoOrderInfo';
 import { SoAreaLines, SoLinesViewToggle, type SoLinesView } from './renovationSoAreaLines';
 import { SoInstalments } from './renovationSoInstalments';
 import { instalmentPreview } from '../../vendor/shared/renovation-money';
+import { lineDiscountNote, quotationTotals } from '../renovation/DocParts';
 import {
   AsideCard, Field, fmtMoney, initialsOf, KeyDateRow, OrderTotalCard, PersonRow, soLineColumns, SoAddressFields, SoCustomerFields, SoDetailHeader,
 } from './soDetailParts';
@@ -71,6 +72,8 @@ function QuotationView_({ view }: { view: QuotationView }) {
   const brandName = brands.data?.brands.find((b) => b.brandId === quotation.brandId)?.name ?? null;
   const status = STATUS[quotation.status] ?? STATUS.DRAFT;
   const totals = revision.totals;
+  /* The figures every quotation screen shows and the PDF prints (DocParts quotationTotals). */
+  const shown = quotationTotals(revision.sections, header.docDiscountSen);
   const money = (sen: number) => fmtMoney(sen, 'MYR');
   const columns = soLineColumns<QuotationLine>({ docNo: revision.docNo, docId: undefined, photoSource: 'reno', currency: 'MYR', status: quotation.status, coverage: coverageStateOf({ isLoading: false }) });
   const lineColumns = columns.filter((c) => LINE_COLUMNS.includes(c.key));
@@ -135,7 +138,8 @@ function QuotationView_({ view }: { view: QuotationView }) {
               <DetailAside>
                 <div className="hidden space-y-3 md:block lg:sticky lg:top-[124px]">
                   <OrderTotalCard header={{ currency: 'MYR', status: quotation.status }} title="Quotation total" statusShown={status}
-                    subtotalSen={totals.netSen} discountSen={totals.docDiscountSen} totalDiscountSen={totals.docDiscountSen} totalSen={totals.finalSen} />
+                    subtotalSen={shown.subtotalSen} discountSen={shown.totalDiscountSen} totalDiscountSen={shown.totalDiscountSen} totalSen={shown.totalSen}
+                    subtotalNote={lineDiscountNote(shown.lineDiscountSen)} />
                   <AsideCard title="Key dates">
                     <KeyDateRow k="Quotation date" v={fmtDate(header.docDate)} />
                     <KeyDateRow k="Valid until" v={header.validUntil ? fmtDate(header.validUntil) : 'Not set'} muted={!header.validUntil} />
