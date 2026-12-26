@@ -1,3 +1,4 @@
+import { TEMP_PASSWORD_OVER, tempPasswordOver } from '../../_lib/tempPassword';
 import { type Env, one, json, fail } from '../../_lib/db';
 import { upgradeHash, verifyPassword, securitySettings } from '../../_lib/auth';
 import { doorFor, doorRefusal } from '../../_lib/door';
@@ -55,6 +56,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     await tryReleased(env, user.id, turn!);
     await logLogin(env, request, { userId: user.id, email: address, result: 'inactive', method: 'password' });
     return fail('ACCOUNT_INACTIVE', 'This account is inactive. Ask an administrator to reactivate it.', 403);
+  }
+
+  if (await tempPasswordOver(env, user)) {
+    await tryReleased(env, user.id, turn!);
+    return fail('PASSWORD_EXPIRED', TEMP_PASSWORD_OVER, 403);
   }
 
   await upgradeHash(env, user.id, password, user.password_hash);

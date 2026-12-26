@@ -120,7 +120,7 @@ function accountsBreakdown(rows: Row[]) {
     .map(([label, word]) => [by(label), word] as const).filter(([n]) => n > 0).map(([n, word]) => `${count(n)} ${word}`).join(', ');
 }
 const SIGNED_OUT_NOTE = 'They have been signed out on every device. When they sign in with this, they must choose their own password before they can do anything else.';
-const FIRST_PIN_NOTE = 'Give this to them in person. On the field app they sign in with the employee ID and this PIN, then choose their own PIN.';
+const FIRST_PIN_NOTE = 'Give this to them in person. On the field app they sign in with the employee ID and this PIN within 7 days, then choose their own PIN.';
 const NO_MAIL_INVITE = 'To get them in now, use Reset password in their row menu and pass the temporary password on yourself.';
 
 /** When the newest invitation went out, and a Resend button for management. */
@@ -502,7 +502,7 @@ export default function UsersPage() {
     // Nor a temporary password (users/[id]/security.ts refuses it): they use the emailed link.
     if (u.isActive && !self && u.role !== 'management') items.push({ key: 'temp', label: field ? 'Reset PIN' : 'Reset password', icon: 'KeyRound', run: () => setConfirm({
       title: `Reset ${personName(u.fullName)}'s ${field ? 'PIN' : 'password'}?`,
-      body: 'Their current password stops working and they are signed out on every device now, connected AI apps included. You get a temporary password to give them; when they sign in with it, they must choose their own before they can do anything else.',
+      body: 'Their current password stops working and they are signed out on every device now, connected AI apps included. You get a temporary password to give them, which works for 7 days; when they sign in with it, they must choose their own before they can do anything else.',
       confirmLabel: 'Reset and sign out', busyLabel: 'Resetting…', danger: true,
       onConfirm: () => act(u, async () => {
         const res = await api.post<{ tempPassword: string }>(`/users/${u.id}/security`, { action: 'temp_password' });

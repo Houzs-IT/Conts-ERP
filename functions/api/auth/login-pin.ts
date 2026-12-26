@@ -1,3 +1,4 @@
+import { FIRST_PIN_OVER, tempPasswordOver } from '../../_lib/tempPassword';
 import { type Env, one, json, fail } from '../../_lib/db';
 import { upgradeHash, verifyPassword, securitySettings } from '../../_lib/auth';
 import { doorFor, doorRefusal } from '../../_lib/door';
@@ -54,6 +55,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     await tryReleased(env, user.id, turn!);
     await logLogin(env, request, { userId: user.id, email: tried, result: 'inactive', method: 'pin' });
     return fail('ACCOUNT_INACTIVE', 'This account is switched off. Ask the office to switch it back on.', 403);
+  }
+
+  if (await tempPasswordOver(env, user)) {
+    await tryReleased(env, user.id, turn!);
+    return fail('PASSWORD_EXPIRED', FIRST_PIN_OVER, 403);
   }
 
   await upgradeHash(env, user.id, pin, user.password_hash);

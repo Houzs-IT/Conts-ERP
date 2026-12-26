@@ -1,3 +1,4 @@
+import { startTempPassword } from '../../_lib/tempPassword';
 import { type Env, all, one, run, json, fail, audit, nowIso } from '../../_lib/db';
 import { requireSession, hashPassword } from '../../_lib/auth';
 import { notify } from '../../_lib/notify';
@@ -105,6 +106,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'en-MY', 1, ?, ?, ?, ?, ?, ?, ?)`,
     id, email, fullName, phone, await hashPassword(temp), role, managerId, now, now,
     department.id, position?.id ?? null, department.name, position?.name ?? null, side);
+  await startTempPassword(env, id);
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'user.invite', entityTable: 'users', entityId: id,
     after: { email, role, side, departmentId: department.id, positionId: position?.id ?? null, department: department.name, position: position?.name ?? null } });
 

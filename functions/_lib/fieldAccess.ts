@@ -1,3 +1,4 @@
+import { startTempPassword } from './tempPassword';
 import { clearTries } from './tries';
 import { type Env, one, run, json, fail, audit, nowIso, transaction } from './db';
 import { type Session, cancelResetLinks, hashPassword, revokeSessions } from './auth';
@@ -60,6 +61,7 @@ async function grantFieldLogin(env: Env, session: Session, list: WorkerList, id:
     employeeId = u.employee_id ?? await nextId();
     await run(env, 'UPDATE users SET employee_id = ?, password_hash = ?, must_change_password = 1, failed_attempts = 0, locked_until = NULL, is_active = 1, updated_at = ? WHERE id = ?',
       employeeId, hash, now, userId);
+    await startTempPassword(env, userId);
     await cancelResetLinks(env, userId);
     await revokeSessions(env, userId);
     await clearPinRequest(env, userId);

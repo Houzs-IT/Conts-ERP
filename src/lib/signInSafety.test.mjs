@@ -199,3 +199,22 @@ test('the password sign-in stores an old form again, and only when the password 
   assert.equal(await writes('ZZTEST-Old-1'), 1);
   assert.equal(await writes('ZZTEST-wrong'), 0);
 });
+
+test('a temporary password stops after its days, one with no date starts counting, a chosen password is not touched', async () => {
+  const P = await import('../../functions/_lib/tempPassword.ts');
+  const Login = await import('../../functions/api/auth/login.ts');
+  const user = { id: 'ZZ1', email: 'zztest@example.test', full_name: 'ZZTEST', password_hash: oldHash('ZZTEST-Temp-1'), role: 'operations_staff', must_change_password: 1, failed_attempts: 0, locked_until: null, is_active: 1, totp_enabled_at: '2026-01-01' };
+  const run = async (until, extra = {}) => {
+    const { env, ran } = envWith([[/SELECT temp_password_expires_at/, [{ temp_password_expires_at: until }]], [/FROM users WHERE email/, [{ ...user, ...extra }]], [/failed_attempts = CASE/, [{ failed_attempts: 1, locked_until: null }]]]);
+    const res = await Login.onRequestPost({ request: new Request('https://erp.example/api/auth/login', { method: 'POST', body: JSON.stringify({ email: user.email, password: 'ZZTEST-Temp-1' }) }), env });
+    return { body: await res.json(), ran };
+  };
+  const past = new Date(Date.now() - 1000).toISOString(), soon = new Date(Date.now() + 86400_000).toISOString();
+  assert.equal((await run(past)).body.error.message, P.TEMP_PASSWORD_OVER);
+  assert.equal((await run(soon)).body.error, undefined);
+  assert.equal((await run(past, { must_change_password: 0 })).body.error, undefined);
+  const undated = await run(null);
+  assert.equal(undated.body.error, undefined);
+  const [write] = undated.ran.filter(r => /SET temp_password_expires_at/.test(r.sql));
+  assert.ok(Math.abs(new Date(write.params[0]) - Date.now() - P.TEMP_PASSWORD_DAYS * 86400_000) < 60_000);
+});

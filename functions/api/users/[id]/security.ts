@@ -1,3 +1,4 @@
+import { startTempPassword } from '../../../_lib/tempPassword';
 import { type Env, one, run, json, fail, audit, nowIso } from '../../../_lib/db';
 import { requireSession, revokeSessions, sendPasswordReset, hashPassword, cancelResetLinks } from '../../../_lib/auth';
 import { accountOrigin } from '../../../_lib/door';
@@ -53,6 +54,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     const temp = (await signsInWithPin(env, id)) ? tempPin() : tempPassword();
     await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 1, failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?',
       await hashPassword(temp), nowIso(), id);
+    await startTempPassword(env, id);
     await cancelResetLinks(env, id);
     await clearPinRequest(env, id);
     await clearTries(env, id);
