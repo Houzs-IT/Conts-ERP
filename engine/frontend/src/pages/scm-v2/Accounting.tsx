@@ -201,7 +201,7 @@ const CoaTab = () => {
             key: 'kind', label: 'Posting', width: '110px',
             getValue: (r) => (parents.has(r.account_code) ? 'HEADER' : 'POSTABLE'),
             render: (r) => parents.has(r.account_code)
-              ? <span className={`${styles.statusPill} ${styles.statusInactive}`}>HEADER</span>
+              ? <span className={`${styles.statusPill} ${styles.statusInactive}`}>Header</span>
               : <span style={{ fontSize: 'var(--fs-12)', color: 'var(--c-ink-soft, #666)' }}>postable</span>,
           },
           {

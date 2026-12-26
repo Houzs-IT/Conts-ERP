@@ -78,7 +78,7 @@ const by = (r: Row) => (r.kind === "request" ? r.q.requesterName : r.c.submitter
 const payTo = (c: Receipt) => c.payTo ?? c.submitterName;
 /** Beside an account that is not the person's own: whose saved one it is, or that it is nobody's, so finance looks twice. */
 export const accountNote = (c: Receipt) =>
-  (!c.bank?.differsFromSaved ? "" : c.bankSavedFor ? ` · ${c.bankSavedFor}'s saved account` : " · not the saved account");
+  (!c.bank?.differsFromSaved ? "" : c.bankSavedFor ? ` · ${c.bankSavedFor}'s saved account` : " · not a saved account");
 const payee = (r: Row) => (r.kind === "request" ? r.q.payeeName : payTo(r.c));
 /** What a top-up not on a voucher yet needs now, when that is not what was asked; null for everything else. */
 const topUpNow = (r: Row): number | null =>
@@ -353,7 +353,8 @@ export function PaymentRequests() {
         </span>
       ) : (
         <span>
-          {r.c.status === "HANDED_IN" ? "Waiting for a voucher" : RECEIPT_STATUS[r.c.status]}
+          {/* The word the person who handed it in sees on My claims: one word per state on both sides (W5-14). */}
+          {RECEIPT_STATUS[r.c.status]}
           {r.c.rejectReason && <span className="block text-xs text-ink-muted">{r.c.rejectReason}</span>}
           {r.c.overLimit && <span className="block text-xs text-err">Project over its limit</span>}
           {r.c.paybackPvId && <Link className="block text-xs underline" to={`/scm/payment-vouchers/${r.c.paybackPvId}`}>Voucher</Link>}

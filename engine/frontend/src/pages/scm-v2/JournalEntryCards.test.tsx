@@ -66,7 +66,7 @@ describe('an entry opened', () => {
     expect(within(second).getByText('SALARY PAYABLE')).toBeTruthy();
     expect(screen.getAllByText('30/06/2026')).toHaveLength(1);
     expect(screen.getByText("Salary - Jun'26")).toBeTruthy();
-    expect(screen.getByText('POSTED')).toBeTruthy();
+    expect(screen.getByText('Posted')).toBeTruthy();
   });
 
   test('Copy hands over the lines, the notes and the narration — not the date — and only on a manual journal', () => {

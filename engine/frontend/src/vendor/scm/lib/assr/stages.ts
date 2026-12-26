@@ -32,7 +32,9 @@ export type AssrStageKey =
 export interface AssrStageDef {
   /** SQL enum value. */
   key: AssrStageKey;
-  /** Chip-short label. */
+  /** Chip-short label: the ONE word for the stage on every staff screen (strip, list filter, My cases, the
+   *  "Change to" list). It said "Verify" on the strip, "Verification" on the list and "Under Verification" in
+   *  the dropdown for one stage (experience walk W2-32). `long` stays for the printed report and the portal. */
   short: string;
   /** Card / badge label. */
   long: string;
@@ -58,10 +60,10 @@ export const ASSR_STAGES: AssrStageDef[] = [
   // Order change (Nico 2026-08-11): Solution comes BEFORE Verification —
   // decide the fix first, then inspect/verify.
   { key: "pending_solution",         short: "Solution",    long: ASSR_STAGE_LABEL.pending_solution,         owner: "Service Admin", desc: "Decide fix & assign supplier" },
-  { key: "under_verification",       short: "Verify",      long: ASSR_STAGE_LABEL.under_verification,       owner: "Service Admin", desc: "Inspect & verify the issue" },
-  { key: "pending_supplier_pickup",  short: "Pickup",      long: ASSR_STAGE_LABEL.pending_supplier_pickup,  owner: "Service Admin", desc: "Customer pickup · supplier pickup · supplier return" },
+  { key: "under_verification",       short: "Verification", long: ASSR_STAGE_LABEL.under_verification,       owner: "Service Admin", desc: "Inspect & verify the issue" },
+  { key: "pending_supplier_pickup",  short: ASSR_STAGE_LABEL.pending_supplier_pickup, long: ASSR_STAGE_LABEL.pending_supplier_pickup,  owner: "Service Admin", desc: "Customer pickup · supplier pickup · supplier return" },
   { key: "pending_item_ready",       short: "Pending Item Ready", long: ASSR_STAGE_LABEL.pending_item_ready, owner: "Service Admin", desc: "Repair done — QC check" },
-  { key: "pending_delivery_service", short: "Delivery",    long: ASSR_STAGE_LABEL.pending_delivery_service, owner: "Logistic Admin", desc: "Schedule return delivery" },
+  { key: "pending_delivery_service", short: "Delivery / Service", long: ASSR_STAGE_LABEL.pending_delivery_service, owner: "Logistic Admin", desc: "Schedule return delivery" },
   { key: "completed",                short: "Completed",   long: ASSR_STAGE_LABEL.completed,                owner: "System", desc: "Closed & rated" },
 ];
 

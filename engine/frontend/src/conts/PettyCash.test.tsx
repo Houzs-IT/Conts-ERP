@@ -158,7 +158,7 @@ describe("Payment requests", () => {
     expect(screen.getByText("CLM-2611-001")).toBeTruthy();
     expect(screen.queryByText("PRQ-2610-001")).toBeNull();
     expect(screen.queryByText("Check")).toBeNull();
-    expect(screen.getByText("Waiting for a voucher")).toBeTruthy();
+    expect(screen.getByText("Waiting for a check")).toBeTruthy();
     expect(screen.getAllByText("Make voucher")).toHaveLength(1);
     expect(screen.queryByText("Make AP invoice")).toBeNull();
     unmount();

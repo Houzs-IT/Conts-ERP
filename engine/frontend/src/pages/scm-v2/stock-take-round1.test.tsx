@@ -95,10 +95,10 @@ describe('Stock Take detail — round 1', () => {
     expect(screen.getByText(/1 line uncosted/)).toBeTruthy();
   });
 
-  test('every assignee is named, and Post is open to a non-assignee', () => {
+  test('every assignee is named, and Confirm is open to a non-assignee', () => {
     draw();
     expect(screen.getByText('Adrian, Khalid')).toBeTruthy();
-    const postBtn = screen.getByRole('button', { name: /^Post$/ }) as HTMLButtonElement;
+    const postBtn = screen.getByRole('button', { name: /^Confirm$/ }) as HTMLButtonElement;
     expect(postBtn.disabled).toBe(false);
   });
 

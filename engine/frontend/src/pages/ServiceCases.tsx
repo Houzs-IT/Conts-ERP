@@ -161,15 +161,10 @@ type StageFilter = "ALL" | AssrStage;
 // v3.1 workflow — 8 stages since mig 0105 retired Pending Inspection
 // (inspection lives inside Verification now). Labels match the
 // canonical proposal vocabulary; values are the SQL enum.
+/* Read from the stage table (vendor/scm/lib/assr/stages.ts), not retyped: one word per stage (W2-32). */
 const STAGE_OPTIONS: { value: StageFilter; label: string }[] = [
   { value: "ALL", label: "All" },
-  { value: "pending_review", label: "Review" },
-  { value: "pending_solution", label: "Solution" },
-  { value: "under_verification", label: "Verification" },
-  { value: "pending_supplier_pickup", label: "Pickup / Return" },
-  { value: "pending_item_ready", label: "Pending Item Ready" },
-  { value: "pending_delivery_service", label: "Delivery / Service" },
-  { value: "completed", label: "Completed" },
+  ...ASSR_STAGES.map((s) => ({ value: s.key as StageFilter, label: s.short })),
   { value: "voided", label: ASSR_STAGE_LABEL.voided },
 ];
 
@@ -3619,7 +3614,7 @@ function DetailContent({
             Customer <b className="font-semibold text-ink">{c.customer_name || "—"}</b>
             {/* Sub-status implies its stage (Nick 2026-07-23: supplier
                 pending return 应该出现在 stage) — show it when present. */}
-            {" · "}Stage <b className="font-semibold text-accent">{caseSubStatus(c)?.label ?? caseStageLabel(c.stage)}</b>
+            {" · "}Stage <b className="font-semibold text-accent">{[caseStageLabel(c.stage), caseSubStatus(c)?.label].filter(Boolean).join(" · ")}</b>
             {reno ? (
               caseProjectOf(c as unknown as Record<string, unknown>)
                 ? <> {" · "}Project <CaseProjectLink row={c as unknown as Record<string, unknown>} className="font-semibold text-primary hover:underline" /></>
@@ -4280,7 +4275,7 @@ function DetailContent({
                 <div className="-mt-1 flex flex-wrap items-center gap-2 rounded-md border border-border-subtle bg-bg/40 px-3 py-2">
                   <span
                     className={cn(
-                      "rounded px-1.5 py-[1px] text-[9px] font-bold uppercase tracking-wider",
+                      "rounded px-1.5 py-[1px] text-[9px] font-bold",
                       chipCls,
                     )}
                   >
@@ -5361,7 +5356,7 @@ function DetailContent({
                         <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-ink-muted">
                           <span
                             className={cn(
-                              "rounded px-1.5 py-[1px] text-[9px] font-bold uppercase tracking-wider",
+                              "rounded px-1.5 py-[1px] text-[9px] font-bold",
                               actorRole === "customer" && "bg-amber-100 text-amber-800",
                               actorRole === "supplier" && "bg-primary/10 text-primary",
                               actorRole === "sales" && "bg-accent-soft text-accent",
@@ -5875,7 +5870,7 @@ function WorkflowCard({
                     the exact drift vendor/scm/lib/assr/stages.ts exists to stop,
                     and mobile (activeAssrStages) never had it. */}
                 {stages.map((s) => (
-                  <option key={s.id} value={s.id}>{s.long}</option>
+                  <option key={s.id} value={s.id}>{s.short}</option>
                 ))}
                 {/* Terminal alt-outcome — not a pipeline step, offered as
                     a final option (Nico 2026-07-29). */}
