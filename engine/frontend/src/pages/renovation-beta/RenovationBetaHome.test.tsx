@@ -321,10 +321,10 @@ describe("Beta Calendar", () => {
     expect(screen.queryByRole("button", { name: "+ Add work" })).toBeNull();
   });
 
-  it("marks the PO done from the to-do box", async () => {
+  it("marks the client's buying list sent from the to-do box", async () => {
     renderAt("/renovation/calendar");
-    fireEvent.click(await screen.findByRole("button", { name: "PO done" }));
-    await screen.findByText("PO done", { selector: "[role=status]" });
+    fireEvent.click(await screen.findByRole("button", { name: "Mark sent" }));
+    await screen.findByText("Marked sent", { selector: "[role=status]" });
     expect(h.puts).toEqual([{ path: "/api/beta/projects/7/design", body: { poDoneOn: "2026-10-23" } }]);
   });
 

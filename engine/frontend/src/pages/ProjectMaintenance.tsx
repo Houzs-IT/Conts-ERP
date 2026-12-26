@@ -118,8 +118,8 @@ export function ProjectMaintenanceView() {
       <div className="w-full">
         <PageHeader
           eyebrow="Operations · Projects"
-          title="Project maintenance"
-          description="The defaults every project and sales order picks from: property types and layouts, the SLA per step, site crew without a login, and the brands (letterheads)."
+          title="Project settings"
+          description="The defaults every project and sales order picks from: property types and layouts, the time allowed per step, site crew without a login, and the brands (letterheads)."
         />
         {/* Owner, 14 Oct 2026: property lists and brands, plus site crew without a login (everyone else is a user
             account, managed in Property OS). Main steps, site task categories, project types and the default
@@ -139,7 +139,7 @@ export function ProjectMaintenanceView() {
     <div>
       <PageHeader
         eyebrow="Operations · Projects"
-        title="Project maintenance"
+        title="Project settings"
         description="All the picker lists that drive the new-project form: brands, event types, organizers, venues, plus the default checklist that clones into every new project."
       />
       {/* Picker lists are short — pack them two-up on wide screens to

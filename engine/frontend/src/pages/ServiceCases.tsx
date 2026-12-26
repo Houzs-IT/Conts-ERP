@@ -240,11 +240,11 @@ const URGENCY_META: Record<
   Urgency,
   { label: string; hint: string; hex: string; tint: string; text: string }
 > = {
-  overdue: { label: "Overdue",   hint: "Past SLA deadline",       hex: "#b23b3b", tint: "rgba(178,59,59,0.12)",  text: "#8f2f2f" },
-  today:   { label: "Due today", hint: "SLA deadline within 24h", hex: "#c2740f", tint: "rgba(194,116,15,0.13)", text: "#8a540b" },
-  soon:    { label: "Due soon",  hint: "SLA deadline in 1–3 days", hex: "#a16a2e", tint: "rgba(161,106,46,0.12)", text: "#7c5224" },
-  later:   { label: "On track",  hint: "More than 3 days of SLA", hex: "#3f6b53", tint: "rgba(63,107,83,0.12)",  text: "#2f5340" },
-  none:    { label: "No SLA",    hint: "No SLA deadline set",     hex: "#6c7167", tint: "rgba(108,113,103,0.10)", text: "#585d53" },
+  overdue: { label: "Overdue",   hint: "Past the deadline",       hex: "#b23b3b", tint: "rgba(178,59,59,0.12)",  text: "#8f2f2f" },
+  today:   { label: "Due today", hint: "Deadline within 24 hours", hex: "#c2740f", tint: "rgba(194,116,15,0.13)", text: "#8a540b" },
+  soon:    { label: "Due soon",  hint: "Deadline in 1 to 3 days", hex: "#a16a2e", tint: "rgba(161,106,46,0.12)", text: "#7c5224" },
+  later:   { label: "On track",  hint: "More than 3 days to the deadline", hex: "#3f6b53", tint: "rgba(63,107,83,0.12)",  text: "#2f5340" },
+  none:    { label: "No deadline", hint: "No deadline set",     hex: "#6c7167", tint: "rgba(108,113,103,0.10)", text: "#585d53" },
 };
 
 function caseUrgency(c: AssrCase): Urgency {
@@ -300,15 +300,15 @@ const VIEW_HEADER: Record<
 > = {
   hub: {
     title: "Service",
-    description: "Cases, quality metrics and service maintenance — pick a section.",
+    description: "Cases, quality metrics and case settings: pick a section.",
   },
   cases: {
-    title: "Service Cases",
-    description: "Service & Warranty Requests — Managed end-to-end.",
+    title: "Service cases",
+    description: "Customer service and warranty cases, from the first report to the close.",
   },
   metrics: {
-    title: "Quality Metrics",
-    description: "Performance breakdown — SLA, supplier ratings, resolution times.",
+    title: "Quality metrics",
+    description: "Deadlines kept, supplier ratings and how long cases take.",
   },
   lead_time: {
     title: "Lead Time Portal",
@@ -403,10 +403,10 @@ export function ServiceCases() {
       {view === "hub" && (
         <HubGrid
           cards={[
-            { key: "cases", label: "Service Cases", description: VIEW_HEADER.cases.description, icon: ClipboardList, onClick: () => navigate("/assr?view=cases") },
+            { key: "cases", label: "Service cases", description: VIEW_HEADER.cases.description, icon: ClipboardList, onClick: () => navigate("/assr?view=cases") },
             { key: "metrics", label: "Quality Metrics", description: VIEW_HEADER.metrics.description, icon: ShieldCheck, onClick: () => navigate("/assr?view=metrics") },
             ...(canManageService
-              ? [{ key: "settings", label: "Service Maintenance", description: "Picker lists, SLA lead-time targets and module defaults.", icon: Wrench, onClick: () => navigate("/assr?view=settings") }]
+              ? [{ key: "settings", label: "Case settings", description: "Picker lists, deadlines and defaults.", icon: Wrench, onClick: () => navigate("/assr?view=settings") }]
               : []),
           ]}
         />
@@ -683,7 +683,7 @@ function CasesView({
     {
       key: "assr_no",
       filterable: true,
-      label: "ASSR No",
+      label: "Case no.",
       render: (r) => (
         <span className="font-mono text-xs font-medium">
           {r.assr_no}
@@ -1828,7 +1828,7 @@ function CasesCalendarView({
         <div className="ml-auto inline-flex overflow-hidden rounded-md border border-border bg-bg/40 text-[10.5px] font-semibold">
           {([
             { v: "reported", label: "Reported date" },
-            { v: "deadline", label: "SLA deadline" },
+            { v: "deadline", label: "Deadline" },
           ] as const).map(({ v, label }) => (
             <button
               key={v}
@@ -3598,7 +3598,7 @@ function DetailContent({
   return (
     <DetailLayout
       breadcrumbs={[
-        { label: "Service Cases", to: "/assr" },
+        { label: "Service cases", to: "/assr" },
         { label: c?.assr_no || "Loading…" },
       ]}
       eyebrow="Service Case"
@@ -4886,7 +4886,7 @@ function DetailContent({
             const value = closed
               ? "Closed"
               : !hasSla
-              ? "No SLA set"
+              ? "No deadline set"
               : `${days > 0 ? `${days}d ` : ""}${hours}h`;
             const label = closed
               ? ""

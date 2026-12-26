@@ -220,7 +220,7 @@ describe("Beta project workspace", () => {
     expect(await screen.findByRole("button", { name: "2 photos" })).toBeTruthy();
     expect(screen.getByText("Electrical wiring & ceiling frame")).toBeTruthy();
     expect(screen.getByText("Site measure")).toBeTruthy();
-    expect(screen.getByText("B - Pending 3D design")).toBeTruthy();
+    expect(screen.getByText("Pending 3D design")).toBeTruthy();
     expect(screen.getByText("2D · by Yi Xuan")).toBeTruthy();
     expect(screen.getByText("Site briefing · Alex")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Start 3D today" })).toBeTruthy();
