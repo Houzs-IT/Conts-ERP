@@ -74,7 +74,7 @@ describe('Pick PO lines for this GRN', () => {
 
 describe('Bill a goods-received note', () => {
   it('20 on a line of 12 stays 20, the reason shows, and Continue waits', () => {
-    open('/scm/purchase-invoices/from-grn?grnId=grn-1', <PurchaseInvoiceFromGrn />);
+    open(convertToLink('grnToPi', 'grn-1'), <PurchaseInvoiceFromGrn />);
     const box = screen.getByLabelText('Bill qty for RN-TILE') as HTMLInputElement;
     expect(box.value).toBe('12');
     fireEvent.change(box, { target: { value: '20' } });
