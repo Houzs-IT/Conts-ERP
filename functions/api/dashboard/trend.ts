@@ -30,7 +30,7 @@ async function trend(env: Env, range: string, finance: boolean) {
   const periods = range === 'next' ? monthsBack(ahead(5), 6) : monthsBack(today, count);
 
   // functions/_lib/revenue.ts: each stay's income and nights split by night into the months it covers, over rental
-  // units without rent to rent; a month counts the units live in it by the share of the month (owner, 19 Nov 2026).
+  // units without rent to rent; a month counts each unit for the days it was live in it (owner, 19 Nov 2026).
   const [allRows, counted, live, ownerByMonth] = await Promise.all([
     stayMonths(env, `${periods[0]}-01`, monthEndExclusive(periods[periods.length - 1])),
     dashboardUnits(env), liveWindows(env, today),
