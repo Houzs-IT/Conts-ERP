@@ -147,6 +147,7 @@ export const LEDGER_PURPOSE: Record<string, string> = {
   'chart-of-accounts': 'The chart of accounts.',
   'item-group-accounts': 'Which accounts each item group posts to.',
   'ledger-setup': 'The day the books start and the fiscal year end.',
+  'bank-and-voucher-numbering': "Each bank's voucher letter, the default bank, which banks take statements, and how card reports read.",
   'branding': 'The letterhead and payment details every invoice prints.',
   'to-do': "Finance's to-do: everything waiting for finance.",
   'payment-listing': 'Every payment made, listed.',

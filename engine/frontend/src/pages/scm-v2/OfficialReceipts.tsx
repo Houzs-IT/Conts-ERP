@@ -37,6 +37,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { useChooseBank } from '../../conts/ClaimsParts';
 import { useChoice } from '../../vendor/scm/components/ChoiceDialog';
 import { receiptStatusWords } from '../../conts/customerMoneyWords';
+import { SetItNow } from '../../conts/SetItNow';
 
 type ReceiptRow = ReceiptPdfData & {
   id: number;
@@ -290,8 +291,9 @@ export const OfficialReceipts = () => {
       )}
 
       {formalise.isError && (
-        <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)' }}>
-          {String((formalise.error as { message?: string } | null)?.message ?? 'The receipt was not confirmed.')}
+        <div role="alert" style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)' }}>
+          {String((formalise.error as { message?: string } | null)?.message ?? 'The receipt was not confirmed.')}{' '}
+          <SetItNow err={formalise.error} />
         </div>
       )}
       <DataTable<ReceiptRow>

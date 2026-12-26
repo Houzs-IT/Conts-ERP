@@ -32,6 +32,7 @@ import { SubDepartments } from "./SubDepartments";
 import { RenovationOpening } from "./RenovationOpening";
 import { AutocountContract } from "./AutocountContract";
 import { OpeningDeposits } from "./OpeningDeposits";
+import { BANK_AND_VOUCHER_NUMBERING } from "./setupPages";
 
 const isClearingCode = (code: string): boolean => /^32[67]-/.test(code);
 const rm = (sen: number): string => (sen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -384,7 +385,7 @@ function PostingRules({ canSave }: { canSave: boolean }) {
       )}
       {s.banksWithoutLetter.length > 0 && (
         <div className="text-[13px]">
-          <b>Banks without a voucher letter</b> — set it on <Link className="underline" to="/scm/settlement-setup">Voucher numbering</Link>: {s.banksWithoutLetter.join(", ")}
+          <b>Banks without a voucher letter</b> — set it on <Link className="underline" to={BANK_AND_VOUCHER_NUMBERING.to}>{BANK_AND_VOUCHER_NUMBERING.name}</Link>: {s.banksWithoutLetter.join(", ")}
         </div>
       )}
     </SetupCard>

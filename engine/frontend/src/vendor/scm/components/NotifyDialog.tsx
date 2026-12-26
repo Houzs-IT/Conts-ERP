@@ -20,6 +20,7 @@ import {
   createContext, useCallback, useContext, useState,
   type CSSProperties, type ReactNode,
 } from 'react';
+import { Link } from 'react-router-dom';
 
 const backdrop: CSSProperties = {
   position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.28)',
@@ -48,6 +49,7 @@ const btnBase: CSSProperties = {
   padding: 'var(--space-2) var(--space-4)', borderRadius: 'var(--radius-md)', cursor: 'pointer',
 };
 const primaryBtn: CSSProperties = { ...btnBase, border: '1px solid var(--c-orange)', background: 'var(--c-orange)', color: 'var(--fg-on-orange)' };
+const linkBtn: CSSProperties = { ...btnBase, border: '1px solid var(--line)', background: 'var(--c-paper)', color: 'var(--c-ink)', textDecoration: 'none' };
 
 export type NotifyOpts = {
   title: string;
@@ -55,11 +57,13 @@ export type NotifyOpts = {
   okLabel?: string;
   /** 'error' tints the title red (for failures); 'info' (default) keeps it ink. */
   tone?: 'info' | 'error';
+  /** Conts: a page that clears the failure ("Set it now", conts/setupPages.ts), opened by a button beside OK. */
+  link?: { label: string; to: string };
 };
 
 export type NotifyDialogProps = NotifyOpts & { onClose: () => void };
 
-export const NotifyDialog = ({ title, body, okLabel = 'OK', tone, onClose }: NotifyDialogProps) => {
+export const NotifyDialog = ({ title, body, okLabel = 'OK', tone, link, onClose }: NotifyDialogProps) => {
   // Esc dismisses this message alone, not the form under it.
   useEscapeLayer(onClose);
   return (
@@ -68,6 +72,8 @@ export const NotifyDialog = ({ title, body, okLabel = 'OK', tone, onClose }: Not
       <h2 style={tone === 'error' ? titleErrStyle : titleStyle}>{title}</h2>
       {body != null && <div style={bodyStyle}>{body}</div>}
       <div style={actions}>
+        {/* Closes as it opens the page: the next screen may sit under the same provider, which would keep it open. */}
+        {link && <Link to={link.to} style={linkBtn} onClick={onClose}>{link.label}</Link>}
         <button type="button" style={primaryBtn} onClick={onClose} autoFocus>{okLabel}</button>
       </div>
     </div>
@@ -100,6 +106,7 @@ export function NotifyProvider({ children }: { children: ReactNode }) {
           body={state.body}
           okLabel={state.okLabel}
           tone={state.tone}
+          link={state.link}
           onClose={close}
         />
       )}

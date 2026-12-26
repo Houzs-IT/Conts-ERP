@@ -36,6 +36,7 @@ import { useVoucherNumbering, useSaveVoucherNumbering } from './accounting-phase
 import css from './SettlementSetup.module.css';
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { PageHeader } from '../../components/Layout';
+import { BANK_AND_VOUCHER_NUMBERING } from '../../conts/setupPages';
 
 export const SettlementSetup = () => {
   const [editing, setEditing] = useState<string | null>(null);
@@ -51,7 +52,7 @@ export const SettlementSetup = () => {
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="Finance" title="Reconciliation setup" />
+      <PageHeader eyebrow="Finance" title={BANK_AND_VOUCHER_NUMBERING.name} />
 
       <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
         <span style={softText}>
@@ -809,7 +810,7 @@ const MerchantForm = ({ merchant, onDone }: { merchant: MaintenanceMerchant; onD
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="Finance" title="Reconciliation setup" />
+      <PageHeader eyebrow="Finance" title={BANK_AND_VOUCHER_NUMBERING.name} />
 
       <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'baseline', flexWrap: 'wrap' }}>
         <button type="button" style={btn()} onClick={onDone}><ArrowLeft {...ICON} /> All merchants</button>

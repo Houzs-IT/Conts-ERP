@@ -8,7 +8,7 @@
    difference. The server half is backend/tests/officialReceipts.test.ts and
    backend/tests/receiptsCheck.test.ts. */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, test, vi } from 'vitest';
@@ -209,6 +209,29 @@ describe('the OR book', () => {
       expect(notifyMock.mock.calls[0]![0].title).toBe('Payment confirmed');
     } finally {
       perms.bill = true;
+      fetchMock.mockImplementation(base);
+    }
+  });
+
+  /* Walk W5-37, W6-7 (owner, 26 Dec 2026): the refusal named a page no menu had, with no way there. */
+  test('a confirm refused for a bank with no voucher letter says why and offers Set it now, opening Bank and voucher numbering', async () => {
+    const sentence = '310-0020 has no voucher letter yet, so the payment was not confirmed. Set its letter on Bank and voucher numbering, then confirm again.';
+    const base = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.endsWith('/formalise')) throw Object.assign(new Error(sentence), { status: 409, body: JSON.stringify({ error: 'bank_letter_missing', message: sentence }) });
+      return base(path, init);
+    });
+    try {
+      draw();
+      await waitFor(() => expect(screen.getByText('Confirm received')).toBeTruthy());
+      fireEvent.click(screen.getByText('Confirm received'));
+      const said = await waitFor(() => {
+        const alert = screen.getAllByRole('alert').find((a) => a.textContent.includes(sentence));
+        expect(alert).toBeTruthy();
+        return alert!;
+      });
+      expect(within(said).getByRole('link', { name: 'Set it now' }).getAttribute('href')).toBe('/scm/settlement-setup');
+    } finally {
       fetchMock.mockImplementation(base);
     }
   });

@@ -39,6 +39,7 @@ import { DataTable } from '../../components/DataTable';
 import { ReconcilePickProvider, byDateThenLine, useReconcilePick } from './bank-reconcile-pick';
 import { EntryDocument, EntryNumber, entryDocText } from './bank-entry-doc';
 import { useReturnScroll } from '../../lib/returnScroll';
+import { SetItNow } from '../../conts/SetItNow';
 
 export const BankStatementTab = ({ onUpload }: { onUpload?: () => void }) => {
   const [statementId, setStatementId] = useState<number | null>(null);
@@ -898,7 +899,7 @@ export const OpenLine = ({ line, isPicked = false, onPick, onRecordJournal }: {
         )}
         {failed != null && (
           <div style={{ fontSize: 'var(--fs-12)', color: danger, marginTop: 4 }}>
-            {refusalText(failed, 'That was not accepted.')}
+            {refusalText(failed, 'That was not accepted.')} <SetItNow err={failed} />
           </div>
         )}
       </td>

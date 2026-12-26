@@ -54,6 +54,7 @@ import { useSuppliers, useSupplierDetail } from '../../vendor/scm/lib/suppliers-
 import { sortByText } from '../../vendor/scm/lib/sort-options';
 import { useAuth as useHouzsAuth } from '../../auth/AuthContext';
 import { canUseLedger } from '../../conts/ledger';
+import { failureNotice } from '../../conts/setupPages';
 import { departmentOf } from '../../conts/department';
 import { MoneyInput } from '../../vendor/scm/components/MoneyInput';
 import { DateField } from '../../vendor/scm/components/DateField';
@@ -628,7 +629,7 @@ export const PaymentVoucherDetail = () => {
   const onCheck = async () => {
     if (!(await askConfirm({ title: `Check ${pv.pv_number}?`, body: 'The first yes: the voucher locks, and the amount reserves against Daily Bank’s available money until it is approved or rejected.', confirmLabel: 'Check' }))) return;
     try { await check.mutateAsync(id); } catch (err) {
-      void notify({ title: 'Check failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      void notify(failureNotice('Check failed', err));
     }
   };
   const onApprove = async () => {
@@ -640,7 +641,7 @@ export const PaymentVoucherDetail = () => {
   const onPostNow = async () => {
     if (!(await askConfirm({ title: `Post ${pv.pv_number} now?`, body: 'Prepare, check, approve and post this voucher now? Each step still done is recorded under your name, and the journal entry goes to the General Ledger.', confirmLabel: 'Post now' }))) return;
     try { await postNow.mutateAsync(id); } catch (err) {
-      void notify({ title: 'Post now failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      void notify(failureNotice('Post now failed', err));
     }
   };
   const onRejectConfirm = async () => {
