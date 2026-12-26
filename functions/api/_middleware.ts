@@ -36,6 +36,8 @@ const OWNER_ALLOWED: [string, RegExp][] = [
   // Their own notices (a repair quote waiting for their approval); the handlers only ever read the signed-in person's rows.
   ['GET', /^\/api\/notifications(\/count)?$/],
   ['PATCH', /^\/api\/notifications$/],
+  // The app's own page timings; the handler answers an owner and passes nothing on.
+  ['POST', /^\/api\/page-speed$/],
   // A file staff marked visible to the owner (their contract); the handler checks it is theirs.
   ['GET', /^\/api\/documents\/[^/]+\/download$/],
 ];
@@ -68,6 +70,8 @@ const RENOVATION_ALLOWED: [string, RegExp][] = [
   ['POST', /^\/api\/account\/[a-z0-9/-]+$/],
   ['GET', /^\/api\/notifications(\/count)?$/],
   ['PATCH', /^\/api\/notifications$/],
+  // The app's own page timings, from their phone screens.
+  ['POST', /^\/api\/page-speed$/],
   // Their own clock-in and clock-out (HR phase 2); the handler finds their employee record from the login.
   ['GET', /^\/api\/field\/clock$/],
   ['POST', /^\/api\/field\/clock$/],

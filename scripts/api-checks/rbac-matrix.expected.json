@@ -510,6 +510,7 @@
  "POST /api/owners/[id]/notify": "AAFFFFFU",
  "POST /api/owners/[id]/resend-invite": "AFFAFFFU",
  "POST /api/owners/[id]/reset-email": "AFFAFFFU",
+ "POST /api/page-speed": "AAAAAAAU",
  "POST /api/payment-vouchers": "AFFAFFFU",
  "POST /api/payouts": "AFFAFFFU",
  "POST /api/payouts/run": "AFFAFFFU",
