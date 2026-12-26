@@ -51,7 +51,7 @@ function Cell({ label, required, missing, className, children, htmlFor }: {
   label: string; required?: boolean; missing?: boolean; className?: string; children: ReactNode; htmlFor?: string;
 }) {
   return (
-    <div className={cn("min-w-0", className)}>
+    <div className={cn("min-w-0", className)} data-missing={missing ? "true" : undefined}>
       <label htmlFor={htmlFor} className={cn(labelCls, missing ? "text-err" : "text-ink-secondary")}>
         {label}{required && <span className="text-err"> *</span>}
       </label>
