@@ -15,7 +15,7 @@ const V = await import('../../functions/api/ai-connector/approvals/index.ts');
 const LOOKS = /amount|price|cost|charge|fee|rent|salary|pay$|deposit|value|refund|bonus|wage|rate$|limit|total/i;
 /** Checked against the route: not an amount of money (or its amounts are inside and end in Sen, or are ringgit text). */
 const NOT_MONEY = {
-  chargeTo: 'who pays', paymentId: 'an id', splitValue: 'a percent for a profit share, else a plain number', defaultManagementFeePct: 'a percent',
+  chargeTo: 'who pays', paymentId: 'an id', splitValue: 'a percent for a profit share, else a plain number', defaultManagementFeePct: 'a percent', feePct: 'a percent', managementFeePct: 'a percent',
   hasFixedOwnerAmount: 'yes or no', hasRentOutGrid: 'yes or no', parentUnitId: 'an id', parentId: 'an id', parentExpenseId: 'an id', salaryEffectiveFrom: 'a date',
 };
 

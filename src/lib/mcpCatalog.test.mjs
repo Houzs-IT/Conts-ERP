@@ -15,6 +15,7 @@ const X = await import('../../functions/_lib/mcpChange.ts');
 const A = await import('../../functions/_lib/mcpActions.ts');
 const O = await import('../../functions/_lib/mcpOpenActions.ts');
 const { build } = await import('../../scripts/gen-api-routes.mjs');
+const { bodyKeysRead } = await import('../../scripts/mcp-body-keys.mjs');
 
 const NOW = Date.parse('2026-12-13T02:00:00Z');
 
@@ -44,6 +45,99 @@ test('ratchet: every write route under functions/api has exactly one catalog ent
   const routes = new Set(writes.map(key));
   const stale = C.CATALOG.filter(e => !routes.has(key(e)) && !catchAll.some(p => e.path.startsWith(p))).map(key);
   assert.deepEqual(stale, [], 'catalog entries whose route is gone');
+});
+
+/* ---------- the ratchet, field by field ---------- */
+
+// Fields a route reads that the AI Connector may not send: [entry id, the fields, why]. This list only shrinks.
+const PAY = 'Pay record: payroll stays closed to AI apps.';
+const BANK = 'Owner IC and bank details are typed by staff in the ERP, never sent by an AI app.';
+const UNIT_OWNER = 'The route refuses it: owner name, IC and bank are edited on the owner\'s page.';
+const RIGHTS = 'Department and position decide what a person may do: role rights stay closed.';
+const FIELDS_KEPT_OUT = [
+  ['employees_set', ['name', 'phone', 'email', 'nationality', 'status', 'joinDate', 'resignedAt', 'department', 'position', 'brandId', 'renovatorId', 'annualLeaveDays', 'medicalLeaveDays', 'workingDaysPerMonth', 'workingHoursPerDay'], 'Part of one whole-record save that also sets pay, bank details and position.'],
+  ['employees_set', ['payBasis', 'basicSalarySen', 'dailyRateSen', 'paymentMethod', 'bankName', 'bankAccount', 'otMultiplier', 'efficiencyAllowanceSen', 'efficiencyThresholdPct', 'leaderAllowanceSen', 'epfEnabled', 'socsoEnabled', 'eisEnabled', 'pcbEnabled', 'taxCategory', 'taxChildReliefSen', 'taxResidency'], PAY],
+  ['penalties_create', ['date', 'jobKind', 'jobId', 'remarks'], 'A penalty is taken out of pay: payroll stays closed to AI apps.'],
+  ['penalties_set', ['date', 'jobKind', 'jobId', 'remarks', 'lines'], 'A penalty is taken out of pay: payroll stays closed to AI apps.'],
+  ['owners_create', ['ic', 'bankName', 'bankAccount', 'accountHolder'], BANK],
+  ['owners_update', ['ic', 'bankName', 'bankAccount', 'accountHolder'], BANK],
+  ['owners_update', ['email'], 'The owner\'s portal sign-in follows this email (NEVER_FIELDS in mcpOpenActions.ts).'],
+  ['users_update', ['email'], 'The sign-in email receives the reset link (NEVER_FIELDS in mcpOpenActions.ts).'],
+  ['users_create', ['departmentId', 'positionId'], RIGHTS],
+  ['departments_create', ['side'], 'Sets which side of the business the department\'s people work on: role rights stay closed.'],
+  ['departments_delete', ['moveTo'], 'Moves people to another department and position while deleting one: deletes and role rights stay closed.'],
+  ['access_credentials_update', ['unitId'], 'Moves a door code to another unit: passwords and codes stay closed.'],
+  ['units_create', ['ownerName', 'ic', 'bankName', 'bankAccount', 'accountHolder'], UNIT_OWNER],
+  ['units_update', ['ownerName', 'ic', 'bankName', 'bankAccount', 'accountHolder'], UNIT_OWNER],
+  ['units_create', ['id'], 'An id the Add unit screen makes up for the new record; the server makes one when it is absent.'],
+  ['units_contract_set', ['startsOn', 'endsOn', 'renewsOn', 'ownerPct', 'managementPct', 'agentPct', 'agentName', 'minimumGuarantee', 'guaranteeStartsOn', 'guaranteeEndsOn', 'yearlyGuarantee', 'monthlyRent', 'deposit', 'tenantName', 'ownerAmount', 'rentCollectedBy', 'tenantPays', 'miscCharges', 'notRenewed'], 'The save writes the whole contract and resets any term left out, which the approval card would not show.'],
+  ['maintenance_issues_create', ['blocksUnit', 'blockedFrom', 'blockedTo'], 'Also takes the unit out of service, a change to the unit that a new-job card does not show.'],
+  ['contract_types_create', ['isDefaultForModel'], 'Also takes the default away from another contract type, which the card does not show.'],
+  ['contract_types_update', ['isDefaultForModel'], 'Also takes the default away from another contract type, which the card does not show.'],
+  ['contract_types_update', ['code'], 'The code cannot be changed: the route only refuses a different one.'],
+  ['inventory_update', ['quantity'], 'Kept out by an earlier security review (the re-review test below pins it).'],
+  ['airbnb_recon_income_types_create', ['id'], 'Turns "add a type" into changing an existing one; the entry has no read of the old row for the card.'],
+  ['automations_update', ['id'], 'Picks which guest message rule to switch; switching rules on by AI app is the owner\'s decision.'],
+  ['integrations_update', ['id'], 'Picks which channel provider to switch; the entry\'s own reason keeps provider switching out of AI apps.'],
+];
+
+// Handlers with a place the check cannot follow, so a new field added there would not be seen. Also only shrinks.
+const HUB = 'Passed on to the Meetings hub (functions/api/meetings/[[path]].ts): the fields are read there, not here.';
+const UNREADABLE = {
+  meetings_links: HUB, meetings_links_update: HUB, meetings_meet_link: HUB, meeting_book: HUB, meetings_meetings_update: HUB,
+  meetings_meetings_cancel: HUB, meetings_meetings_end: HUB, meetings_meetings_start: HUB, meetings_notifications_read: HUB,
+  meetings_rooms: HUB, meetings_rooms_update: HUB,
+  it_support_tickets_create: 'Copies every form field on to the IT Hub (itHub.ts), so no list of names exists here.',
+  it_support_tickets_replies: 'Copies every form field on to the IT Hub (itHub.ts), so no list of names exists here.',
+  it_support_tickets_edit: 'Copies every form field on to the IT Hub (itHub.ts), so no list of names exists here.',
+  maintenance_job_update: 'Looks up fields by a name worked out while running (Object.keys and a key list).',
+  operations_service_prices_update: 'Hands the whole body, spread into a new object, to checkItem.',
+  owners_update: 'Reads the detail fields through key tables built in the handler.',
+  reservation_details: 'Reads the two time fields through a list of [key, column] pairs.',
+  lettings_create: 'Copies the whole body into the new record ({ ...b }).',
+  lettings_update: 'Merges whatever columns COLS names, a table of [key, column] pairs.',
+  residence_rules_create: 'The time checks read fields through a list of [key, label] pairs (residence-rules.ts).',
+  units_contract_create: 'Copies the whole body into a draft contract (a worked example; nothing is saved).',
+  units_contract_set: 'Hands the draft to revenueModel.ts, which reads fields by a name worked out while running.',
+};
+
+const HOW = 'Fix in functions/_lib/mcpCatalogData.ts: add the field name to that entry\'s body list (and a label in LABELS, '
+  + 'functions/_lib/mcpWords.ts, if the name reads badly). If an AI app must not send it, add it to FIELDS_KEPT_OUT in '
+  + 'src/lib/mcpCatalog.test.mjs with the reason.';
+
+test('ratchet: every body field a write route reads is in its catalog entry, or kept out with a reason', () => {
+  const routes = new Map(build().writes.map(w => [`${w.method} ${w.path}`, w]));
+  const keptOut = new Set(FIELDS_KEPT_OUT.flatMap(([id, fields]) => fields.map(f => `${id}.${f}`)));
+  const read = new Set(), unread = new Map(), missing = [];
+  for (const e of C.CATALOG) {
+    if (e.tier === 'excluded' || !Array.isArray(e.body)) continue;
+    const r = routes.get(`${e.method} ${e.path}`);
+    if (!r) { unread.set(e.id, 'no handler file of its own'); continue; }
+    const got = bodyKeysRead(r.file, r.handler);
+    if (got.unread.length) unread.set(e.id, got.unread.join('; '));
+    else if (e.body.length && !got.keys.length) unread.set(e.id, 'no read of the body found');
+    for (const k of got.keys) {
+      if (e.body.includes(k)) continue;
+      read.add(`${e.id}.${k}`);
+      if (!keptOut.has(`${e.id}.${k}`)) missing.push(`${e.id}: "${k}" (read by functions/${r.file})`);
+    }
+  }
+  assert.deepEqual(missing, [], `A route reads a field the AI Connector does not know about.\n${missing.join('\n')}\n${HOW}`);
+  assert.deepEqual([...keptOut].filter(k => !read.has(k)), [],
+    'These are in FIELDS_KEPT_OUT (src/lib/mcpCatalog.test.mjs) but are no longer needed: delete them from that list.');
+  const unlisted = [...unread].filter(([id]) => !UNREADABLE[id]).map(([id, why]) => `${id}: ${why}`);
+  assert.deepEqual(unlisted, [], `The check cannot read every field of these handlers.\n${unlisted.join('\n')}\n`
+    + 'Fix: in the handler, read each field by name (body.fieldName). Or add the entry id to UNREADABLE in src/lib/mcpCatalog.test.mjs with the reason.');
+  assert.deepEqual(Object.keys(UNREADABLE).filter(id => !unread.has(id)), [],
+    'These are in UNREADABLE (src/lib/mcpCatalog.test.mjs) but can be read now: delete them from that list.');
+});
+
+test('the field check reads what it claims to (a check that reads nothing would pass everything)', () => {
+  const keys = (file, handler) => bodyKeysRead(file, handler).keys;
+  // Plain body.x, a zod schema, and a helper that takes the field name as an argument.
+  assert.deepEqual(keys('api/reservations/[id].ts', 'onRequestPatch'), ['reason', 'state', 'status']);
+  assert.ok(keys('api/leaves/[id]/decide.ts', 'onRequestPost').includes('decision'));
+  assert.ok(keys('api/suppliers/[id].ts', 'onRequestPatch').includes('whatsappNumber'));
 });
 
 test('catalog entries are well formed', () => {
