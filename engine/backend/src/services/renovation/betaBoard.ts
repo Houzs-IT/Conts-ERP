@@ -3,6 +3,7 @@
    grouping that turns one query per data set into the BetaBoard answer. No database here. */
 
 import { BETA_NOTE_MAX, countStepMoney, isIsoDay, secondPaymentMoney, stepMoneyOf, type BetaPayments, type BetaRefusal, type StepMoney } from "./beta";
+import { ordinalOf, paymentStage, paymentStageLabel } from "../../scm/shared/renovation-payment-stage";
 
 const no = (error: string, message: string): { ok: false; error: string; message: string } => ({ ok: false, error, message });
 type Json = Record<string, unknown>;
@@ -236,31 +237,24 @@ export function cleanBetaEventPatch(b: Json): BetaRefusal<BetaEventPatch> {
 // ── Board ────────────────────────────────────────────────────────────────
 
 /** 1st, 2nd, 3rd, 4th ... 11th, 12th, 13th, 21st. */
-export function ordinal(n: number): string {
-  const r100 = n % 100;
-  if (r100 >= 11 && r100 <= 13) return `${n}th`;
-  const suffix = ({ 1: "st", 2: "nd", 3: "rd" } as Readonly<Record<number, string | undefined>>)[n % 10] ?? "th";
-  return `${n}${suffix}`;
-}
+export const ordinal = ordinalOf;
 
 /** outstandingSen = the sales order total less the money received on it, never below zero. */
 /** paid: instalments fully received. secondPayment: the Second payment design work is done; absent = still open. */
 export type BoardPayment = { state: "hidden" } | { state: "none" } | { state: "ok"; label: string; outstandingSen: number; paid: number; secondPayment?: StepMoney };
 
-/** "2 of 4 paid", "Fully paid", or "Pending 2nd payment" while a bill waits for money. A contract without
+/** "Fully paid", "1st payment awaiting finance", "Pending 2nd payment" while a bill waits for money, or "2 of 4 paid":
+    the payment the project page names, by the same rule (scm/shared/renovation-payment-stage.ts). A contract without
     instalments has nothing to pay, so it reads as none. */
 export function paymentLabel(p: BetaPayments): BoardPayment {
   if (p.state !== "ok") return p.state === "hidden" ? { state: "hidden" } : { state: "none" };
-  if (p.instalments.length === 0) return { state: "none" };
+  const stage = paymentStage(p.instalments.map((i) => ({ ...i, stepMoney: i.status === "paid" ? null : stepMoneyOf(i) })));
+  if (!stage) return { state: "none" };
   const outstandingSen = Math.max(0, p.contractSen - p.receivedSen);
   const paid = p.instalments.filter((i) => i.status === "paid").length;
   const counts = countStepMoney(p.instalments);
   const second = secondPaymentMoney(counts.received, counts.recorded);
-  const money = { outstandingSen, paid, ...(second ? { secondPayment: second } : {}) };
-  if (paid === p.instalments.length) return { state: "ok", label: "Fully paid", ...money };
-  const next = p.instalments.find((i) => i.status !== "paid" && !stepMoneyOf(i));
-  if (next?.status === "billed") return { state: "ok", label: `Pending ${ordinal(next.seq)} payment`, ...money };
-  return { state: "ok", label: `${paid} of ${p.instalments.length} paid`, ...money };
+  return { state: "ok", label: paymentStageLabel(stage), outstandingSen, paid, ...(second ? { secondPayment: second } : {}) };
 }
 
 /** Rows grouped by their project_id, each group in the order the rows came. */

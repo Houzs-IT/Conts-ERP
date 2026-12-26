@@ -53,15 +53,16 @@ function DuePill({ left, small = false }: { left: number; small?: boolean }): Re
   );
 }
 
-/* Payment colours (chew, 19 Nov 2026: each its own colour): green = fully paid, amber = a bill waits for money,
-   blue = some instalments paid ("2 of 4 paid"), grey = none paid yet. [text, background, dot] */
+/* Payment colours (chew, 19 Nov 2026: each its own colour): green = fully paid, amber = a bill waits for money or a
+   payment waits for finance to confirm it, blue = some instalments paid ("2 of 4 paid"), grey = none paid yet.
+   [text, background, dot] */
 /* The theme's blue family is near-grey; partly paid needs a blue that reads at a glance, mixed from the board's own
    blue band so it holds on a light and a dark page. */
 const PART_BLUE = BANDS[2][0];
 export const PART_PAID = [`color-mix(in srgb, ${PART_BLUE} 75%, ${BETA.ink})`, `color-mix(in srgb, ${PART_BLUE} 14%, transparent)`, PART_BLUE] as const;
 export function payTone(text: string): readonly [string, string, string] {
   if (/Fully paid/.test(text)) return [TONES.accent.ink, TONES.accent.soft, TONES.accent.dot];
-  if (/Pending/.test(text)) return [TONES.amber.ink, TONES.amber.soft, TONES.amber.dot];
+  if (/Pending|awaiting finance/.test(text)) return [TONES.amber.ink, TONES.amber.soft, TONES.amber.dot];
   if (/^[1-9]\d* of \d+ paid/.test(text)) return PART_PAID;
   return [TONES.grey.ink, TONES.grey.soft, TONES.grey.dot];
 }

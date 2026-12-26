@@ -3,6 +3,7 @@
 
 import { fmtDate, fmtDayMonth } from "../../vendor/shared/format";
 import { INTERNAL_TASKS, RENO_STAGES, STAGE_LABEL, TASK_CATEGORIES } from "../../vendor/shared/renovation-stages";
+import { instalmentState } from "../../vendor/shared/renovation-payment-stage";
 import { CATEGORY_LABEL, type TimelineDoc, type TimelineEntry } from "../projects/renovation/renovationTimelineModel";
 import type { BetaTabKey } from "./renovationBetaTabs";
 import { daysBetween, money, shortDate } from "../projects/renovation/renovationModel";
@@ -566,8 +567,12 @@ export function paymentCard(r: Pick<PaymentRow, "status" | "stageCode" | "unlock
   const { unlocks } = r;
   // A renovation instalment AutoCount invoiced, and was paid, before go-live (chew, 23 Nov 2026).
   if (r.status === "paid" && r.paidBeforeGoLive) return { look: "paid", badge: "Paid", note: "Paid before go-live" };
-  if (r.stepMoney === "recorded") return { look: "quiet", badge: "Pending confirmation", note: `${money(r.waitingSen ?? 0)} recorded, finance to confirm`, isWaitingForFinance: true };
-  if (r.stepMoney === "received") return { look: "quiet", badge: "Part paid", note: `Does not hold ${unlocks ?? "the next step"}` };
+  /* The project list's Payment pill names the same payment by the same rule (vendor/shared/renovation-payment-stage.ts).
+     The payment Design waits on, recorded but not confirmed: Design is already open (chew, 18 Dec 2026), so finance is
+     to confirm it, rather than "Needed before Design"; red while part of it is still to come. */
+  const state = instalmentState(r);
+  if (state === "awaiting_finance") return { look: r.stepMoney === "recorded" ? "quiet" : "alert", badge: "Pending confirmation", note: `${money(r.waitingSen ?? 0)} recorded, finance to confirm`, isWaitingForFinance: true };
+  if (state === "short") return { look: "quiet", badge: "Part paid", note: `Does not hold ${unlocks ?? "the next step"}` };
   if (r.billedBeforeGoLive && r.status !== "paid") return { look: "alert", badge: "Not confirmed", note: "Billed before go-live, waiting for payment" };
   // A plain sales order payment (no contract schedule): received or not, with the day and method it came in.
   if (r.trigger === "manual" && !r.stageCode) {
@@ -580,10 +585,6 @@ export function paymentCard(r: Pick<PaymentRow, "status" | "stageCode" | "unlock
       ? { look: "alert", badge: "Not confirmed", note: "Billed, waiting for payment" }
       : { look: "quiet", badge: "Not billed", note: "Not tied to a step" };
   }
-  /* The payment Design waits on, recorded on the sales order but not confirmed by finance yet: Design is already open
-     (chew, 18 Dec 2026), so the card says finance is to confirm it rather than "Needed before Design". */
-  const waitingSen = r.waitingSen ?? 0;
-  if (r.stageCode === "design" && waitingSen > 0) return { look: "alert", badge: "Pending confirmation", note: `${money(waitingSen)} recorded, finance to confirm`, isWaitingForFinance: true };
   if (stageReach(r.stageCode, currentStage) !== "later") return { look: "alert", badge: "Not confirmed", note: `Needed before ${unlocks ?? "its step"}` };
   const atHandover = r.stageCode === "handover";
   return { look: "quiet", badge: atHandover ? "At handover" : "Not due yet", note: `Unlocks ${unlocks ?? "its step"}${atHandover && handoverOn ? ` · ${dayMonth(handoverOn)}` : ""}` };

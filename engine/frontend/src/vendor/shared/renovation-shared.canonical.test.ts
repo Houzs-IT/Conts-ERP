@@ -8,7 +8,7 @@ import { roomSectionHeadings } from './renovation-property';
 
 describe('the browser copies of the renovation modules are the backend files', () => {
   const norm = (p: string) => readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
-  for (const name of ['renovation-catalog.ts', 'renovation-stages.ts', 'renovation-money.ts', 'renovation-property.ts']) {
+  for (const name of ['renovation-catalog.ts', 'renovation-stages.ts', 'renovation-money.ts', 'renovation-property.ts', 'renovation-payment-stage.ts']) {
     test(`${name} is byte-identical to backend/src/scm/shared/${name}`, () => {
       const here = resolve(process.cwd(), `src/vendor/shared/${name}`);
       const there = resolve(process.cwd(), `../backend/src/scm/shared/${name}`);
