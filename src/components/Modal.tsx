@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useConfirm } from './ConfirmDialog';
 import { holdUnsavedWork } from '../lib/unsavedWork';
 import { Button } from './Button';
+import { DIALOG_LAYER, DIALOG_OVER_LAYER } from '../lib/layers';
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const FIELD = 'input:not([disabled]):not([readonly]):not([type=hidden]):not([type=checkbox]):not([type=radio]), select:not([disabled]), textarea:not([disabled])';
@@ -17,10 +18,11 @@ const FIELD = 'input:not([disabled]):not([readonly]):not([type=hidden]):not([typ
  * A dialog opened over this one (a confirmation, a picker) takes Escape first.
  * `dirty` replaces the guess when the caller knows better: false for a picker whose only field is a search box.
  */
-export function DialogFrame({ label, onClose, busy, dirty, children, className, panelClassName, panelStyle, role = 'dialog', initialFocus = 'field' }: {
+export function DialogFrame({ label, onClose, busy, dirty, children, className, overlayStyle, panelClassName, panelStyle, role = 'dialog', initialFocus = 'field' }: {
   label: string; onClose: () => void; busy?: boolean; dirty?: boolean; children: ReactNode;
   /** Overlay classes; the default centres the panel on a dimmed page. */
   className?: string;
+  overlayStyle?: CSSProperties;
   panelClassName?: string; panelStyle?: CSSProperties;
   role?: 'dialog' | 'alertdialog';
   /** 'field': the first field, else the dialog itself. 'panel': the dialog itself (read-only dialogs, long forms). */
@@ -84,7 +86,7 @@ export function DialogFrame({ label, onClose, busy, dirty, children, className, 
   useEffect(() => (dirty ? holdUnsavedWork() : undefined), [dirty]);
 
   return (
-    <div ref={overlay} role={role} aria-modal="true" aria-label={label}
+    <div ref={overlay} role={role} aria-modal="true" aria-label={label} style={overlayStyle}
       className={className ?? 'fixed inset-0 z-[60] grid place-items-center p-4 sm:p-6 bg-[var(--color-surface-scrim)] [animation:fade-in_var(--motion-standard)_var(--ease-out)_both]'}>
       <div onClick={() => void requestClose()} className="absolute inset-0" aria-hidden />
       <div ref={panel} tabIndex={-1} className={`outline-none ${panelClassName ?? 'relative w-full'}`} style={panelStyle}>
@@ -144,7 +146,7 @@ export function Modal({ title, sub, onClose, children, footer, width = 460, busy
   // otherwise be pinned to the drawer instead of covering the screen.
   return createPortal(
     <DialogFrame label={title} onClose={onClose} busy={busy} dirty={dirty}
-      className={`${OVERLAY} ${layer === 'over' ? 'z-[80]' : 'z-[60]'}`}
+      className={OVERLAY} overlayStyle={{ zIndex: layer === 'over' ? DIALOG_OVER_LAYER : DIALOG_LAYER }}
       panelClassName="ds-dialog-panel relative w-full max-h-[calc(100dvh-32px)] flex flex-col bg-card rounded-[var(--radius-dialog)] overflow-hidden [box-shadow:var(--shadow-overlay)] [animation:dialog-in_var(--motion-slow)_var(--ease-out)_both]"
       panelStyle={{ maxWidth: size ? MODAL_SIZE[size] : (aside ? Math.max(width, MODAL_SIZE.lg) : width) }}>
       {onSubmit
