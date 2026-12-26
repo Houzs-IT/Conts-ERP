@@ -683,7 +683,8 @@ function CreateReservationModal({ units: UNITS, prefill, onClose, onCreate }: {
       <form onSubmit={submit} className="px-[22px] py-4 flex flex-col gap-[14px] overflow-y-auto min-h-0">
         <ChoiceChips<Kind> label="What is this" value={kind} onChange={setKind}
           options={[{ value: 'direct', label: 'Direct' }, { value: 'ota', label: 'From a channel' }, { value: 'owner_stay', label: 'Owner stay' }]} />
-        <UnitPicker units={UNITS} value={unitId} onChange={setUnitId} />
+        {/* Every field the save needs carries the star, not only the Stay (walk W7-17). */}
+        <UnitPicker units={UNITS} value={unitId} onChange={setUnitId} required />
         {kind === 'ota' && (
           <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
             <ChoiceChips<BookingChannel> label="Channel" value={site} onChange={setSite}
@@ -692,7 +693,7 @@ function CreateReservationModal({ units: UNITS, prefill, onClose, onCreate }: {
               help="Reservations normally arrive from the channel by themselves. Type one in only if it did not." />
           </div>
         )}
-        <Field label={owner ? 'Who is staying (optional)' : 'Guest name'} placeholder={owner ? unitOwner ?? 'The owner' : 'Jane Tan'} value={guestName} onChange={e => setGuestName(e.target.value)} required={!owner} />
+        <Field label={owner ? 'Who is staying (optional)' : <>Guest name<span className="ds-req text-danger ml-1.5" aria-hidden>*</span></>} placeholder={owner ? unitOwner ?? 'The owner' : 'Jane Tan'} value={guestName} onChange={e => setGuestName(e.target.value)} required={!owner} />
         {!owner && (
           <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
             <PhoneInput label="Phone" value={phone} onChange={setPhone} error={fieldErrors['guest.phone']} />

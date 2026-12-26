@@ -48,6 +48,9 @@ const roleNameOf = (access: PersonAccess): string =>
 export default function PersonPage({ personId, onBack, onSaved, onDirtyChange }: PersonPageProps) {
   const [access, setAccess] = useState<PersonAccess | null>(null);
   const [savedVersion, setSavedVersion] = useState(0);
+  /* Kept here, above the editor drawn again after a save, so Save leaves the person on the group they were changing
+     (walk W8-24: it jumped back to the first group). */
+  const [pickedGroup, setPickedGroup] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -89,10 +92,13 @@ export default function PersonPage({ personId, onBack, onSaved, onDirtyChange }:
       </div>
     );
   }
-  return <PersonAccessEditor key={savedVersion} access={access} onBack={onBack} onSaved={showSaved} onDirtyChange={onDirtyChange} />;
+  return <PersonAccessEditor key={savedVersion} access={access} onBack={onBack} onSaved={showSaved} onDirtyChange={onDirtyChange}
+    justSaved={savedVersion > 0} pickedGroup={pickedGroup} onPickGroup={setPickedGroup} />;
 }
 
-function PersonAccessEditor({ access, onBack, onSaved, onDirtyChange }: PersonAccessEditorProps) {
+function PersonAccessEditor({ access, onBack, onSaved, onDirtyChange, justSaved, pickedGroup, onPickGroup }: PersonAccessEditorProps & {
+  justSaved: boolean; pickedGroup: string | null; onPickGroup: (group: string) => void;
+}) {
   const toast = useToast();
   const [isSaving, setIsSaving] = useState(false);
   const [confirm, setConfirm] = useState<ConfirmSpec | null>(null);
@@ -143,7 +149,7 @@ function PersonAccessEditor({ access, onBack, onSaved, onDirtyChange }: PersonAc
 
   const save = () => send(
     { changes: personChanges(savedLevels, levels, roleLevels, areaKeys) },
-    `${personName(user.fullName)}: ${plural(changedCount, 'change')} saved.`,
+    `Access saved for ${personName(user.fullName)}: ${plural(changedCount, 'change')}.`,
   );
   const askResetAll = () => setConfirm({
     title: `Reset ${personName(user.fullName)} to their role?`,
@@ -177,7 +183,7 @@ function PersonAccessEditor({ access, onBack, onSaved, onDirtyChange }: PersonAc
       </div>
 
       <RoleGrid companies={companies} levels={levels} savedLevels={savedLevels} roleLevels={roleLevels}
-        isLocked={!canEdit || isSaving} onChange={setLevels} />
+        isLocked={!canEdit || isSaving} onChange={setLevels} pickedGroup={pickedGroup} onPickGroup={onPickGroup} />
 
       {canEdit && (
         <SaveBar>
@@ -185,7 +191,10 @@ function PersonAccessEditor({ access, onBack, onSaved, onDirtyChange }: PersonAc
             Reset all to role
           </Button>
           <span className="flex items-center gap-2 max-md:w-full max-md:[&>button]:flex-1 max-md:[&>button]:min-h-11">
-            <span className="text-meta text-muted-ink max-md:hidden">{changedCount === 0 ? 'No unsaved changes.' : `${changedCount} unsaved.`}</span>
+            {/* One width whatever it says, so the buttons beside it never move under the pointer. */}
+            <span className="text-meta text-muted-ink max-md:hidden inline-block min-w-[9.5rem] text-right" aria-live="polite">
+              {changedCount > 0 ? `${changedCount} unsaved.` : justSaved ? 'Access saved.' : 'No unsaved changes.'}
+            </span>
             <Button onClick={() => setLevels(savedLevels)} disabled={changedCount === 0 || isSaving}>Discard</Button>
             <Button variant="primary" onClick={save} loading={isSaving} disabled={changedCount === 0}>Save access</Button>
           </span>

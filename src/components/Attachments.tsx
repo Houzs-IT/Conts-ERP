@@ -105,7 +105,7 @@ function PhotoThumb({ item }: { item: MediaItem }) {
 /** Thumbnails of the photos and videos already attached, then an "Add photo" tile. With `upload`, files picked or
  *  dropped go up one at a time (the caller's `upload` sends one file) and show on the grid while they do; refused
  *  files stay as a red tile saying why. Without `upload` the grid is read-only. */
-export function MediaGallery({ items, upload, onDone, addLabel = 'Add photo', capture, emptyText, showStage, onRemove, openAddRef }: {
+export function MediaGallery({ items, upload, onDone, addLabel = 'Add photo', capture, emptyText, showStage, onRemove, openAddRef, hideAddTile }: {
   /** `onDone` runs after each batch with how many files went up (0 when every one failed). */
   items: MediaItem[]; upload?: (file: File) => Promise<unknown>; onDone?: (uploaded: number) => void; addLabel?: string;
   capture?: boolean; emptyText?: string; showStage?: boolean;
@@ -113,6 +113,8 @@ export function MediaGallery({ items, upload, onDone, addLabel = 'Add photo', ca
   onRemove?: (item: MediaItem) => void;
   /** Filled with the add tile's action, so a button elsewhere on the page can open the same picker. */
   openAddRef?: { current: (() => void) | null };
+  /** That button is on screen now: the tile is left out, so the page shows one add button, not two side by side. */
+  hideAddTile?: boolean;
 }) {
   const [view, setView] = useState<MediaItem | null>(null);
   const [pending, setPending] = useState<Pending[]>([]);
@@ -187,6 +189,7 @@ export function MediaGallery({ items, upload, onDone, addLabel = 'Add photo', ca
 
   return (
     <div className="flex flex-col gap-2 min-w-0" {...drop.handlers}>
+      {hideAddTile && !items.length && !pending.length && emptyText && <span className="text-copy text-muted-ink">{emptyText}</span>}
       <div className={GRID}>
         {items.map(m => (
           <div key={m.id} className="relative">
@@ -253,7 +256,7 @@ export function MediaGallery({ items, upload, onDone, addLabel = 'Add photo', ca
           </div>
         ))}
 
-        {upload && (
+        {upload && !hideAddTile && (
           <button type="button" onClick={openAdd}
             className={cx(DASHED, 'aspect-square flex flex-col items-center justify-center gap-1.5 p-2 cursor-pointer text-center', drop.over ? DASHED_OVER : DASHED_IDLE)}>
             <Icon name={drop.over ? 'Download' : 'ImagePlus'} size="base" />

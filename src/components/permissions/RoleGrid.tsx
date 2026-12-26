@@ -32,6 +32,9 @@ export interface RoleGridProps {
   isLocked: boolean;
   onChange: (next: RoleLevels) => void;
   roleLevels?: RoleLevels;
+  /** The group on show, when the page keeps it across a save (a saved person's boxes are drawn again). */
+  pickedGroup?: string | null;
+  onPickGroup?: (group: string) => void;
 }
 
 const ROW = 'grid items-center px-5 grid-cols-[minmax(0,1fr)_repeat(3,64px)] max-md:px-4 max-md:grid-cols-[minmax(0,1fr)_repeat(3,46px)]';
@@ -66,9 +69,11 @@ function ScreensLines({ areaKey, areaLabel }: { areaKey: string; areaLabel: stri
 const grantedCountOf = (levels: RoleLevels, category: GridCategory): number =>
   category.areas.filter(area => (levels[area.key] ?? 'none') !== 'none').length;
 
-export default function RoleGrid({ companies, levels, savedLevels, isLocked, onChange, roleLevels }: RoleGridProps) {
+export default function RoleGrid({ companies, levels, savedLevels, isLocked, onChange, roleLevels, pickedGroup: keptGroup, onPickGroup }: RoleGridProps) {
   const allCategories = companies.flatMap(company => company.categories);
-  const [pickedGroup, setPickedGroup] = useState<string | null>(null);
+  const [ownGroup, setOwnGroup] = useState<string | null>(null);
+  const pickedGroup = onPickGroup ? keptGroup ?? null : ownGroup;
+  const setPickedGroup = onPickGroup ?? setOwnGroup;
   const [openActionKeys, setOpenActionKeys] = useState<ReadonlySet<string>>(new Set());
   const selectedCategory = allCategories.find(category => category.group === pickedGroup) ?? allCategories[0];
 
