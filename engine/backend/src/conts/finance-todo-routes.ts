@@ -20,7 +20,7 @@ import { missingDepositInvoices } from '../acc/deposit-invoices';
 import { stillWaiting } from './finance-waiting';
 import { staffNames } from './petty-cash-store';
 import {
-  addDays, bankName, buildFinanceTodo, raiseJobs, BUILT_IN_RULES, DUE_SOON_DAYS,
+  addDays, bankName, buildFinanceTodo, raiseJobs, voucherDone, BUILT_IN_RULES, DUE_SOON_DAYS,
   type TodoBankLine, type TodoDone, type TodoFacts, type TodoRule, type TodoViewer,
 } from './finance-todo';
 
@@ -262,7 +262,7 @@ async function readTrialBalance(sb: Db, companyId: number): Promise<Read<number>
 
 async function readDone(sb: Db, companyId: number, today: string, bank: BankFacts | null): Promise<Read<TodoDone[]>> {
   const from = dayStart(today);
-  /* A voucher counts once for each step taken on it today — one plain read per step. */
+  /* One plain read per step; a voucher counts once, however many of its steps were today (voucherDone). */
   const pvStep = (col: string) => sb.from('payment_vouchers').select('id, pv_number, payee_name, checked_at, approved_at, posted_at')
     .eq('company_id', companyId).gte(col, from);
   const [checkedPv, approvedPv, postedPv, decided, receipts, claims, limits] = await Promise.all([
@@ -279,11 +279,9 @@ async function readDone(sb: Db, companyId: number, today: string, bank: BankFact
 
   const vouchers = [...new Map([checkedPv, approvedPv, postedPv].flatMap((r) => (r.data ?? []) as Rows).map((v) => [String(v.id), v])).values()];
   for (const v of vouchers) {
-    const steps: Array<[string, unknown]> = [['Checked', v.checked_at], ['Approved', v.approved_at], ['Posted', v.posted_at]];
-    for (const [verb, at] of steps) {
-      if (day(at) !== today) continue;
-      done.push({ key: `pv:${v.id}:${verb}`, text: `${verb} ${v.payee_name ?? 'voucher'}`, ref: v.pv_number ? String(v.pv_number) : null, at: clock(at) });
-    }
+    const line = voucherDone({ id: String(v.id), pvNumber: v.pv_number ? String(v.pv_number) : null, payee: v.payee_name ?? null,
+      checkedAt: v.checked_at, approvedAt: v.approved_at, postedAt: v.posted_at }, (at) => day(at) === today, clock);
+    if (line) done.push(line);
   }
 
   const stmt = new Map((bank?.statements ?? []).map((s) => [Number(s.id), s]));

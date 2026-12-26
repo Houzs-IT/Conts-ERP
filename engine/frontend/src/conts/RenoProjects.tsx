@@ -5,7 +5,7 @@
 // the invoices; completion revenue is never posted.
 import { oneOf, useListMemory } from "../hooks/useListMemory";
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { PageHeader } from "../components/Layout";
 import { DataTable, type Column } from "../components/DataTable";
 import { DateField } from "../vendor/scm/components/DateField";
@@ -14,7 +14,7 @@ import { TabStrip } from "../components/TabStrip";
 import { Button } from "../components/Button";
 import { useAuth } from "../auth/AuthContext";
 import { useProjectLimit } from "./projectLimitQueries";
-import { alertsOf, costLeftSen, expectedGpSen, gpToDateSen, kpisOf, useRenoProjects, type RenoProjectRow } from "./renoProjectsQueries";
+import { alertsOf, completionShown, costLeftSen, expectedGpSen, gpToDateSen, kpisOf, useRenoProjects, type RenoProjectRow } from "./renoProjectsQueries";
 import { AlertSettingsPanel, CostChanges, ExpectedCostDialog, NeedsReview } from "./RenoCostReview";
 import { RenoCloseOut } from "./RenoCloseOut";
 import { CHANGE_KEY, useCostAlerts } from "./renoCostReviewQueries";
@@ -29,7 +29,6 @@ const rm = (sen: number): string => {
   const s = new Intl.NumberFormat("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(sen) / 100);
   return sen < 0 ? `(${s})` : s;
 };
-const rmShort = (sen: number): string => new Intl.NumberFormat("en-MY", { notation: "compact", maximumFractionDigits: 1 }).format(sen / 100);
 const pct = (bp: number | null): string => (bp == null ? "—" : `${(bp / 100).toFixed(1)}%`);
 const days = (d: number | null): string => (d == null ? "—" : `${d}`);
 const num: React.CSSProperties = { fontVariantNumeric: "tabular-nums" };
@@ -59,7 +58,7 @@ const workedOut = (key: string, label: string, description: string, sen: (r: Ren
   render: (r) => <Amount sen={sen(r)} />, getValue: sen, sortValue: (r) => sen(r) ?? -1e15,
   exportValue: (r) => { const v = sen(r); return v == null ? null : v / 100; }, exportFormat: "money",
 });
-const percent = (key: "collectedBp" | "completionBp" | "expectedGpBp" | "gpToDateBp", label: string, defaultHidden = false): Column<RenoProjectRow> => ({
+const percent = (key: "collectedBp" | "expectedGpBp" | "gpToDateBp", label: string, defaultHidden = false): Column<RenoProjectRow> => ({
   key, label, align: "right", defaultHidden,
   render: (r) => <span style={{ ...num, color: (r[key] ?? 0) < 0 ? BAD : undefined }}>{pct(r[key])}</span>, getValue: (r) => r[key] ?? -1e9,
   exportValue: (r) => (r[key] == null ? null : Number(r[key]) / 100), exportFormat: "number",
@@ -94,7 +93,11 @@ const COLUMNS: Column<RenoProjectRow>[] = [
     { key: "kind", label: "Type", defaultHidden: true, render: (r) => (r.kind === "INHOUSE_RENOVATION" ? "In-house renovation" : "Renovation"), getValue: (r) => r.kind },
     { key: "status", label: "Status", render: (r) => r.stage ?? r.status.replace(/^RENO_/, "").replace(/_/g, " ").toLowerCase(), getValue: (r) => r.stage ?? r.status },
     { key: "handover", label: "Handover", defaultHidden: true, render: (r) => r.handoverDate ?? "—", getValue: (r) => r.handoverDate ?? "" },
-    percent("completionBp", "Completion %"),
+    {
+      key: "completionBp", label: "Completion %", align: "right", description: "Cost booked against the expected cost. A dash: no expected cost yet.",
+      render: (r) => <span style={num}>{pct(completionShown(r))}</span>, getValue: (r) => completionShown(r) ?? -1e9,
+      exportValue: (r) => { const v = completionShown(r); return v == null ? null : v / 100; }, exportFormat: "number",
+    },
     gap("gapsByInvoiceDays", 0, "Days 1→2 (invoice)"), gap("gapsByInvoiceDays", 1, "Days 2→3 (invoice)"), gap("gapsByInvoiceDays", 2, "Days 3→4 (invoice)"),
     gap("gapsByPaymentDays", 0, "Days 1→2 (paid)"), gap("gapsByPaymentDays", 1, "Days 2→3 (paid)"), gap("gapsByPaymentDays", 2, "Days 3→4 (paid)"),
   ]),
@@ -162,6 +165,7 @@ export function RenoProjects() {
   const [tab, setTab] = useListMemory<Tab>("reno-projects", "tab", "projects", oneOf("projects", "review", "changes", "closeout"));
   const [changing, setChanging] = useState<RenoProjectRow | null>(null);
   const { can } = useAuth();
+  const navigate = useNavigate();
   const canChange = can(CHANGE_KEY);
   const q = useRenoProjects(asOf);
   /* The review acts on today's figures, whatever date the table shows. */
@@ -171,7 +175,7 @@ export function RenoProjects() {
   const columns = useMemo<Column<RenoProjectRow>[]>(() => (canChange ? [...COLUMNS, ...about([{
     key: "change", label: "",
     render: (r: RenoProjectRow) => (r.handedOver ? null : (
-      <Button className="h-8" variant="secondary" onClick={() => setChanging(now.data?.rows.find((x) => x.soDocNo === r.soDocNo) ?? r)}>Change expected cost</Button>
+      <Button className="h-8" variant="secondary" onClick={(e) => { e.stopPropagation(); setChanging(now.data?.rows.find((x) => x.soDocNo === r.soDocNo) ?? r); }}>Change expected cost</Button>
     )),
   }])] : COLUMNS), [canChange, now.data]);
   const k = useMemo(() => kpisOf(rows), [rows]);
@@ -210,9 +214,11 @@ export function RenoProjects() {
       {tab === "closeout" && <RenoCloseOut rows={now.data?.rows ?? []} loading={now.isLoading} error={now.isError} />}
       {tab === "projects" && (<>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "var(--space-3)" }}>
-        <Kpi label="Revised contracts (RM)" value={q.data ? rmShort(k.revisedSen) : "—"} note={q.data ? `${rows.length} project${rows.length === 1 ? "" : "s"}` : undefined} />
-        <Kpi label="Invoiced — the books (RM)" value={q.data ? rmShort(k.invoicedSen) : "—"} />
-        <Kpi label="Earned by completion (RM)" value={q.data ? rmShort(k.earnedSen) : "—"}
+        {/* Full amounts, as finance reads them on the Balance sheet (walk W6-21: "29.9K" for RM 29,865.00). Invoiced is the
+            invoices issued, which the books hold only once the ledger posts them. */}
+        <Kpi label="Revised contracts (RM)" value={q.data ? rm(k.revisedSen) : "—"} note={q.data ? `${rows.length} project${rows.length === 1 ? "" : "s"}` : undefined} />
+        <Kpi label="Invoiced (RM)" value={q.data ? rm(k.invoicedSen) : "—"} />
+        <Kpi label="Earned by completion (RM)" value={q.data ? rm(k.earnedSen) : "—"}
           note={q.data ? (diff === 0 ? "Same as invoiced" : `${diff > 0 ? "▲" : "▼"} RM ${rm(Math.abs(diff))} ${diff > 0 ? "of work not yet invoiced" : "invoiced ahead of the work"}`) : undefined} />
         <Kpi label="Projects over budget" value={q.data ? String(k.overBudget) : "—"} tone={k.overBudget > 0 ? "bad" : undefined}
           note={q.data ? (k.overBudget > 0 ? "Cost spent above the expected cost" : "None") : undefined} />
@@ -227,11 +233,12 @@ export function RenoProjects() {
         error={q.isError ? "The projects did not load." : null}
         emptyLabel="No renovation contracts yet."
         getRowKey={(r) => r.soDocNo}
+        onRowClick={(r) => { if (r.projectId != null) navigate(`/renovation/projects/${r.projectId}`); }}
         clientSearch={{ placeholder: "Project, customer or SO" }}
       />
       <div style={{ display: "grid", gap: 4, fontSize: "var(--fs-12)", color: MUTED }}>
         <p style={{ margin: 0 }}>
-          Completion % = cost booked ÷ expected cost, at most 99% until handover. Earned = completion × revised contract.
+          Completion % = cost booked ÷ expected cost, at most 99% until handover; a dash while there is no expected cost. Earned = completion × revised contract.
           Old contracts need their cost before go-live (<Link to="/scm/ledger-setup">Ledger setup</Link>).
         </p>
         <p style={{ margin: 0 }}>{LIMIT_LEFT}</p>
