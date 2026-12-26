@@ -132,11 +132,18 @@ export interface PayInput {
   /** A resigned person's last working day (Employee.resignedAt). Working days after it with nothing logged are absences
    *  at once, to the month's end, so a mid-month draft already pays what the closed month will (Hookka #902). */
   lastWorkingDay?: string | null;
+  /** The person's join date (Employee.joinDate). As on Hookka (owner, 11 Jun 2026: one formula for everyone), working
+   *  days before it are not worked, so they count and dock like absences and pay runs from the join date. They are
+   *  never pending, and `beforeJoiningDays` reports them apart so no screen tells a new joiner they were absent. */
+  firstWorkingDay?: string | null;
 }
 
 export interface PayFigures {
   basicSalarySen: number; dayRateSen: number; hourRateSen: number;
   workingDays: number; daysWorked: number; paidLeaveDays: number; absentDays: number; absenceDeductionSen: number;
+  /** Of `absentDays`, the working days before the join date: not paid, but not an absence either. Worked out with the
+   *  figures; a stored payslip does not keep it. */
+  beforeJoiningDays?: number;
   otHours: number; otSen: number; sundayHours: number; sundaySen: number; holidayHours: number; holidaySen: number;
   /** Late and short hours docked under the shift rules (0 with them off). */
   lateShortHours: number; lateShortSen: number;
@@ -216,14 +223,18 @@ export function computePay(p: PayInput): PayFigures {
   // While the month is running, the last few working days with nothing logged are pending, not absences (Hookka).
   // Days after a resignation are never pending: nothing is still to be keyed for someone who has left.
   const left = p.lastWorkingDay && p.lastWorkingDay.startsWith(`${p.period}-`) ? p.lastWorkingDay : null;
+  // Days before the join date are never pending either: nothing was ever going to be keyed for them.
+  const joined = p.firstWorkingDay && p.firstWorkingDay > `${p.period}-01` ? p.firstWorkingDay : null;
   const pending = new Set<string>();
   if (p.throughDay < allDates[allDates.length - 1]) {
     for (const d of [...workingDates].sort().reverse()) {
       if (pending.size >= rules.absenceGraceWorkingDays) break;
       if (left && d > left) continue;
+      if (joined && d < joined) continue;
       if (!worked.has(d) && !leaveDates.has(d)) pending.add(d);
     }
   }
+  const beforeJoiningDays = joined ? [...workingDates].filter(d => d < joined && !worked.has(d) && !leaveDates.has(d)).length : 0;
   // The working days still to come in the month after the last day: absent now rather than when the month closes.
   const afterLeaving = left ? allDates.filter(d => d > p.throughDay && d > left && isWorking(d)).length : 0;
 
@@ -287,6 +298,7 @@ export function computePay(p: PayInput): PayFigures {
   return {
     basicSalarySen: basic, dayRateSen: Math.round(dayRateExact), hourRateSen,
     workingDays: workingDates.size + (monthly ? afterLeaving : 0), daysWorked, paidLeaveDays: leaveDates.size, absentDays, absenceDeductionSen,
+    beforeJoiningDays: monthly ? Math.min(beforeJoiningDays, absentDays) : 0,
     otHours, otSen, sundayHours, sundaySen, holidayHours, holidaySen, lateShortHours, lateShortSen, allowanceSen, grossSen: grossWithAllowanceSen,
     epfEmployeeSen, epfEmployerSen, socsoEmployeeSen, socsoEmployerSen, eisEmployeeSen, eisEmployerSen,
     pcbSen: pcb.pcbSen, pcbStatus: pcb.status, pcbNote: pcb.note,

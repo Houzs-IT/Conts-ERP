@@ -27,7 +27,7 @@ export default function FieldPayPage() {
   const f = data?.payslip ?? data?.estimate ?? null;
   const t = usePortalText();
   const lang = usePortalLang();
-  const { month: monthName } = usePortalDates();
+  const { month: monthName, day } = usePortalDates();
   const status: PayslipDoc['status'] = data?.payslip?.status === 'paid' ? 'paid' : data?.payslip ? 'approved' : 'estimate';
 
   async function pdf() {
@@ -41,6 +41,14 @@ export default function FieldPayPage() {
       }, data.company);
     } catch (e) { notifyFailure(e); }
   }
+
+  // A new joiner's first month: the working days before the join date are not paid, and are not called absences.
+  const joinedThisMonth = !!data?.joinDate && data.joinDate > `${data.month}-01` && data.joinDate.startsWith(`${data.month}-`);
+  const absentWords = (absent: number, before: number): string => {
+    if (before <= 0) return t.pay.absent(t.common.days(absent));
+    const joining = t.pay.beforeJoining(t.common.days(before));
+    return absent > before ? `${t.pay.absent(t.common.days(absent - before))} · ${joining}` : joining;
+  };
 
   const line = (k: string, v: string, o: { strong?: boolean; minus?: boolean } = {}) => (
     <span className={`flex justify-between gap-3 py-1.5 text-copy ${o.strong ? 'font-semibold' : ''}`}>
@@ -78,7 +86,7 @@ export default function FieldPayPage() {
           <section className="bg-card rounded-card border border-solid border-line px-4 py-3 flex flex-col">
             <span className="text-meta font-semibold text-muted-ink pb-1">{t.pay.earnings}</span>
             {line(data.payslip?.payBasis === 'daily' ? t.pay.daysWorked(f.daysWorked) : t.pay.basic, rm(data.payslip?.payBasis === 'daily' ? f.daysWorked * f.dayRateSen : f.basicSalarySen))}
-            {f.absentDays > 0 && line(t.pay.absent(t.common.days(f.absentDays)), rm(f.absenceDeductionSen), { minus: true })}
+            {f.absentDays > 0 && line(absentWords(f.absentDays, f.beforeJoiningDays ?? 0), rm(f.absenceDeductionSen), { minus: true })}
             {f.lateShortHours > 0 && line(t.pay.lateShort(f.lateShortHours), rm(f.lateShortSen), { minus: true })}
             {f.otHours > 0 && line(t.pay.overtime(f.otHours), rm(f.otSen))}
             {f.sundayHours > 0 && line(t.pay.sunday(f.sundayHours), rm(f.sundaySen))}
@@ -92,7 +100,8 @@ export default function FieldPayPage() {
             {pcbHasFigure(f.pcbStatus) ? line(t.pay.pcb, rm(f.pcbSen), { minus: true }) : f.pcbStatus !== 'DISABLED' && line(t.pay.pcb, t.pay.notWorkedOut)}
             {f.advanceSen > 0 && line(t.pay.advance, rm(f.advanceSen), { minus: true })}
             {f.penaltySen > 0 && line(t.pay.penalty, rm(f.penaltySen), { minus: true })}
-            <span className="text-meta text-muted-ink pt-2">{t.pay.summary(f.daysWorked, f.workingDays, f.paidLeaveDays, f.absentDays)}</span>
+            <span className="text-meta text-muted-ink pt-2">{t.pay.summary(f.daysWorked, f.workingDays, f.paidLeaveDays, f.absentDays - (f.beforeJoiningDays ?? 0))}</span>
+            {joinedThisMonth && data.joinDate && <span className="text-meta text-muted-ink">{t.pay.joinedNote(day(data.joinDate))}</span>}
           </section>
 
           <Button size="touch" variant="secondary" className="w-full" icon={<Icon name="Download" size="sm" />} onClick={() => void pdf()}>

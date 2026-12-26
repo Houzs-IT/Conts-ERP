@@ -227,3 +227,49 @@ test('resigned: a day logged after the last day is not an absence, and the dock 
   const lastMonthOff = computePay({ ...base, days: [], lastWorkingDay: '2026-10-31' });
   assert.equal(lastMonthOff.absentDays, 25); // a last day before the month: the ordinary rules, no extra dock
 });
+
+// W8-48: a cleaner who joined today read "Absent 21 days" on their first pay screen. As on Hookka (owner, 11 Jun 2026),
+// the working days before the join date are not paid, so they still dock; the figures name them apart so no screen
+// calls them absences, and they are never "pending".
+test('joined mid-month: the days before joining are not paid, are never pending, and are reported apart', () => {
+  const joined = '2026-11-18';
+  const before = workingDates.filter(d => d < joined).length; // 2-7, 9-14, 16-17 Nov
+  assert.equal(before, 14);
+  // The first day, nothing logged yet: only the join day itself is pending.
+  const firstDay = computePay({ ...base, throughDay: joined, days: [], firstWorkingDay: joined });
+  assert.equal(firstDay.absentDays, 14);
+  assert.equal(firstDay.beforeJoiningDays, 14);
+  assert.equal(firstDay.absenceDeductionSen, 14 * 10_000);
+  // Without the join date the day before joining was taken as pending, and every day read as an absence.
+  const unknown = computePay({ ...base, throughDay: joined, days: [] });
+  assert.equal(unknown.absentDays, 13);
+  assert.equal(unknown.beforeJoiningDays, 0);
+  // The closed month, every day worked from the join date: pay runs from the join date, no absence of their own.
+  const worked = workingDates.filter(d => d >= joined).map(d => ({ date: d, minutes: 480, forgotOut: false }));
+  const closed = computePay({ ...base, days: worked, firstWorkingDay: joined });
+  assert.equal(closed.daysWorked, 11);
+  assert.equal(closed.absentDays, 14);
+  assert.equal(closed.beforeJoiningDays, 14);
+  assert.equal(closed.grossSen, 260_000 - 14 * 10_000);
+  // One real absence after joining is still an absence, and is told apart from the days before joining.
+  const oneOff = computePay({ ...base, days: worked.filter(d => d.date !== '2026-11-24'), firstWorkingDay: joined });
+  assert.equal(oneOff.absentDays, 15);
+  assert.equal(oneOff.beforeJoiningDays, 14);
+  // A join date on or before the 1st changes nothing; a daily-paid person has no absences to split.
+  const fullMonth = computePay({ ...base, days: worked, firstWorkingDay: '2026-11-01' });
+  assert.equal(fullMonth.beforeJoiningDays, 0);
+  assert.equal(fullMonth.absentDays, 14);
+  const daily = computePay({ ...base, employee: { ...person, payBasis: 'daily', dailyRateSen: 10_000 }, days: worked, firstWorkingDay: joined });
+  assert.equal(daily.beforeJoiningDays, 0);
+  assert.equal(daily.grossSen, 11 * 10_000);
+});
+
+test('someone who joins after the month is not on its payroll; a joiner in the month is', async () => {
+  const { onPayroll } = await import('../../functions/_lib/payroll.ts');
+  const who = { isActive: true, status: 'active', resignedAt: null };
+  assert.equal(onPayroll({ ...who, joinDate: '2026-12-05' }, '2026-11'), false);
+  assert.equal(onPayroll({ ...who, joinDate: '2026-11-30' }, '2026-11'), true);
+  assert.equal(onPayroll({ ...who, joinDate: '2026-11-18' }, '2026-11'), true);
+  assert.equal(onPayroll({ ...who, joinDate: null }, '2026-11'), true);
+  assert.equal(onPayroll({ ...who, joinDate: '2026-12-05' }, '2026-12'), true);
+});
