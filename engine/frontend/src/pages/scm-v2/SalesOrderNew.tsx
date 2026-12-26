@@ -145,7 +145,7 @@ import { parseBedrooms } from '../../vendor/shared/renovation-property';
 import { IrQuoteNotice, NoSkuNote } from '../../conts/IrQuoteNotice';
 import { blockWith, irQuoteApi, keepQuotedPrice, seedFromIrQuote, unmatchedProblems } from '../../conts/irQuote';
 import { headerFromParty } from '../renovation/QuotationCustomerCard';
-import { QuotationCards, QuotationNotices } from './renovationQuotationChrome';
+import { QuotationCards, QuotationFormTotals, QuotationNotices } from './renovationQuotationChrome';
 import { QUOTE_DISCOUNT_CODE, blockFromQuote, discountIntoForm, discountLinesToHeader, grossSen, marksAfterRoomChange, newPageFor, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, withoutPackageRows, type QuoteSources } from './renovationQuotationForm';
 import { PaymentTermPicker } from './renovationSoInstalments';
 import { PackageConfirmDialog, PackagePickerDialog, type PackageAdd } from '../renovation/renovationPackagePick';
@@ -2900,7 +2900,12 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
             money={(sen) => fmtRm(sen)}
             compact
           />
-          {!quoteView && (
+          {!quoteView && asQuotation && (
+            <div className="ml-auto w-full max-w-xs">
+              <QuotationFormTotals sections={sectionsFromForm(renoRooms, lines, renoLineRoom, quoteSources.current, renoPageBreaks)} />
+            </div>
+          )}
+          {!quoteView && !asQuotation && (
           <section className={styles.card}>
             <div className={styles.cardBody}>
               <dl className="ml-auto flex w-full max-w-xs items-center justify-between gap-4 rounded-md border border-border bg-primary-soft px-4 py-3">

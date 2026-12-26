@@ -313,6 +313,7 @@ export function OrderTotalCard({
   totalSen,
   title = "Order total",
   statusShown,
+  subtotalNote,
 }: {
   header: SoTotalHeader;
   subtotalSen: number;
@@ -325,6 +326,8 @@ export function OrderTotalCard({
   /** A quotation's words and status; a sales order uses its own. */
   title?: string;
   statusShown?: { tone: "success" | "warning" | "error" | "neutral"; blurb: string };
+  /** A muted line under Subtotal (a quotation's "Includes line discounts of RM 175.00"). */
+  subtotalNote?: string | null;
 }) {
   /* The auto-derived delivery fee is inside `totalSen` but was not itemised,
      so an all-FOC order read "Subtotal 0 → Total 250" with nothing explaining
@@ -359,6 +362,7 @@ export function OrderTotalCard({
 
       <div className="mt-4 space-y-2 border-t border-border-subtle pt-4">
         <TotalLine k="Subtotal" v={fmtMoney(subtotalSen, header.currency)} />
+        {subtotalNote && <div className="-mt-1 text-[11.5px] text-ink-muted">{subtotalNote}</div>}
         {discountSen !== totalDiscountSen && (
           <TotalLine k="Discount" v={fmtMoney(discountSen - totalDiscountSen, header.currency)} />
         )}
