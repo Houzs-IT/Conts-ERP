@@ -35,7 +35,8 @@ export const MONEY: Readonly<Record<string, readonly string[]>> = {
   maintenance_task_types_prices_set: ['deptCharge', 'techPay'],
   operations_job_invoices_create: ['amount'],
   operations_service_prices_create: PRICE_ROWS,
-  operations_service_prices_prices: PRICE_ROWS,
+  operations_service_prices_prices: ['rows.ownerPrice', 'rows.internalCost', 'rows.guestPrice'],
+  contracts_create: ['grrAmount'],
   contracts_update: ['grrAmount'],
   owners_adjustments_create: ['amount'],
   owners_adjustments_update: ['monthly'],
@@ -49,7 +50,7 @@ export const MONEY: Readonly<Record<string, readonly string[]>> = {
   inventory_create: ['purchaseCost'],
   lettings_create: ['monthlyRent', 'agentFee'],
   lettings_update: ['monthlyRent', 'agentFee'],
-  units_create: ['expenses.amount'],
+  units_create: ['passKeyFee', 'cleaningPrice', 'deepCleaningPrice', 'expenses.amount'],
   units_update: ['passKeyFee', 'cleaningPrice', 'deepCleaningPrice', 'expenses.amount'],
 };
 

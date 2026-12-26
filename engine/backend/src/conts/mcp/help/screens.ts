@@ -157,4 +157,64 @@ export const ENGINE_SCREENS: readonly EngineScreen[] = [
     engine: "/scm/delivery-planning", menu: "/transport/planning", sidebar: "SUPPLY CHAIN > Transportation > Delivery planning", title: "Delivery planning", module: "delivery",
     purpose: "Planning deliveries into trips, lorries and days.", keywords: ["delivery planning", "trip", "lorry", "route", "schedule delivery"], actions: [],
   },
+  {
+    engine: "/scm/renovation/packages", menu: "/sales/packages", sidebar: "SUPPLY CHAIN > Sales order > Packages", title: "Packages", module: "renovation",
+    purpose: "The packages (a whole unit, by area) and kits of items that renovation sales orders are built from.", keywords: ["package", "kit", "bundle"], actions: [],
+  },
+  {
+    engine: "/scm/hinlim-stock", menu: "/procurement/hinlim-stock", sidebar: "SUPPLY CHAIN > Procurement > Hinlim stock status", title: "Hinlim stock status", module: "inventory",
+    purpose: "Hin Lim's items: how many it has on hand and how many are coming on its open purchase orders.", keywords: ["hinlim", "hin lim", "hinlim stock"], actions: [],
+  },
+  {
+    engine: "/scm/production-orders", menu: "/production/production-orders", sidebar: "SUPPLY CHAIN > Production > Production orders", title: "Production orders", module: "purchasing",
+    purpose: "The list of production orders: their status and what is still on order and not yet received.", keywords: ["production order", "production", "factory"], actions: [],
+  },
+  {
+    engine: "/scm/sku-composition", menu: "/production/sku-composition", sidebar: "SUPPLY CHAIN > Production > SKU composition", title: "SKU composition", module: "purchasing",
+    purpose: "Which raw materials one unit of a product uses, and how many.", keywords: ["composition", "raw material", "bill of materials"], actions: [],
+  },
+  {
+    engine: "/scm/loading-list", menu: "/procurement/loading-list", sidebar: "SUPPLY CHAIN > Warehouse > Loading list", title: "Loading list", module: "delivery",
+    purpose: "Delivery orders waiting to be loaded: the items, quantities, destination and lorry. It shows no prices.", keywords: ["loading", "load lorry", "what to load"], actions: [],
+  },
+  {
+    engine: "/scm/warehouses", menu: "/procurement/warehouses", sidebar: "SUPPLY CHAIN > Warehouse > Warehouses", title: "Warehouses", module: "inventory",
+    purpose: "The places stock is kept: adding one, or switching off one no longer used.", keywords: ["warehouses", "store", "location"], actions: [],
+  },
+  {
+    engine: "/scm/warehouses/racks", menu: "/procurement/racks", sidebar: "SUPPLY CHAIN > Warehouse > Racks & bins", title: "Racks and bins", module: "inventory",
+    purpose: "What sits on which rack, putting goods in and taking them out, and the history of those moves.", keywords: ["rack", "bin", "shelf"], actions: [],
+  },
+  {
+    engine: "/scm/inventory", menu: "/procurement/stock", sidebar: "SUPPLY CHAIN > Warehouse > Stock", title: "Inventory", module: "inventory",
+    purpose: "Stock balance of every item by warehouse, the record of stock coming in and going out, and its cost.", keywords: ["inventory", "stock balance", "how many in stock"], actions: [],
+  },
+  {
+    engine: "/scm/stock-adjustments", menu: "/procurement/adjustments", sidebar: "SUPPLY CHAIN > Warehouse > Stock adjustments", title: "Stock adjustments", module: "inventory",
+    purpose: "Hand corrections to stock (damage, loss, found items, recounts), one numbered document each.", keywords: ["stock adjustment", "write off", "damaged stock"], actions: [],
+  },
+  {
+    engine: "/scm/dp-orders", menu: "/transport/dp-orders", sidebar: "SUPPLY CHAIN > Transportation > DP orders", title: "DP orders", module: "delivery",
+    purpose: "Every delivery planning order of any status, to schedule or cancel.", keywords: ["dp order", "dp orders"], actions: [],
+  },
+  {
+    engine: "/scm/auto-schedule", menu: "/transport/delivery-dates", sidebar: "SUPPLY CHAIN > Transportation > Delivery date arrangement", title: "Delivery date arrangement", module: "delivery",
+    purpose: "Choosing the delivery date of orders that are waiting, with proposed dates grouped by area.", keywords: ["delivery date", "arrange date", "propose dates"], actions: [],
+  },
+  {
+    engine: "/scm/trips", menu: "/transport/delivery-times", sidebar: "SUPPLY CHAIN > Transportation > Delivery time arrangement", title: "Delivery time arrangement", module: "delivery",
+    purpose: "Putting a delivery day's orders in the order they will be visited, area by area.", keywords: ["delivery time", "stop order", "sequence"], actions: [],
+  },
+  {
+    engine: "/scm/fleet-day", menu: "/transport/last-mile", sidebar: "SUPPLY CHAIN > Transportation > Last mile delivery", title: "Last mile delivery", module: "delivery",
+    purpose: "The day's trips: which lorry, driver and helper take each one, and how far the drops have got.", keywords: ["last mile", "driver", "crew", "helper"], actions: [],
+  },
+  {
+    engine: "/scm/payment-vouchers", menu: "/supply/finance/payment-vouchers", sidebar: "FINANCE > Suppliers > Payment vouchers", title: "Payment vouchers", module: "accounting",
+    purpose: "Money paid out: supplier payments, other vouchers and customer refunds (money: every change is high risk).", keywords: ["payment voucher", "pay supplier", "refund"], actions: [],
+  },
+  {
+    engine: "/scm/receipts", menu: "/supply/finance/money-received", sidebar: "FINANCE > Collections > Money received", title: "Receipts", module: "accounting",
+    purpose: "Money received in a month: general receipts raised here, with other-debtor and customer receipts shown to read.", keywords: ["receipt", "money received", "collection"], actions: [],
+  },
 ];

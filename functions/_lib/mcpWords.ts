@@ -37,6 +37,8 @@ const LABELS: Record<string, string> = {
   tbc: 'To be confirmed', tinNumber: 'Tax ID number', totalSen: 'Total', trackStock: 'Keep stock count', uom: 'Unit of measure',
   unitNumber: 'Unit number', unitId: 'Unit', unitIds: 'Units', unit_id: 'Unit', ownerId: 'Owner', ownerIds: 'Owners', guestId: 'Guest',
   propertyId: 'Building', buildingId: 'Building', buildingType: 'Building type', reservationId: 'Reservation', reservationIds: 'Reservations',
+  feePct: 'Operator share (%)', managementFeePct: 'Operator share (%)', startedOn: 'Start date', stateOrRegion: 'State or region',
+  collectedAt: 'Money received on', contractorPaidAt: 'Contractor paid on',
   fullName: 'Full name', displayName: 'Name', code: 'Code', codes: 'Codes', id: 'Record', ids: 'Records', on: 'Switched on', enabled: 'Switched on',
   to: 'To', from: 'From', body: 'Message', state: 'Status', peek: 'Preview only', ops: 'Operations', mine: 'Mine', pin: 'PIN', sst: 'SST',
   writeHigh: 'High-risk AI actions', writeModule: 'AI actions for', updatedAfter: 'Changed after', requiresLiftBooking: 'Needs the lift reserved',

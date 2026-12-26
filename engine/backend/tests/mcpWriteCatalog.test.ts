@@ -22,6 +22,7 @@ import { WRITE_MODULES } from "../src/conts/mcp/write-conts/modules";
 import { CONTS_CREATES, CONTS_EACH, CONTS_PREVIEWS, CONTS_READ_PICKS, CONTS_REPLACE_ALL, CONTS_TIER_RULES } from "../src/conts/mcp/write-conts/rules";
 import { CONTS_WRAPPERS } from "../src/conts/mcp/write-conts/wrappers";
 import { ENGINE_SCREENS } from "../src/conts/mcp/help/screens";
+import { SCREENS_NOT_LISTED } from "./mcpScreensNotListed";
 import { GUIDES, explainScreen, howTo, showMe, whereIs, type HelpDeps } from "../src/conts/mcp/help/help";
 
 const SCAN = scanDeletes(app.routes);
@@ -201,6 +202,17 @@ describe("help tools work against the engine's own screens", () => {
       for (const st of g.steps) expect(ENGINE_SCREENS.some((s) => s.engine === st.screen), `${g.id} ${st.screen}`).toBe(true);
       if (g.via) expect(WRITE_CATALOG.some((e) => e.id === g.via!.actionId), g.id).toBe(true);
     }
+  });
+
+  test("every staff page has a screen entry, or a line saying why not", () => {
+    const list = /STAFF_ROUTE_PATTERNS = \[([\s\S]*?)\] as const/.exec(manifest)?.[1] ?? "";
+    const pages = [...list.matchAll(/^\s*"([^"]+)"/gm)].map((m) => m[1]);
+    expect(pages.length).toBeGreaterThan(150);
+    const described = new Set(ENGINE_SCREENS.map((s) => s.engine));
+    const missing = pages.filter((p) => !described.has(p) && !SCREENS_NOT_LISTED[p]);
+    expect(missing, `The AI Connector's help does not know these pages: ${missing.join(", ")}. Add an entry for each in engine/backend/src/conts/mcp/help/screens.ts (engine route, menu, sidebar, title, module, purpose, keywords, actions: []). If staff should not be sent there, add the route and the reason to engine/backend/tests/mcpScreensNotListed.ts.`).toEqual([]);
+    const spare = Object.keys(SCREENS_NOT_LISTED).filter((p) => described.has(p) || !pages.includes(p));
+    expect(spare, `No longer needed, delete from engine/backend/tests/mcpScreensNotListed.ts: ${spare.join(", ")}`).toEqual([]);
   });
 
   test("how_to, where_is, explain_screen and show_me answer", () => {
