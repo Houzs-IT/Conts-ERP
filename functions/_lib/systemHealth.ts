@@ -3,6 +3,7 @@ import { channexConfigured, channexListWebhooks } from './channex';
 import { CLEAN_KINDS_SQL } from './cleaning';
 import { overdueCleans } from './cleanOverdue';
 import { hostplatformConfigured, hostplatformProperties } from './hostplatform';
+import { accountCounts } from '../../src/lib/accountState';
 
 /** Audit actions worth a second look: accounts and passwords, settings, money leaving, and anything deleted
  *  or cleared. A SQL condition on audit_log.action, shared by the health counts and the audit feed. */
@@ -54,9 +55,12 @@ async function askWithKey(url: string, headers: Record<string, string>): Promise
 }
 
 /** One card for what the channels themselves report. Their page being unreadable is not our outage, so it
- *  reads "off" rather than red, and only a channel the page names as down or having problems raises it. */
-export async function channelStatus(): Promise<Check> {
+ *  reads "off" rather than red, and only a channel the page names as down or having problems raises it. With Channex not
+ *  connected nothing of ours goes through those channels, so the card says that instead of their state (walk W8-28: it
+ *  read "All up" beside the Channex card's "Not connected"). */
+export async function channelStatus(env: Env): Promise<Check> {
   const card = (c: Omit<Check, 'key' | 'label'>): Check => ({ key: 'channels', label: 'Channel status', ...c });
+  if (!channexConfigured(env)) return card({ value: '—', status: 'off', summary: 'Not connected' });
   let states: Map<string, string>;
   try {
     const res = await fetch(CHANNEL_STATUS_URL, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8_000) });
@@ -103,19 +107,17 @@ export async function measureHealth(env: Env, origin: string) {
   })();
 
   const counts = await (async () => {
-    const u = await one<{ active: number; invited: number; disabled: number; locked: number }>(env, `
-      SELECT count(*) FILTER (WHERE is_active = 1 AND last_login_at IS NOT NULL)::int AS active,
-             count(*) FILTER (WHERE is_active = 1 AND last_login_at IS NULL)::int AS invited,
-             count(*) FILTER (WHERE is_active <> 1)::int AS disabled,
-             count(*) FILTER (WHERE locked_until IS NOT NULL AND locked_until > ?)::int AS locked
-      FROM users`, nowIso()).catch(() => null);
+    // Counted by the states Users and roles shows (src/lib/accountState.ts), so the two screens give the same numbers.
+    const people = await all<{ role: string; is_active: number; must_change_password: number; last_login_at: string | null; is_locked: boolean }>(env, `
+      SELECT role, is_active, must_change_password, last_login_at, COALESCE(locked_until::timestamptz > now(), false) AS is_locked FROM users`).catch(() => null);
+    const u = people ? accountCounts(people.map(p => ({ role: p.role, isActive: !!p.is_active, isLocked: !!p.is_locked, mustChangePassword: !!p.must_change_password, lastLoginAt: p.last_login_at }))) : null;
     const a = await one<{ d1: number; d7: number; s1: number; last: string | null }>(env, `
       SELECT count(*) FILTER (WHERE occurred_at >= ?)::int AS d1, count(*)::int AS d7,
              count(*) FILTER (WHERE occurred_at >= ? AND ${SENSITIVE_SQL})::int AS s1,
              (SELECT max(occurred_at) FROM audit_log) AS last
       FROM audit_log WHERE occurred_at >= ?`, ago(DAY), ago(DAY), ago(7 * DAY)).catch(() => null);
     return {
-      users_active: u?.active ?? 0, users_invited: u?.invited ?? 0, users_disabled: u?.disabled ?? 0, users_locked: u?.locked ?? 0,
+      users_active: u?.active ?? 0, users_invited: u?.invited ?? 0, users_disabled: u?.switchedOff ?? 0, users_locked: u?.locked ?? 0,
       audit_24h: a?.d1 ?? 0, audit_7d: a?.d7 ?? 0, sensitive_24h: a?.s1 ?? 0, last_event_at: a?.last ?? null,
     };
   })();
@@ -228,7 +230,7 @@ export async function measureHealth(env: Env, origin: string) {
   const lastDay = problems.filter(p => p.at >= ago(DAY)).length;
   const errors: Check = { key: 'problems', label: 'Problems 24h', value: String(lastDay), status: lastDay > 0 ? 'warning' : 'ok', summary: `${problems.length} in 7 days` };
 
-  const checks = [...await Promise.all([email, channex, bookings, queue, whatsapp, hostplatform, jobs, channelStatus()]), errors];
+  const checks = [...await Promise.all([email, channex, bookings, queue, whatsapp, hostplatform, jobs, channelStatus(env)]), errors];
   const ok = db.ok && !(r2.bound && !r2.ok) && !checks.some(c => c.status === 'critical');
   return { ok, time: nowIso(), db, r2, counts, checks, problems };
 }

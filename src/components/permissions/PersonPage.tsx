@@ -11,7 +11,7 @@ import type { AccessLevel, PersonAccess, PersonAccessArea, PersonAccessChange, U
 import { BackLink } from './MasterDetail';
 import RoleGrid, { groupByCompany, type GridCategory } from './RoleGrid';
 import { SaveBar } from './SaveBar';
-import { SIDE_OPTIONS, sideLabel } from './shared';
+import { NO_POSITION_LABEL, SIDE_OPTIONS, sideLabel } from './shared';
 
 export interface PersonPageProps {
   personId: string;
@@ -43,7 +43,7 @@ const levelsOf = (access: PersonAccess, levelOf: (area: PersonAccessArea) => Acc
   Object.fromEntries(access.areas.map(area => [area.key, levelOf(area)]));
 
 const roleNameOf = (access: PersonAccess): string =>
-  `${access.user.departmentName ?? 'No department'} / ${access.user.kind === 'management' ? 'Management' : access.user.positionName ?? 'Staff'}`;
+  `${access.user.departmentName ?? 'No department'} / ${access.user.kind === 'management' ? 'Management' : access.user.positionName ?? NO_POSITION_LABEL}`;
 
 export default function PersonPage({ personId, onBack, onSaved, onDirtyChange }: PersonPageProps) {
   const [access, setAccess] = useState<PersonAccess | null>(null);
