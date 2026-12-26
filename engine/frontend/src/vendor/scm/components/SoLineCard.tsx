@@ -1230,7 +1230,7 @@ const SoLineCardInner = ({
           step={1}
           min={1}
           className={styles.numericInput}
-          style={qtyNotWhole ? { borderColor: 'var(--c-festive-b, #B8331F)', color: 'var(--c-festive-b, #B8331F)' } : undefined}
+          style={qtyNotWhole ? { borderColor: 'var(--c-festive-b)', color: 'var(--c-festive-b)' } : undefined}
           aria-label={`Qty for line ${index + 1}`}
           value={draft.qty === 0 ? null : draft.qty}
           disabled={!isEditing}
@@ -1247,7 +1247,7 @@ const SoLineCardInner = ({
         />
         <span title="UOM" style={{ flex: 'none', fontSize: 11, fontWeight: 600, color: 'var(--c-ink)', opacity: 0.6 }}>{(draft.uom || skuUomNow || '').toUpperCase()}</span>
         </span>
-        {qtyNotWhole && <span role="alert" style={{ fontSize: 11, lineHeight: 1.3, color: 'var(--c-festive-b, #B8331F)' }}>{wholeQtyWords(draft.uom || skuUomNow)}</span>}
+        {qtyNotWhole && <span role="alert" style={{ fontSize: 11, lineHeight: 1.3, color: 'var(--c-festive-b)' }}>{wholeQtyWords(draft.uom || skuUomNow)}</span>}
         </span>
 
         {/* 5. Unit Price — D4: locked to the SKU Master sell price below admin.
