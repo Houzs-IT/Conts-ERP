@@ -25,7 +25,7 @@
 //   • react-router → react-router-dom.
 //   • flow-queries hooks → the vendored sales-order-queries slice.
 //   • The dead `supabase` import is dropped; flushPendingPhotos reads the
-import { isMeasuredUom, qtySaveFields } from '../../vendor/scm/lib/so-line-measure';
+import { isMeasuredUom, qtySaveFields, wholeQtyProblems } from '../../vendor/scm/lib/so-line-measure';
 import { cascadeLineDeliveryDate } from '../../vendor/scm/lib/line-delivery-date-cascade';
 import { postScanLearningSample, reportScanLearningSkipped } from '../../vendor/scm/lib/scan-learning';
 import {
@@ -1664,9 +1664,15 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       ? [{ code: 'slip_date_out_of_window', message: problems[0]!, field: 'Payment date' }]
       : [];
   }, [paymentDrafts, can]);
+  /* A decimal typed on a line counted in whole units stays as typed, red on the line (owner, 26 Dec 2026), and the save
+     waits for it: the same rule the line's box uses (decimalQty below). */
+  const wholeQtyExtras = useMemo<SaveProblem[]>(
+    () => wholeQtyProblems(lines, (l) => isMeasuredUom(l.uom) || (asQuotation && !l.uom.trim())),
+    [lines, asQuotation],
+  );
   const blockingProblems = useMemo(
-    () => [...backendLiveProblems, ...scannedExtras, ...slipDateExtras, ...irQuoteExtras],
-    [backendLiveProblems, scannedExtras, slipDateExtras, irQuoteExtras],
+    () => [...backendLiveProblems, ...scannedExtras, ...slipDateExtras, ...irQuoteExtras, ...wholeQtyExtras],
+    [backendLiveProblems, scannedExtras, slipDateExtras, irQuoteExtras, wholeQtyExtras],
   );
   const openBlockingList = () => {
     void notify({ title: saveProblemsTitle(blockingProblems.length), body: <SaveProblemsList problems={blockingProblems} />, tone: 'error' });
@@ -1686,6 +1692,10 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const saveSavedQuotation = async (): Promise<number | null> => {
     const { header, problems } = quoteHeaderNow();
     if (!quoteView || !header) return null;
+    if (wholeQtyExtras.length > 0) {
+      void notify({ title: saveProblemsTitle(wholeQtyExtras.length), body: <SaveProblemsList problems={wholeQtyExtras} />, tone: 'error' });
+      return null;
+    }
     if (problems.length) { void notify({ title: 'The quotation did not save', body: problems.join(' '), tone: 'error' }); return null; }
     /* The lines carry the total discount (discountIntoForm): no Discount line left means no discount. */
     const discounted = discountLinesToHeader(quoteSections, { docDiscountSen: 0, docDiscountLabel: '' });
@@ -1703,6 +1713,10 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   };
 
   const saveQuotation = async () => {
+    if (wholeQtyExtras.length > 0) {
+      void notify({ title: saveProblemsTitle(wholeQtyExtras.length), body: <SaveProblemsList problems={wholeQtyExtras} />, tone: 'error' });
+      return;
+    }
     if (!quoteBrandId) {
       void notify({ title: 'Choose the letterhead', body: 'A quotation prints under one brand.', tone: 'error' });
       return;
@@ -1793,7 +1807,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       // failure must not block the operator, and the create call below is the
       // authoritative gate that surfaces any real refusal.
     }
-    const problems = [...serverProblems, ...scannedExtras, ...slipDateExtras, ...irQuoteExtras];
+    const problems = [...serverProblems, ...scannedExtras, ...slipDateExtras, ...irQuoteExtras, ...wholeQtyExtras];
     if (problems.length > 0) {
       void notify({ title: saveProblemsTitle(problems.length), body: <SaveProblemsList problems={problems} />, tone: 'error' });
       return false;
@@ -2204,6 +2218,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
                   /* Only a SKU sold by length or area takes a decimal qty (20.5 FT, owner 2 Dec 2026), on a quotation as on
                      an order: the server refuses 2.5 of a UNIT (CONTS-0149). A quotation line with no unit yet saves as FT. */
                   decimalQty={isMeasuredUom(line.uom) || (asQuotation && !line.uom.trim())}
+                  keepTypedQty
                   followSkuUnit
                   quotationPhotos={asQuotation}
                   actions={reno ? move : undefined}
