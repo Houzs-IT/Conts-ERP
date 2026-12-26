@@ -22,8 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -51,8 +51,8 @@ jobs:
       matrix:
         check: [utility-scan, mcp-preview]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -63,9 +63,15 @@ jobs:
   # editable permissions chart (role-access.mjs), against a real server on a throwaway Postgres built from
   # migrations-pg and the demo data. A new endpoint, or a change in who can reach one, fails here until
   # rbac-matrix.expected.json is updated in the same pull request.
+  # One job each, side by side, each on a database and server of its own: neither check needs what the other leaves
+  # (the matrix adds its own accounts). One job ran them in a row until 2026-12-26: 67 s and 74 s (run 51941728737).
   rbac:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [role-access, rbac-matrix]
     services:
       postgres:
         image: postgres:16
@@ -84,8 +90,8 @@ jobs:
       SESSION_SECRET: smoke-test-secret-not-real-0123456789
       WRANGLER_SEND_METRICS: 'false'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -96,6 +102,7 @@ jobs:
           CI_DB_URL: postgres://postgres@127.0.0.1:5432/ci
       # The engine deploy gate: passes on a migrated database, fails once a file is pending.
       - name: Migration gate (migrate-pg --check)
+        if: matrix.check == 'role-access'
         run: |
           node scripts/migrate-pg.mjs --check
           touch migrations-pg/9999_ci_pending.sql
@@ -118,13 +125,11 @@ jobs:
           exit 1
         env:
           CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://pos_app:ci@127.0.0.1:5432/ci
-      - name: Permissions chart (role-access)
-        run: node scripts/api-checks/role-access.mjs
+      # role-access reads API_BASE; rbac-matrix reads BASE and the BIGDATA pair.
+      - name: Who may call what (${{ matrix.check }})
+        run: node scripts/api-checks/${{ matrix.check }}.mjs
         env:
           API_BASE: http://localhost:8788
-      - name: Role x endpoint matrix (rbac-matrix)
-        run: node scripts/api-checks/rbac-matrix.mjs
-        env:
           BASE: http://localhost:8788
           BIGDATA_PORT: '5432'
           BIGDATA_DB: ci
@@ -154,8 +159,8 @@ jobs:
       SESSION_SECRET: smoke-test-secret-not-real-0123456789
       WRANGLER_SEND_METRICS: 'false'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm

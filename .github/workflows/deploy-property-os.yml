@@ -38,7 +38,7 @@ jobs:
     outputs:
       passed: ${{ steps.look.outputs.passed }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: look
         run: node scripts/ci-already-passed.mjs ci.yml
         env:
@@ -54,8 +54,8 @@ jobs:
     if: ${{ !cancelled() && (needs.tests.result == 'success' || (needs.tests.result == 'skipped' && needs.proved.outputs.passed == 'true')) }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
