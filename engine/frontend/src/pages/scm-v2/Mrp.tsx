@@ -35,7 +35,7 @@ import { useCreateBinding, useCreatePosFromSoItems, useSuppliers } from '../../v
 import { mrpOrderNotice } from '../../vendor/scm/lib/mrp-order-result';
 import { createMaterialPos } from '../../vendor/scm/lib/production-order-queries';
 import { newIdempotencyKey } from '../../lib/idempotency';
-import { mrpViews, mrpCategoryOf, mrpGroupViews } from './mrp-views';
+import { mrpViews, mrpCategoryOf, mrpGroupViews, stockChipWord } from './mrp-views';
 import { poRequestBatches } from './mrp-po-batches';
 import { useRenovationCatalog } from '../../vendor/scm/lib/renovation-catalog-queries';
 import {
@@ -900,7 +900,8 @@ export const Mrp = () => {
         );
       },
     },
-    { key: 'qtyNeeded', label: 'Qty Needed', width: '120px', align: 'right', className: styles.num, getValue: (g) => g.qtyNeeded, render: (g) => fmtQty(g.qtyNeeded) },
+    /* A row whose every line is done needs nothing: a dash, not 0 (walk W3-16). */
+    { key: 'qtyNeeded', label: 'Qty Needed', width: '120px', align: 'right', className: styles.num, getValue: (g) => g.qtyNeeded, render: (g) => (g.qtyNeeded > 0 ? fmtQty(g.qtyNeeded) : '—') },
     { key: 'stock', label: 'Stock', width: '110px', align: 'right', className: styles.num, getValue: (g) => g.stock, render: (g) => fmtQty(g.stock) },
     { key: 'poOutstanding', label: 'PO Outstanding', width: '150px', align: 'right', className: styles.num, getValue: (g) => g.poOutstanding, render: (g) => g.poOutstanding || '—' },
     {
@@ -1634,7 +1635,7 @@ const ChildLine = ({ ln, suppliers, itemCode, description, whId, whCode, whName,
       <DeliveryCell iso={ln.deliveryDate} />
       <td className={styles.num}>{ln.qty}</td>
       <td>
-        {ln.source === 'stock' && <span className={`${styles.tag} ${styles.tagStock}`}>stock</span>}
+        {stockChipWord(ln) && <span className={`${styles.tag} ${styles.tagStock}`}>{stockChipWord(ln)}</span>}
         {/* `source === 'po'` now GUARANTEES a number — allocSourceOf returns
             'stock' when there is none — so the old `: 'ordered'` fallback is
             gone. It was never a state the system computed: it was the word the
@@ -1730,7 +1731,7 @@ const SofaSoTable = ({ group, selected, onToggleLine, lineSupplier, onLineSuppli
             <DeliveryCell iso={ln.deliveryDate} />
             <td className={styles.num}>{ln.qty}</td>
             <td>
-              {ln.source === 'stock' && <span className={`${styles.tag} ${styles.tagStock}`}>stock</span>}
+              {stockChipWord(ln) && <span className={`${styles.tag} ${styles.tagStock}`}>{stockChipWord(ln)}</span>}
               {/* Same rule as the desktop table above: no number, no chip. */}
               {ln.source === 'po' && ln.poNumber && (
                 <span className={`${styles.tag} ${styles.tagPo}`}>

@@ -34,6 +34,13 @@ import { isSofaAccessory } from './mrp-sofa-accessory';
 import { categoryGroupOf } from '../../vendor/shared/renovation-catalog';
 
 
+/** The green chip on an SO line: Done for Works or a service whose own PO is received in full (the server's `done`),
+ *  else stock when on-hand stock covers it (walk W3-16, 26 Dec 2026: a Works row read "Stock 0" with "stock" lines). */
+export function stockChipWord(line: { source: string; done?: boolean }): 'Done' | 'stock' | null {
+  if (line.done) return 'Done';
+  return line.source === 'stock' ? 'stock' : null;
+}
+
 export type MrpView = {
   /** The tab's own id — the lower-cased category, or 'others' for the catch-all. */
   value: string;
