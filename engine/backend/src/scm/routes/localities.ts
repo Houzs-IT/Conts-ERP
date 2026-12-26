@@ -153,7 +153,7 @@ const updateSchema = z.object({
   country: z.string().trim().min(1).optional(),
   /* Commander 2026-05-27 — city-level warehouse override.
      '' or null explicitly clears the override (falls back to state-level). */
-  warehouseId: z.union([z.string().uuid(), z.literal(""), z.null()]).optional(),
+  warehouseId: z.union([z.guid(), z.literal(""), z.null()]).optional(),
 });
 
 // POST / — create a new row.

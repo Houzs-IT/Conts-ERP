@@ -55,6 +55,7 @@ import {
 import { ZONE_SET, DEFAULT_ZONE_PREFIX_MAP, zoneForAddress, type ZonePrefixRule } from '../lib/zone-classify';
 import { deriveSetCount, type SetLine } from '../lib/set-count';
 import { composeAddress } from '../lib/geocode';
+import { patchOf } from '../lib/patch-schema';
 
 export const deliveryRateCards = new Hono<{ Bindings: Env; Variables: Variables }>();
 deliveryRateCards.use('*', supabaseAuth);
@@ -197,8 +198,8 @@ deliveryRateCards.get('/', async (c) => {
    with no carrier company (own-fleet / cost-structure) still needs one typed. */
 const cardCreateSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
-  carrierLorryId: z.string().uuid().nullable().optional(),
-  carrierCompanyId: z.string().uuid().nullable().optional(),
+  carrierLorryId: z.guid().nullable().optional(),
+  carrierCompanyId: z.guid().nullable().optional(),
   carrierLabel: z.string().trim().max(120).nullable().optional(),
   /* NO isOwnFleet. It is DERIVED from carrierCompanyId — see below. A card that
      names a carrier is that carrier's price list; a card that names none is our
@@ -272,7 +273,7 @@ deliveryRateCards.post('/', async (c) => {
   return c.json({ card: cardOut(data as Row) }, 201);
 });
 
-const cardPatchSchema = cardCreateSchema.partial();
+const cardPatchSchema = patchOf(cardCreateSchema);
 
 // ── PATCH /:id — edit a card. STRICT company scope. ──────────────────────────
 deliveryRateCards.patch('/:id', async (c) => {
@@ -383,7 +384,7 @@ deliveryRateCards.post('/:id/rules', async (c) => {
   return c.json({ rule: ruleOut(data as Row) }, 201);
 });
 
-const rulePatchSchema = ruleCreateSchema.partial();
+const rulePatchSchema = patchOf(ruleCreateSchema);
 
 // PATCH /:id/rules/:ruleId — edit a rule.
 deliveryRateCards.patch('/:id/rules/:ruleId', async (c) => {

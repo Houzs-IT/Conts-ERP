@@ -75,8 +75,8 @@ driverLeave.get('/', async (c) => {
 
 // WS2: a leave row targets EXACTLY ONE of a driver or a helper (mig 0208 XOR).
 const createSchema = z.object({
-  driverId: z.string().uuid().optional(),
-  helperId: z.string().uuid().optional(),
+  driverId: z.guid().optional(),
+  helperId: z.guid().optional(),
   startDate: z.string().regex(ISO_DATE),
   endDate: z.string().regex(ISO_DATE),
   reason: z.string().trim().max(500).nullable().optional(),

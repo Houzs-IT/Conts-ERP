@@ -22,7 +22,7 @@ const int = z.number().int();
 const money = int.min(-2_000_000_000).max(2_000_000_000);
 
 const lineSchema = z.object({
-  id: z.string().uuid().optional(),
+  id: z.guid().optional(),
   kind: z.enum(['ITEM', 'CHILD', 'DETAIL', 'TEXT']),
   room: z.string().max(100).optional().default(''),
   itemCode: z.string().max(80).nullable().optional(),
@@ -38,25 +38,25 @@ const lineSchema = z.object({
   isFoc: z.boolean().optional().default(false),
   supplyByOwner: z.boolean().optional().default(false),
   highlight: z.enum(['NONE', 'GREY', 'PINK']).optional().default('NONE'),
-  supplierId: z.string().uuid().nullable().optional(),
+  supplierId: z.guid().nullable().optional(),
   unitCostSen: int.min(0).max(2_000_000_000).optional().default(0),
   stageCode: z.string().nullable().optional(),
   /* Package template SLA (owner, 19 Nov 2026): days after the project starts. */
   processingAfterDays: int.min(0).max(3650).nullable().optional(),
   deliveryAfterDays: int.min(0).max(3650).nullable().optional(),
   /* Packages module (owner, 20 Nov 2026): the package this line was added from; screen only, never printed. */
-  fromPackageId: z.string().uuid().nullable().optional(),
+  fromPackageId: z.guid().nullable().optional(),
   remark: z.string().max(500).optional(),
   photoUrls: z.array(z.string().regex(RENO_PHOTO_KEY_PATTERN)).max(MAX_LINE_PHOTOS).optional(),
   variants: z.record(z.string(), z.unknown()).optional(),
   pageBreakBefore: z.boolean().optional().default(false),
   voChange: z.enum(['ADD', 'OMIT']).nullable().optional(),
-  omitTargetLineId: z.string().uuid().nullable().optional(),
+  omitTargetLineId: z.guid().nullable().optional(),
   omitQty: int.min(1).nullable().optional(),
 });
 
 const sectionSchema = z.object({
-  id: z.string().uuid().optional(),
+  id: z.guid().optional(),
   heading: z.string().max(200).optional().default(''),
   bandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(),
   lumpSumSen: money.nullable().optional(),
@@ -251,7 +251,7 @@ const headerSchema = z.object({
   validUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   intro: z.string().max(1000).nullable().optional(),
   termsNote: z.string().max(4000).optional(),
-  termTemplateId: z.string().uuid().nullable().optional(),
+  termTemplateId: z.guid().nullable().optional(),
   docDiscountSen: int.min(0).max(2_000_000_000).optional(),
   docDiscountLabel: z.string().max(200).optional(),
   promoLines: z.array(z.object({ text: z.string().max(300), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional() })).max(20).optional(),
