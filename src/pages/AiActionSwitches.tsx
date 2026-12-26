@@ -55,7 +55,7 @@ export function AiActionSwitches({ a, reload }: { a: ActionsState; reload: () =>
   return (
     <>
       <Section title="Allow AI actions"
-        sub={`The main switch. While it is off, the AI can only look things up. Off by default. Each change is shown to the person first (before and after) and needs their yes; one confirmation does one change, valid ${a.confirmMinutes} minutes. There is no limit on how many actions a person may confirm in a day. Every action is in the lookups list and in the Audit trail as AI Connector.`}
+        sub={`The main switch. While it is off, the AI can only look things up. Off by default. Each change is shown to the person first (before and after) and needs their yes; one confirmation does one change, valid ${a.confirmMinutes} minutes. There is no limit on how many actions a person may confirm in a day. Every action is listed under Recent lookups and in the Audit trail as AI Connector.`}
         right={
           <div className="flex flex-wrap items-start justify-end gap-3">
             <Switch label="Allow AI actions" checked={a.enabled} disabled={busy} onChange={enabled => void setSwitch(MAIN_SWITCH, enabled)} />
