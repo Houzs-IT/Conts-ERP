@@ -29,7 +29,7 @@ describe('progress', () => {
   const running = { status: 'SUBMITTED', plan_start: '2026-11-03', expected_at: '2026-11-10', actual_start_at: '2026-11-03T02:00:00Z' };
   it('reads Day 4 of 7 on the 6th', () => {
     const p = progressOf(running, '2026-11-06', none);
-    expect(p).toMatchObject({ label: 'Day 4 of 7', dayNo: 4, daysLeft: 3, pct: 57, statusLabel: 'In Progress', overdue: false });
+    expect(p).toMatchObject({ label: 'Day 4 of 7', dayNo: 4, daysLeft: 3, pct: 57, statusLabel: 'In progress', overdue: false });
   });
   it('a Sunday inside the plan adds no day', () => {
     expect(progressOf(running, '2026-11-08', none).dayNo).toBe(progressOf(running, '2026-11-07', none).dayNo);

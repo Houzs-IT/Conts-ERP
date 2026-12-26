@@ -1265,7 +1265,7 @@ export function MfgDeliveryOrdersListV2() {
          the SO list's "PO No." (converted_po_nos) convert-to column. Server-
          derived (invoiced_si_nos); DR returns share the tooltip via return_nos. */
       key: "invoiced_si_nos",
-      label: "Invoiced to",
+      label: "Invoice or Return",
       width: "150px",
       disableSort: true,
       getValue: (r) => (r.invoiced_si_nos ?? []).join(", "),
@@ -1588,7 +1588,7 @@ export function MfgDeliveryOrdersListV2() {
     // `on_hold` sits before Cancelled, as on the other four lists. Mig 0324.
     [["all", "All"], ["draft", "Draft delivery"], ["loaded", "Confirmed"], ["dispatched", "Loaded"],
      ["in_transit", "In transit"], ["delivered", "Delivered"], ["invoiced", "Invoiced"],
-     ["on_hold", "On Hold"], ["cancelled", "Cancelled"]] as Array<[StatusTab, string]>
+     ["on_hold", "On hold"], ["cancelled", "Cancelled"]] as Array<[StatusTab, string]>
   ).map(([value, label]) => ({ value, label: `${label} · ${counts[value] ?? 0}` }));
 
   const typeCounts: Record<string, number> | undefined = data?.typeCounts;

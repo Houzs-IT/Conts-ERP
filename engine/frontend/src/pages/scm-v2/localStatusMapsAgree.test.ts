@@ -34,7 +34,7 @@
 import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { statusLabel, statusVocabulary, withStatusLabels, type StatusDocType } from '../../vendor/scm/lib/status-pill';
+import { humaniseStatusKey, statusLabel, statusVocabulary, withStatusLabels, type StatusDocType } from '../../vendor/scm/lib/status-pill';
 
 const findSrc = (): string => {
   let dir = process.cwd();
@@ -86,12 +86,14 @@ const PAGES: ReadonlyArray<readonly [rel: string, docType: StatusDocType]> = [
    `pr` DRAFT is deliberately not in the canonical map and resolves through
    statusLabel's humanise fallback; it is listed here because what a user reads
    is the point, not which branch produced it. */
+/* 'On hold' was 'On Hold' until 26 Dec 2026: the experience-lift card W-A put every status in sentence case,
+   which is a case change only, decided on that card, not a new word. */
 const COLLAPSED_WORDS: ReadonlyArray<readonly [docType: StatusDocType, status: string, word: string]> = [
   ['grn', 'DRAFT', 'Draft'],
   ['grn', 'POSTED', 'Submitted'],
   ['grn', 'CLOSED', 'Closed'],
   ['grn', 'CANCELLED', 'Cancelled'],
-  ['grn', 'ON_HOLD', 'On Hold'],
+  ['grn', 'ON_HOLD', 'On hold'],
   ['pr', 'DRAFT', 'Draft'],
   ['pr', 'POSTED', 'Confirmed'],
   ['pr', 'COMPLETED', 'Completed'],
@@ -226,7 +228,9 @@ describe('no page spells a status differently from status-pill.ts', () => {
       const vocab = statusVocabulary(docType);
       if (!vocab.includes(key)) { unknown.push(`${rel}: ${e.status} = "${e.label}"`); continue; }
       const canonical = statusLabel(docType, key);
-      if (canonical.toLowerCase() === e.label.toLowerCase()) continue;
+      /* Exact, not case-insensitive: since 26 Dec 2026 no pill or tab forces capitals, so "On Hold" on a tab
+         beside "On hold" on the pill is a difference a user sees. */
+      if (canonical === e.label) continue;
       if (DELIBERATE.has(`${rel}::${key}`)) { deliberate.push(`${rel}::${key}`); continue; }
       disagreements.push(`${rel}: ${key} reads "${e.label}" here, "${canonical}" in status-pill.ts`);
     }
@@ -331,9 +335,8 @@ describe('the header badge spells a status the way status-pill.ts does', () => {
       for (const e of parseStageMap(read(rel)) ?? []) {
         if (!statusVocabulary(docType).includes(e.status)) continue;
         const canonical = statusLabel(docType, e.status);
-        /* Case-insensitive, like the object-map scan above: "Partially received"
-           against "Partially Received" is a separate, owner-visible decision. */
-        if (canonical.toLowerCase() !== e.label.toLowerCase()) {
+        /* Exact, like the object-map scan above: the badge shows the word as written since 26 Dec 2026. */
+        if (canonical !== e.label) {
           wrong.push(`${rel}: badge ${e.status} reads "${e.label}", status-pill.ts says "${canonical}"`);
         }
       }
@@ -387,5 +390,17 @@ describe('the phone document header reads its word from status-pill.ts', () => {
 
   it('no document module on the phone is left unclassified', () => {
     expect([...declared.keys()].filter((k) => !(k in MOBILE_MODULE_DOC))).toEqual([]);
+  });
+});
+
+
+/* The fallback for a status the dictionary was never taught is words in sentence case, never the stored key
+   (no raw code on a screen, 26 Dec 2026). The scan for raw codes in page sources is noRawStatusOnScreen.test.ts. */
+describe('an unmapped status reads as words', () => {
+  it('humanises to sentence case and keeps document short forms in capitals', () => {
+    expect(humaniseStatusKey('PARTIALLY_RECEIVED')).toBe('Partially received');
+    expect(humaniseStatusKey('SO_APPROVED')).toBe('SO approved');
+    expect(humaniseStatusKey(null)).toBe('—');
+    expect(statusLabel('po', 'SOME_NEW_STATE')).toBe('Some new state');
   });
 });

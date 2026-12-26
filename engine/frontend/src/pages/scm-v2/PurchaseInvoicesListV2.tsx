@@ -171,7 +171,7 @@ const STATUS_TONE: Record<
   /* ON_HOLD (mig 0320) — the disputed bill that must not be paid while it is
      queried. This is the ONE hold of the three that needed a written guard:
      payment-vouchers.ts refuses to settle a held invoice (allocation_on_hold). */
-  ON_HOLD:        { tone: "warning", label: "On Hold",         bucket: "on_hold" },
+  ON_HOLD:        { tone: "warning", label: "On hold",         bucket: "on_hold" },
 };
 
 const statusFor = (

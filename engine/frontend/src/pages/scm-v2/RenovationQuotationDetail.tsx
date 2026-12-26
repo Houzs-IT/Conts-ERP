@@ -30,14 +30,16 @@ import {
   AsideCard, Field, fmtMoney, initialsOf, KeyDateRow, OrderTotalCard, PersonRow, soLineColumns, SoAddressFields, SoCustomerFields, SoDetailHeader,
 } from './soDetailParts';
 import { SalesOrderNew } from './SalesOrderNew';
+import { withStatusLabels } from '../../vendor/scm/lib/status-pill';
 
-const STATUS: Record<string, { tone: 'success' | 'warning' | 'error' | 'neutral'; label: string; blurb: string }> = {
-  DRAFT: { tone: 'neutral', label: 'Draft', blurb: 'Draft, not sent' },
-  SENT: { tone: 'warning', label: 'Sent', blurb: 'Sent, waiting on the customer' },
-  ACCEPTED: { tone: 'success', label: 'Accepted', blurb: 'Accepted by the customer' },
-  REJECTED: { tone: 'error', label: 'Rejected', blurb: 'Rejected' },
-  EXPIRED: { tone: 'error', label: 'Expired', blurb: 'Expired' },
-};
+/* The word comes from status-pill.ts, the one status dictionary; this page keeps only its tone and blurb. */
+const STATUS = withStatusLabels('renovation', {
+  DRAFT: { tone: 'neutral', blurb: 'Draft, not sent' },
+  SENT: { tone: 'warning', blurb: 'Sent, waiting on the customer' },
+  ACCEPTED: { tone: 'success', blurb: 'Accepted by the customer' },
+  REJECTED: { tone: 'error', blurb: 'Rejected' },
+  EXPIRED: { tone: 'error', blurb: 'Expired' },
+} satisfies Record<string, { tone: 'success' | 'warning' | 'error' | 'neutral'; blurb: string }>);
 const LINE_COLUMNS = ['item', 'qty', 'unit', 'disc', 'total', 'photos'];
 const AREA_COLUMNS = ['item', 'qty', 'unit', 'disc', 'total'];
 

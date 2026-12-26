@@ -162,7 +162,7 @@ const STATUS_TONE: Record<
   /* ON_HOLD (mig 0318, owner 2026-08-21) — the REVERSIBLE stop the purchase
      side never had. A held PO is not receivable: grns.ts filters receivable
      POs through an allow-list, so the block needs no code here. */
-  ON_HOLD:            { tone: "warning", label: "On Hold",            bucket: "on_hold" },
+  ON_HOLD:            { tone: "warning", label: "On hold",            bucket: "on_hold" },
 };
 
 const statusFor = (

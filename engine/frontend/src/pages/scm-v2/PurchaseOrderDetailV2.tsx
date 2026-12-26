@@ -164,7 +164,7 @@ const EFFECTIVE_TONE: Record<
   /* ON_HOLD (mig 0318). A held PO is not receivable — grns.ts filters
      receivable POs through an allow-list — and it is REVERSIBLE, which is
      the whole reason it exists beside CANCELLED. */
-  on_hold: { tone: "warning", label: "On Hold", blurb: "On hold · receiving paused, reversible" },
+  on_hold: { tone: "warning", label: "On hold", blurb: "On hold · receiving paused, reversible" },
 };
 
 const STAGE_LABEL: Record<string, string> = {
@@ -176,7 +176,7 @@ const STAGE_LABEL: Record<string, string> = {
   /* A status with no label here renders as nothing, or as its raw slug. ASSR
      paid for that when `voided` reached the customer portal as the word
      "voided", so every value the column can hold gets a word. */
-  ON_HOLD: "On Hold",
+  ON_HOLD: "On hold",
 };
 
 const initialsOf = (name: string | null | undefined): string => {
@@ -715,7 +715,7 @@ function PurchaseOrderDetailV2ReadOnly() {
     if (!id) return;
     if (await confirm({
       title: "Confirm this PO?",
-      body: "It becomes live supply and its sales-order lines leave the From-SO picker.",
+      body: "From now on it counts as on order, and its sales order lines no longer show under Transfer from Sales Order.",
       confirmLabel: "Confirm PO",
     })) {
       confirmPo.mutate(id);
