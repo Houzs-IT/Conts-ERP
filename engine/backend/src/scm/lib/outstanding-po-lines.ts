@@ -141,6 +141,8 @@ export type ScopedPo = {
   candidateLines: number;
   /** Of those, how many still have qty − received_qty > 0. */
   outstandingLines: number;
+  /** An in-house PO received by completing its production order: no line goes on a goods receipt. */
+  inHouse?: boolean;
 };
 
 /**

@@ -83,6 +83,23 @@ export async function posWithProductionOrder(sb: unknown, poIds: readonly string
   return new Set(((data ?? []) as Array<{ source_po_id: string }>).map((r) => r.source_po_id));
 }
 
+/** The POs among the picker's rows that are received by completing their production order (in-house, with one): the
+    goods-receipt picker leaves their lines out (experience walk W3-21: the PO was offered, then the receipt was refused
+    three screens later). A failed read leaves the lines in, as before; the create paths still refuse them. */
+export async function poIdsReceivedByProduction(
+  sb: unknown,
+  rows: ReadonlyArray<{ purchase_order_id: string; po: { supplier?: { code?: string | null } | null } | null }>,
+): Promise<ReadonlySet<string>> {
+  const inHouse = [...new Set(rows.filter((r) => r.po?.supplier?.code === 'INHOUSE').map((r) => r.purchase_order_id))];
+  if (inHouse.length === 0) return new Set();
+  try {
+    return await posWithProductionOrder(sb, inHouse);
+  } catch (e) {
+    console.error('[grn picker] in-house production order read failed', e);
+    return new Set();
+  }
+}
+
 /** May this receipt be refused as in-house work? A receipt to our own team with no PO behind it, or for a PO with a
     production order, is; a PO with none is received like any other. */
 export async function inHouseReceiptRefused(sb: unknown, c: unknown, supplierId: unknown, poIds: readonly string[]): Promise<boolean> {

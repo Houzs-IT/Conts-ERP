@@ -17,6 +17,7 @@ import { RenovationDocTrail } from "./RenovationDocTrail";
 import { PoPaymentScheduleCard } from "../renovation/PoPaymentScheduleCard";
 import { LazySlot } from "../../components/LazySlot";
 import { ProductionOrderChips, useProductionOrderLinks } from "./ProductionOrderChips";
+import { IN_HOUSE_RECEIPT_REASON, inHouseReceipt } from "./inHousePo";
 import { PoApprovedDrawings } from "../renovation-beta/BetaApprovedDrawings";
 import { AmendmentHistorySection } from "./amendment-history-section";
 import { poAmendmentHistoryRowOf } from "../../vendor/scm/lib/amendment-history-rows";
@@ -38,6 +39,7 @@ import {
   CheckCircle2,
   RotateCcw,
   Package,
+  Factory,
   FilePenLine,
   Share2,
   Split,
@@ -1141,11 +1143,14 @@ function PurchaseOrderDetailV2ReadOnly() {
   const confirmReason = poConfirmBlockReason(purchaseOrder.status);
   const canConfirm = confirmReason === null;
   /* The in-house team has no delivery to receive: its PO closes when its production order is completed (owner, 6 Nov 2026).
-     A Built-in PO has no production order and is received like any other. */
-  const grnReason = purchaseOrder.supplier?.code === "INHOUSE" && (productionLinks.data?.length ?? 1) > 0
-    ? "An in-house PO is received by completing its production order."
-    : grnTransferBlockReason(purchaseOrder.status);
+     A Built-in PO has no production order and is received like any other. Its next-step slot opens the production order
+     instead of a goods receipt the server refuses three screens later (experience walk W3-21). No order yet while the
+     links are read again (right after Confirm) counts as still loading, not as "none". */
+  const viaProduction = inHouseReceipt(purchaseOrder.supplier?.code,
+    productionLinks.isFetching && !productionLinks.data?.length ? undefined : productionLinks.data);
+  const grnReason = viaProduction ? IN_HOUSE_RECEIPT_REASON : grnTransferBlockReason(purchaseOrder.status);
   const canConvertToGrn = grnReason === null;
+  const openProductionOrder = () => { if (viaProduction?.order) navigate(`/scm/production-orders/${viaProduction.order.id}`); };
   const canCancel = rawStatus !== "CANCELLED" && rawStatus !== "RECEIVED";
   const canReopen = rawStatus === "CANCELLED";
   const isCancelled = rawStatus === "CANCELLED";
@@ -1285,16 +1290,28 @@ function PurchaseOrderDetailV2ReadOnly() {
             >
               Confirm PO
             </Button>
-            <Button
-              variant="secondary"
-              icon={<Package size={14} />}
-              onClick={goGrnFromPo}
-              disabled={!canConvertToGrn}
-              title={grnReason ?? undefined}
-              aria-describedby={grnReason ? "po-grn-reason" : undefined}
-            >
-              {transferToLabel('grn')}
-            </Button>
+            {viaProduction ? (
+              <Button
+                variant="secondary"
+                icon={<Factory size={14} />}
+                onClick={openProductionOrder}
+                disabled={!viaProduction.order}
+                aria-describedby="po-grn-reason"
+              >
+                Open production order
+              </Button>
+            ) : (
+              <Button
+                variant="secondary"
+                icon={<Package size={14} />}
+                onClick={goGrnFromPo}
+                disabled={!canConvertToGrn}
+                title={grnReason ?? undefined}
+                aria-describedby={grnReason ? "po-grn-reason" : undefined}
+              >
+                {transferToLabel('grn')}
+              </Button>
+            )}
             {/* Raise amendment — a live (confirmed, non-cancelled) PO can be
                 revised through the single-approver amendment flow. The backend
                 one-open guard 409s a second request; the modal surfaces that. */}
@@ -1630,12 +1647,12 @@ function PurchaseOrderDetailV2ReadOnly() {
           </button>
           <button
             type="button"
-            onClick={goGrnFromPo}
-            disabled={!canConvertToGrn}
+            onClick={viaProduction ? openProductionOrder : goGrnFromPo}
+            disabled={viaProduction ? !viaProduction.order : !canConvertToGrn}
             aria-describedby={grnReason ? "po-grn-reason-phone" : undefined}
             className="inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary text-[13.5px] font-bold text-white shadow-sm hover:bg-primary-ink disabled:bg-primary/40"
           >
-            <Package size={16} /> {transferToLabel('grn')}
+            {viaProduction ? <><Factory size={16} /> Open production order</> : <><Package size={16} /> {transferToLabel('grn')}</>}
           </button>
         </div>
         <div className="flex items-center gap-2">
