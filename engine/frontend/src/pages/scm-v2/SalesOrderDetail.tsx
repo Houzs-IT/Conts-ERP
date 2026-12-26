@@ -313,13 +313,13 @@ const STATUS_CLASS: Record<string, string> = {
 const SO_STATUS_LABEL: Record<string, string> = {
   DRAFT:         'Draft',
   CONFIRMED:     'Submitted',
-  IN_PRODUCTION: 'In Production',
+  IN_PRODUCTION: 'In production',
   READY_TO_SHIP: 'Stock Ready',
   SHIPPED:       'Arranged',
   DELIVERED:     'Delivered',
   INVOICED:      'Invoiced',
   CLOSED:        'Closed',
-  ON_HOLD:       'On Hold',
+  ON_HOLD:       'On hold',
   CANCELLED:     'Cancelled',
 };
 

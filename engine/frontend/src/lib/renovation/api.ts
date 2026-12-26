@@ -11,6 +11,7 @@ import type { RenoLineKind } from '../../vendor/shared/renovation-money';
 import type { PrintFormat } from './print-formats';
 import { setDocLetterhead } from './renovation-doc-theme';
 import type { ContractOutcome } from '../../conts/newContract';
+import { statusLabel, statusVocabulary } from '../../vendor/scm/lib/status-pill';
 
 export type Highlight = 'NONE' | 'GREY' | 'PINK';
 
@@ -479,7 +480,9 @@ export const CONTRACT_NEXT_STATUS: Record<string, Array<{ to: string; label: str
   RENO_COMPLETED: [{ to: 'CLOSED', label: 'Close contract' }],
 };
 
-export const STATUS_LABEL: Record<string, string> = {
-  DRAFT: 'Draft', SENT: 'Sent', ACCEPTED: 'Accepted', REJECTED: 'Rejected', EXPIRED: 'Expired', APPROVED: 'Approved', CANCELLED: 'Cancelled',
-  RENO_CONFIRMED: 'Confirmed', RENO_IN_PROGRESS: 'In progress', RENO_COMPLETED: 'Completed', CLOSED: 'Closed',
-};
+/* The words come from status-pill.ts, the one status dictionary, so a contract reads "Contract confirmed" here as it does on
+   the sales order list (this map used to say "Confirmed"). */
+export const STATUS_LABEL: Record<string, string> = Object.fromEntries(
+  statusVocabulary('renovation').map((s) => [s, statusLabel('renovation', s)]),
+);
+

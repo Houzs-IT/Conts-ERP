@@ -18,7 +18,7 @@ import type { PoStatus } from './suppliers-queries';
 export const PO_STATUS_LABEL: Record<PoStatus, string> = {
   DRAFT: 'Draft',
   SUBMITTED: 'Submitted',
-  PARTIALLY_RECEIVED: 'Partially Received',
+  PARTIALLY_RECEIVED: 'Partially received',
   RECEIVED: 'Received',
   CANCELLED: 'Cancelled',
 };

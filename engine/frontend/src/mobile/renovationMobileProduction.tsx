@@ -98,7 +98,7 @@ export function MobileProductionOrder({ id, onBack }: { id: string; onBack: () =
         </div>
         <div className="mt-1 flex justify-between gap-2.5 text-[12px]">
           <span className="font-mono font-semibold">{order.po_number}</span>
-          <span className={cn("text-[11px] font-semibold uppercase tracking-[.06em]", statusTone)}>{progress.statusLabel}</span>
+          <span className={cn("text-[11px] font-semibold", statusTone)}>{progress.statusLabel}</span>
         </div>
       </div>
 

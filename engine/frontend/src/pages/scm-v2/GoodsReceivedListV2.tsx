@@ -1003,7 +1003,7 @@ export function GoodsReceivedListV2() {
     { value: "draft", label: `Draft · ${counts.draft}`, moneySen: tabMoney.draft },
     { value: "posted", label: `Submitted · ${counts.posted}`, moneySen: tabMoney.posted },
     { value: "cancelled", label: `Cancelled · ${counts.cancelled}` },
-    { value: "on_hold", label: `On Hold · ${counts.on_hold ?? 0}` },
+    { value: "on_hold", label: `On hold · ${counts.on_hold ?? 0}` },
   ];
 
   return (

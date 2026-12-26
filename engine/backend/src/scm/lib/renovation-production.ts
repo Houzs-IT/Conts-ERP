@@ -60,7 +60,7 @@ export type Progress = {
 };
 
 const STATUS_WORD: Record<ProductionBucket, string> = {
-  draft: 'Draft', pending: 'Pending', in_progress: 'In Progress', on_hold: 'On Hold', completed: 'Completed', cancelled: 'Cancelled',
+  draft: 'Draft', pending: 'Pending', in_progress: 'In progress', on_hold: 'On hold', completed: 'Completed', cancelled: 'Cancelled',
 };
 
 /** Day N of M, read from the plan dates and never from a percentage anyone typed. */

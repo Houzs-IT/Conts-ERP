@@ -166,13 +166,13 @@ const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
   { key: "all", label: "All" },
   { key: "draft", label: "Draft" },
   { key: "confirmed", label: "Submitted" },
-  { key: "in_production", label: "In Production" },
-  { key: "ready_to_ship", label: "Ready to Ship" },
+  { key: "in_production", label: "In production" },
+  { key: "ready_to_ship", label: "Ready to ship" },
   { key: "shipped", label: "Shipped" },
   { key: "delivered", label: "Delivered" },
   { key: "invoiced", label: "Invoiced" },
   { key: "closed", label: "Closed" },
-  { key: "on_hold", label: "On Hold" },
+  { key: "on_hold", label: "On hold" },
   { key: "cancelled", label: "Cancelled" },
 ];
 /* Status key → the endpoint's exact `status` param (uppercase vocabulary

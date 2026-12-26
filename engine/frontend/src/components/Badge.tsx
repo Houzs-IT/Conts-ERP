@@ -12,7 +12,8 @@ interface Props {
   variant?: Variant;
   /** xs = 9px (dense table pills) · sm = 10.5px. Default xs. */
   size?: "xs" | "sm";
-  /** Drop the uppercase + wide tracking (for mixed-case labels). */
+  /** No effect any more: every badge shows its words as written, in sentence case, since 26 Dec 2026 (a status
+      in forced capitals read as a raw code). Kept so the callers that passed it still compile. */
   caseless?: boolean;
   className?: string;
   title?: string;
@@ -63,7 +64,6 @@ export function Badge({
   tone = "neutral",
   variant = "soft",
   size = "xs",
-  caseless = false,
   className,
   title,
 }: Props) {
@@ -73,7 +73,6 @@ export function Badge({
       className={cn(
         "inline-flex items-center gap-1 rounded-full font-bold leading-none",
         size === "xs" ? "px-1.5 py-0.5 text-[9px]" : "px-2 py-0.5 text-[10.5px]",
-        !caseless && "uppercase tracking-wider",
         TONES[tone][variant],
         className
       )}

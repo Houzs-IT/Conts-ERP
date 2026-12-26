@@ -48,10 +48,10 @@ export const SO_STATUS_TABS: Array<{ value: StatusTab; label: string }> = [
   { value: "all", label: "All" },
   { value: "draft", label: "Draft" },
   { value: "contract", label: "Contract" },
-  { value: "in_progress", label: "In Progress" },
+  { value: "in_progress", label: "In progress" },
   { value: "completed", label: "Completed" },
   { value: "closed", label: "Closed" },
-  { value: "on_hold", label: "On Hold" },
+  { value: "on_hold", label: "On hold" },
   { value: "cancelled", label: "Cancelled" },
 ];
 
@@ -102,7 +102,7 @@ const STATUS_TONE: Record<string, { tone: "success" | "warning" | "error" | "neu
 
      IN_PRODUCTION is `progress` in status-pill.ts and READY_TO_SHIP / SHIPPED
      are `success`; this list's four-tone palette has no `progress`, so
-     In Production takes `warning` (the in-flight tone it already gives Draft)
+     In production takes `warning` (the in-flight tone it already gives Draft)
      and the two ship states take `success`. The LABELS match status-pill.ts
      exactly, which is the part that must not drift.
 
@@ -110,8 +110,8 @@ const STATUS_TONE: Record<string, { tone: "success" | "warning" | "error" | "neu
      2026-08-22) — and it still needs a label: folding decides which TAB a row
      appears under, not what its own pill says, and nothing writes SHIPPED today
      but the enum label is permanent. */
-  in_production: { tone: "warning", label: "In Production" },
-  ready_to_ship: { tone: "success", label: "Ready to Ship" },
+  in_production: { tone: "warning", label: "In production" },
+  ready_to_ship: { tone: "success", label: "Ready to ship" },
   shipped: { tone: "success", label: "Shipped" },
   /* A LEGACY ROW ONLY, and it needs the entry precisely because it is rare.
      Nothing writes ON_HOLD to a status any more (mig 0324 made the hold a
@@ -120,7 +120,7 @@ const STATUS_TONE: Record<string, { tone: "success" | "warning" | "error" | "neu
      falls through to the raw string and the list prints the slug `ON_HOLD` in
      a grey pill — which is what it did for every held order between
      2026-08-21 and this change. */
-  on_hold: { tone: "warning", label: "On Hold" },
+  on_hold: { tone: "warning", label: "On hold" },
   // Renovation contracts (Conts, migration 0065).
   reno_confirmed: { tone: "neutral", label: "Contract confirmed" },
   reno_in_progress: { tone: "warning", label: "Works in progress" },
