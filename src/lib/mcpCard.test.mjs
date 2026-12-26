@@ -47,7 +47,7 @@ test('an owner is named, with the current value, and no bank or IC detail', asyn
 });
 
 test('a unit is named with its building, on a change, a contract and a delete', async () => {
-  for (const [action, changes] of [['units_update', { bedrooms: 2 }], ['units_delete', {}], ['units_contract_set', { contractCode: 'MANAGE' }]]) {
+  for (const [action, changes] of [['units_update', { bedrooms: 2 }], ['units_delete', {}], ['units_contract_extend', { startsOn: '2027-01-01', endsOn: '2027-12-31' }]]) {
     const t = erp(), p = await t.propose(action, { id: 'ZZTEST-U1' }, changes);
     assert.equal(p.ok, true, p.message);
     assert.equal(t.card().payload.label, 'ZZTEST Tower A-1', action);
@@ -109,4 +109,14 @@ test('the AI is told the values a field takes, and they are the ones the route t
   const taken = name => [...src.match(new RegExp(`const ${name} = \\[([^\\]]+)`))[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
   assert.deepEqual(values.condition, taken('CONDITIONS'));
   assert.deepEqual(list.body.actions.find(a => a.id === 'inventory_create').allowedValues.category, taken('CATEGORIES'));
+});
+
+test('switching a guest message rule names the rule and shows it going from on to off', async () => {
+  const t = erp(d => { d['/api/automations'] = { data: [{ id: 'zz-rule', name: 'ZZTEST welcome message', isActive: true }, { id: 'zz-other', name: 'ZZTEST other', isActive: false }] }; });
+  const p = await t.propose('automations_update', {}, { id: 'zz-rule', isActive: false });
+  assert.equal(p.ok, true, p.message);
+  assert.match(t.card().summary, /ZZTEST welcome message/);
+  assert.match(t.card().summary, /Yes -> No|On -> Off/i);
+  assert.equal((await t.propose('automations_update', {}, { isActive: false })).ok, false);
+  assert.equal((await t.propose('automations_update', {}, { id: 'zz-gone', isActive: false })).ok, false);
 });

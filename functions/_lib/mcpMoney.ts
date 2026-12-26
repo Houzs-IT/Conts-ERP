@@ -35,7 +35,7 @@ export const MONEY: Readonly<Record<string, readonly string[]>> = {
   maintenance_task_types_prices_set: ['deptCharge', 'techPay'],
   operations_job_invoices_create: ['amount'],
   operations_service_prices_create: PRICE_ROWS,
-  operations_service_prices_prices: [...PRICE_ROWS, 'rows.ownerPrice', 'rows.internalCost', 'rows.guestPrice'],
+  operations_service_prices_prices: ['rows.ownerPrice', 'rows.internalCost', 'rows.guestPrice'],
   contracts_create: ['grrAmount'],
   contracts_update: ['grrAmount'],
   owners_adjustments_create: ['amount'],

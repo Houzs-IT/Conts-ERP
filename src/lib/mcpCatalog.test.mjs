@@ -70,15 +70,13 @@ const FIELDS_KEPT_OUT = [
   ['units_create', ['ownerName', 'ic', 'bankName', 'bankAccount', 'accountHolder'], UNIT_OWNER],
   ['units_update', ['ownerName', 'ic', 'bankName', 'bankAccount', 'accountHolder'], UNIT_OWNER],
   ['units_create', ['id'], 'An id the Add unit screen makes up for the new record; the server makes one when it is absent.'],
-  ['units_contract_set', ['startsOn', 'endsOn', 'renewsOn', 'ownerPct', 'managementPct', 'agentPct', 'agentName', 'minimumGuarantee', 'guaranteeStartsOn', 'guaranteeEndsOn', 'yearlyGuarantee', 'monthlyRent', 'deposit', 'tenantName', 'ownerAmount', 'rentCollectedBy', 'tenantPays', 'miscCharges', 'notRenewed'], 'The save writes the whole contract and resets any term left out, which the approval card would not show.'],
   ['maintenance_issues_create', ['blocksUnit', 'blockedFrom', 'blockedTo'], 'Also takes the unit out of service, a change to the unit that a new-job card does not show.'],
   ['contract_types_create', ['isDefaultForModel'], 'Also takes the default away from another contract type, which the card does not show.'],
   ['contract_types_update', ['isDefaultForModel'], 'Also takes the default away from another contract type, which the card does not show.'],
   ['contract_types_update', ['code'], 'The code cannot be changed: the route only refuses a different one.'],
   ['inventory_update', ['quantity'], 'Kept out by an earlier security review (the re-review test below pins it).'],
   ['airbnb_recon_income_types_create', ['id'], 'Turns "add a type" into changing an existing one; the entry has no read of the old row for the card.'],
-  ['automations_update', ['id'], 'Picks which guest message rule to switch; switching rules on by AI app is the owner\'s decision.'],
-  ['integrations_update', ['id'], 'Picks which channel provider to switch; the entry\'s own reason keeps provider switching out of AI apps.'],
+  ['integrations_update', ['id'], 'The state it saves is not shown on any screen: the Integrations page works the state out by itself.'],
 ];
 
 // Handlers with a place the check cannot follow, so a new field added there would not be seen. Also only shrinks.
@@ -98,7 +96,6 @@ const UNREADABLE = {
   lettings_update: 'Merges whatever columns COLS names, a table of [key, column] pairs.',
   residence_rules_create: 'The time checks read fields through a list of [key, label] pairs (residence-rules.ts).',
   units_contract_create: 'Copies the whole body into a draft contract (a worked example; nothing is saved).',
-  units_contract_set: 'Hands the draft to revenueModel.ts, which reads fields by a name worked out while running.',
 };
 
 const HOW = 'Fix in functions/_lib/mcpCatalogData.ts: add the field name to that entry\'s body list (and a label in LABELS, '
