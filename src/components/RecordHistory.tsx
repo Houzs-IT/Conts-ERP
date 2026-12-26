@@ -28,8 +28,9 @@ export interface HistoryEntry {
 }
 interface Payload { data: HistoryEntry[]; total: number; page: number; pageSize: number; names?: Record<string, string> }
 
-/** What happened, as a phrase after the person's name. Anything not listed reads from its code. */
-const ACTION: Record<string, string> = {
+/** What happened, as a phrase after the person's name. Anything not listed reads from its code. The System health
+ *  feed reads the same words (src/lib/auditFeedWords.ts). */
+export const ACTION: Record<string, string> = {
   'reservation.create': 'created this reservation', 'reservation.duplicate': 'created this reservation as a copy',
   'reservation.status': 'changed the status', 'reservation.cancel': 'cancelled the reservation', 'reservation.dates': 'changed the dates',
   'reservation.amount': 'changed the guest total',

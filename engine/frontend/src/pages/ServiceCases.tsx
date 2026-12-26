@@ -5066,7 +5066,7 @@ function DetailContent({
               {(
                 [
                   { value: "all" as const, label: "All" },
-                  { value: "system" as const, label: "System" },
+                  { value: "system" as const, label: "Automatic" },
                   { value: "service" as const, label: "Service" },
                   { value: "customer" as const, label: "Customer" },
                   { value: "supplier" as const, label: "Supplier" },
@@ -5363,9 +5363,11 @@ function DetailContent({
                               actorRole === "system" && "border border-border-subtle bg-bg text-ink-muted",
                             )}
                           >
-                            {{ service: "Service", customer: "Customer", supplier: "Supplier", sales: "Sales", system: "System" }[actorRole]}
+                            {{ service: "Service", customer: "Customer", supplier: "Supplier", sales: "Sales", system: "Automatic" }[actorRole]}
                           </span>
-                          <span>by {author}</span>
+                          {/* An automatic step names the person whose change set it off, never as its author (W2-35:
+                              it read "System by Lee Wei Siang"). */}
+                          {actorRole !== "system" ? <span>by {author}</span> : a.user_name ? <span>after {author}'s change</span> : null}
                         </div>
                         {body && (
                           <div

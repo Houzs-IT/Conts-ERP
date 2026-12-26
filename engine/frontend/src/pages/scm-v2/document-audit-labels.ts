@@ -63,14 +63,19 @@ const CUSTOMER_FIELDS: Record<string, string> = {
 /* SEND is the verb no other document here uses: it records that the PO was
    EMAILED to its supplier, which is the one event in this log that leaves the
    building. */
+/* Each action reads as the rest of a sentence after the person's name (components/audit/audit-labels.ts). */
 const PO_ACTIONS: Record<string, string> = {
-  CREATE:  'Created purchase order',
-  UPDATE:  'Updated',
-  POST:    'Confirmed purchase order',
-  SEND:    'Emailed to supplier',
-  CANCEL:  'Cancelled purchase order',
-  REVERSE: 'Reversed',
-  DELETE:  'Deleted purchase order',
+  CREATE:  'created this purchase order',
+  UPDATE:  'changed the details',
+  POST:    'confirmed this purchase order',
+  SEND:    'emailed this purchase order to the supplier',
+  CANCEL:  'cancelled this purchase order',
+  REVERSE: 'reversed this purchase order',
+  DELETE:  'deleted this purchase order',
+  PAYMENT_SCHEDULE:  'set the payment schedule',
+  RELEASE_INSTALMENT: 'released an instalment to be paid',
+  INSTALMENT_PAYMENT: 'paid an instalment',
+  INSTALMENT_PAYMENT_UNDONE: 'could not pay an instalment',
 };
 
 const PO_FIELDS: Record<string, string> = {
@@ -93,8 +98,8 @@ export const PURCHASE_ORDER_AUDIT_LABELS: AuditLabelDictionary = {
 
 export const PRODUCTION_ORDER_AUDIT_LABELS: AuditLabelDictionary = {
   actions: {
-    CREATE: 'Created production order', UPDATE: 'Updated', POST: 'Confirmed production order',
-    CANCEL: 'Cancelled production order', REVERSE: 'Reversed', DELETE: 'Deleted production order',
+    CREATE: 'created this production order', UPDATE: 'changed the details', POST: 'confirmed this production order',
+    CANCEL: 'cancelled this production order', REVERSE: 'reversed this production order', DELETE: 'deleted this production order',
   },
   fields: { ...PO_FIELDS, poDate: 'Production order date' },
   moneyFields: new Set([...LINE_MONEY, 'totalSen']),
@@ -103,12 +108,12 @@ export const PRODUCTION_ORDER_AUDIT_LABELS: AuditLabelDictionary = {
 /* ── Purchase Invoice — routes/purchase-invoices.ts ───────────────────────── */
 
 const PI_ACTIONS: Record<string, string> = {
-  CREATE:  'Created purchase invoice',
-  UPDATE:  'Updated',
-  POST:    'Posted to AP',
-  CANCEL:  'Cancelled purchase invoice',
-  REVERSE: 'Reversed AP entry',
-  DELETE:  'Deleted purchase invoice',
+  CREATE:  'created this invoice',
+  UPDATE:  'changed the details',
+  POST:    'posted this invoice to the books',
+  CANCEL:  'cancelled this invoice',
+  REVERSE: 'reversed its entry in the books',
+  DELETE:  'deleted this invoice',
 };
 
 const PI_FIELDS: Record<string, string> = {
@@ -133,12 +138,12 @@ export const PURCHASE_INVOICE_AUDIT_LABELS: AuditLabelDictionary = {
 /* ── Sales Invoice — routes/sales-invoices.ts ─────────────────────────────── */
 
 const SI_ACTIONS: Record<string, string> = {
-  CREATE:  'Created invoice',
-  UPDATE:  'Updated',
-  POST:    'Issued invoice',
-  CANCEL:  'Cancelled invoice',
-  REVERSE: 'Reversed AR entry',
-  DELETE:  'Deleted invoice',
+  CREATE:  'created this invoice',
+  UPDATE:  'changed the details',
+  POST:    'issued this invoice',
+  CANCEL:  'cancelled this invoice',
+  REVERSE: 'reversed its entry in the books',
+  DELETE:  'deleted this invoice',
 };
 
 const SI_FIELDS: Record<string, string> = {
@@ -167,12 +172,12 @@ export const SALES_INVOICE_AUDIT_LABELS: AuditLabelDictionary = {
    doDispatchedReadsLoaded.test.ts, which caught this dictionary's first draft
    calling it "Dispatched". */
 const DO_ACTIONS: Record<string, string> = {
-  CREATE:  'Created delivery order',
-  UPDATE:  'Updated',
-  POST:    'Loaded onto lorry',
-  CANCEL:  'Cancelled delivery order',
-  REVERSE: 'Reversed loading',
-  DELETE:  'Deleted delivery order',
+  CREATE:  'created this delivery order',
+  UPDATE:  'changed the details',
+  POST:    'loaded it onto the lorry',
+  CANCEL:  'cancelled this delivery order',
+  REVERSE: 'took it off the lorry',
+  DELETE:  'deleted this delivery order',
 };
 
 const DO_FIELDS: Record<string, string> = {

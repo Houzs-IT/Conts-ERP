@@ -25,7 +25,9 @@ export type AuditLogEntry = {
 };
 
 export type AuditLabelDictionary = {
-  /* Raw action key (CREATE, UPDATE_LINE, …) to display text. */
+  /* Raw action key (CREATE, UPDATE_LINE, …) to the words that follow the person's name, so a history row reads as
+     one sentence: "Lee Wei Siang" + "cancelled this purchase order" (card W-E, 26 Dec 2026; it read
+     "Lee Wei Siang performed Cancelled purchase order"). */
   actions: Record<string, string>;
   /* Raw field key as written by the backend differ, to display text. */
   fields: Record<string, string>;
@@ -62,10 +64,41 @@ export const humaniseKey = (key: string): string => {
     .join(' ');
 };
 
-export const auditActionLabel = (
+/* Keys the server writes on several documents, for a dictionary that does not list them (the cancel and approval
+   steps of document-cancel-routes.ts, the payment-voucher approval verbs, the change-request steps on an order). */
+const COMMON_ACTIONS: Record<string, string> = {
+  CREATE: 'created it', UPDATE: 'made changes', POST: 'posted it', SEND: 'sent it', CANCEL: 'cancelled it',
+  REVERSE: 'reversed it', DELETE: 'deleted it', CHECK: 'checked it', APPROVE: 'approved it', REJECT: 'rejected it',
+  AMEND: 'changed it', SUBMIT_FOR_APPROVAL: 'sent it for approval', WITHDRAW_FROM_APPROVAL: 'took it back from approval',
+  CANCEL_SUBMIT_FOR_APPROVAL: 'asked for it to be cancelled', CANCEL_APPROVE: 'approved cancelling it',
+  CANCEL_REJECT: 'refused to cancel it', CANCEL_WITHDRAW_FROM_APPROVAL: 'withdrew the request to cancel it',
+  CANCEL_CANCEL: 'cancelled it',
+  RECOUNT_FAILED: 'saved a change the stock count did not follow', BIND_SHADOW: 'recorded a stock link check',
+  AMENDMENT_REQUESTED: 'asked for a change', AMENDMENT_SENT: 'sent the change to the supplier',
+  AMENDMENT_SUPPLIER_CONFIRMED: "recorded the supplier's yes to the change",
+  AMENDMENT_PO_APPROVED: 'approved the change to the purchase order',
+  AMENDMENT_SO_APPROVED: 'approved the change to the sales order',
+  AMENDMENT_PO_REVISED: 'revised the purchase order for the change',
+  AMENDMENT_PO_FOLLOWUP_RAISED: 'raised a follow-up purchase order for the change',
+  AMENDMENT_REJECTED: 'refused the change', AMENDMENT_WITHDRAWN: 'withdrew the change',
+  AMENDMENT_LANE_CHANGED: 'changed who approves the change', AMENDMENT_LANE_FLAGGED: 'flagged the change for a second look',
+};
+
+/* What the person did, as the rest of the sentence after their name. A key nobody has worded yet still reads as
+   English and never as a code: "recorded: Amendment cmd send". */
+const wordsFor = (map: Readonly<Record<string, string>>, key: string): string | undefined =>
+  (Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined);
+
+export const auditActionSentence = (
   action: string,
   dict: AuditLabelDictionary,
-): string => dict.actions[action] ?? action.replace(/_/g, ' ').toLowerCase();
+): string => wordsFor(dict.actions, action) ?? wordsFor(COMMON_ACTIONS, action) ?? `recorded: ${humaniseKey(action)}`;
+
+/** The same words standing alone, where the person's name sits on another line: "Changed the status". */
+export const auditActionTitle = (action: string, dict: AuditLabelDictionary): string => {
+  const s = auditActionSentence(action, dict);
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
 
 export const auditFieldLabel = (
   field: string,
