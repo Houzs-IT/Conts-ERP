@@ -431,11 +431,14 @@ export const myRequestFileHandler = async (c: Ctx): Promise<Response> => {
 
 /** The files finance attached to this request's payment vouchers (the bank slip, the receipt), for its asker to open
  *  from My claims once paid (staff, 24 Dec 2026: "after payment, how do we get the receipt?"). A voucher's files are
- *  scm.acc_pv_files (routes/pv-files.ts, bytes in SLIPS); the asker's own papers, copied onto the voucher when it was
- *  made, are left out (they are under Papers already). Only a posted voucher's files are proof of payment: a draft's
+ *  scm.acc_pv_files (routes/pv-files.ts, bytes in SLIPS). The papers copied onto the voucher when it was made are left
+ *  out: the asker's own (under Papers already) and, on a voucher that pays several requests or claims, everyone else's
+ *  too, which are not this asker's to see (found in QC of walk W5-7, 26 Dec 2026). Only a posted voucher's files are proof of payment: a draft's
  *  are finance's working papers (walk W5-7, 26 Dec 2026: a draft voucher's file read "Payment proof from finance"
  *  while the request still waited for payment). */
 type PaidFile = { id: string; pv_id: string; file_name: string; mime: string; file_key: string; created_at: string; pvNumber: string };
+type PaidRef = { payment_request_id: string | null; staff_receipt_id: string | null };
+type Paper = { file_name: string; mime: string };
 export const proofVouchers = <T extends { status: string }>(pvs: readonly T[]): T[] => pvs.filter((p) => p.status === 'POSTED');
 async function paidFilesOf(c: Ctx, companyId: number): Promise<PaidFile[] | Response> {
   const sb = c.get('supabase');
@@ -445,8 +448,22 @@ async function paidFilesOf(c: Ctx, companyId: number): Promise<PaidFile[] | Resp
   if (pvs.length === 0) return [];
   const { data: files, error } = await sb.from('acc_pv_files').select('id, pv_id, file_name, mime, file_key, created_at').eq('company_id', companyId).in('pv_id', pvs.map((p) => p.id)).order('sort_no');
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
-  const { data: own } = await sb.from('payment_request_files').select('file_name, mime').eq('request_id', request.id);
-  const asked = new Set(((own ?? []) as Array<{ file_name: string; mime: string }>).map((f) => `${f.file_name}|${f.mime}`));
+  /* Every request and claim these vouchers pay, by the voucher head and by its lines: copyPapers put each one's papers
+     on the voucher, and a copy keeps the paper's name and type. */
+  const pvIds = pvs.map((p) => p.id);
+  const [{ data: heads }, { data: lineRefs }] = await Promise.all([
+    sb.from('payment_vouchers').select('payment_request_id, staff_receipt_id').eq('company_id', companyId).in('id', pvIds),
+    sb.from('payment_voucher_lines').select('payment_request_id, staff_receipt_id').in('pv_id', pvIds),
+  ]);
+  const refs = [...((heads ?? []) as PaidRef[]), ...((lineRefs ?? []) as PaidRef[])];
+  const requestIds = [...new Set([request.id, ...refs.map((r) => r.payment_request_id)].filter((id): id is string => !!id))];
+  const receiptIds = [...new Set(refs.map((r) => r.staff_receipt_id).filter((id): id is string => !!id))];
+  const [{ data: requestPapers }, receiptPapers] = await Promise.all([
+    sb.from('payment_request_files').select('file_name, mime').in('request_id', requestIds),
+    receiptIds.length ? sb.from('staff_receipt_files').select('file_name, mime').in('receipt_id', receiptIds) : Promise.resolve({ data: [] }),
+  ]);
+  const papers = [...((requestPapers ?? []) as Paper[]), ...(((receiptPapers as { data: Paper[] | null }).data ?? []) as Paper[])];
+  const asked = new Set(papers.map((f) => `${f.file_name}|${f.mime}`));
   const numberOf = new Map(pvs.map((p) => [p.id, p.pv_number]));
   return ((files ?? []) as Array<Omit<PaidFile, 'pvNumber'>>)
     .filter((f) => !asked.has(`${f.file_name}|${f.mime}`))
