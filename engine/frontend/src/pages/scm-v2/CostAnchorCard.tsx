@@ -25,7 +25,7 @@ export const CostAnchorCard = ({
 }) => {
   const label = (
     <h3 style={{ fontSize: 'var(--fs-12)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--fg-muted)', marginBottom: 'var(--space-2)' }}>
-      Product Maintenance Cost
+      Cost
     </h3>
   );
   const cardStyle: CSSProperties = {
@@ -53,7 +53,7 @@ export const CostAnchorCard = ({
   const figure = (text: string, muted: boolean) => (
     <div>
       <div style={{ fontSize: 'var(--fs-11)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--fg-muted)' }}>
-        Product Maintenance cost
+        Cost
       </div>
       <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-24, 22px)', fontWeight: 600, color: muted ? 'var(--c-error, #b71c1c)' : undefined, fontVariantNumeric: 'tabular-nums' }}>
         {text}
@@ -109,7 +109,7 @@ export const CostAnchorCard = ({
         <div style={cardStyle}>
           {top(figure(anchor.costSen != null ? fmtRmSen(anchor.costSen) : '—', false), quietPill('Customer-supplied'))}
           {line(<span style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-12)' }}>
-            The customer supplies this item, so it costs nothing and no purchase order is raised.
+            The customer buys this item, so it costs nothing. MRP orders it from the supplier "Customer", so it shows on the project's Client PO tab.
           </span>)}
         </div>
       </section>
@@ -118,17 +118,17 @@ export const CostAnchorCard = ({
   if (anchor.state === 'empty') {
     const supplierId = fallbackSupplierId;
     const why = anchor.totalCount > 0
-      ? 'A supplier is bound but its unit price is blank. Fix it in Binding — it opens the supplier so you fill the price; the cost then derives automatically.'
-      : 'No supplier is bound yet. Add a supplier binding so the cost can derive.';
+      ? 'This product has a supplier but no unit price yet. Open the supplier prices to fill it in; the cost then follows by itself.'
+      : 'No supplier price yet. Add one so the cost can follow.';
     return (
       <section style={{ marginBottom: 'var(--space-5)' }}>
         {label}
         <div style={cardStyle}>
-          {top(figure('Empty', true), pill('var(--c-error, #b71c1c)', 'var(--c-error-bg, rgba(211,47,47,0.08))', 'Missing price · binding gap'))}
+          {top(figure('Empty', true), pill('var(--c-error, #b71c1c)', 'var(--c-error-bg, rgba(211,47,47,0.08))', 'Supplier price missing'))}
           {line(<>
             <AlertTriangle size={13} strokeWidth={2} style={{ color: 'var(--c-error, #b71c1c)' }} />
             <span style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-12)' }}>{why}</span>
-            {supplierId != null && cta('Fix in Binding', supplierId)}
+            {supplierId != null && cta('Open supplier prices', supplierId)}
           </>)}
         </div>
       </section>
@@ -145,10 +145,10 @@ export const CostAnchorCard = ({
           figure(figText, false),
           conflict
             ? pill('var(--c-warn, #b76b00)', 'var(--c-warn-bg, rgba(255,193,7,0.16))', 'Suppliers differ · took highest')
-            : pill('var(--c-success, #2f5d4f)', 'var(--c-success-bg, rgba(47,93,79,0.08))', 'Anchored'),
+            : pill('var(--c-success, #2f5d4f)', 'var(--c-success-bg, rgba(47,93,79,0.08))', 'From supplier price'),
         )}
         {line(<>
-          <span>Anchored to {anchorBadge(anchor.anchorSupplierName)}</span>
+          <span>From {anchorBadge(anchor.anchorSupplierName)}</span>
           <span style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-12)' }}>{setLabel}</span>
           {conflict && cta('Review / fix', anchor.anchorSupplierId)}
         </>)}

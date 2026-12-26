@@ -68,7 +68,7 @@ const blankLine = (): LineDraft => ({
 // Sentinel for "no bucket picked yet" — distinct from '' (a real, pickable
 // unclassified bucket). Same contract as StockTransferNew's TransferLineRow.
 const UNPICKED = '__UNPICKED__';
-const humanizeVariantKey = (k: string): string => variantKeyLabel(k, '(unclassified)');
+const humanizeVariantKey = (k: string): string => variantKeyLabel(k, 'No options');
 
 // One editable line: owns its own inventory-bucket query (at the transfer's
 // fixed From warehouse) so it can show live "available: N" and refuse to let

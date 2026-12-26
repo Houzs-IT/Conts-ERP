@@ -66,7 +66,7 @@ export const SkuHistoryTabs = ({ productId }: { productId: string }) => {
     <section style={{ marginBottom: 'var(--space-5)' }}>
       <h3 style={H3}>History</h3>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 'var(--space-3)' }}>
-        <button type="button" style={tabButton(tab === 'cost')} onClick={() => setTab('cost')} aria-pressed={tab === 'cost'}>Cost (anchor)</button>
+        <button type="button" style={tabButton(tab === 'cost')} onClick={() => setTab('cost')} aria-pressed={tab === 'cost'}>Cost</button>
         <button type="button" style={tabButton(tab === 'selling')} onClick={() => setTab('selling')} aria-pressed={tab === 'selling'}>Selling</button>
         <button type="button" style={tabButton(tab === 'supplier')} onClick={() => setTab('supplier')} aria-pressed={tab === 'supplier'}>Supplier price</button>
       </div>

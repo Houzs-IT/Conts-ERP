@@ -342,7 +342,7 @@ export function MrpPhone(p: MrpPhoneProps) {
         : <ul className="flex flex-col gap-2.5">{p.cards.map((c) => <MrpPhoneCard key={c.group.groupKey} {...c} />)}</ul>}
       <div className="sticky bottom-0 z-10 flex gap-2 border-t border-border bg-surface py-3">
         <button type="button" className={`${PRIMARY} flex-1`} disabled={p.proceeding || p.pickedCount === 0} onClick={p.onProceed}>
-          {p.proceeding ? 'Processing...' : p.pickedCount > 0 ? `Proceed PO (${p.pickedCount})` : 'Tick what to order'}
+          {p.proceeding ? 'Processing...' : p.pickedCount > 0 ? `Make PO (${p.pickedCount})` : 'Tick what to order'}
         </button>
       </div>
       {filtersOpen && <FilterSheet f={f} rows={p.cards.length} onClose={() => setFiltersOpen(false)} />}

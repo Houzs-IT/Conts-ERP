@@ -664,7 +664,7 @@ SKU Pricing / SKU Mappings / Bindings / supplier binding,Supplier prices,Supplie
 PRODUCT MAINTENANCE COST / binding gap / Cost (anchor),Cost / Supplier price missing / Cost,(say what it is),reword,2026-12-26,engine/frontend/src/pages/scm-v2 (product drawer)
 Regenerate / Re-bind WH / Proceed PO,Recalculate / Reassign warehouse / Make PO,(say what happens),reword,2026-12-26,engine/frontend/src/pages/scm-v2/Mrp.tsx
 {PO}_R1,{PO} revision 1,Revision,reword,2026-12-26,engine/frontend/src/pages/scm-v2 (PO amendment)
-Cancel (the way out beside Cancel PO),Keep PO,Buttons (docs/VOCABULARY.md rule 3),swap,2026-12-26,engine/frontend/src/pages/scm-v2/use-po-cancel-action.ts
+Cancel (the way out beside Cancel PO),Go back,Buttons (docs/VOCABULARY.md rule 3),swap,2026-12-26,engine/frontend/src/lib/dialogWords.ts (any question about cancelling)
 Variant bucket / Post Transfer / posted,Which stock / Move stock / moved,(say what happens),reword,2026-12-26,engine/frontend/src/pages/scm-v2 (stock transfer)
 Unit (unit of measure),UOM,UOM (25 Dec standard),swap,2026-12-26,engine/frontend/src/pages/scm-v2/SkuCompositionPage.tsx
 ONSITE,On-site,Warehouse,swap,2026-12-26,engine/frontend/src (production order quick view)

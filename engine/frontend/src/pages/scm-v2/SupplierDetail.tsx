@@ -386,7 +386,7 @@ export const SupplierDetail = () => {
       <PageHeader back
         eyebrow="Supplier"
         title={`${supplier.code} — ${supplier.name}`}
-        description="Supplier scorecard, SKU mappings and recent purchase order history."
+        description="Supplier scorecard, supplier prices and recent purchase orders."
         primaryAction={
           <Link to={scmListReturnTo("/scm/suppliers")} className={BACK_LINK_CLASS}>
             <ArrowLeft size={14} />
@@ -424,7 +424,7 @@ export const SupplierDetail = () => {
           active={activeTab === 'sku-pricing'}
           onClick={() => setActiveTab('sku-pricing')}
         >
-          SKU Pricing
+          Supplier prices
           <span className={TAB_COUNT_CLASS}>
             {bindings.length}
           </span>
@@ -741,7 +741,7 @@ const SupplierSkuPricingPanel = ({
             ? <ChevronDown {...SM_ICON} style={{ color: 'var(--fg-muted)' }} />
             : <ChevronRight {...SM_ICON} style={{ color: 'var(--fg-muted)' }} />}
           <Package {...ICON} style={{ color: 'rgb(var(--eng-primary-ink))' }} />
-          SKU mappings
+          Supplier prices
           <span className={styles.cardTitleCount}>
             {bindings.length === 0
               ? '(no codes yet)'
@@ -766,18 +766,18 @@ const SupplierSkuPricingPanel = ({
             variant="secondary"
             onClick={() => exportBindingsCsv(bindings, supplierCode, sofaHeights, products.data ?? [])}
             disabled={bindings.length === 0}
-            title="Download CSV of every SKU mapping for this supplier"
+            title="Download a CSV of every price this supplier has"
           >
             <Download {...ICON} />
-            <span>Export Bindings</span>
+            <span>Export prices</span>
           </Button>
           <Button
             variant="secondary"
             onClick={() => setImporting(true)}
-            title="Update existing bindings from a CSV (rows matched by internal_code)"
+            title="Update the prices from a CSV (rows matched by internal_code)"
           >
             <Upload {...ICON} />
-            <span>Import Bindings</span>
+            <span>Import prices</span>
           </Button>
           {/* TODO port item 11: the price list follows what was actually paid. */}
           <Button
@@ -791,7 +791,7 @@ const SupplierSkuPricingPanel = ({
           </Button>
           <Button variant="primary" onClick={() => setSkuDialog({ mode: 'multi' })}>
             <Plus {...ICON} />
-            <span>Add SKU Mappings</span>
+            <span>Add SKUs</span>
           </Button>
         </span>
       </header>
@@ -807,7 +807,7 @@ const SupplierSkuPricingPanel = ({
       )}
       {open && (bindings.length === 0 ? (
         <div className={styles.cardBody}>
-          <p className={styles.emptyRow}>No SKU mappings yet for this supplier.</p>
+          <p className={styles.emptyRow}>No prices yet for this supplier.</p>
         </div>
       ) : (
         byCategory.map(([category, rows]) => (
@@ -976,7 +976,7 @@ const SkuMappingsTable = ({
   if (bindings.length === 0) {
     return (
       <div className={styles.cardBody}>
-        <p className={styles.emptyRow}>No SKU mappings yet for this supplier.</p>
+        <p className={styles.emptyRow}>No prices yet for this supplier.</p>
       </div>
     );
   }
@@ -1264,7 +1264,7 @@ const DefaultSkuMappingsTable = ({
       selectable={bulkDelete.selectable}
       toolbar={bulkDelete.toolbar}
       groupBanner={false}
-      emptyMessage="No SKU mappings yet for this supplier."
+      emptyMessage="No prices yet for this supplier."
     />
   );
 };
@@ -1403,7 +1403,7 @@ const SofaSkuMappingsTable = ({
         selectable={bulkDelete.selectable}
         toolbar={bulkDelete.toolbar}
         groupBanner={false}
-        emptyMessage="No SKU mappings yet for this supplier."
+        emptyMessage="No prices yet for this supplier."
       />
     </div>
   );
@@ -1473,7 +1473,7 @@ const BedframeSkuMappingsTable = ({
       selectable={bulkDelete.selectable}
       toolbar={bulkDelete.toolbar}
       groupBanner={false}
-      emptyMessage="No SKU mappings yet for this supplier."
+      emptyMessage="No prices yet for this supplier."
     />
   );
 };

@@ -83,7 +83,7 @@ export function RenovationSkuMaster({
       onError: (cause) => void notify({ title: 'Status not changed', body: cause instanceof Error ? cause.message : 'Could not save.', tone: 'error' }),
     });
   };
-  /* Edit and Deactivate on the row itself: behind the row click the owner could not find them (5 Nov 2026). */
+  /* Edit and Make inactive on the row itself: behind the row click the owner could not find them (5 Nov 2026). */
   const columns = useMemo(() => [
     ...renovationSkuColumns({ showCost, subLabel, uomPrint }),
     {
@@ -93,8 +93,8 @@ export function RenovationSkuMaster({
         return (
           <span className="inline-flex items-center gap-3 whitespace-nowrap text-[12.5px] font-semibold" onClick={(e) => e.stopPropagation()}>
             <button type="button" aria-label={`Edit ${r.code}`} className="text-primary hover:underline" onClick={() => setOpenId(r.id)}>Edit</button>
-            <button type="button" aria-label={`${active ? 'Deactivate' : 'Activate'} ${r.code}`} className={active ? 'text-err hover:underline' : 'text-primary hover:underline'}
-              onClick={() => void setStatus(r, active ? 'INACTIVE' : 'ACTIVE')}>{active ? 'Deactivate' : 'Activate'}</button>
+            <button type="button" aria-label={`${active ? 'Make inactive' : 'Make active'} ${r.code}`} className={active ? 'text-err hover:underline' : 'text-primary hover:underline'}
+              onClick={() => void setStatus(r, active ? 'INACTIVE' : 'ACTIVE')}>{active ? 'Make inactive' : 'Make active'}</button>
           </span>
         );
       },

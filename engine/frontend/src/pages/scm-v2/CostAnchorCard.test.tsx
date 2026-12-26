@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { CostAnchorCard } from './CostAnchorCard';
 import type { ProductCostAnchor } from '../../vendor/scm/lib/mfg-products-queries';
 
-/* The Product Maintenance Cost anchor card — the four states from the approved
+/* The product Cost card — the four states from the approved
    SKU-drawer mockup. Renders on props alone (no router / query context), so the
    whole display decision is testable in isolation. Money is integer sen. */
 
@@ -21,10 +21,10 @@ const renderCard = (anchor: ProductCostAnchor, onOpen = vi.fn(), fallback: strin
   render(<CostAnchorCard anchor={anchor} onOpenSupplier={onOpen} fallbackSupplierId={fallback} />);
 
 describe('CostAnchorCard', () => {
-  it('ok, single supplier: shows the cost, "Anchored", the supplier and "only supplier"', () => {
+  it('ok, single supplier: shows the cost, "From supplier price", the supplier and "only supplier"', () => {
     renderCard(base);
     expect(screen.getByText('RM 1,060.00')).toBeTruthy();
-    expect(screen.getByText('Anchored')).toBeTruthy();
+    expect(screen.getByText('From supplier price')).toBeTruthy();
     expect(screen.getByText('HOOKKA INDUSTRIES')).toBeTruthy();
     expect(screen.getByText('only supplier')).toBeTruthy();
   });
@@ -42,16 +42,16 @@ describe('CostAnchorCard', () => {
     expect(onOpen).toHaveBeenCalledWith('sup-1');
   });
 
-  it('empty with a bound supplier: red gap, blank-price copy, Fix in Binding opens that supplier', () => {
+  it('empty with a supplier: red gap, blank-price copy, Open supplier prices opens that supplier', () => {
     const onOpen = vi.fn();
     renderCard(
       { ...base, state: 'empty', reason: 'no_supplier_with_cost', anchorSupplierId: null, anchorSupplierName: null, costSen: null, costedCount: 0, totalCount: 1 },
       onOpen,
       'sup-9',
     );
-    expect(screen.getByText('Missing price · binding gap')).toBeTruthy();
+    expect(screen.getByText('Supplier price missing')).toBeTruthy();
     expect(screen.getByText('Empty')).toBeTruthy();
-    fireEvent.click(screen.getByText('Fix in Binding'));
+    fireEvent.click(screen.getByText('Open supplier prices'));
     expect(onOpen).toHaveBeenCalledWith('sup-9');
   });
 
@@ -61,8 +61,8 @@ describe('CostAnchorCard', () => {
       vi.fn(),
       null,
     );
-    expect(screen.getByText(/No supplier is bound yet/)).toBeTruthy();
-    expect(screen.queryByText('Fix in Binding')).toBeNull();
+    expect(screen.getByText(/No supplier price yet/)).toBeTruthy();
+    expect(screen.queryByText('Open supplier prices')).toBeNull();
   });
 
   it('service: "Service item", no cost figure, no supplier anchor', () => {
@@ -72,19 +72,19 @@ describe('CostAnchorCard', () => {
   });
 
   /* Experience walk W3-8: a customer-supplied SKU (cost 0 by design) showed red "Missing price · binding gap". */
-  it('customer-supplied: no warning, no Fix in Binding, cost RM 0.00 and why', () => {
+  it('customer-supplied: no warning, no Open supplier prices, cost RM 0.00 and why', () => {
     renderCard({ ...base, state: 'customer', anchorSupplierId: null, anchorSupplierName: null, costSen: 0, costedCount: 0, totalCount: 1 }, vi.fn(), 'cust-1');
     expect(screen.getByText('Customer-supplied')).toBeTruthy();
     expect(screen.getByText('RM 0.00')).toBeTruthy();
-    expect(screen.getByText(/The customer supplies this item/)).toBeTruthy();
-    expect(screen.queryByText(/Missing price|binding gap|Empty/)).toBeNull();
-    expect(screen.queryByText('Fix in Binding')).toBeNull();
+    expect(screen.getByText(/The customer buys this item/)).toBeTruthy();
+    expect(screen.queryByText(/Supplier price missing|Empty/)).toBeNull();
+    expect(screen.queryByText('Open supplier prices')).toBeNull();
   });
 
   it('cost hidden (finance-gated, costSen null) still shows the anchor and state', () => {
     renderCard({ ...base, costSen: null });
     expect(screen.getByText('—')).toBeTruthy();
-    expect(screen.getByText('Anchored')).toBeTruthy();
+    expect(screen.getByText('From supplier price')).toBeTruthy();
     expect(screen.getByText('HOOKKA INDUSTRIES')).toBeTruthy();
   });
 });

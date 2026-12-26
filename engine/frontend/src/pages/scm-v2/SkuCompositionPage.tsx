@@ -32,7 +32,7 @@ const COLUMNS: Column<ListRow>[] = [
   { key: "code", label: "SKU", alwaysVisible: true, getValue: (r) => r.code, disableFilter: true,
     render: (r) => <span className="font-mono text-[12.5px] font-semibold text-primary">{r.code}</span> },
   { key: "name", label: "Name", getValue: (r) => r.name ?? "", disableFilter: true, render: (r) => r.name || "—" },
-  { key: "uom", label: "Unit", getValue: (r) => r.uom ?? "", render: (r) => r.uom || "—" },
+  { key: "uom", label: "UOM", getValue: (r) => r.uom ?? "", render: (r) => r.uom || "—" },
   { key: "count", label: "Raw materials", align: "right", getValue: (r) => r.materials.length, disableFilter: true,
     render: (r) => (r.materials.length ? <span className="tabular-nums">{r.materials.length}</span> : <span className="text-ink-muted">None</span>) },
   { key: "uses", label: "Uses", getValue: (r) => r.materials.map((m) => m.material_name || m.material_code).join(", "), disableFilter: true,

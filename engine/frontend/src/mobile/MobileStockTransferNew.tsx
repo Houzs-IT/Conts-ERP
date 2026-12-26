@@ -26,7 +26,7 @@ type LineDraft = { _key: string; itemCode: string; productName: string; variantK
 // Humanise a variant_key ("fabriccode=bf-16|gap=16|legheight=2") into a compact
 // bucket label. '' = the unclassified / plain-SKU bucket.
 const humanizeVariantKey = (k: string): string =>
-  k ? k.split("|").map((s) => s.replace("=", " ")).join(" · ") : "(unclassified)";
+  k ? k.split("|").map((s) => s.replace("=", " ")).join(" · ") : "No options";
 
 // Sentinel for "no bucket picked yet" — distinct from '' (a real unclassified bucket).
 const UNPICKED = "__UNPICKED__";
@@ -264,7 +264,7 @@ function MobileStockTransferForm({
 
         {needsBucket && (
           <div className="st-warn">
-            Pick the exact version on every line — that is the exact stock (fabric / height / special) the transfer moves.
+            Pick which stock each line moves: an item with options is kept as separate stock for each option.
           </div>
         )}
 
@@ -273,7 +273,7 @@ function MobileStockTransferForm({
 
       <div className="actbar">
         <button className="btn" disabled={!canCreate} style={{ opacity: canCreate ? 1 : 0.5 }} onClick={submit}>
-          {create.isPending ? "Creating…" : "Create transfer"}
+          {create.isPending ? "Moving…" : "Move stock"}
         </button>
       </div>
 

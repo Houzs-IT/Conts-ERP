@@ -48,7 +48,7 @@ export const AddSupplierBinding = ({ productCode, productName, hasBindings }: { 
           reset();
           setOpen(false);
         },
-        onError: (e) => setError(e instanceof Error ? e.message : 'Could not add the binding.'),
+        onError: (e) => setError(e instanceof Error ? e.message : 'Could not add the supplier price.'),
       },
     );
   };
@@ -70,7 +70,7 @@ export const AddSupplierBinding = ({ productCode, productName, hasBindings }: { 
   if (!open) {
     return (
       <div style={{ marginTop: 'var(--space-2)' }}>
-        <button type="button" style={cta} onClick={() => { setIsMain(firstBinding); setOpen(true); }}>+ Add supplier binding</button>
+        <button type="button" style={cta} onClick={() => { setIsMain(firstBinding); setOpen(true); }}>+ Add supplier price</button>
       </div>
     );
   }
