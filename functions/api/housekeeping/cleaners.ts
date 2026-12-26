@@ -40,14 +40,21 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
            json_build_object('name', a.full_name, 'employment', 'internal', 'userId', a.user_id, 'reason', 'cleaner login not on the roster')::text, 'system', ?
     FROM added a`, at, at, at);
   const [ready, pins] = await Promise.all([taskCleanersReady(env), hasEmployeeIds(env)]);
+  const theirs = `(t.cleaner_id = c.id OR (c.user_id IS NOT NULL AND t.assignee_id = c.user_id)${ready ? ' OR EXISTS (SELECT 1 FROM task_cleaners tc WHERE tc.task_id = t.id AND tc.cleaner_id = c.id)' : ''})`;
+  const jobDay = `to_char((COALESCE(t.scheduled_for, t.due_at, t.created_at))::timestamptz AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD')`;
+  // `overdue`: still open from an earlier day. A picker that counted only the day showed "0 open" for a cleaner holding
+  // overdue jobs (walk W7-27).
   const rows = await all<any>(env, `
     SELECT c.id, c.full_name, c.employment_type, c.vendor_name, c.phone, c.user_id, c.is_active,
            ${pins ? '(SELECT u.employee_id FROM users u WHERE u.id = c.user_id)' : 'NULL'} AS employee_id,
            (SELECT COUNT(*) FROM tasks t
-              WHERE (t.cleaner_id = c.id OR (c.user_id IS NOT NULL AND t.assignee_id = c.user_id)${ready ? ' OR EXISTS (SELECT 1 FROM task_cleaners tc WHERE tc.task_id = t.id AND tc.cleaner_id = c.id)' : ''})
+              WHERE ${theirs}
                 AND t.state NOT IN ('resolved')
-                AND to_char((COALESCE(t.scheduled_for, t.due_at, t.created_at))::timestamptz AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD')
-                    = COALESCE(?, to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD'))) AS busy
+                AND ${jobDay} = COALESCE(?, to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD'))) AS busy,
+           (SELECT COUNT(*) FROM tasks t
+              WHERE ${theirs}
+                AND t.state NOT IN ('resolved')
+                AND ${jobDay} < to_char(now() AT TIME ZONE 'Asia/Kuala_Lumpur', 'YYYY-MM-DD')) AS overdue
     FROM cleaners c
     ${activeOnly ? 'WHERE c.is_active = 1' : ''}
     ORDER BY c.is_active DESC, c.employment_type, c.full_name`, day);
@@ -56,7 +63,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     data: rows.map(r => ({
       id: r.id, name: r.full_name, employmentType: r.employment_type,
       vendorName: r.vendor_name || null, phone: r.phone || null,
-      userId: r.user_id || null, employeeId: r.employee_id ?? null, isActive: !!r.is_active, busy: Number(r.busy),
+      userId: r.user_id || null, employeeId: r.employee_id ?? null, isActive: !!r.is_active, busy: Number(r.busy), overdue: Number(r.overdue),
     })),
   });
 };

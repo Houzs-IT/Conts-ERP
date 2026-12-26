@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { mayWork } from '../lib/areaAccess';
 import { Modal as SharedModal } from '../components/Modal';
 import { TileSkeleton } from '../components/Loading';
@@ -13,6 +13,7 @@ import { useToast } from '../components/Toast';
 import { StaleBanner, TableSkeleton } from '../components/DataState';
 import { DataTable, type Column } from '../components/DataTable';
 import { useApi } from '../lib/useApi';
+import { channelCard, failureBanner, FIRST_PAINT_WAIT_MS, firstPaintReady } from '../lib/dashboardPaint';
 import { useCrew } from '../lib/useCrew';
 import { useSession } from '../lib/session';
 import { api, ApiFailure, notifyFailure } from '../lib/api';
@@ -312,7 +313,7 @@ const PORTFOLIO_FALLBACK: PortfolioPayload = {
  * it is our own channel and carries no commission. */
 
 interface ChannelShare { key: string; label: string; share: number; revenue: number }
-interface ChannelPayload { channels: ChannelShare[]; generatedAt: string }
+interface ChannelPayload { channels: ChannelShare[]; generatedAt: string; restricted?: boolean }
 
 const CHANNEL_FALLBACK: ChannelPayload = {
   generatedAt: '2026-09-16T06:06:00Z',
@@ -375,8 +376,7 @@ export default function DashboardPage() {
   // In dev there is no backend, so a range change fails to refetch and useApi
   // keeps the previous payload. Fall back to the local dataset for the active
   // range whenever the live read is not available, so the toggle visibly moves.
-  const tp = (trend.error ? null : trend.data) ?? (import.meta.env.DEV ? TREND[range] : EMPTY_TREND);
-  const money = (sen: number) => tp === EMPTY_TREND ? '—' : rm(sen);
+  const trendRead = (trend.error ? null : trend.data) ?? (import.meta.env.DEV ? TREND[range] : EMPTY_TREND);
 
   const today = useApi<TodayPayload>('/dashboard/today', TODAY_FALLBACK);
   const exc = useApi<ExceptionPayload>('/dashboard/exceptions', EXCEPTION_FALLBACK);
@@ -389,6 +389,16 @@ export default function DashboardPage() {
   const seesOps = level('operations') !== 'none';
   const portfolio = useApi<PortfolioPayload>(seesPortfolio ? '/portfolio/performance' : null, PORTFOLIO_FALLBACK);
   const channels = useApi<ChannelPayload>(seesPortfolio ? '/dashboard/channels' : null, CHANNEL_FALLBACK);
+  // One paint (walk W7-8): the groups below wait until every first read has answered, instead of popping in one by one.
+  // The six reads start together when the menu is clicked (lib/routePrefetch.ts); later reads (a range switch, Retry)
+  // update their own group in place.
+  const answered = firstPaintReady(seesPortfolio ? [kpi, trend, today, exc, portfolio, channels] : [kpi, trend, today, exc]);
+  const [painted, setPainted] = useState(answered);
+  useEffect(() => { if (answered) setPainted(true); }, [answered]);
+  useEffect(() => { const t = setTimeout(() => setPainted(true), FIRST_PAINT_WAIT_MS); return () => clearTimeout(t); }, []);
+  const ready = painted || answered;
+  const tp = ready ? trendRead : EMPTY_TREND;
+  const money = (sen: number) => tp === EMPTY_TREND ? '—' : rm(sen);
   const mayAct = (e: Exception) => {
     switch (e.action.label) {
       case 'Assign cleaner': return works('operations');
@@ -420,9 +430,12 @@ export default function DashboardPage() {
     const b = acc[r.propertyName] ?? (acc[r.propertyName] = { name: buildingName(r.propertyName), sum: 0, n: 0 });
     b.sum += r.occupancy; b.n += 1; return acc;
   }, {})).map(b => ({ name: b.name, occupancy: b.sum / b.n, units: b.n })).sort((a, b) => b.occupancy - a.occupancy);
-  const channelRows = channels.data?.channels ?? [];
+  const channelRows = ready ? channels.data?.channels ?? [] : [];
+  const channelShown = channelCard({ ready, read: channels, restricted: !!channels.data?.restricted, rows: channelRows.length });
 
-  const failure = kpi.error ?? today.error ?? exc.error ?? portfolio.error;
+  // One banner, with one Retry, for every read that failed; a card whose read failed says so in a line, never "none".
+  const failure = failureBanner(seesPortfolio ? [kpi, trend, today, exc, portfolio, channels] : [kpi, trend, today, exc]);
+  const portfolioFailed = !!portfolio.error && !portfolio.data;
   const lastUpdated = kpi.data?.generatedAt ? time(kpi.data.generatedAt) : null;
   // The month is known before any figure arrives (the server reads the same Malaysian date), so the subtitle's
   // "Nov 2026 to date" shows at once and only "Last updated" waits.
@@ -496,12 +509,12 @@ export default function DashboardPage() {
         primary={mayWork(user, 'reservations') ? <Button variant="primary" size="sm" icon={<Icon name="Plus" size="sm" />} onClick={() => go('/reservations/bookings?create=1')}>Create reservation</Button> : undefined}
       />
 
-      {failure && <StaleBanner message={`Showing the last figures we have. ${failure}`} onRetry={() => { kpi.reload(); trend.reload(); today.reload(); exc.reload(); portfolio.reload(); channels.reload(); }} />}
+      {ready && failure && <StaleBanner message={failure} onRetry={() => { kpi.reload(); trend.reload(); today.reload(); exc.reload(); portfolio.reload(); channels.reload(); }} />}
 
       <div className="flex flex-col gap-5">
       {/* KPI row — revenue leads as the one dark statement tile; the rest follow at equal weight. */}
       <div className={cx(KPI_ROW, 'max-md:order-1')}>
-        {kpi.loading && kpis.length === 0
+        {!ready || (kpi.loading && kpis.length === 0)
           // The five tiles that arrive, revenue first as the dark one, so the row does not reflow when they land.
           ? Array.from({ length: 6 }, (_, i) => <TileSkeleton key={i} hero={i === 0} hint={i === 0} className={i === 0 ? KPI_HERO_FLEX : KPI_FLEX} />)
           : kpis.map(k => {
@@ -583,8 +596,10 @@ export default function DashboardPage() {
 
         <Card>
           <CardHeader title="Needs attention" right={seesOps ? <LinkAction onClick={() => go('/operations/today')}>Open operations →</LinkAction> : undefined} />
-          {exc.loading && exceptions.length === 0 ? (
+          {!ready || (exc.loading && exceptions.length === 0) ? (
             <div className="pb-2"><TableSkeleton rows={3} cols={1} /></div>
+          ) : exc.error && !exc.data ? (
+            <p className="m-0 px-5 pb-5 text-meta text-muted-ink">— Could not load.</p>
           ) : exceptions.length === 0 ? (
             <EmptyState bare icon="Check" title="Nothing needs your attention right now." />
           ) : exceptions.map(e => (
@@ -618,13 +633,19 @@ export default function DashboardPage() {
         <div className="[border-top:1px_solid_var(--color-line)]">
          <div className="-ml-px -mt-px grid grid-cols-2 sm:grid-cols-[repeat(auto-fit,minmax(150px,1fr))]">
           {/* The labels are fixed; only the counts wait for the first answer. */}
-          {!today.data && today.loading && Object.entries(TODAY_LABEL).map(([key, label]) => (
+          {(!ready || (!today.data && today.loading)) && Object.entries(TODAY_LABEL).map(([key, label]) => (
             <div key={key} aria-hidden className="flex flex-col items-start gap-3 py-4 sm:py-5 px-4 sm:px-5 [border-left:1px_solid_var(--color-line-soft)] [border-top:1px_solid_var(--color-line-soft)]">
               <Eyebrow>{label}</Eyebrow>
               <span className="skeleton block h-[28px] w-[40px]" />
             </div>
           ))}
-          {(today.data?.rows ?? []).map(r => (
+          {ready && !today.data && today.error && Object.entries(TODAY_LABEL).map(([key, label]) => (
+            <div key={key} className="flex flex-col items-start gap-3 py-4 sm:py-5 px-4 sm:px-5 [border-left:1px_solid_var(--color-line-soft)] [border-top:1px_solid_var(--color-line-soft)]">
+              <Eyebrow>{label}</Eyebrow>
+              <span className="text-headline leading-none font-semibold text-muted-ink" title="Could not load">—</span>
+            </div>
+          ))}
+          {(ready ? today.data?.rows ?? [] : []).map(r => (
             <button key={r.key} type="button" disabled={!seesOps || !TODAY_LINK[r.key]} onClick={() => go(TODAY_LINK[r.key])}
               className="flex flex-col items-start gap-3 py-4 sm:py-5 px-4 sm:px-5 bg-transparent border-0 [border-left:1px_solid_var(--color-line-soft)] [border-top:1px_solid_var(--color-line-soft)] font-sans text-left text-ink cursor-pointer enabled:hover:bg-page disabled:cursor-default">
               <div className="flex items-center gap-2">
@@ -642,6 +663,18 @@ export default function DashboardPage() {
       {seesPortfolio && <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start max-md:order-2">
         <Card>
           <CardHeader title="Where reservations come from" />
+          {channelShown === 'waiting' ? (
+            <div aria-hidden className="px-5 pb-5 flex flex-col gap-4">
+              <div className="skeleton h-[10px] rounded-full" />
+              {[0, 1, 2].map(i => <div key={i} className="skeleton h-[22px] w-full" />)}
+            </div>
+          ) : channelShown === 'failed' ? (
+            <p className="m-0 px-5 pb-5 text-meta text-muted-ink">— Could not load.</p>
+          ) : channelShown === 'restricted' ? (
+            <EmptyState bare icon="Lock" title="Shown to management and finance." body="The money each channel brings in is shown to those who see the finance figures." />
+          ) : channelShown === 'empty' ? (
+            <EmptyState bare icon="CalendarDays" title="No reservations this month yet." />
+          ) : (
           <div className="px-5 pb-5 flex flex-col gap-4">
             <div className="flex h-[10px] rounded-full overflow-hidden" role="img"
               aria-label={channelRows.map(c => `${c.label} ${c.share}%`).join(', ')}>
@@ -663,13 +696,16 @@ export default function DashboardPage() {
               ))}
             </div>
           </div>
+          )}
         </Card>
 
         <Card>
           <CardHeader title="Occupancy by building" right={<LinkAction onClick={() => go('/portfolio')}>Portfolio →</LinkAction>} />
           <div className="px-5 pb-5 flex flex-col gap-[11px]">
-            {buildings.length === 0 && portfolio.loading
+            {!ready || (buildings.length === 0 && portfolio.loading)
               ? Array.from({ length: 4 }, (_, i) => <div key={i} aria-hidden className="flex flex-col gap-[6px]"><div className="skeleton h-[12px] w-[55%]" /><div className="skeleton h-[6px] w-full" /></div>)
+              : portfolioFailed
+              ? <p className="m-0 text-meta text-muted-ink">— Could not load.</p>
               : buildings.length === 0
               ? <EmptyState bare icon="Building2" title="No building figures for this month yet." />
               : buildings.map(b => (
@@ -692,13 +728,14 @@ export default function DashboardPage() {
       {seesPortfolio && <Card className="max-md:order-5">
         <CardHeader
           title="Top units this month"
-          right={<LinkAction onClick={() => go('/portfolio')}>{portfolio.data ? `All ${count(portfolio.data.units)} units →` : 'All units →'}</LinkAction>}
+          right={<LinkAction onClick={() => go('/portfolio')}>{ready && portfolio.data ? `All ${count(portfolio.data.units)} units →` : 'All units →'}</LinkAction>}
         />
         <div className="pt-0 px-5 pb-3 -mt-2 text-meta text-muted-ink min-h-[18px]">
-          {portfolio.data ? `The ${Math.min(TOP_UNITS, allRows.length)} highest by earnings of ${plural(portfolio.data.units, 'listed unit')} in ${plural(portfolio.data.buildings, 'building')}${period ? ` · ${monthLabel(period)} to date` : ''}` : ''}
+          {ready && portfolio.data ? `The ${Math.min(TOP_UNITS, allRows.length)} highest by earnings of ${plural(portfolio.data.units, 'listed unit')} in ${plural(portfolio.data.buildings, 'building')}${period ? ` · ${monthLabel(period)} to date` : ''}` : ''}
         </div>
         <DataTable<PortfolioRow> id="dashboard.topunits" urlPrefix="top." bare noViews noToolbar pageSize={0} maxHeight="none"
-          columns={TOP_COLUMNS} rows={portfolio.data ? rows : null} rowKey={u => u.unitId} noun={['unit', 'units']}
+          columns={TOP_COLUMNS} rows={ready && portfolio.data ? rows : null} rowKey={u => u.unitId} noun={['unit', 'units']}
+          error={ready && portfolioFailed ? 'Retry from the note at the top of the page.' : null}
           onRowClick={u => go(`/properties/units/${encodeURIComponent(u.unitId)}`)}
           empty={{ title: 'No listed units for this month yet.', icon: 'BarChart3' }}
           renderCard={u => (

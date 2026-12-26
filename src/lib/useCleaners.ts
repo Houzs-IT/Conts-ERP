@@ -13,6 +13,8 @@ export interface Cleaner {
   employeeId?: string | null;
   isActive: boolean;
   busy: number;
+  /** Jobs still open from an earlier day (functions/api/housekeeping/cleaners.ts). */
+  overdue?: number;
 }
 
 /** Dev sample roster so the assign picker and roster page render before the API is
