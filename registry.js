@@ -15,31 +15,31 @@
   const estate = [
     { state: 'Kuala Lumpur', buildings: [
       { name: 'Agile Bukit Bintang', code: 'AGILE', area: 'Imbi, 55100 KL', units: [
-        { code: 'AGILE-C1313A', listing: 'Hikari Grove #400M>TRX #500M>Pavilion #105', owner: 'LIANG WOOI KEE', ic: '680606-08-5101', split: '\u2014', model: 'LT', pkg: 'C', grr: '5,000.00', bank: 'PBBB', acct: '4605371109', holder: 'LIANG WOOI KEE & TAN KA CHOO', addr: 'C-13-13A, Lot 1160, Jalan Bukit Bintang, Imbi, 55100 Kuala Lumpur' },
-        { code: 'AGILE-C3713A', listing: 'Japandi Oasis #400M>TRX #500M>Pavilion #55', owner: 'WONG SIEW MING', ic: 'PP: C0820268', split: '75/25', model: 'PS', pkg: 'A', grr: '\u2014', bank: 'BOCM', acct: '1000004019932', holder: 'WONG SIEW MING', addr: 'C-37-13A, Lot 1160, Jalan Bukit Bintang, Imbi, 55100 Kuala Lumpur' },
+        { code: 'AGILE-C1313A', listing: 'Hikari Grove #400M>TRX #500M>Pavilion #105', owner: 'SAMPLE OWNER FOUR', ic: '800101-14-0001', split: '\u2014', model: 'LT', pkg: 'C', grr: '5,000.00', bank: 'PBBB', acct: '9999999001', holder: 'SAMPLE OWNER FOUR & SAMPLE OWNER NINE', addr: 'C-13-13A, Lot 1160, Jalan Bukit Bintang, Imbi, 55100 Kuala Lumpur' },
+        { code: 'AGILE-C3713A', listing: 'Japandi Oasis #400M>TRX #500M>Pavilion #55', owner: 'SAMPLE OWNER THREE', ic: 'PP: A0000001', split: '75/25', model: 'PS', pkg: 'A', grr: '\u2014', bank: 'BOCM', acct: '9999999999002', holder: 'SAMPLE OWNER THREE', addr: 'C-37-13A, Lot 1160, Jalan Bukit Bintang, Imbi, 55100 Kuala Lumpur' },
       ] },
       { name: 'Arte Mont Kiara', code: 'ARTE', area: 'Mont Kiara, 50480 KL', units: [
-        { code: 'ARTE-MK20916', listing: 'Skyview Suite #5 mins to MITEC #121', owner: 'LIANG WOOI KEE', ic: '680606-08-5101', split: '\u2014', model: 'LT', pkg: 'C', grr: '2,600.00', bank: 'PBBB', acct: '4605371109', holder: 'LIANG WOOI KEE & TAN KA CHOO', addr: 'MK2-09-16, Arte Mont Kiara, No. 15 Jalan Sultan Haji Ahmad Shah, 50480 Kuala Lumpur' },
-        { code: 'ARTE-MK20915', listing: 'Daylight Suite #5 mins to MITEC #120', owner: 'CHAN FOONG MEI', ic: '770512-10-5932', split: '80/20', model: 'PS', pkg: 'B', grr: '2,200.00', bank: 'MBBB', acct: '114236289760', holder: 'CHAN FOONG MEI', addr: 'MK2-09-15, Arte Mont Kiara, No. 15 Jalan Sultan Haji Ahmad Shah, 50480 Kuala Lumpur' },
+        { code: 'ARTE-MK20916', listing: 'Skyview Suite #5 mins to MITEC #121', owner: 'SAMPLE OWNER FOUR', ic: '800101-14-0001', split: '\u2014', model: 'LT', pkg: 'C', grr: '2,600.00', bank: 'PBBB', acct: '9999999001', holder: 'SAMPLE OWNER FOUR & SAMPLE OWNER NINE', addr: 'MK2-09-16, Arte Mont Kiara, No. 15 Jalan Sultan Haji Ahmad Shah, 50480 Kuala Lumpur' },
+        { code: 'ARTE-MK20915', listing: 'Daylight Suite #5 mins to MITEC #120', owner: 'SAMPLE OWNER ONE', ic: '800101-14-0002', split: '80/20', model: 'PS', pkg: 'B', grr: '2,200.00', bank: 'MBBB', acct: '999999999003', holder: 'SAMPLE OWNER ONE', addr: 'MK2-09-15, Arte Mont Kiara, No. 15 Jalan Sultan Haji Ahmad Shah, 50480 Kuala Lumpur' },
       ] },
       { name: 'Anggun Residences', code: 'ANGGUN', area: 'Chow Kit, 50300 KL', units: [
-        { code: 'ANGGUN-2010', listing: 'Urban Family Nest #5 min to KLCC #48', owner: 'LI CHUN XUAN', ic: '\u2014', split: '85/15', model: '\u2014', pkg: '\u2014', grr: '\u2014', bank: 'HLBB', acct: '22200004433', holder: 'LI CHUN XUAN', addr: '20-10, No 8, Anggun Residences JSL, Jalan Medan Tuanku, Chow Kit, 50300 Kuala Lumpur' },
+        { code: 'ANGGUN-2010', listing: 'Urban Family Nest #5 min to KLCC #48', owner: 'SAMPLE OWNER FIVE', ic: '\u2014', split: '85/15', model: '\u2014', pkg: '\u2014', grr: '\u2014', bank: 'HLBB', acct: '99999999004', holder: 'SAMPLE OWNER FIVE', addr: '20-10, No 8, Anggun Residences JSL, Jalan Medan Tuanku, Chow Kit, 50300 Kuala Lumpur' },
       ] },
       { name: '8th Stellar Sri Petaling', code: '8TH', area: 'Sri Petaling, 57000 KL', units: [
-        { code: '8TH-A2907', listing: '8th Stellar A29-07', owner: 'CHAN MUN WEI', ic: '921102-14-6614', split: '\u2014', model: '\u2014', pkg: '\u2014', grr: '\u2014', bank: 'OCBC', acct: '7012852977', holder: 'CHAN MUN WEI', addr: 'A-29-07, 1 Jalan Naga Emas, Bandar Baru Sri Petaling, 57000 Kuala Lumpur' },
+        { code: '8TH-A2907', listing: '8th Stellar A29-07', owner: 'SAMPLE OWNER SIX', ic: '800101-14-0003', split: '\u2014', model: '\u2014', pkg: '\u2014', grr: '\u2014', bank: 'OCBC', acct: '9999999005', holder: 'SAMPLE OWNER SIX', addr: 'A-29-07, 1 Jalan Naga Emas, Bandar Baru Sri Petaling, 57000 Kuala Lumpur' },
       ] },
       { name: 'Skyline KLCC', code: 'SKYLINE', area: 'Jalan Yap Kwan Seng, 50450 KL', units: [
-        { code: 'SKYLINE-A1811', listing: 'Skyline A18-11', owner: 'TAN WEI LOON', ic: '850311-14-5521', split: '\u2014', model: 'LT', pkg: 'D', grr: '3,100.00', bank: 'MBBB', acct: '514028771003', holder: 'TAN WEI LOON', addr: 'A-18-11, Skyline KLCC, Jalan Yap Kwan Seng, 50450 Kuala Lumpur' },
-        { code: 'SKYLINE-B3111', listing: 'Skyline B31-11', owner: 'NG SOOK YEE', ic: '900214-08-5432', split: '\u2014', model: 'LT', pkg: 'D', grr: '2,200.00', bank: 'PBBB', acct: '4610338821', holder: 'NG SOOK YEE', addr: 'B-31-11, Skyline KLCC, Jalan Yap Kwan Seng, 50450 Kuala Lumpur' },
-        { code: 'SKYLINE-A3007', listing: 'Skyline A30-07', owner: 'LIANG WOOI KEE', ic: '680606-08-5101', split: '\u2014', model: 'LT', pkg: 'D', grr: '3,100.00', bank: 'PBBB', acct: '4605371109', holder: 'LIANG WOOI KEE & TAN KA CHOO', addr: 'A-30-07, Skyline KLCC, Jalan Yap Kwan Seng, 50450 Kuala Lumpur' },
+        { code: 'SKYLINE-A1811', listing: 'Skyline A18-11', owner: 'SAMPLE OWNER EIGHT', ic: '800101-14-0004', split: '\u2014', model: 'LT', pkg: 'D', grr: '3,100.00', bank: 'MBBB', acct: '999999999006', holder: 'SAMPLE OWNER EIGHT', addr: 'A-18-11, Skyline KLCC, Jalan Yap Kwan Seng, 50450 Kuala Lumpur' },
+        { code: 'SKYLINE-B3111', listing: 'Skyline B31-11', owner: 'SAMPLE OWNER TEN', ic: '800101-14-0005', split: '\u2014', model: 'LT', pkg: 'D', grr: '2,200.00', bank: 'PBBB', acct: '9999999007', holder: 'SAMPLE OWNER TEN', addr: 'B-31-11, Skyline KLCC, Jalan Yap Kwan Seng, 50450 Kuala Lumpur' },
+        { code: 'SKYLINE-A3007', listing: 'Skyline A30-07', owner: 'SAMPLE OWNER FOUR', ic: '800101-14-0001', split: '\u2014', model: 'LT', pkg: 'D', grr: '3,100.00', bank: 'PBBB', acct: '9999999001', holder: 'SAMPLE OWNER FOUR & SAMPLE OWNER NINE', addr: 'A-30-07, Skyline KLCC, Jalan Yap Kwan Seng, 50450 Kuala Lumpur' },
       ] },
     ] },
     { state: 'Selangor', buildings: [
       { name: 'Trion Kuchai', code: 'TRION', area: 'Kuchai Lama, 58200', units: [
-        { code: 'TRION-B3602', listing: 'Trion B36-02', owner: 'LEE KAH MENG', ic: '880922-10-5117', split: '80/20', model: 'PS', pkg: 'B', grr: '\u2014', bank: 'CIMB', acct: '8004412277', holder: 'LEE KAH MENG', addr: 'B-36-02, Trion @ KL, Jalan Kuchai Lama, 58200 Kuala Lumpur' },
+        { code: 'TRION-B3602', listing: 'Trion B36-02', owner: 'SAMPLE OWNER SEVEN', ic: '800101-14-0006', split: '80/20', model: 'PS', pkg: 'B', grr: '\u2014', bank: 'CIMB', acct: '9999999008', holder: 'SAMPLE OWNER SEVEN', addr: 'B-36-02, Trion @ KL, Jalan Kuchai Lama, 58200 Kuala Lumpur' },
       ] },
       { name: 'M Vertica', code: 'M VERTICA', area: 'Cheras, 56100', units: [
-        { code: 'M VERTICA-D1803', listing: 'M Vertica D18-03', owner: 'SITI NORHAYATI', ic: '910405-14-6688', split: '85/15', model: 'PS', pkg: 'A', grr: '\u2014', bank: 'MBBB', acct: '162044887711', holder: 'SITI NORHAYATI', addr: 'D-18-03, M Vertica, Jalan Cheras, 56100 Kuala Lumpur' },
+        { code: 'M VERTICA-D1803', listing: 'M Vertica D18-03', owner: 'SAMPLE OWNER TWO', ic: '800101-14-0007', split: '85/15', model: 'PS', pkg: 'A', grr: '\u2014', bank: 'MBBB', acct: '999999999009', holder: 'SAMPLE OWNER TWO', addr: 'D-18-03, M Vertica, Jalan Cheras, 56100 Kuala Lumpur' },
       ] },
     ] },
   ];
@@ -92,15 +92,15 @@
     MODEL: MODEL,
     PKG: PKG,
     ownerContact: {
-      'LIANG WOOI KEE': { email: 'liangwk@example.com', phone: '+60 12-345 6708' },
-      'WONG SIEW MING': { email: 'wongsm@example.com', phone: '+60 12-345 6711' },
-      'CHAN FOONG MEI': { email: 'chanfm@example.com', phone: '+60 12-345 6712' },
-      'LI CHUN XUAN':   { email: 'lcx@example.com', phone: '+60 12-345 6713' },
-      'CHAN MUN WEI':   { email: 'chanmw@example.com', phone: '+60 12-345 6714' },
-      'TAN WEI LOON':   { email: 'tanwl@example.com', phone: '+60 12-345 6715' },
-      'NG SOOK YEE':    { email: 'ngsy@example.com', phone: '+60 12-345 6716' },
-      'LEE KAH MENG':   { email: 'leekm@example.com', phone: '+60 12-345 6717' },
-      'SITI NORHAYATI': { email: 'siti@example.com', phone: '+60 12-345 6718' },
+      'SAMPLE OWNER FOUR': { email: 'liangwk@example.com', phone: '+60 12-345 6708' },
+      'SAMPLE OWNER THREE': { email: 'wongsm@example.com', phone: '+60 12-345 6711' },
+      'SAMPLE OWNER ONE': { email: 'chanfm@example.com', phone: '+60 12-345 6712' },
+      'SAMPLE OWNER FIVE':   { email: 'lcx@example.com', phone: '+60 12-345 6713' },
+      'SAMPLE OWNER SIX':   { email: 'chanmw@example.com', phone: '+60 12-345 6714' },
+      'SAMPLE OWNER EIGHT':   { email: 'tanwl@example.com', phone: '+60 12-345 6715' },
+      'SAMPLE OWNER TEN':    { email: 'ngsy@example.com', phone: '+60 12-345 6716' },
+      'SAMPLE OWNER SEVEN':   { email: 'leekm@example.com', phone: '+60 12-345 6717' },
+      'SAMPLE OWNER TWO': { email: 'siti@example.com', phone: '+60 12-345 6718' },
     },
     BANKNAME: { PBBB: 'Public Bank', BOCM: 'Bank of China', MBBB: 'Maybank', HLBB: 'Hong Leong', OCBC: 'OCBC', CIMB: 'CIMB' },
     // Units grouped by the workbook's 房东/业主 column.

@@ -609,14 +609,14 @@ class Component extends DCLogic {
     // lucide-react ^0.477.0 — same library as houzs-erp and hookka-erp
     const lucide = n => '--icon:url(./icons/' + n + '.svg)';
 
-    // Shared with The Conts Desktop — see registry.js. LIANG WOOI KEE is the
+    // Shared with The Conts Desktop — see registry.js. SAMPLE OWNER FOUR is the
     // three-unit owner, so the one-to-many case is real data on both products.
     const REG = window.ContsRegistry || {};
     const flatUnits = REG.flatUnits || [];
     const perf = REG.perf || {};
     const readiness = REG.readiness || {};
     const shortUnit = REG.shortUnit || (c => c);
-    const OWNER_NAME = 'LIANG WOOI KEE';
+    const OWNER_NAME = 'SAMPLE OWNER FOUR';
     const myUnits = flatUnits.filter(u => u.owner === OWNER_NAME);
     const ownerMeta = (REG.ownerContact || {})[OWNER_NAME] || { email: '', phone: '' };
     const netOf = u => {

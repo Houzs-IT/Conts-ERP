@@ -23,7 +23,7 @@ interface Payload { data: Driver[]; generatedAt: string }
 const FALLBACK: Payload = {
   generatedAt: '',
   data: [
-    { id: 'd1', driverCode: 'DRV-01', name: 'Rahman bin Ali', phone: '+60122334455', icNumber: '850101-14-5566', vehicle: 'WXY 1234', active: true },
+    { id: 'd1', driverCode: 'DRV-01', name: 'Rahman bin Ali', phone: '+60122334455', icNumber: '800101-14-0021', vehicle: 'WXY 1234', active: true },
     { id: 'd2', driverCode: 'DRV-02', name: 'Lim Chee Kong', phone: '+60127788990', icNumber: '', vehicle: 'VBA 8890', active: true },
     { id: 'd3', driverCode: 'DRV-03', name: 'Suresh a/l Kumar', phone: '+60133445566', icNumber: '', vehicle: '', active: false },
   ],
