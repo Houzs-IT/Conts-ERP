@@ -451,7 +451,7 @@ function Settle({ claims, onOpen }: { claims: Claim[]; onOpen: (soDocNo: string)
                   <div style={{ fontWeight: 600, color: GOOD }}>{rm(c.share.claimableSen)}</div>
                   {(c.row.releasedBp < 10_000 || c.share.paidSen > 0) && (
                     <div style={{ color: MUTED, fontSize: "var(--fs-12, 12px)" }}>
-                      {[c.row.releasedBp < 10_000 ? `${pctText(c.row.releasedBp)} released` : "", c.share.paidSen > 0 ? `${rm(c.share.paidSen)} claimed before` : ""].filter(Boolean).join(" · ")}
+                      {[c.row.releasedBp === 0 ? "Nothing claimable yet: the customer has not paid the first stage" : c.row.releasedBp < 10_000 ? `${pctText(c.row.releasedBp)} claimable so far, as the customer pays` : "", c.share.paidSen > 0 ? `${rm(c.share.paidSen)} claimed before` : ""].filter(Boolean).join(" · ")}
                     </div>
                   )}
                 </td>
@@ -1020,9 +1020,9 @@ function PersonPane({ data, person, onOpen }: { data: CommissionData; person: Pe
   return (
     <>
       <div style={{ display: "flex", gap: "var(--space-4)", flexWrap: "wrap" }}>
-        <Kpi label="Claim now" value={`RM ${rm(person.claimableSen)}`} strong />
-        <Kpi label="Claimed" value={`RM ${rm(person.paidSen)}`} />
-        <Kpi label="Total comm" value={`RM ${rm(person.totalSen)}`} />
+        <Kpi label="Can claim now" value={`RM ${rm(person.claimableSen)}`} strong />
+        <Kpi label="Paid" value={`RM ${rm(person.paidSen)}`} />
+        <Kpi label="Total commission" value={`RM ${rm(person.totalSen)}`} />
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
