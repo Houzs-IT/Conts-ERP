@@ -1,5 +1,29 @@
 # Open items
 
+## Open after 26 Dec 2026 (experience walk batch 2 shipped; waiting on the owner)
+- Staging is missing migration 0544_client_errors (from #2075). Production has it (applied about 21:44 MYT on 26 Dec, by the session that owns it), and every engine deploy since #2078 succeeded. Apply it on staging ("Apply migrations to staging", only=0544) so staging matches production.
+- Owner action: Users and roles > Permissions > Roles > Sales Executive > Supply chain > Sales orders actions > untick "See every salesperson's orders" > Save role. Decision 2 (a salesperson sees their own chain, #2058, #2072) only takes effect after this. Change it on the screen, not by migration, so pushEngineRights runs.
+- Owner or FONG action: HR > Employees > CK 1 (EMP-026) > Reset PIN. #2053 is live; a department save had turned his phone login into an office login.
+- Owner questions (recommendation in brackets):
+  - Sales Executive has "Invoices and payments" at Full since a 4 Dec "Bulk role update". Close it? (yes, unless he opened it on purpose)
+  - A package made by mistake: delete it or switch it off? (switch off)
+  - New staff are counted in payroll before they join. Fix it? (yes, the calculation only)
+  - Names for the two supplier bill kinds (Expense bills / Stock bills).
+  - Dashboard money word (Reservation Income).
+  - Unit report, Unit P&L and statements: same three words, plus one line explaining O1/O2/GRR? (yes)
+  - Rental bills "Accounts payable" -> "Unit expenses"? (yes)
+  - A new quotation on a project that has a salesperson: is it the project's salesperson's or the typer's? (the project's)
+  - Can a cancelled quotation be undone? (no; use Copy as new)
+  - A quotation whose opener's name is shared or has changed is seen only by management until its salesperson is set. OK? (yes)
+  - W1-14: payment instalment line "Includes RM X from VO-..." needs a small server change. Do it? (yes)
+- Accountant (one-page sheet sent 26 Dec):
+  - late confirmation into a closed month (W6-18);
+  - units with no contract (W6-19, W7-20, W7-21; 8 owners with units but no contract, 137 units under a contract in Dec 2026, read-only count);
+  - negative bank balance display (W6-1, W6-17);
+  - display of a bank list that failed to load (W6-6).
+- Design needed: the On-site warehouse shows its code "ONSITE" on screens and PDFs. The label rule is code-first and mirrored with stored sales_location snapshots, so "On-site" needs one rule for screen, paper and old records.
+- Batch 2 refs left out because they need server data: W3-33 (name the stopped production order), W4-7 (item name on a production line), W6-29 (company name on the chart of accounts). Also left out because they are stored names: W6-3 "Untagged bank" and W6-22 group names.
+
 ## Owner decision list, 24 Nov 2026 (45 open questions answered in one go)
 - Kept as is: credit notes knock off an invoice up to what it owes, the rest stays as the customer's credit (same as Houzs); CN- and CSN- stay apart (CRN- is consignment returns); SO payments and invoice receipts stay as Houzs records them; hidden supply chain menus stay hidden; delivery schedule not tied to DOs; quotation and contract defaults; at-risk 14 days; payment-behind norms; no-show and undo rules; Guest documents under Reservations; maintenance defaults; no maintenance due date; field staff keep their own job list (no Today, no IT Support); technicians do not type claim amounts; clean charges at the unit price; statement rounding as printed; guarantee pool as built; long-term owner report rent and O2 only; one owner's report rule; old recurring costs stay; Sept 2026 first generated month (done); finance has no Users and roles (default none).
 - Already as chosen: quotation convert moves the project to Signed; item codes must exist in Products; contract PDF prints the net amount and no longer says submit our quotation; expenses can be deleted.
