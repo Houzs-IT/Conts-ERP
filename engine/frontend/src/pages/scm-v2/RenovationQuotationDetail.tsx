@@ -127,7 +127,7 @@ function QuotationView_({ view }: { view: QuotationView }) {
           <div className="space-y-3">
             <DetailGrid>
               <DetailMain>
-                <Section title="Order info">
+                <Section title="Quotation info">
                   <RenovationOrderInfoCells info={info} project={project.data?.project ?? null} brand={brandName} />
                 </Section>
                 <div className="grid grid-cols-1 items-stretch gap-3 lg:grid-cols-2 [&>section]:h-full">

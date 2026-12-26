@@ -1079,18 +1079,20 @@ export function DeliveryReturnsListV2() {
   const lineTotal = (l: DrGridLine) => senToRinggit(l.line_total_sen, 2);
   const columnValues: Record<string, ReturnColumnValues<DrRow, DrGridLine>> = {
     doc_no: {
+      label: "Doc. No.",
       doc: (r) => r.return_number,
       width: "156px",
       render: (r) => <span className={cn("font-docno text-[12.5px] font-semibold text-ink", cancelledDocNoClass(r.status))}>{r.return_number}</span>,
     },
     doc_date: { doc: (r) => r.return_date || null, width: "108px" },
-    debtor_code: { doc: (r) => r.debtor_code || null, width: "120px", mono: true },
+    debtor_code: { label: "Customer Code", doc: (r) => r.debtor_code || null, width: "120px", mono: true },
     debtor_name: {
+      label: "Customer",
       doc: (r) => r.debtor_name || null,
       width: "200px",
       render: (r) => <span className="text-[13px] font-semibold text-ink">{r.debtor_name || "—"}</span>,
     },
-    agent: { doc: (r) => r.ac_agent ?? null, width: "140px" },
+    agent: { label: "Salesperson", doc: (r) => r.ac_agent ?? null, width: "140px" },
     currency_code: { doc: (r) => r.currency || null, width: "90px" },
     currency_rate: { doc: (r) => returnCurrencyRate(r.currency), width: "90px" },
     inclusive: { doc: () => null, width: "90px" },

@@ -43,7 +43,7 @@ const LINE_MONEY = [
 /* The customer-address block the delivery order and the sales invoice both
    inherit from the sales order. */
 const CUSTOMER_FIELDS: Record<string, string> = {
-  debtorCode: 'Customer code', debtorName: 'Customer', agent: 'Agent',
+  debtorCode: 'Customer code', debtorName: 'Customer', agent: 'Salesperson',
   salesLocation: 'Sales location', ref: 'Ref No.', poDocNo: 'Customer PO no',
   venue: 'Venue', venueId: 'Venue', branding: 'Branding',
   address1: ADDRESS_LINE_1_LABEL, address2: ADDRESS_LINE_2_LABEL,

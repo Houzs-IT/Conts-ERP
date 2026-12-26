@@ -152,7 +152,7 @@ const exportNow = async () => {
 };
 
 /** Where the screen says the owner's word (25 Dec 2026) the file keeps AutoCount's caption; every other column is the same. */
-const FILE_CAPTION: Readonly<Record<string, string>> = { Customer: "Debtor Name", "Customer Delivery Date": "Delivery Date" };
+const FILE_CAPTION: Readonly<Record<string, string>> = { "Doc. No.": "Doc No", Customer: "Debtor Name", "Customer Delivery Date": "Delivery Date" };
 
 /** The grid's header captions, left to right, as the operator sees them. */
 const gridHeader = (): string[] =>

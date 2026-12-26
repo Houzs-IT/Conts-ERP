@@ -1445,7 +1445,7 @@ export function MfgSalesOrdersListV2() {
       render: (r) => <span className="text-[12.5px] text-ink-secondary">{r.project_name || "—"}</span>,
     },
     {
-      key: "project_code", group: "Basic", label: "Project Code", width: "132px", defaultHidden: true, disableSort: true,
+      key: "project_code", group: "Basic", label: "Project ID", width: "132px", defaultHidden: true, disableSort: true,
       getValue: (r) => r.project_code ?? "",
       render: (r) => <span className="font-docno text-[12.5px] text-ink-secondary">{r.project_code || "—"}</span>,
     },
@@ -1484,7 +1484,8 @@ export function MfgSalesOrdersListV2() {
     {
       key: "salesperson",
       group: "Basic",
-      label: SO_LABELS.agent,
+      label: "Salesperson",
+      exportLabel: SO_LABELS.agent,
       width: "148px",
       // Not in the backend sort whitelist — keep getValue for CSV export but
       // disable the header sort so we never send an unsupported sort key.
@@ -1530,7 +1531,8 @@ export function MfgSalesOrdersListV2() {
     {
       key: "branding",
       group: "Basic",
-      label: SO_LABELS.branding,
+      label: "Brand",
+      exportLabel: SO_LABELS.branding,
       width: "112px",
       disableSort: true,
       getValue: (r) => r.ac_branding ?? brandOf(r),

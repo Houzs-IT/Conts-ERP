@@ -1105,7 +1105,7 @@ export function SalesInvoiceDetailV2() {
     },
     {
       key: "disc",
-      label: "Disc",
+      label: "Discount",
       width: "88px",
       align: "right",
       getValue: (l) => l.discount_sen,

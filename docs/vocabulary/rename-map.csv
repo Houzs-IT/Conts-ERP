@@ -635,3 +635,52 @@ Room as recorded (RM),Unit as recorded (RM),Unit,reword,2026-10-11,functions/api
 Room charges,Unit charges,Unit,reword,2026-10-11,functions/_lib/bookingMoney.ts:121
 Room rate (on Airbnb bookings HostPlatform records the payout here),Unit rate (on Airbnb reservations HostPlatform records the payout here),Unit + Reservation,reword,2026-10-11,functions/_lib/bookingMoney.ts:121
 "What the guest paid for the stay: room, fees and the taxes we collect. Tax a booking site keeps is not included.","What the guest paid for the stay: unit, fees and the taxes we collect. Tax a channel keeps is not included.",Unit + Channel,reword,2026-10-11,src/pages/BookingsPage.tsx:302
+Owner Name,Customer,Customer (sales documents),swap,2026-12-26,engine/frontend/src/pages/renovation/QuotationsList.tsx
+Debtor Name,Customer,Customer (sales documents; the AutoCount export caption stays),swap,2026-12-26,engine/frontend/src/pages/scm-v2/DeliveryReturnsListV2.tsx
+Debtor Code,Customer Code,Customer (sales documents; the AutoCount export caption stays),swap,2026-12-26,engine/frontend/src/pages/scm-v2/DeliveryReturnsListV2.tsx
+SI No.,Doc. No.,Document number,swap,2026-12-26,engine/frontend/src/pages/scm-v2/SalesInvoicesListV2.tsx
+Doc No,Doc. No.,Document number (the AutoCount export caption stays),swap,2026-12-26,engine/frontend/src/pages/scm-v2/MfgDeliveryOrdersListV2.tsx; engine/frontend/src/pages/scm-v2/DeliveryReturnsListV2.tsx
+Agent,Salesperson,Salesperson (the AutoCount export caption stays),swap,2026-12-26,engine/frontend/src/pages/scm-v2/MfgSalesOrdersListV2.tsx; engine/frontend/src/pages/scm-v2/DeliveryReturnsListV2.tsx
+Project Code,Project ID,Project ID,swap,2026-12-26,engine/frontend/src/pages/scm-v2/MfgSalesOrdersListV2.tsx
+Letterhead,Brand,Brand (a document's brand),swap,2026-12-26,engine/frontend/src/pages/renovation/DocParts.tsx; engine/frontend/src/pages/renovation/QuotationTemplates.tsx
+Branding (document lists),Brand,"Brand (a document's brand; a product's Branding stays, PR #1981)",swap,2026-12-26,engine/frontend/src/pages/renovation/QuotationsList.tsx; engine/frontend/src/pages/scm-v2/MfgSalesOrdersListV2.tsx
+Payments (renovation order card),Payment schedule,Payment schedule,swap,2026-12-26,engine/frontend/src/vendor/scm/components/PaymentsTable.tsx; engine/frontend/src/pages/scm-v2/SalesOrderDetail.tsx
+VO / Amendment / Amendments,"Variation order(s); VO where space is tight (tabs, columns)",Variation order (VO),swap,2026-12-26,engine/frontend/src/pages/scm-v2/Amendments.tsx; engine/frontend/src/vendor/scm/lib/amendment-queue-rows.ts; engine/frontend/src/pages/scm-v2/amendment-history-section.tsx; engine/frontend/src/components/Sidebar.tsx; engine/frontend/src/mobile/MobileApp.tsx; src/lib/navigation.ts; src/components/GlobalSearch.tsx
+Bound POs,Purchase orders,Purchase order,swap,2026-12-26,engine/frontend/src/pages/scm-v2/AmendmentQuickView.tsx
+Requesting (variation order line),New,Variation order (VO),swap,2026-12-26,engine/frontend/src/pages/scm-v2/so-amendment-diff-card.tsx; engine/frontend/src/mobile/MobileSODetail.tsx
+Order information (on a quotation),Quotation information,Quotation,swap,2026-12-26,engine/frontend/src/pages/projects/renovation/CustomerBlock.tsx; engine/frontend/src/pages/scm-v2/SalesOrderNew.tsx; engine/frontend/src/pages/scm-v2/RenovationQuotationDetail.tsx
+Disc,Discount,Discount (25 Dec standard),swap,2026-12-26,engine/frontend/src/pages/scm-v2/soDetailParts.tsx; engine/frontend/src/pages/scm-v2/SalesInvoiceDetailV2.tsx
+Current {doc no},Latest invoice / Latest delivery order {doc no},(say what it is),reword,2026-12-26,engine/frontend/src/pages/scm-v2/SalesOrderDetail.tsx
+Signed (project step),Sales order,Project stage,swap,2026-12-26,engine/frontend/src/pages/Projects.tsx
+ID Condition,Design status,Project design status,swap,2026-12-26,engine/frontend/src/pages/Projects.tsx
+Project Maintenance / Project maintenance,Project settings,Page title = menu label,swap,2026-12-26,engine/frontend/src/pages/ProjectMaintenance.tsx; engine/frontend/src/pages/projects/renovation
+Service maintenance,Case settings,Page title = menu label,swap,2026-12-26,engine/frontend/src/pages/ServiceMaintenance.tsx
+Upload POD (goods receipt),Upload photo,(say what it is),reword,2026-12-26,engine/frontend/src/pages/projects/renovation
+SLA,Time allowed / deadline,(say what happens),reword,2026-12-26,"engine/frontend/src (service cases, project settings, packages)"
+ASSR No / ASSR (in labels),Case no. / Service case (ASSR stays in the number),Service case,swap,2026-12-26,engine/frontend/src/pages/ServiceCases.tsx
+Deactivate (product),Make inactive,Product status,swap,2026-12-26,engine/frontend/src/pages/scm-v2/Products.tsx
+Product Code / Description (product list),Code / Name,Product,swap,2026-12-26,engine/frontend/src/pages/scm-v2/Products.tsx
+SKU Pricing / SKU Mappings / Bindings / supplier binding,Supplier prices,Supplier prices,swap,2026-12-26,"engine/frontend/src/pages/scm-v2 (supplier page, product drawer)"
+PRODUCT MAINTENANCE COST / binding gap / Cost (anchor),Cost / Supplier price missing / Cost,(say what it is),reword,2026-12-26,engine/frontend/src/pages/scm-v2 (product drawer)
+Regenerate / Re-bind WH / Proceed PO,Recalculate / Reassign warehouse / Make PO,(say what happens),reword,2026-12-26,engine/frontend/src/pages/scm-v2/Mrp.tsx
+{PO}_R1,{PO} revision 1,Revision,reword,2026-12-26,engine/frontend/src/pages/scm-v2 (PO amendment)
+Cancel (the way out beside Cancel PO),Keep PO,Buttons (docs/VOCABULARY.md rule 3),swap,2026-12-26,engine/frontend/src/pages/scm-v2/use-po-cancel-action.ts
+Variant bucket / Post Transfer / posted,Which stock / Move stock / moved,(say what happens),reword,2026-12-26,engine/frontend/src/pages/scm-v2 (stock transfer)
+Unit (unit of measure),UOM,UOM (25 Dec standard),swap,2026-12-26,engine/frontend/src/pages/scm-v2/SkuCompositionPage.tsx
+ONSITE,On-site,Warehouse,swap,2026-12-26,engine/frontend/src (production order quick view)
+the GL,the books,(say what happens),reword,2026-12-26,engine/frontend/src/pages/scm-v2 (payment voucher)
+(CREDIT) / (DEBIT) / (OCR),(remove),(say what happens),reword,2026-12-26,engine/frontend/src/pages/scm-v2 (payment voucher)
+AP invoices / Purchase invoices / bills,Supplier bills (two kinds),Supplier bill,swap,2026-12-26,engine/frontend/src/pages/scm-v2/ApInvoices.tsx; src/lib/navigation.ts
+AP Payment,Payment voucher,Payment voucher,swap,2026-12-26,engine/frontend/src/pages/scm-v2
+APPLY TO PI,Bills to pay,Supplier bill,reword,2026-12-26,engine/frontend/src/pages/scm-v2 (payment voucher)
+Accounting · AP Aging / Accounting · AR Aging,Creditor ageing / Debtor ageing,Page title = menu label,swap,2026-12-26,engine/frontend/src/pages/scm-v2
+All supplier controls / All customer controls,All supplier accounts / All customer accounts,(say what it is),reword,2026-12-26,engine/frontend/src/pages/scm-v2
+CN / DN / SCN (filter chips),Credit note / Debit note / Supplier credit note,(say what it is),swap,2026-12-26,engine/frontend/src/pages/scm-v2/CreditNotes.tsx
+acquirer / Untagged bank,card company / Card money not paid in yet,(say what it is),reword,2026-12-26,engine/frontend/src/pages/scm-v2/DailyBank.tsx
+On the chart's own tree / L1 L2 L3 / BALANCED,"Accounts / Summary, Detail / Total liabilities and equity",(say what it is),reword,2026-12-26,engine/frontend/src/pages/scm-v2 (balance sheet)
+Bind / Not bound / bound (item groups),Set accounts / Not set / set,(say what it is),reword,2026-12-26,engine/frontend/src/pages/scm-v2 (item group accounts)
+Log out,Sign out,Sign in / Sign out,swap,2026-12-26,src/pages/AccountPage.tsx; src/components (account menu)
+Guest paid (reservation drawer),Guest total,Guest total,swap,2026-12-26,src/components/booking/BookingDrawer.tsx
+VOs (search),Variation orders,Variation order (VO),swap,2026-12-26,src/components/GlobalSearch.tsx
+Role / Extra roles (a person),Position,Position,swap,2026-12-26,src/pages (Users and roles)
+Employee No / employee ID,Employee ID,Employee ID,swap,2026-12-26,src/pages (Employees)

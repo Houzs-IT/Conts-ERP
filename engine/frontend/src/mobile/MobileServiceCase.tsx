@@ -1504,7 +1504,7 @@ function CaseDetail({ id, onBack }: { id: number; onBack: () => void }) {
                     { key: "phone", label: "Phone", value: get(c, "phone", "customerPhone", "customer_phone"), type: "text" },
                     { key: "customer_email", label: "Email", value: get(c, "customerEmail", "customer_email"), type: "text" },
                     { key: "location", label: "Location", value: get(c, "location", "customerState", "customer_state"), type: "text" },
-                    { key: "sales_agent", label: "Agent", value: get(c, "salesAgent", "sales_agent", "agent"), type: "text" },
+                    { key: "sales_agent", label: "Salesperson", value: get(c, "salesAgent", "sales_agent", "agent"), type: "text" },
                   ]}
                   onSave={(body) => patchCase(body, "Couldn't save customer")}
                   readView={

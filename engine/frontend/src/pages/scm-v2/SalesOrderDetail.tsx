@@ -326,6 +326,12 @@ const SO_STATUS_LABEL: Record<string, string> = {
 
 const fmtRm = (centi: number, currency = 'MYR'): string => fmtMoneySen(centi, currency);
 
+/* What the order's latest document is, read from its number: the header said "Current TC-SI-2611-008" without saying it
+   is an invoice (experience walk W1-20). */
+const LATEST_DOC_WORD: Readonly<Record<string, string>> = { SI: 'Latest invoice', DO: 'Latest delivery order', CN: 'Latest credit note', DR: 'Latest return' };
+const latestDocWord = (docNo: string): string =>
+  LATEST_DOC_WORD[/(?:^|-)(SI|DO|CN|DR)-/.exec(docNo)?.[1] ?? ''] ?? 'Latest document';
+
 /* Task #99 (UI perf) — Local debounce hook lifted to ../lib/hooks.ts as
    useDebouncedValue so SoLineCard's product picker (Task #102) can reuse
    it without duplicating the implementation. */
@@ -2502,7 +2508,7 @@ export const SalesOrderDetail = () => {
     `SO date ${fmtDate(header.so_date)}`,
     `${lineRows.length} line${lineRows.length === 1 ? '' : 's'}`,
     /* The "Current SO-…" echo only when the order HAS been superseded by a different doc no (owner 2026-07-16). */
-    ...(currentDocNo && currentDocNo !== header.doc_no ? [`Current ${currentDocNo}`] : []),
+    ...(currentDocNo && currentDocNo !== header.doc_no ? [`${latestDocWord(currentDocNo)} ${currentDocNo}`] : []),
     ...(customerRef !== '—' ? [<>Ref <span className="font-mono font-semibold text-ink-secondary">{customerRef}</span></>] : []),
     ...(customerCreditSen > 0 ? [`Customer credit balance: ${fmtSen(customerCreditSen)}`] : []),
   ];
@@ -2530,7 +2536,7 @@ export const SalesOrderDetail = () => {
         meta={headerMeta}
         onBack={() => { void goBack(); }}
         /* mig 0324 — the hold marker sits BESIDE the status, never instead of it. */
-        chips={<><HoldChip onHold={(header as { on_hold?: boolean | null }).on_hold} reason={(header as { hold_reason?: string | null }).hold_reason} /><ProductionOrderChips soDocNo={header.doc_no} />{header.so_kind === 'RENOVATION' && (can('scm.access') || pageAccess('scm.sales.orders') !== 'none') && <ContractQuickLinks docNo={header.doc_no} />}</>}
+        chips={<><HoldChip onHold={(header as { on_hold?: boolean | null }).on_hold} reason={(header as { hold_reason?: string | null }).hold_reason} /><ProductionOrderChips soDocNo={header.doc_no} label="Production order" />{header.so_kind === 'RENOVATION' && (can('scm.access') || pageAccess('scm.sales.orders') !== 'none') && <ContractQuickLinks docNo={header.doc_no} />}</>}
         actions={
           <>
             <Button variant="ghost" icon={<History size={14} />} onClick={() => setHistoryOpen(true)}>History</Button>
@@ -3039,6 +3045,7 @@ export const SalesOrderDetail = () => {
               nextAmountSen={instalments.length > 0
                 ? (paid) => nextInstalmentSen(instalments, Math.max(paid - waitingRecordedSen, instalmentsQ.data?.receivedSen ?? 0))
                 : undefined}
+              title={instalmentsQ.data ? 'Payment schedule' : undefined}
               aboveRows={<>
                 {canEditInstalments && (isEditingInstalments
                   ? <SoInstalmentsEdit docNo={header.doc_no} view={instalmentsQ.data} totalSen={instalmentsQ.data.revisedContractSen}

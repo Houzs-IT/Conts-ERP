@@ -199,7 +199,7 @@ const buildColumns = (canFinance: boolean): GridColumn<SoDetailListingRow>[] => 
       searchValue: (r) => r.debtor_name ?? '',
     },
     /* 4 */ {
-      key: 'agent', label: 'Agent', width: 110, sortable: true, groupable: true,
+      key: 'agent', label: 'Salesperson', width: 110, sortable: true, groupable: true,
       accessor: (r) => r.agent ?? '—',
       searchValue: (r) => r.agent ?? '',
       groupValue: (r) => r.agent ?? '(none)',
