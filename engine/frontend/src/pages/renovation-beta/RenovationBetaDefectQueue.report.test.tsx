@@ -1,6 +1,7 @@
 /* Experience walk W2-25 / W2-44: site staff who opened Projects > Defects from the menu had no way to report a problem;
    defects started only inside a project's Defects tab. The queue now has "+ Report a problem": it asks which project,
    then opens that project's Defects tab with its report form open (?report=1). */
+import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -36,7 +37,7 @@ window.matchMedia = ((query: string) => ({
   matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined,
 })) as unknown as typeof window.matchMedia;
 
-function Where(): JSX.Element {
+function Where(): ReactElement {
   const loc = useLocation();
   return <p>At {loc.pathname}{loc.search}</p>;
 }
