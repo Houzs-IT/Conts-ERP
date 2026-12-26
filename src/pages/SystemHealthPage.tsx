@@ -10,14 +10,14 @@ import { DataTable, type Column } from '../components/DataTable';
 import { cx } from '../lib/design-tokens';
 import { BUILD_ID } from '../lib/buildId';
 import { StatRow, StatTile, Segmented } from '../components/Metric';
-import { SLOW_MS, VERY_SLOW_MS, fmtMs, healthBand, needsAttention } from '../lib/healthBand';
+import { SLOW_MS, VERY_SLOW_MS, fmtMs, healthBand, needsAttention, notSetUp, notSetUpLine } from '../lib/healthBand';
 
 // System Health, laid out like the Hookka /admin/health page so the two can be moved between systems:
 // a status banner, a grid of stat cards fed by one live payload, then the audit feed with its range and
 // "sensitive only" switches. The audit feed is also the system's audit trail: a row opens to its before/after. `db`, `r2` and `counts` are the shared core; `checks` are this system's own.
 
 type Status = 'ok' | 'warning' | 'critical' | 'off';
-interface Check { key: string; label: string; value: string; status: Status; summary: string; detail?: string; link?: { label: string; path: string } }
+interface Check { key: string; label: string; value: string; status: Status; summary: string; detail?: string; link?: { label: string; path: string }; notSetUp?: boolean }
 interface LivePayload {
   ok: boolean; time: string;
   db: { ok: boolean; latency_ms: number; error?: string };
@@ -135,8 +135,9 @@ export default function SystemHealthPage() {
 
   const rows = feed.data?.data ?? [];
   const open = rows.find(r => r.id === openRow) ?? null;
-  // The same checks the band names (src/lib/healthBand.ts).
+  // The same checks the band names (src/lib/healthBand.ts); integrations never set up have their own neutral line.
   const attention = d ? needsAttention(d.checks) : [];
+  const unset = d ? notSetUp(d.checks) : [];
 
   return (
     <>
@@ -145,6 +146,9 @@ export default function SystemHealthPage() {
         actions={<Button size="sm" variant="secondary" icon={<Icon name="RefreshCw" size="sm" />} loading={live.loading && !!d} onClick={() => { reloadLive(); reloadFeed(); }}>Refresh</Button>} />
 
       <HealthBanner tone={banner.tone} label={banner.label} detail={banner.detail} />
+      {d && unset.length > 0 && (
+        <p className="m-0 text-meta text-muted-ink" title={unset.map(c => `${c.label}: ${c.detail ?? c.summary}`).join('\n')}>{notSetUpLine(d.checks)}</p>
+      )}
 
       {live.loading && !d && <div className={panel}><TableSkeleton rows={4} cols={4} /></div>}
 

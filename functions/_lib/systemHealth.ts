@@ -13,8 +13,10 @@ export const SENSITIVE_SQL = `(action LIKE 'user.%' OR action LIKE 'account.%' O
 export const RANGES: Record<string, number> = { '24h': 1, '7d': 7, '30d': 30, '90d': 90 };
 
 export type Status = 'ok' | 'warning' | 'critical' | 'off';
-/** One stat card: `value` is the large figure, `summary` the line under it. */
-export interface Check { key: string; label: string; value: string; status: Status; summary: string; detail?: string; link?: { label: string; path: string } }
+/** One stat card: `value` is the large figure, `summary` the line under it. `notSetUp`: switched off because its keys or
+ *  connection were never set up, which is not a fault (Channex stays off on purpose until the cutover): the page lists it
+ *  on its own neutral line, never in the band or under What needs attention. */
+export interface Check { key: string; label: string; value: string; status: Status; summary: string; detail?: string; link?: { label: string; path: string }; notSetUp?: true }
 
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -132,7 +134,7 @@ export async function measureHealth(env: Env, origin: string) {
       FROM notification_log WHERE channel = 'email'`, ago(7 * DAY), ago(7 * DAY));
     const week = `${s?.sent ?? 0} sent in 7 days`;
     // The bell counts these failures and links here, so they are named even when the key is missing.
-    if (!configured) return { value: 'Missing', status: 'off', summary: `Mail key not set${(s?.failed ?? 0) > 0 ? ` · ${s!.failed} failed in 7 days` : ''}`, detail: 'Owner statements, invitations and password resets cannot be emailed until a mail key is added.' };
+    if (!configured) return { value: 'Missing', status: 'off', notSetUp: true, summary: `Mail key not set${(s?.failed ?? 0) > 0 ? ` · ${s!.failed} failed in 7 days` : ''}`, detail: 'Owner statements, invitations and password resets cannot be emailed until a mail key is added.' };
     // A send-only key may not list domains: Resend answers that one 401 restricted_api_key, which still proves the key.
     const key = await askWithKey('https://api.resend.com/domains', { authorization: `Bearer ${(env as { MAIL_API_KEY?: string }).MAIL_API_KEY}` });
     if (key.answer === 'refused' && key.name !== 'restricted_api_key') return { value: 'Refused', status: 'critical', summary: `Mail key refused (${key.status})`, detail: 'Resend no longer accepts the mail key, so owner statements, invitations, password resets and these alerts are not emailed. Replace MAIL_API_KEY in Cloudflare.' };
@@ -146,7 +148,7 @@ export async function measureHealth(env: Env, origin: string) {
   const integrations = { label: 'Open Integrations', path: '/system/integrations' };
 
   const channex = guarded('channex', 'Channex', async () => {
-    if (!hooks) return { value: '—', status: 'off', summary: 'Not connected', detail: 'Prices are not sent to Airbnb, Booking.com and Agoda, and their reservations do not arrive here.' };
+    if (!hooks) return { value: '—', status: 'off', notSetUp: true, summary: 'Not connected', detail: 'Prices are not sent to Airbnb, Booking.com and Agoda, and their reservations do not arrive here.' };
     if (!hooks.r?.ok) return { value: 'Down', status: 'critical', summary: hooks.r ? `Refused (${hooks.r.status})` : 'Unreachable', detail: 'Prices, open dates and reservations are not moving until this clears.', link: integrations };
     const units = await one<{ linked: number; total: number }>(env, 'SELECT count(*) FILTER (WHERE channex_property_id IS NOT NULL)::int AS linked, count(*)::int AS total FROM units');
     return { value: `${hooks.ms} ms`, status: 'ok', summary: `${units?.linked ?? 0} of ${plural(units?.total ?? 0, 'unit')} linked`, link: integrations };
@@ -184,7 +186,7 @@ export async function measureHealth(env: Env, origin: string) {
 
   const whatsapp = guarded('whatsapp', 'WhatsApp', async () => {
     const { WHATSAPP_TOKEN: token, WHATSAPP_PHONE_ID: phoneId } = env as { WHATSAPP_TOKEN?: string; WHATSAPP_PHONE_ID?: string };
-    if (!token || !phoneId) return { value: '—', status: 'off', summary: 'Not set up', detail: 'WhatsApp messages to direct guests wait to send until the WhatsApp Business keys are added.', link: integrations };
+    if (!token || !phoneId) return { value: '—', status: 'off', notSetUp: true, summary: 'Not set up', detail: 'WhatsApp messages to direct guests wait to send until the WhatsApp Business keys are added.', link: integrations };
     const key = await askWithKey(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}?fields=display_phone_number`, { authorization: `Bearer ${token}` });
     if (key.answer === 'refused') return { value: 'Refused', status: 'critical', summary: `Key refused by Meta (${key.status})`, detail: 'WhatsApp messages to guests are not going out. Replace WHATSAPP_TOKEN (or check WHATSAPP_PHONE_ID) in Cloudflare.', link: integrations };
     if (key.answer === 'unknown') return { value: '—', status: 'warning', summary: key.status ? `Meta answered ${key.status}` : 'Meta could not be reached', detail: 'Checked again in a few minutes.' };
@@ -192,7 +194,7 @@ export async function measureHealth(env: Env, origin: string) {
   });
 
   const hostplatform = guarded('hostplatform', 'HostPlatform', async () => {
-    if (!hostplatformConfigured(env)) return { value: '—', status: 'off', summary: 'Not set up', detail: 'Reservations are not pulled from HostPlatform until its keys are added.', link: integrations };
+    if (!hostplatformConfigured(env)) return { value: '—', status: 'off', notSetUp: true, summary: 'Not set up', detail: 'Reservations are not pulled from HostPlatform until its keys are added.', link: integrations };
     const r = await hostplatformProperties(env).catch(() => null);
     if (r?.ok) return { value: 'Working', status: 'ok', summary: `Key accepted · ${plural(r.body!.length, 'building')}` };
     if (r && keyAnswer(r.status) === 'refused') return { value: 'Refused', status: 'critical', summary: `Key refused (${r.status})`, detail: 'Reservations are not being pulled from HostPlatform. Replace HOSTPLATFORM_ACCESS_TOKEN in Cloudflare.', link: integrations };

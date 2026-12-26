@@ -14,7 +14,7 @@ const usersList = (await import('../../functions/api/users/index.ts')).onRequest
 const permissions = (await import('../../functions/api/users/access.ts')).onRequestGet;
 const { measureHealth } = await import('../../functions/_lib/systemHealth.ts');
 const { ACCOUNT_STATE, accountState } = await import('./accountState.ts');
-const { healthBand, needsAttention } = await import('./healthBand.ts');
+const { healthBand, needsAttention, notSetUpLine } = await import('./healthBand.ts');
 
 const { PGlite } = await import('@electric-sql/pglite');
 const db = new PGlite();
@@ -93,24 +93,41 @@ test('Channel status says Not connected while Channex is not connected, like the
   assert.notEqual(card('channels').value, 'All up');
 });
 
-test('the band names every check the list below shows (W8-28)', async () => {
+test('the band names every check the list below shows; integrations never set up are on their own neutral line (W8-28)', async () => {
   // The walk's screen: four integrations not set up and background jobs stalled.
-  const off = (key, label) => ({ key, label, value: '—', status: 'off', summary: 'Not set up', detail: `${label} is not set up.` });
+  const off = (key, label) => ({ key, label, value: '—', status: 'off', notSetUp: true, summary: 'Not set up', detail: `${label} is not set up.` });
   const checks = [off('email', 'Email'), off('channex', 'Channex'), off('whatsapp', 'WhatsApp'), off('hostplatform', 'HostPlatform'),
     { key: 'jobs', label: 'Background jobs', value: 'Stalled', status: 'warning', summary: '2 jobs past due', detail: 'Done by a scheduled worker.' },
     { key: 'bookings', label: 'Live updates', value: '—', status: 'off', summary: 'Needs Channex' },
+    // Off for a moment, with an explanation, but neither a fault nor unset: in neither list, only on its own tile.
+    { key: 'channels', label: 'Channel status', value: '—', status: 'off', summary: "Channex's status page could not be read", detail: 'This does not mean a channel is down.' },
     { key: 'problems', label: 'Problems 24h', value: '0', status: 'ok', summary: '0 in 7 days' }];
   const d = { db: { ok: true, latency_ms: 120 }, r2: { bound: true, ok: true, latency_ms: 40 }, counts: { users_active: 4 }, checks };
-  const listed = needsAttention(checks).map(c => c.label);
-  assert.deepEqual(listed, ['Email', 'Channex', 'WhatsApp', 'HostPlatform', 'Background jobs']);
+  assert.deepEqual(needsAttention(checks).map(c => c.label), ['Background jobs']);
+  assert.equal(notSetUpLine(checks), 'Not set up: Email, Channex, WhatsApp, HostPlatform');
   const band = healthBand(d);
   assert.equal(band.tone, 'amber');
-  assert.equal(band.label, 'Needs attention: Email, Channex, WhatsApp, HostPlatform, Background jobs');
-  // A check not working leads, and the rest of the list is still named.
+  assert.equal(band.label, 'Needs attention: Background jobs');
+  // Production today: Channex (off on purpose until the cutover) and WhatsApp not set up, nothing wrong: green.
+  const quiet = [off('channex', 'Channex'), off('whatsapp', 'WhatsApp'), { key: 'email', label: 'Email', value: 'Set', status: 'ok', summary: '12 sent in 7 days' }];
+  assert.deepEqual(healthBand({ ...d, checks: quiet }), { tone: 'green', label: 'All systems normal', detail: band.detail });
+  assert.equal(notSetUpLine(quiet), 'Not set up: Channex, WhatsApp');
+  assert.deepEqual(needsAttention(quiet), []);
+  // A check not working leads, and the rest of the list is still named; what is not set up never is.
   const red = healthBand({ ...d, checks: [...checks, { key: 'queue', label: 'Waiting to send', value: '3', status: 'critical', summary: 'Not sent', detail: 'Send again.' }] });
   assert.equal(red.tone, 'red');
-  assert.equal(red.label, 'Waiting to send not working · needs attention: Email, Channex, WhatsApp, HostPlatform, Background jobs');
+  assert.equal(red.label, 'Waiting to send not working · needs attention: Background jobs');
   // A warning with no detail is listed too, with its summary, so the band never names a check the list leaves out.
   assert.deepEqual(needsAttention([{ key: 'problems', label: 'Problems 24h', status: 'warning', summary: '3 in 7 days' }]).map(c => c.label), ['Problems 24h']);
   assert.equal(healthBand({ ...d, checks: [] }).label, 'All systems normal');
+  assert.equal(notSetUpLine([]), null);
+});
+
+test('measured on a system with no keys, the four integrations are not set up and the band stays green (W8-28)', async () => {
+  const health = await measureHealth(env, 'https://erp.zztest.invalid');
+  assert.deepEqual(health.checks.filter(c => c.notSetUp).map(c => c.key), ['email', 'channex', 'whatsapp', 'hostplatform']);
+  assert.equal(notSetUpLine(health.checks), 'Not set up: Email, Channex, WhatsApp, HostPlatform');
+  assert.deepEqual(needsAttention(health.checks), []);
+  assert.equal(healthBand(health).tone, 'green');
+  assert.equal(healthBand(health).label, 'All systems normal');
 });

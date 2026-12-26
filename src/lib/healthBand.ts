@@ -1,9 +1,11 @@
 import { count } from './format';
 
 /** System health's band at the top and its "What needs attention" list read one rule, so the band names what the list
- *  shows (walk W8-28: the band named only Background jobs while five items sat in the list). */
+ *  shows (walk W8-28: the band named only Background jobs while five items sat in the list). An integration that was never
+ *  set up is not a fault (Channex stays off on purpose until the cutover, owner's reviewer 26 Dec 2026): it is named on its
+ *  own neutral line, so the band stays green when nothing is actually wrong. */
 export type CheckStatus = 'ok' | 'warning' | 'critical' | 'off';
-export interface HealthCheck { key: string; label: string; status: CheckStatus; summary: string; detail?: string }
+export interface HealthCheck { key: string; label: string; status: CheckStatus; summary: string; detail?: string; notSetUp?: boolean }
 export interface HealthLive {
   db: { ok: boolean; latency_ms: number; error?: string };
   r2: { bound: boolean; ok: boolean; latency_ms: number };
@@ -16,13 +18,21 @@ export type BandTone = 'green' | 'amber' | 'red';
 export const SLOW_MS = 2500, VERY_SLOW_MS = 6000;
 export const fmtMs = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`);
 
-/** What needs attention: every check not working or asking for a look, and every one switched off or not set up that
- *  says what that stops. */
+/** What needs attention: every check not working or asking for a look. */
 export const needsAttention = <C extends HealthCheck>(checks: readonly C[]): C[] =>
-  checks.filter(c => c.status === 'critical' || c.status === 'warning' || (c.status === 'off' && !!c.detail));
+  checks.filter(c => c.status === 'critical' || c.status === 'warning');
 
-/** The band: red for what is not working, amber for anything else in the list, green when the list is empty. It names
- *  every check the list holds. */
+/** The integrations never set up (Email, Channex, WhatsApp, HostPlatform when their keys are missing). */
+export const notSetUp = <C extends HealthCheck>(checks: readonly C[]): C[] => checks.filter(c => !!c.notSetUp);
+
+/** "Not set up: Channex, WhatsApp", or null when everything is set up. */
+export function notSetUpLine(checks: readonly HealthCheck[]): string | null {
+  const names = notSetUp(checks).map(c => c.label);
+  return names.length ? `Not set up: ${names.join(', ')}` : null;
+}
+
+/** The band: red for what is not working, amber for anything else that needs attention, green when nothing does. It
+ *  names every check the What needs attention list holds, and none that is only not set up. */
 export function healthBand(d: HealthLive): { tone: BandTone; label: string; detail: string } {
   const detail = `DB ${fmtMs(d.db.latency_ms)} · Storage ${d.r2.bound ? fmtMs(d.r2.latency_ms) : '—'} · ${count(d.counts.users_active)} active users`;
   if (!d.db.ok) return { tone: 'red', label: 'Database unreachable', detail: d.db.error || detail };
