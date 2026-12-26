@@ -27,9 +27,20 @@ describe("Beta board: payment label", () => {
   });
   test("the second payment is in once recorded, and stays out of the paid count until finance confirms it", () => {
     const recorded = { ...inst(2, "billed"), waitingSen: 1000 };
-    expect(paymentLabel(ok(inst(1, "paid"), recorded, inst(3, "not_billed")))).toMatchObject({ label: "1 of 3 paid", paid: 1, secondPayment: "recorded" });
+    expect(paymentLabel(ok(inst(1, "paid"), recorded, inst(3, "not_billed")))).toMatchObject({ label: "2nd payment awaiting finance", paid: 1, secondPayment: "recorded" });
     expect(paymentLabel(ok(inst(1, "paid"), inst(2, "paid"), inst(3, "not_billed")))).toMatchObject({ paid: 2, secondPayment: "received" });
     expect(paymentLabel(ok(inst(1, "paid"), inst(2, "billed")))).not.toHaveProperty("secondPayment");
+  });
+  test("a payment recorded and waiting for finance is named, as the project page names it (walk W2-15)", () => {
+    /* RN-2611-913: the 1st payment, RM 240.00, recorded on the order and not confirmed; the 2nd billed. The list read
+       "Pending 2nd payment" while the page read "1st payment - Pending confirmation, finance to confirm". */
+    const first = { ...inst(1, "billed"), amountSen: 24_000, stageCode: "design", waitingSen: 24_000 };
+    const second = { ...inst(2, "billed"), amountSen: 60_000 };
+    expect(paymentLabel(ok(first, second, inst(3, "not_billed"), inst(4, "not_billed")))).toMatchObject({ label: "1st payment awaiting finance", paid: 0 });
+    /* Part of the design payment recorded: finance is still the one to act, as the page says. */
+    expect(paymentLabel(ok({ ...first, waitingSen: 10_000 }, second))).toMatchObject({ label: "1st payment awaiting finance" });
+    /* Short by under RM 1: the step moves on, so the next payment is the one named. */
+    expect(paymentLabel(ok({ ...inst(1, "billed"), paidSen: 950 }, inst(2, "billed")))).toMatchObject({ label: "Pending 2nd payment" });
   });
   test("all paid reads Fully paid", () => {
     expect(paymentLabel(ok(inst(1, "paid"), inst(2, "paid")))).toMatchObject({ state: "ok", label: "Fully paid" });
