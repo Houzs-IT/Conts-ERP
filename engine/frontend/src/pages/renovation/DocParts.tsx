@@ -7,7 +7,7 @@ import { docTotals, instalmentPreview, parseMeasureMilli } from '../../vendor/sh
 import type { BrandProfile, DocHeader, DocSection, Instalment, TermTemplate } from '../../lib/renovation/api';
 import { PRINT_FORMAT_LIST, PRINT_FORMATS, type PrintFormat } from '../../lib/renovation/print-formats';
 import { BAND_COLOURS } from './DocEditor';
-import { Card, Field, inputCls, MoneyInput, PercentInput, pctLabel, rm } from './shared';
+import { Card, Field, fmtDate, inputCls, MoneyInput, PercentInput, pctLabel, rm } from './shared';
 import { cn } from '../../lib/utils';
 
 export function totalsOfSections(sections: DocSection[], docDiscountSen: number) {
@@ -23,9 +23,12 @@ export function totalsOfSections(sections: DocSection[], docDiscountSen: number)
   })), docDiscountSen);
 }
 
-export function HeaderForm({ header, onChange, disabled, brands, brandId, onBrand, hideCustomer, priceLocked, partyElsewhere, discountAsLine }: {
+export function HeaderForm({ header, onChange, disabled, brands, brandId, onBrand, hideCustomer, priceLocked, partyElsewhere, discountAsLine, quotation }: {
   header: DocHeader; onChange: (p: Partial<DocHeader>) => void; disabled?: boolean; brands: BrandProfile[]; brandId: number | null;
   onBrand?: (id: number | null) => void; hideCustomer?: boolean; priceLocked?: boolean;
+  /** A quotation: it has a Valid until, and its Last amended is the day it was last saved (the server sets it), so that
+   *  box is not typed (experience walk W1-9: both rows showed "Not set" with no way to fill them). */
+  quotation?: boolean;
   /** The customer, building and unit are edited in the quotation's Customer and property card (mig 0116). */
   partyElsewhere?: boolean;
   /** The quotation editor types the total discount as a Discount line, so it has no field of its own here. */
@@ -40,7 +43,10 @@ export function HeaderForm({ header, onChange, disabled, brands, brandId, onBran
       {!hideCustomer && !partyElsewhere && <Field label="Unit No."><input className={inputCls} disabled={disabled} value={header.unitNo} onChange={set('unitNo')} placeholder="B31-09" /></Field>}
       {!hideCustomer && <Field label="Prepared by"><input className={inputCls} disabled={disabled} value={header.preparedBy} onChange={set('preparedBy')} /></Field>}
       {!hideCustomer && <Field label="Date"><input type="date" className={inputCls} disabled={disabled} value={header.docDate ?? '' /* eslint-disable-line @typescript-eslint/no-unnecessary-condition -- doc_date from the server may be null on a fresh draft */} onChange={set('docDate')} /></Field>}
-      {!hideCustomer && <Field label="Last amended"><input type="date" className={inputCls} disabled={disabled} value={header.lastAmended ?? ''} onChange={(e) => onChange({ lastAmended: e.target.value || null })} /></Field>}
+      {!hideCustomer && quotation && <Field label="Valid until"><input type="date" className={inputCls} disabled={disabled} value={header.validUntil ?? ''} onChange={(e) => onChange({ validUntil: e.target.value || null })} /></Field>}
+      {!hideCustomer && (quotation
+        ? <Field label="Last amended" hint="Filled in each time the quotation is saved"><input className={inputCls} readOnly disabled value={header.lastAmended ? fmtDate(header.lastAmended) : 'Not set'} /></Field>
+        : <Field label="Last amended"><input type="date" className={inputCls} disabled={disabled} value={header.lastAmended ?? ''} onChange={(e) => onChange({ lastAmended: e.target.value || null })} /></Field>)}
       {onBrand && (
         <Field label="Letterhead">
           <select className={inputCls} disabled={disabled} value={brandId ?? ''} onChange={(e) => onBrand(e.target.value ? Number(e.target.value) : null)}>

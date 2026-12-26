@@ -113,6 +113,12 @@ export function mergeHeader(base: Partial<RevisionHeader>, patch: DocHeaderInput
   return h;
 }
 
+/** The header a save of a draft revision writes: the edit, and Last amended set to the day of the save (experience walk
+    W1-9: it stayed "Not set" after two edits; only a new revision set it). */
+export function headerForSave(current: Partial<RevisionHeader>, patch: DocHeaderInput | undefined, today: string): RevisionHeader {
+  return { ...mergeHeader(current, patch), lastAmended: today };
+}
+
 /** Instalments copied from a customer payment-term template, or the default: the brand's own first, then the one for every brand. */
 export async function instalmentsFromTerms(db: RenoDb, companyId: number, termTemplateId: string | null, brandId: number | null = null): Promise<{ templateId: string | null; rows: NormInstalment[] }> {
   const tpl = termTemplateId
@@ -278,7 +284,7 @@ export async function saveRevision(
   const revId = await revisionId(db, id, q.currentRev);
   const current = await readRevision(db, revId);
   if (current.frozenAt) throw refuse(409, 'revision_frozen', 'This revision is frozen.');
-  const header = mergeHeader(current.header, body.header);
+  const header = headerForSave(current.header, body.header, todayKl());
   await writeRevisionHeader(db, revId, header);
   if (body.header?.brandId !== undefined) await db.q(`update scm.reno_quotations set brand_id = $2 where id = $1`, [id, body.header.brandId]);
   /* A draft can still move to another project, or link one for the first time (owner, 23 Nov 2026). */

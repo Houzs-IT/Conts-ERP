@@ -120,7 +120,7 @@ function QuotationView_({ view }: { view: QuotationView }) {
             <DetailGrid>
               <DetailMain>
                 <Section title="Order info">
-                  <RenovationOrderInfoCells info={info} project={project.data?.project ?? null} payment={null} brand={brandName} />
+                  <RenovationOrderInfoCells info={info} project={project.data?.project ?? null} brand={brandName} />
                 </Section>
                 <div className="grid grid-cols-1 items-stretch gap-3 lg:grid-cols-2 [&>section]:h-full">
                   <Section title="Customer">

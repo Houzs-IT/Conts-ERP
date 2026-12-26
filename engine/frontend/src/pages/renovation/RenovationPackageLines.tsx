@@ -37,6 +37,15 @@ export async function linesOfKit(id: string): Promise<PackageLine[]> {
 
 const priced = (l: DocLine) => l.kind === 'ITEM' || l.kind === 'CHILD';
 
+/** A measured line's size as the quotation shows it, "7 SQFT"; null for a counted line. Its qty is the one piece
+    (the decimal-qty rule), so the size is what the package must show (experience walk W1-15: "7 SQFT" read "Qty 1"). */
+export const measuredSize = (l: Pick<DocLine, 'measure' | 'measureUom'>): string | null =>
+  l.measure ? `${Number(l.measure)} ${l.measureUom ?? ''}`.trim() : null;
+
+/** The line at today's SKU price: by its size when measured, else by its qty. */
+export const lineAmountSen = (l: Pick<PackageLine, 'skuPriceSen' | 'qty' | 'measure'>): number =>
+  Math.round((l.skuPriceSen ?? 0) * (l.measure ? Number(l.measure) : l.qty));
+
 /** A product line still waiting for its product ("+ Line" pressed, nothing picked yet). */
 export const isBlankLine = (l: DocLine): boolean => priced(l) && !l.itemCode && !l.description.trim();
 
@@ -181,7 +190,7 @@ export function PackageLinesTable({ sections, onChange, disabled, showAreas, sho
     <span onPointerDown={(e) => { e.preventDefault(); setDrag(ref); }} style={{ touchAction: 'none' }}
       className="inline-flex cursor-grab select-none p-0.5 text-ink-muted active:cursor-grabbing" title="Drag to move" aria-hidden="true"><GripVertical size={15} /></span>
   );
-  const total = sections.reduce((t, s) => t + s.lines.reduce((u, l) => u + (priced(l) ? (l.skuPriceSen ?? 0) * l.qty : 0), 0), 0);
+  const total = sections.reduce((t, s) => t + s.lines.reduce((u, l) => u + (priced(l) ? lineAmountSen(l) : 0), 0), 0);
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[760px] text-left text-[12.5px]">
@@ -229,10 +238,12 @@ export function PackageLinesTable({ sections, onChange, disabled, showAreas, sho
                     <span className={cn(l.kind === 'CHILD' && 'pl-3')}>{l.description || l.skuName || (isBlankLine(l) ? <span className="text-ink-muted">Pick a product or kit</span> : null)}</span>
                     {l.skuActive === false && <span className="ml-1 text-[11px] text-err">not in SKU Master</span>}
                   </td>
-                  <td className="text-right">{priced(l) && <NumberInput aria-label="Qty" sign="unsigned" decimal={false} disabled={disabled} className={dayCell}
-                    value={l.qty} onValueChange={(n) => { if (n != null && n >= 1) setLine(a, i, { qty: n }); }} />}</td>
+                  <td className="text-right">{priced(l) && (measuredSize(l)
+                    ? <span className="whitespace-nowrap tabular-nums" title="A measured line is one piece of this size, as on the quotation">{measuredSize(l)}</span>
+                    : <NumberInput aria-label="Qty" sign="unsigned" decimal={false} disabled={disabled} className={dayCell}
+                      value={l.qty} onValueChange={(n) => { if (n != null && n >= 1) setLine(a, i, { qty: n }); }} />)}</td>
                   <td className="text-right tabular-nums text-ink-muted">{priced(l) ? rm(l.skuPriceSen ?? null) : ''}</td>
-                  <td className="text-right tabular-nums">{priced(l) ? rm((l.skuPriceSen ?? 0) * l.qty) : ''}</td>
+                  <td className="text-right tabular-nums">{priced(l) ? rm(lineAmountSen(l)) : ''}</td>
                   {showSla && <td className="text-right">{priced(l) && <DaysInput label="Order after days" disabled={disabled} value={l.processingAfterDays} onChange={(v) => setLine(a, i, { processingAfterDays: v })} />}</td>}
                   {showSla && <td className="text-right">{priced(l) && <DaysInput label="Deliver after days" disabled={disabled} value={l.deliveryAfterDays} onChange={(v) => setLine(a, i, { deliveryAfterDays: v })} />}</td>}
                   <td className="pr-2 text-right">
