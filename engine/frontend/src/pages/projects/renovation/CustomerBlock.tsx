@@ -22,6 +22,7 @@ import { cn } from "../../../lib/utils";
 import { PhoneInput } from "../../../vendor/scm/components/PhoneInput";
 import { StatePicker } from "../../../vendor/scm/components/StatePicker";
 import { SearchableSelect } from "../../../vendor/scm/components/SearchableSelect";
+import { NotOnList } from "../../../vendor/scm/components/NotOnList";
 import { useLocalities, countryForState } from "../../../vendor/scm/lib/localities-queries";
 import { useAddressCascade, pickState, pickCity, cityPlaceholder } from "../../../vendor/scm/lib/address-cascade";
 import { useStateWarehouseMappings } from "../../../vendor/scm/lib/state-warehouse-queries";
@@ -345,7 +346,7 @@ export function CustomerBlock({
           <div className={cn(miss("City") && "rounded-md ring-2 ring-err/30")}>
             <SearchableSelect className={input} value={value.city} disabled={off("city") || loc.isLoading} ariaLabel="City"
               placeholder={loc.isLoading ? "Loading..." : cityPlaceholder(value.state)}
-              options={cities.map((c) => ({ value: c, label: c }))}
+              options={cities.map((c) => ({ value: c, label: c }))} noMatch={(typed) => <NotOnList kind="city" typed={typed} />}
               onChange={(c) => onChange({ ...value, ...pickCity(rows, triple, c), postcode: value.postcode })} />
           </div>
         </Cell>
