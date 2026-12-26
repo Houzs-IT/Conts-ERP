@@ -80,7 +80,7 @@ export async function loadCustomerMoney(sb: Db, companyId: number, range: { from
     const elsewhere = await chunkIn<Row>(missing.map((p) => p.paymentId), (batch, from, to) =>
       sb.from('acc_official_receipts').select('id, payment_source, payment_id').eq('company_id', companyId).in('payment_id', batch).order('id').range(from, to));
     if (elsewhere.error) return { ok: false, reason: `receipts: ${elsewhere.error.message}` };
-    const has = new Set((elsewhere.data ?? []).map((x) => `${x.payment_source}:${x.payment_id}`));
+    const has = new Set(elsewhere.data.map((x) => `${x.payment_source}:${x.payment_id}`));
     missing = missing.filter((p) => !has.has(`${p.source}:${p.paymentId}`));
   }
 
@@ -94,7 +94,7 @@ export async function loadCustomerMoney(sb: Db, companyId: number, range: { from
     const inv = await chunkIn<Row>(invoiceNos, (batch, from, to) =>
       sb.from('sales_invoices').select('id, invoice_number, so_doc_no').eq('company_id', companyId).in('invoice_number', batch).order('id').range(from, to));
     if (inv.error) return { ok: false, reason: `invoices: ${inv.error.message}` };
-    for (const x of inv.data ?? []) invoiceByNo.set(String(x.invoice_number), { id: String(x.id), so: x.so_doc_no ? String(x.so_doc_no) : null });
+    for (const x of inv.data) invoiceByNo.set(String(x.invoice_number), { id: String(x.id), so: x.so_doc_no ? String(x.so_doc_no) : null });
   }
   const opens = (source: string, docNo: string | null): { soDocNo: string | null; invoiceId: string | null } => {
     if (!docNo) return { soDocNo: null, invoiceId: null };
@@ -160,8 +160,8 @@ export async function unconfirmedCustomerMoney(sb: Db, companyId: number, asOf: 
     if (orders.error) return { ok: false, reason: `orders: ${orders.error.message}` };
     if (invoices.error) return { ok: false, reason: `invoices: ${invoices.error.message}` };
     const code = (debtor: unknown, customer?: unknown): string | null => String(debtor ?? '').trim() || String(customer ?? '').trim() || null;
-    for (const o of orders.data ?? []) partyOf.set(`SOPAY:${o.doc_no}`, code(o.debtor_code, o.customer_id));
-    for (const i of invoices.data ?? []) partyOf.set(`SIPAY:${i.invoice_number}`, code(i.debtor_code));
+    for (const o of orders.data) partyOf.set(`SOPAY:${o.doc_no}`, code(o.debtor_code, o.customer_id));
+    for (const i of invoices.data) partyOf.set(`SIPAY:${i.invoice_number}`, code(i.debtor_code));
     drafts = drafts.filter((x) => {
       const party = partyOf.get(`${x.payment_source === 'SIPAY' ? 'SIPAY' : 'SOPAY'}:${x.doc_no}`);
       return party != null && wanted.has(party);
