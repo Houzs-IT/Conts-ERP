@@ -4,7 +4,8 @@ import { todayMyt, MYT_DATE } from '../../_lib/ops';
 import { loadInputs, computeMonthsWithYearToDate, computeMonth, statementSettings, hasActivity, letByMonth, type Query } from '../../_lib/ownerStatement';
 import { contractTypes } from '../../_lib/contractTypes';
 import { unitCode } from '../../_lib/ownerReport';
-import { asTrading, isTraded, reportGroupOf, nonRentalUnits, tenantRent, secondListings } from '../../_lib/unitReport';
+import { asTrading, baseBelowZero, isTraded, reportGroupOf, nonRentalUnits, tenantRent, secondListings } from '../../_lib/unitReport';
+import { finalCarry, withCarry } from '../../_lib/carryOver';
 import { monthEndExclusive } from '../../_lib/revenue';
 import { companyLateFor } from '../../_lib/ownerLocks';
 import { taskCleanersReady } from '../../_lib/taskCleaners';
@@ -31,8 +32,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const q: Query = (sql, ...args) => all(env, sql, ...args);
   const settings = await statementSettings(q);
   const inputs = await loadInputs(q, `${year}-01-01`, monthEndExclusive(`${year}-12`));
-  const [computed, types, nonRental, rentOf] = await Promise.all([
-    computeMonthsWithYearToDate(q, inputs, months, settings), contractTypes(env), nonRentalUnits(env), tenantRent(env, months),
+  const [computed, types, nonRental, rentOf, finals] = await Promise.all([
+    computeMonthsWithYearToDate(q, inputs, months, settings), contractTypes(env), nonRentalUnits(env), tenantRent(env, months), finalCarry(q, months[0], months[11]),
   ]);
   // Long term and rent to rent are read as the company's trading against the owner's fixed rent, as on Monthly.
   const tradedUnits = inputs.units.filter(u => months.some(month => (computed.get(month) ?? []).some(m => m.unitId === u.id && isTraded(m.terms.model))));
@@ -44,6 +45,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const unitOf = new Map(inputs.units.map(u => [u.id, u]));
   // A unit's second listing (A-47-12 (2)) is the same unit: its months go into its main listing's (src/lib/listingFold.ts).
   const parentOf = await secondListings(env, inputs.units);
+  // No unit is paid less than nothing: what one is short is moved on in O2, as on Monthly.
+  for (const month of months) computed.set(month, withCarry(month, computed.get(month) ?? [], { units: inputs.units, mainOf: parentOf, finals }));
 
   // Cleans finished on our units, in Malaysian time, that a cleaner did: the pay screen's own set and price rule.
   const cost = new Map<string, number>();
@@ -92,6 +95,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         // A long-term let's owner base is the rent its statement pays (by the tenancy's days, as locked), a managed unit's the
         // rent less the owner's costs and our fee; a master lease's, the fixed rent.
         ltGrr: none ? 0 : letByMonth(m.terms) ? m.payoutBeforeAdjustments : !share ? f.fixedRent : f.terms.model === 'management_guarantee' ? f.guarantee : 0,
+        ...baseBelowZero(month, m),
         o2: m.adjustmentsTotal, nights: m.managed ? 0 : f.nights, days: m.managed ? 0 : f.days, cleanerCost: cost.get(`${m.unitId}|${month}`) ?? 0, late: lateHere,
       });
     }

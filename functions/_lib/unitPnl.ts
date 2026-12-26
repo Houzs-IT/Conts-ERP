@@ -9,6 +9,7 @@ import { DEDUCTION_WORDS } from './unitCosts';
 import { hasCleanPrices } from './cleaningPrices';
 import { cleaningMoney, maintenanceMoney } from './jobProfit';
 import { companyLateFor } from './ownerLocks';
+import { unitWithCarry } from './carryOver';
 
 export type Item = { label: string; amount: number };
 export type PnlRow = { label: string; amount: number; type: string; items?: Item[] };
@@ -55,8 +56,9 @@ export async function unitMonthPnl(env: Env, q: Query, unitId: string, month: st
     // The company's share of late changes to an earlier, locked month that counts this month (part 2b, choice A).
     companyLateFor(env, [unitId], month, month),
   ]);
-  const m = computeMonth(month, await withYearToDate(q, inputs, month, settings), settings, 'dated').find(x => x.unitId === unitId) ?? null;
-  if (!m) return {};
+  const own = computeMonth(month, await withYearToDate(q, inputs, month, settings), settings, 'dated').find(x => x.unitId === unitId) ?? null;
+  if (!own) return {};
+  const m = await unitWithCarry(env, q, own, inputs.units.find(u => u.id === unitId)!, settings);
   const channelOf = new Map(inputs.stays.map(st => [st.id, st.channel]));
 
   const grossItems = (lines: typeof m.lines): Item[] => lines.filter(l => l.type === 'gross').map(l => {
@@ -87,7 +89,7 @@ export async function unitMonthPnl(env: Env, q: Query, unitId: string, month: st
       ...(m.topUp ? [{ label: 'Minimum Guarantee Top-up', amount: m.topUp, type: 'adjustment' }] : []),
     ];
   // The owner's credits and charges come off after the split, as on every statement already sent.
-  if (m.adjustmentsTotal) pnl.push({ label: m.adjustmentsTotal < 0 ? 'Owner Adjustments (charges), after the split' : 'Owner Adjustments (credits), after the split', amount: m.adjustmentsTotal, type: 'adjustment', items: ownerAdjustments });
+  if (ownerAdjustments.length) pnl.push({ label: m.adjustmentsTotal < 0 ? 'Owner Adjustments (charges), after the split' : 'Owner Adjustments (credits), after the split', amount: m.adjustmentsTotal, type: 'adjustment', items: ownerAdjustments });
   pnl.push({ label: 'Net Payout to Owner', amount: m.netPayout, type: 'net' });
 
   if (!example) return { pnl };

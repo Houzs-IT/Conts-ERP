@@ -14,8 +14,9 @@ export interface YearlyRow {
   late?: number;
   /** What The Conts paid cleaners for the cleans finished on the unit that month. */
   cleanerCost: number;
-  /** A row standing for one unit's two listings: the owner base the statement pays for the two together
-   *  (listingFold.ts foldedOwnerBase). Absent: the higher of the owner's share and the minimum (PS), or the rent (LT). */
+  /** The owner base the statement pays when it is not the rule's own: two listings as one unit (listingFold.ts
+   *  foldedOwnerBase), or from November 2026 a share below zero with no minimum (functions/_lib/unitReport.ts
+   *  baseBelowZero). Absent: the higher of the owner's share and the minimum (PS), or the rent (LT). */
   ownerBaseSen?: number;
 }
 

@@ -11,6 +11,9 @@
 //     statement keeps its payout and a corrected contract posts the difference to the next open month, once; it is a
 //     power given one by one.
 //   - The Overall owner report: each unit's steps, locks and agent %, and each owner's final state (by whom, paid or not).
+//   - Nothing is final below zero, from November 2026 (chew, 21 Dec 2026; src/lib/carryOver.ts): what a unit is short comes
+//     off the owner's other units, and the rest is one charge on the next open month, which follows when the month is made
+//     final again.
 // Needs a fresh local database (see harness.mjs) and DB_URL pointing at it, e.g.
 //   DB_URL=postgres://pos_app:local@127.0.0.1:55442/postgres API_BASE=http://localhost:8788 node scripts/api-checks/owner-close-final.mjs
 import postgres from 'postgres';
@@ -32,12 +35,13 @@ const accessCache = () => new Promise(res => setTimeout(res, 11_000));
 // no contract (the default fee), no misc charge. A local rerun starts from a clean slate.
 const OWNER = 'ocf-owner', PROP = 'ocf-prop', U1 = 'ocf-u1', U2 = 'ocf-u2';
 const dropAll = async () => {
-  for (const o of ['ocf-owner2']) {
+  for (const o of ['ocf-owner2', 'ocf-owner3']) {
     await db(`DELETE FROM payouts WHERE owner_id = $1`, o);
     await db(`DELETE FROM statement_lines WHERE statement_id IN (SELECT id FROM owner_statements WHERE owner_id = $1)`, o);
     await db(`DELETE FROM statement_units WHERE statement_id IN (SELECT id FROM owner_statements WHERE owner_id = $1)`, o);
     await db(`DELETE FROM owner_statements WHERE owner_id = $1`, o);
-    for (const table of ['owner_report_locks', 'expenses', 'company_late_changes']) await db(`DELETE FROM ${table} WHERE unit_id IN (SELECT id FROM units WHERE owner_id = $1)`, o);
+    await db(`DELETE FROM owner_adjustments WHERE owner_id = $1`, o);
+    for (const table of ['owner_report_locks', 'expenses', 'company_late_changes', 'reservations']) await db(`DELETE FROM ${table} WHERE unit_id IN (SELECT id FROM units WHERE owner_id = $1)`, o);
     await db(`DELETE FROM units WHERE owner_id = $1`, o);
     await db(`DELETE FROM owners WHERE id = $1`, o);
   }
@@ -47,7 +51,7 @@ const dropAll = async () => {
   await db(`DELETE FROM statement_units WHERE statement_id IN (SELECT id FROM owner_statements WHERE owner_id = $1)`, OWNER);
   await db(`DELETE FROM owner_statements WHERE owner_id = $1`, OWNER);
   await db(`DELETE FROM owner_adjustments WHERE owner_id = $1`, OWNER);
-  for (const table of ['company_late_changes', 'owner_report_locks', 'expenses']) await db(`DELETE FROM ${table} WHERE unit_id IN (${ofOwner})`, OWNER);
+  for (const table of ['company_late_changes', 'owner_report_locks', 'expenses', 'reservations']) await db(`DELETE FROM ${table} WHERE unit_id IN (${ofOwner})`, OWNER);
   await db(`UPDATE units SET contract_id = NULL WHERE owner_id = $1`, OWNER);
   await db(`DELETE FROM owner_contracts WHERE owner_id = $1`, OWNER);
   await db(`DELETE FROM units WHERE owner_id = $1`, OWNER);
@@ -62,10 +66,14 @@ await db(`UPDATE owners SET bank_name = 'Check Bank', bank_account_last4 = '4321
 await db(`INSERT INTO properties (id, name, address_line, city, state, created_at, updated_at) VALUES ($1, 'Final Court', 'Check', 'Check', 'Check', $2, $2)`, PROP, now);
 await db(`INSERT INTO units (id, property_id, owner_id, unit_number, base_rate, misc_charges, created_at, updated_at)
   VALUES ($1, $3, $4, 'F-01', 0, 0, $5, $5), ($2, $3, $4, 'F-02', 0, 0, $5, $5)`, U1, U2, PROP, OWNER, now);
-// U1 has an October and a September cost (so it is on every step of both months); U2 has nothing yet.
+// U1 has an October and a September cost (so it is on every step of both months), and an October stay, so there is something
+// to pay out; U2 has nothing yet.
 await db(`INSERT INTO expenses (id, unit_id, category, description, amount, currency, incurred_on, charge_to, created_at)
   VALUES ('ocf-c-oct', $1, 'other', 'Check: October cost', 12000, 'MYR', '2026-10-10', 'owner', $2),
          ('ocf-c-sep', $1, 'other', 'Check: September cost', 5000, 'MYR', '2026-09-12', 'owner', $2)`, U1, now);
+const stay = (id, unit, from, to, gross) => db(`INSERT INTO reservations (id, unit_id, channel, external_ref, state, check_in, check_out, gross_booking_value, channel_fee, collected_revenue, created_at, updated_at)
+  VALUES ($1, $2, 'direct', $1, 'confirmed', $3, $4, $5, 0, $5, $6, $6)`, id, unit, from, to, gross, now);
+await stay('ocf-r-oct', U1, '2026-10-05', '2026-10-08', 90000);
 
 const lock = (stage, unitIds, role) => call('POST', '/api/owner-close/lock', { month: OCT, stage, unitIds }, role);
 const generate = month => call('POST', '/api/statements/generate', { period: month, ownerIds: [OWNER] });
@@ -281,6 +289,107 @@ r = await call('GET', `/api/portfolio/owner-report?month=${SEP}`);
 check('a month before the locks has no Final column to fill', r.status === 200 && r.json?.lockFrom === '2026-10', r.text.slice(0, 200));
 await db(`UPDATE units SET contract_id = NULL WHERE id = $1`, U1);
 await db(`DELETE FROM owner_contracts WHERE id = 'ocf-contract2'`);
+
+// ── Nothing final below zero ──
+// An owner with two units on the default fee, so the owner has the rest of the income and of the costs. In November N-01 has
+// a cost of RM 40.00, an owner charge of RM 50.00 and no income; N-02 has nothing yet. N-01 has a stay in December.
+{
+  const O = 'ocf-owner3', N1 = 'ocf-n1', N2 = 'ocf-n2', NOV = '2026-11', DEC = '2026-12', JAN = '2027-01';
+  const own = sen => Math.round(sen * (100 - fee) / 100), COST = own(4000);
+  await db(`INSERT INTO owners (id, display_name, email, bank_name, bank_account_last4, created_at, updated_at) VALUES ($1, 'Short Month Owner', 'short-month@example.invalid', 'Check Bank', '4321', $2, $2)`, O, now);
+  await db(`INSERT INTO units (id, property_id, owner_id, unit_number, base_rate, misc_charges, created_at, updated_at) VALUES ($1, $3, $4, 'N-01', 0, 0, $5, $5), ($2, $3, $4, 'N-02', 0, 0, $5, $5)`, N1, N2, PROP, O, now);
+  await db(`INSERT INTO expenses (id, unit_id, category, description, amount, currency, incurred_on, charge_to, created_at) VALUES ('ocf-n-c', $1, 'other', 'Check: a short month', 4000, 'MYR', '2026-11-10', 'owner', $2)`, N1, now);
+  await stay('ocf-n-r1', N1, '2026-12-05', '2026-12-07', 20000);
+  const charge = async (id, amount) => db(`INSERT INTO owner_adjustments (id, owner_id, unit_id, kind, amount, description, occurred_on, reference, state, source, created_at, updated_at)
+    VALUES ($1, $2, $3, 'charge', $4, 'Check: owner charge', '2026-11-12', NULL, 'open', 'manual', $5, $5)`, id, O, N1, -amount, now);
+  await charge('ocf-n-a1', 5000);
+
+  const step = (what, stages, unitIds) => Promise.all(stages.map(stage => call('POST', `/api/owner-close/${what}`, { month: NOV, stage, unitIds })));
+  const st = async month => (await db(`SELECT id, state, net_payout FROM owner_statements WHERE owner_id = $1 AND period_start = $2`, O, `${month}-01`))[0];
+  const make = month => call('POST', '/api/statements/generate', { period: month, ownerIds: [O] });
+  const final = async month => { await make(month); return call('POST', '/api/statements/finalise', { statementIds: [(await st(month)).id] }); };
+  const open = async () => call('POST', '/api/statements/unlock-final', { statementId: (await st(NOV)).id, reason: 'Check' });
+  const moved = async month => (await db(`SELECT unit_id, amount, description FROM statement_lines WHERE statement_id = $1 AND category IN ('carried', 'other_unit') ORDER BY unit_id, amount`, (await st(month)).id)).map(l => [l.unit_id, Number(l.amount), l.description].join());
+  const written = async () => (await db(`SELECT unit_id, amount, substr(occurred_on, 1, 7) AS month, state FROM owner_adjustments WHERE owner_id = $1 AND reference = $2 ORDER BY occurred_on, amount`, O, `carry:${NOV}:${N1}`)).map(a => [a.unit_id, Number(a.amount), a.month, a.state].join());
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const reportOf = async month => { const rows = (await call('GET', `/api/portfolio/owner-report?month=${month}`)).json?.rows ?? []; return id => rows.find(x => x.unitId === id); };
+
+  await make(NOV);
+  let s = await st(NOV);
+  check('a month that cannot take its cost and its charge pays nothing, and says the rest goes on', s?.net_payout === 0 && same(await moved(NOV), [[N1, COST + 5000, 'Balance carried to the next month'].join()]), JSON.stringify([s, await moved(NOV)]));
+  check('… and a draft writes nothing on the next month', (await written()).length === 0, JSON.stringify(await written()));
+  let row = (await reportOf(NOV))(N1);
+  const o2Labels = x => x?.items?.o2?.map(i => i.label);
+  check("the Unit report pays the same: the owner's part of the cost, the charge, and what goes on", row?.ownerBaseSen === -COST && row.o2 === COST && same(o2Labels(row), ['Check: owner charge', 'Balance carried to the next month']), JSON.stringify([row?.ownerBaseSen, row?.o2, row?.items?.o2]));
+
+  const [owner, contract] = await Promise.all([call('GET', `/api/owners?id=${O}&month=${NOV}`), call('GET', `/api/units/${N1}/contract?month=${NOV}`)]);
+  const ofOwner = owner.json?.data?.[0]?.units?.find(x => x.unitId === N1);
+  check("the owner's page and the Contract tab pay nothing too", ofOwner?.net === 0 && ofOwner.figures?.adjustments === COST && contract.json?.example?.netPayout === 0 && contract.json.example.adjustments === COST, JSON.stringify([ofOwner, contract.json?.example]));
+  r = await call('POST', `/api/statements/${s.id}/adjust`, { label: 'Check', amount: -100 });
+  check('an adjustment typed on the statement cannot take it below zero', r.status === 422 && /More than this statement pays/.test(r.text) && (await st(NOV)).net_payout === 0, r.text);
+
+  await step('lock', SIX, [N1]);
+  r = await final(NOV);
+  s = await st(NOV);
+  check('it is made final, though O2 is locked', r.json?.finalised === 1 && s.state === 'finalised' && s.net_payout === 0, r.text);
+  check('… and the rest is one charge on December, which the statement names', same(await written(), [[N1, -(COST + 5000), DEC, 'open'].join()]) && same(await moved(NOV), [[N1, COST + 5000, 'Balance carried to December 2026'].join()]), JSON.stringify([await written(), await moved(NOV)]));
+  row = (await reportOf(NOV))(N1);
+  const fin = await call('GET', `/api/units/financials?unitId=${N1}&month=${NOV}`), net = fin.json?.pnl?.find(x => x.type === 'net');
+  const year = (await call('GET', '/api/finance/yearly-report?year=2026')).json?.rows?.find(x => x.unitId === N1 && x.month === NOV);
+  check('the Unit report, the unit page and the year read it as the statement has it', row?.ownerBaseSen + row?.o2 === 0 && same(o2Labels(row), ['Check: owner charge', 'Balance carried to December 2026']) && net?.amount === 0 && year?.ownerBaseSen + year?.o2 === 0,
+    JSON.stringify([row?.ownerBaseSen, row?.o2, o2Labels(row), net, year?.ownerBaseSen, year?.o2]));
+
+  await make(DEC);
+  const decNet = own(20000) - COST - 5000;
+  check('December deducts it', (await st(DEC))?.net_payout === decNet && (await reportOf(DEC))(N1)?.o2 === -(COST + 5000), JSON.stringify(await st(DEC)));
+  const listed = async month => ((await call('GET', `/api/finance/deductions?month=${month}`)).json?.data ?? []).filter(x => x.ownerId === O && x.type === 'o2').map(x => [x.amount, x.remarks, x.status].join()).sort();
+  check('Deductions lists both sides of it', same(await listed(NOV), [[-5000, 'Check: owner charge', 'final'].join(), [COST + 5000, 'Balance carried to December 2026', 'final'].join()]) && same(await listed(DEC), [[-(COST + 5000), 'Balance carried from November 2026', 'open'].join()]),
+    JSON.stringify([await listed(NOV), await listed(DEC)]));
+  const [{ id: carriedId }] = await db(`SELECT id FROM owner_adjustments WHERE owner_id = $1 AND reference LIKE 'carry:%'`, O);
+  r = await call('DELETE', `/api/owners/${O}/adjustments/${carriedId}`);
+  check('it cannot be removed', r.status === 409 && r.json?.error?.code === 'CARRIED', r.text);
+
+  // Sent, there is nothing to pay out.
+  r = await call('POST', '/api/statements/send', { statementIds: [(await st(NOV)).id] });
+  check('a statement with nothing to pay is sent without a payout', r.json?.sent === 1 && (await db(`SELECT 1 FROM payouts WHERE owner_id = $1`, O)).length === 0, r.text);
+
+  // Opened again without the charge: what is left is what December deducts, once.
+  await open();
+  check('Unlock final leaves December as it is', same(await written(), [[N1, -(COST + 5000), DEC, 'open'].join()]), JSON.stringify(await written()));
+  await step('unlock', ['o2'], [N1]);
+  await db(`DELETE FROM owner_adjustments WHERE id = 'ocf-n-a1'`);
+  await step('lock', ['o2'], [N1]);
+  r = await final(NOV);
+  check('made final again with less to deduct, December has the smaller amount only', r.json?.finalised === 1 && same(await written(), [[N1, -COST, DEC, 'open'].join()]), `${r.text} ${JSON.stringify(await written())}`);
+  await open();
+  r = await final(NOV);
+  check('… and made final again with nothing changed, the same one', r.json?.finalised === 1 && same(await written(), [[N1, -COST, DEC, 'open'].join()]), `${r.text} ${JSON.stringify(await written())}`);
+
+  // December's O2 is locked with it (December cannot be locked through the route until it ends), and November gets a charge.
+  const [kept] = await db(`SELECT id, owner_id, unit_id, kind, amount, description, occurred_on, reference, state FROM owner_adjustments WHERE owner_id = $1 AND reference LIKE 'carry:%'`, O);
+  await db(`INSERT INTO owner_report_locks (id, month, unit_id, stage, frozen, locked_by, locked_by_name, locked_at) VALUES ('ocf-n-o2', $1, $2, 'o2', $3::text::jsonb, 'check', 'Check', $4)`, DEC, N1, JSON.stringify({ adjustments: [kept] }), now);
+  await open();
+  await step('unlock', ['o2'], [N1]);
+  await charge('ocf-n-a2', 1500);
+  await step('lock', ['o2'], [N1]);
+  r = await final(NOV);
+  check("with December's O2 locked, only what is more goes on, to January", r.json?.finalised === 1 && same(await written(), [[N1, -COST, DEC, 'open'].join(), [N1, -1500, JAN, 'open'].join()]) && same(await moved(NOV), [[N1, COST + 1500, 'Balance carried to January 2027'].join()]),
+    `${r.text} ${JSON.stringify([await written(), await moved(NOV)])}`);
+
+  // N-02 earned enough: it bears what N-01 is short, so nothing goes on. December, locked, still deducts its part, which
+  // January gives back.
+  await stay('ocf-n-r2', N2, '2026-11-05', '2026-11-07', 40000);
+  await open();
+  await step('lock', SIX, [N2]);
+  r = await final(NOV);
+  s = await st(NOV);
+  const short = COST + 1500;
+  check("another unit of the owner pays what one is short", r.json?.finalised === 1 && s.net_payout === own(40000) - short
+    && same(await moved(NOV), [[N1, short, 'Deducted from Final Court N-02 instead'].join(), [N2, -short, 'Deducted for Final Court N-01'].join()]), `${r.text} ${JSON.stringify([s, await moved(NOV)])}`);
+  check('… and what December has already deducted comes back in January', same(await written(), [[N1, -COST, DEC, 'open'].join(), [N1, COST, JAN, 'open'].join()]), JSON.stringify(await written()));
+  const at = await reportOf(NOV);
+  check('… on the Unit report too: nothing for one, the rest for the other', at(N1)?.ownerBaseSen + at(N1)?.o2 === 0 && at(N2)?.o2 === -short, JSON.stringify([at(N1)?.ownerBaseSen, at(N1)?.o2, at(N2)?.o2]));
+}
 
 // ── Races (review I3, I4): Postgres only. PGlite runs one transaction at a time, so nothing can overlap there. ──
 const pgReal = !/emscripten|emcc/i.test(String((await db('SELECT version() AS v'))[0]?.v ?? ''));

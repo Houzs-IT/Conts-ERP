@@ -2,7 +2,9 @@
  *  same income (owner, 19 Nov 2026). */
 import { type Env, all, one } from './db';
 import { hasColumn } from './auth';
-import { unitForMonth, termsFor, loadUnits, classifyCost, costLabel, type Line, type UnitRow, type UnitMonth, type StayMoved } from './ownerStatement';
+import {
+  unitForMonth, termsFor, loadUnits, classifyCost, computeMonth, costLabel, letByMonth, type Line, type UnitRow, type UnitMonth, type StayMoved,
+} from './ownerStatement';
 import { type RevenueModel, isTenancy } from './revenueModel';
 import { codeOf } from './unitPurpose';
 import { contractTypes, type ContractTypeRow } from './contractTypes';
@@ -10,6 +12,8 @@ import { monthEndExclusive } from './revenue';
 import { CHANNEL_LABEL } from './hostplatformImport';
 import { unitCode } from './ownerReport';
 import { ITEM_KEYS, type ItemKey, type ItemMoved, type ReportGroup, type ReportItem, type ReportItems } from '../../src/lib/ownerOverall';
+import { CARRY_FROM, isO2Line } from '../../src/lib/carryOver';
+import { isSourceReference } from '../../src/lib/statementTerms';
 
 /** A type is grouped by its income model; one whose owner is paid a fixed amount is in the MANAGE group. GRR is no
  *  longer a contract type (contractTypes.ts NO_GRR), so it has no group of its own. */
@@ -27,6 +31,23 @@ export const asTrading = (u: UnitRow): UnitRow => ({
   revenue_model: isTraded(u.revenue_model) ? 'grr' : u.revenue_model,
   history: u.history?.map(h => (isTraded(h.revenue_model) ? { ...h, revenue_model: 'grr' } : h)),
 });
+/** Whether the owner is paid a rent, not a share of the income. */
+export const isRented = (model: string | null | undefined): boolean => model === 'grr' || isTraded(model);
+
+/** The rent of each unit we rent to let on (RTR), from the month its contract begins, as the Unit report reads it
+ *  (ownerReportMonth.ts): it is on no owner statement, so the books and what a statement carries on add it. By unit id. */
+export function leaseRents(units: readonly UnitRow[], month: string): Map<string, number> {
+  const leased = units.filter(u => { const t = termsFor(unitForMonth(u, month), 0); return t.model === 'master_lease' && (!t.activeFrom || t.activeFrom.slice(0, 7) <= month); });
+  return new Map(computeMonth(month, { units: leased.map(asTrading), stays: [], costs: [], adjustments: [] }, { defaultFeePct: 0, miscMonthly: 0 }, 'dated')
+    .map(m => [m.unitId, m.fixedRent]));
+}
+
+/** The owner's share of a month that earned less than it cost, below zero as the statement takes it. The rows' own rule, the
+ *  higher of the share and the minimum, reads it as 0 when there is no minimum, so from November 2026 the row is given it:
+ *  the report and the books then have the same owner's part, and what the owner is short is moved on in O2 (carryOver.ts). */
+export const baseBelowZero = (month: string, m: UnitMonth): { ownerBaseSen?: number } =>
+  (month >= CARRY_FROM && m.ownerShare < 0 && m.terms.basis === 'share' && !letByMonth(m.terms) && !(m.terms.model === 'management_guarantee' && m.guarantee > 0)
+    ? { ownerBaseSen: m.ownerShare } : {});
 
 /** The unit's kind on the report that month and its staff code. A unit with no contract for the month is NONE (owner,
  *  19 Nov 2026: list it anyway, its contract is added later), never left out. */
@@ -195,8 +216,8 @@ export function reportItems(f: UnitMonth, m: UnitMonth, rentIn: number, miscMont
     items.misc.push({ label: `RM ${(miscMonthly / 100).toFixed(2)} × ${(f.miscCharge.occupancy * 100).toFixed(2)}% occupancy`, amount: f.miscCharge.amount });
   }
   for (const l of m.lines) {
-    if (l.type !== 'adjustment' || (l.category !== 'owner_credit' && l.category !== 'owner_charge')) continue;
-    items.o2.push({ on: l.occurredOn.slice(0, 10), label: l.description, ...(l.reference ? { note: l.reference } : {}), amount: l.amount });
+    if (!isO2Line(l)) continue;
+    items.o2.push({ on: l.occurredOn.slice(0, 10), label: l.description, ...(l.reference && !isSourceReference(l.reference) ? { note: l.reference } : {}), amount: l.amount });
   }
   return items;
 }

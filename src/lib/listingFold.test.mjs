@@ -124,6 +124,10 @@ test('the owner base of one unit under two listings, as the statement pays it', 
   assert.equal(foldedOwnerBase('PS', [{ o1: 400_000, ltGrr: 310_000 }, { o1: 100_000, ltGrr: 310_000 }]), 710_000);
   // No minimum: the shares; a fixed rent: the rents.
   assert.equal(foldedOwnerBase('PS', [{ o1: 1_000, ltGrr: 0 }, { o1: 2_000, ltGrr: 0 }]), 3_000);
+  // A share the statement pays below zero (from November 2026) keeps the two together below it; a minimum still tops up.
+  assert.equal(foldedOwnerBase('PS', [{ o1: -6_000, ltGrr: 0, ownerBaseSen: -6_000 }, { o1: 2_000, ltGrr: 0 }]), -4_000);
+  assert.equal(foldedOwnerBase('PS', [{ o1: -6_000, ltGrr: 0 }, { o1: 2_000, ltGrr: 0 }]), 0);
+  assert.equal(foldedOwnerBase('PS', [{ o1: -6_000, ltGrr: 310_000 }, { o1: 2_000, ltGrr: 0 }]), 310_000);
   assert.equal(foldedOwnerBase('LT', [{ o1: 0, ltGrr: 250_000 }, { o1: 0, ltGrr: 50_000 }]), 300_000);
   assert.equal(foldedOwnerBase('MANAGE', [{ o1: 0, ltGrr: 250_000 }, { o1: 0, ltGrr: -9_000 }]), 241_000);
   assert.equal(listingsNote({}), '');

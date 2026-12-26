@@ -12,6 +12,8 @@
 //     The last two are kept by unit, not by line, so they come off the unit's lines in order, each as far as its amount (a
 //     maintenance job's line is never paid back this way: conts/owner-recovery.ts);
 //   · any other by its words, for the kinds chew has placed (WORDS).
+// What a unit is short is paid to nobody ("不应该有负数的"): the owner owes it to us, on 305-0001, until a later month or
+// another of their units takes it off (`carried`).
 // The rest names nothing (a renovation balance, a one-off), or puts an earlier month's share right: it stays in the share,
 // and finance moves it with a journal where it belongs elsewhere (chew: no kind to choose on a typed one, "不要先").
 //
@@ -28,6 +30,8 @@ import { ACCRUAL_EXPENSE } from './utility-accrual';
 /** What owners are paid: a share of the income, or a rent. */
 export const SHARE_ACCOUNT = '652-0000';
 export const RENT_ACCOUNT = '651-0000';
+/** What a unit was short, until it is deducted. */
+export const OWED_BY_OWNERS = '305-0001';
 
 /** An owner credit or charge of the Unit report, a charge below zero, in sen. */
 export type O2Item = {
@@ -41,6 +45,8 @@ export type O2Item = {
   bill?: string | null;
   /** A late change to a locked month, or a final month put right. */
   late?: boolean;
+  /** What a unit was short: above zero where it is moved on, below where it is taken off (functions/_lib/carryOver.ts). */
+  carried?: boolean;
 };
 /** A part of one, signed as it is: the account, department, team and project it belongs to. */
 export type O2Part = { code: string; department: Department; subId: string | null; projectId: number | null; amount: number };
@@ -151,8 +157,8 @@ async function readChart(sb: any, companyId: number): Promise<Map<string, ChartA
 /** Where each of an owner's credits and charges goes. Reads nothing when none of them can be placed. Throws on a failed
  *  read: a charge is never left in the share because its payment could not be read. */
 export async function sortO2(sb: any, companyId: number, items: readonly O2Item[]): Promise<SortedO2> {
-  const tied = items.filter((x) => x.amount < 0 && !x.late && !x.bill && x.id != null).map((x) => x.id!);
-  if (tied.length === 0 && !items.some((x) => !x.late && (x.bill || kindByWords(x.text)))) {
+  const tied = items.filter((x) => x.amount < 0 && !x.late && !x.carried && !x.bill && x.id != null).map((x) => x.id!);
+  if (tied.length === 0 && !items.some((x) => x.carried || (!x.late && (x.bill || kindByWords(x.text))))) {
     return { parts: items.map(() => []), chart: new Map(), otherTeams: new Set() };
   }
   const [payments, teams, chart] = await Promise.all([paymentsOf(sb, companyId, tied), loadSubDepartments(sb, companyId), readChart(sb, companyId)]);
@@ -160,8 +166,10 @@ export async function sortO2(sb: any, companyId: number, items: readonly O2Item[
   const cleaning = cleaningTeam(teams.list)?.id ?? null;
 
   const partsOf = (x: O2Item): O2Part[] => {
-    if (x.late || x.amount === 0) return [];
+    if (x.amount === 0) return [];
     const whole = (code: string, subId: string | null = null): O2Part[] => [{ code, department: 'rental', subId, projectId: null, amount: x.amount }];
+    if (x.carried) return whole(OWED_BY_OWNERS);
+    if (x.late) return [];
     if (x.bill) { const code = BILL_ACCOUNT[x.bill]; if (code) return whole(code); }
     const payment = x.id != null ? payments.get(x.id) : undefined;
     /* A payment waiting on a utility's accrual is that bill's expense. */

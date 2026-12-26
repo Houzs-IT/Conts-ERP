@@ -3,6 +3,7 @@
        taken back on its own day; sent again, nothing;
      · a month's Make final is two AP invoices, shares on its last day and rents on the 1st of the next, a line a unit;
      · their O2 leave the share for the accounts they belong to: a charge its payment's, a credit 405-0005;
+     · what a unit is short is owed by its owner on 305-0001 until it is deducted, and nobody is paid less than nothing;
      · made final again, the invoice keeps its number and the month moves by the difference; what waits keeps its line;
      · refused: a total below what is paid, the same bill keyed by hand, field staff, two calls at once. */
 import { Hono } from 'hono';
@@ -26,7 +27,7 @@ const unit = (n: number): Row => ({ id: `u-${n}`, building: 'TOWER', unit_code: 
 function world(over: Record<string, Row[]> = {}) {
   const sb = publicTablesOnly(fakeSb({
     accounts: [
-      acct('400-0000', 'LIABILITY'), acct('405-0005', 'LIABILITY'), acct('570-0010', 'INCOME'), acct('310-0010', 'ASSET'),
+      acct('400-0000', 'LIABILITY'), acct('405-0005', 'LIABILITY'), acct('570-0010', 'INCOME'), acct('310-0010', 'ASSET'), acct('305-0001', 'ASSET'),
       ...['650-0010', '650-0020', '650-0030', '650-0120', '650-0130', '651-0000', '652-0000', '900-P006'].map((c) => acct(c)),
     ],
     suppliers: [{ id: 's-ps', company_id: CO, code: '400-P002', name: 'PROFIT SHARING', control_account: '400-0000' }, { id: 's-lt', company_id: CO, code: '400-L002', name: 'LONG TERM RENTAL', control_account: '400-0000' }],
@@ -218,6 +219,25 @@ describe("a month's Make final", () => {
     expect(await json(call(sb, 'month', { ...NOV, lines: [line(1, 0, { o2: [o2('tnb', -6_700, 'TNB NOV')] }), line(2, 0)] }))).toMatchObject({ kinds: [{ state: 'recorded', invoice: null, units: 0 }, { state: 'none' }] });
     expect(sb.tables.ap_invoices).toHaveLength(0);
     expect(books(sb)).toEqual([{ doc: 'OWO-2026-11-PS', day: '2026-11-30', lines: ['652-0000 dr 6700 u-1', '650-0020 cr 6700 u-1'] }]);
+  });
+
+  /* chew, 21 Dec 2026: "不应该有负数的". A-05 earned less than it cost, by 25.00 for its owner, who also owes 90.00 of
+     cleaning and 14.30 of water: 129.30 short, and deducted in December. */
+  test('a unit that is short: nothing to pay, its charges where they belong, and what the owner owes us until it is deducted', async () => {
+    const sb = world();
+    const short = line(5, 0, { o2: [o2('clean', -9_000, 'CLEANING FEE'), o2('water', -1_430, 'WATER NOV 26'), o2(null, 12_930, 'Balance carried to December 2026', { carried: true })] });
+    expect(await json(call(sb, 'month', { ...NOV, lines: [short] }))).toMatchObject({ kinds: [{ state: 'recorded', invoice: null, units: 0 }, { state: 'none' }] });
+    expect(books(sb)).toEqual([{ doc: 'OWO-2026-11-PS', day: '2026-11-30', lines: ['652-0000 cr 2500 u-5', '570-0010 cr 9000 u-5 sub-clean', '650-0010 cr 1430 u-5', '305-0001 dr 12930 u-5'] }]);
+    await call(sb, 'month', { ...NOV, month: '2026-12', lines: [line(5, 87_070, { o2: [o2('carried', -12_930, 'Balance carried from November 2026', { late: true, carried: true })] })] });
+    expect(moved(sb, '2026-12')).toEqual({ '305-0001': -12_930, '400-0000': -87_070, '652-0000': 100_000 });
+    expect(moved(sb, '2026-11')).toMatchObject({ '305-0001': 12_930, '652-0000': -2_500 });
+  });
+
+  test("short, but covered by the owner's other unit: each unit keeps its own share, and nothing is left owing", async () => {
+    const sb = world();
+    await call(sb, 'month', { ...NOV, lines: [line(1, 0, { o2: [o2(null, 4_100, 'Deducted from TOWER A-02 instead', { carried: true })] }), line(2, 62_300, { o2: [o2(null, -4_100, 'Deducted for TOWER A-01', { carried: true })] })] });
+    expect(books(sb, 'OWO')[0]!.lines).toEqual(['652-0000 cr 4100 u-1', '305-0001 dr 4100 u-1', '652-0000 dr 4100 u-2', '305-0001 cr 4100 u-2']);
+    expect(moved(sb, '2026-11')).toEqual({ '400-0000': -62_300, '652-0000': 62_300 });
   });
 
   test("a late change stays in the share; a credit whose O2 is gone is the bill's cost now; a closed account takes nothing", async () => {

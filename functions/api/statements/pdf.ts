@@ -2,6 +2,7 @@ import { type Env, one, all, fail } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { differingAccountTails } from '../../_lib/ownerBank';
 import { companyDetails, printPage, esc, ringgit, longDate } from '../../_lib/letterhead';
+import { isSourceReference } from '../../../src/lib/statementTerms';
 
 /**
  * GET /api/statements/pdf?id=…
@@ -74,7 +75,7 @@ ${provisional ? '<div class="lh-flag">Draft figures. This statement is not final
       <tr><td>Total Deduction</td><td>—</td><td>${esc(longDate(s.period_end))}</td><td class="num">− ${ringgit(s.expenses_total)}</td></tr>`
     : lines.map((l: any) => `
       <tr>
-        <td>${esc(l.description)}${l.reference ? `<div class="ref">${esc(l.reference)}</div>` : ''}</td>
+        <td>${esc(l.description)}${l.reference && !isSourceReference(l.reference) ? `<div class="ref">${esc(l.reference)}</div>` : ''}</td>
         <td>${esc(l.property_name ? l.property_name + ' ' + l.unit_number : '—')}</td>
         <td>${esc(longDate(l.occurred_on))}</td>
         <td class="num">${signed(l.amount)}</td>
