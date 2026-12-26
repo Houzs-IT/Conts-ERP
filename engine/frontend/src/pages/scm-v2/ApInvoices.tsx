@@ -395,7 +395,7 @@ export const ApInvoices = () => {
   const onPost = async (id: string, no: string) => {
     const ok = await askConfirm({
       title: `Post ${no}?`,
-      body: 'Books Dr each line\'s account / Cr the supplier\'s AP control, dated by the invoice. From then on it is paid through an AP Payment.',
+      body: 'This puts the bill on the books as owed to the supplier, dated by the bill. Pay it with a payment voucher.',
       confirmLabel: 'Post',
     });
     if (!ok) return;
@@ -497,7 +497,7 @@ export const ApInvoices = () => {
     <div className="space-y-4">
       <PageHeader
         eyebrow="Finance"
-        title="AP invoices"
+        title="Supplier bills"
         actions={canCreate ? (
           <span style={{ display: 'inline-flex', gap: 'var(--space-4)', alignItems: 'center' }}>
             {/* The supplier bills booked more than once (ported from Houzs). */}
@@ -520,7 +520,7 @@ export const ApInvoices = () => {
       {reading && <div role="status" style={{ color: 'var(--c-orange)', fontWeight: 600 }}>{reading}</div>}
       <section className={styles.card}>
         <div className={styles.cardHeader}>
-          <h2 className={styles.cardTitle}>Supplier invoices — both kinds</h2>
+          <h2 className={styles.cardTitle}>Supplier bills: both kinds</h2>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
             {([['ALL', 'All'], ['API', 'AP invoices'], ['PI', 'Purchase invoices']] as const).map(([v, label]) => (
               <button key={v} type="button" style={chip(kind === v)} onClick={() => { setKind(v); setPage(0); }}>{label}</button>
@@ -551,8 +551,8 @@ export const ApInvoices = () => {
             loading={listQ.isLoading || searchTransition.isSearching}
             error={listQ.isError ? `The list could not be loaded — ${listQ.error instanceof Error ? listQ.error.message : 'something went wrong.'}` : null}
             emptyLabel={isFiltered
-              ? 'No supplier invoices match this filter — pick another supplier or kind.'
-              : 'No supplier invoices here yet — purchase invoices show once posted on the Procurement side; raise an AP invoice for a non-stock bill.'}
+              ? 'No supplier bills match this filter. Pick another supplier or kind.'
+              : 'No supplier bills yet. A purchase invoice shows here once it is posted on the Procurement side; raise an AP invoice for a bill that is not for stock.'}
             search={{
               value: search,
               onChange: (next) => { setSearch(next); setPage(0); },

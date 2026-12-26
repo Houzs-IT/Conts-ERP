@@ -130,7 +130,7 @@ export const DepositInvoices = () => {
         rows={listQ.data ? rows : null}
         loading={listQ.isLoading}
         error={listQ.isError ? `The list did not load — ${errText(listQ.error)}` : null}
-        emptyLabel="No deposit invoice matches this filter."
+        emptyLabel="No deposit invoices. They are made by themselves only while Auto-issue is on."
         getRowKey={(d) => d.id}
         getRowClassName={(d) => cancelledRowClass(d.status)}
         onRowClick={(d) => setOpenId(d.id)}

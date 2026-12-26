@@ -68,7 +68,7 @@ const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
 const PV_LINE_COLS: readonly LineColumn[] = [
   { key: 'department', label: 'Department *', width: 170 },
   { key: 'for', label: 'Paid for', width: 160 },
-  { key: 'account', label: 'Account (debit) *', width: 220 },
+  { key: 'account', label: 'Account *', width: 220 },
   { key: 'description', label: 'Description', width: 240 },
   { key: 'amount', label: 'Amount (MYR)', width: 120, align: 'right' },
   { key: 'tag', label: 'Dept', width: 90 },
@@ -807,7 +807,7 @@ export const PaymentVoucherNew = () => {
       setDialog({
         title: `Voucher ${res.pvNumber} created`,
         body: [
-          'Saved as a draft — open it to post to the GL.',
+          'Saved as a draft. Open it to post.',
           attached > 0 ? `${attached} scanned file(s) attached.` : null,
           attachErr ? `${pendingFiles.length - attached} file(s) did not attach (${attachErr}) — add them from the voucher's Files card.` : null,
         ].filter(Boolean).join(' '),
@@ -879,7 +879,7 @@ export const PaymentVoucherNew = () => {
             </label>
             )}
             <label className={styles.field}>
-              <span className={styles.fieldLabel}>PV #</span>
+              <span className={styles.fieldLabel}>Voucher no.</span>
               <input type="text" readOnly value="(assigned on Save)" className={styles.fieldInput}
                 style={{ background: 'var(--c-cream)', color: 'var(--fg-muted)' }} />
             </label>
@@ -907,7 +907,7 @@ export const PaymentVoucherNew = () => {
             </label>
 
             <label className={styles.field}>
-              <span className={styles.fieldLabel}>Paid From (Credit) *</span>
+              <span className={styles.fieldLabel}>Paid from *</span>
               <AccountSelect
                 accounts={moneyAccounts}
                 value={creditAccountCode}
@@ -1089,7 +1089,7 @@ export const PaymentVoucherNew = () => {
           {/* Scan bill — pick the bill's page(s); MULTI-SELECT = ONE BILL.
               A pile of different bills goes through the batch screen. */}
           <label style={{ fontSize: 'var(--fs-12)', color: 'var(--c-orange)', cursor: 'pointer', fontWeight: 600 }}>
-            📷 Scan bill (OCR)
+            📷 Scan bill
             <input type="file" multiple accept="image/jpeg,image/png,image/webp,application/pdf"
               aria-label="Scan bill files"
               style={{ display: 'none' }}
@@ -1132,7 +1132,7 @@ export const PaymentVoucherNew = () => {
                     department: <LineSubSelect n={idx + 1} line={l} subs={subs} className={styles.fieldInput} onChange={(id) => setPurpose(l.rid, { subDepartmentId: id })} />,
                     for: <LineTarget n={idx + 1} line={l} subs={subs} inputClass={styles.fieldInput}
                       onUnit={(u) => setPurpose(l.rid, { unitId: u })} onProject={(p) => setPurpose(l.rid, { projectId: p })} />,
-                    account: <span data-land style={{ display: 'block' }}><AccountSelect accounts={accounts} value={l.debitAccountCode} ariaLabel="Account (Debit) *"
+                    account: <span data-land style={{ display: 'block' }}><AccountSelect accounts={accounts} value={l.debitAccountCode} ariaLabel="Account *"
                       onChange={(v) => setLine(l.rid, { debitAccountCode: v })} className={styles.fieldInput}
                       placeholder={accountsQ.isLoading ? 'Loading accounts…' : '— Expense / charge account —'} /></span>,
                     description: <>
@@ -1184,7 +1184,7 @@ export const PaymentVoucherNew = () => {
                   onUnit={(u) => setPurpose(l.rid, { unitId: u })} onProject={(p) => setPurpose(l.rid, { projectId: p })} />
               </div>
               <label className={voucherLineCss.cell} data-land>
-                <span className={styles.fieldLabel}>Account (Debit) *</span>
+                <span className={styles.fieldLabel}>Account *</span>
                 <AccountSelect
                   accounts={accounts}
                   value={l.debitAccountCode}
@@ -1241,7 +1241,7 @@ export const PaymentVoucherNew = () => {
       {isAp && (
         <section className={styles.card}>
           <div className={styles.cardHeader}>
-            <h2 className={styles.cardTitle}>Apply to PI</h2>
+            <h2 className={styles.cardTitle}>Bills to pay</h2>
             <span style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
               {applyToPi
                 ? `Applying ${fmtRm(allocatedSen)}`
@@ -1334,8 +1334,8 @@ export const PaymentVoucherNew = () => {
                     the same voucher; the server records it as their advance,
                     knocked off later from the voucher that holds it. */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap', borderTop: '1px solid var(--line)', paddingTop: 'var(--space-3)' }}>
-                  <b style={{ fontSize: 'var(--fs-13)' }}>Prepay (advance)</b>
-                  <span style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>pay ahead of any invoice — hangs on this supplier until knocked off</span>
+                  <b style={{ fontSize: 'var(--fs-13)' }}>Pay in advance</b>
+                  <span style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>kept as credit with this supplier until a bill uses it</span>
                   <span style={{ flex: 1 }} />
                   <label style={{ width: 160 }}>
                     <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Prepay amount</span>

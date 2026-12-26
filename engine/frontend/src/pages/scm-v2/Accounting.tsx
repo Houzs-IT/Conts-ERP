@@ -89,7 +89,7 @@ export const Accounting = () => {
   return (
     <div className="space-y-4">
       {/* One entry opened from another page (?entry=JE-…) has a way back to it; the tabs themselves are lists. */}
-      <PageHeader eyebrow="Finance" title={`Accounting · ${ACCOUNTING_TAB_TITLES[tab]}`} back={params.has('entry') ? '/scm/accounting?tab=je' : undefined} />
+      <PageHeader eyebrow="Finance" title={ACCOUNTING_TAB_TITLES[tab]} back={params.has('entry') ? '/scm/accounting?tab=je' : undefined} />
 
       {tab === 'coa'   && <CoaTab />}
       {tab === 'groups' && <ItemGroupsTab />}

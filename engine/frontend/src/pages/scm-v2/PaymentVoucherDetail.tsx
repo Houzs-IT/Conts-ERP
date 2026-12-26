@@ -863,7 +863,7 @@ export const PaymentVoucherDetail = () => {
               </label>
               </>)}
               <label className={styles.field}>
-                <span className={styles.fieldLabel}>Paid From (Credit) *</span>
+                <span className={styles.fieldLabel}>Paid from *</span>
                 <AccountSelect accounts={moneyAccounts} value={creditAccountCode} onChange={setCreditAccountCode} className={styles.fieldInput} />
               </label>
               <label className={styles.field}>
@@ -959,7 +959,7 @@ export const PaymentVoucherDetail = () => {
                           onUnit={(u) => setEditLinePurpose(l.rid, { unitId: u })} onProject={(p) => setEditLinePurpose(l.rid, { projectId: p })} />}
                   </div>
                   <label className={voucherLineCss.cell}>
-                    <span className={styles.fieldLabel}>Account (Debit)</span>
+                    <span className={styles.fieldLabel}>Account</span>
                     {linesDescOnly
                       ? <span style={{ fontSize: 'var(--fs-13)' }}>{accountLabel(l.debitAccountCode)}</span>
                       : <AccountSelect accounts={accounts} value={l.debitAccountCode} onChange={(v) => setEditLine(l.rid, { debitAccountCode: v })} className={styles.fieldInput} />}
@@ -992,7 +992,7 @@ export const PaymentVoucherDetail = () => {
                 <thead>
                   <tr style={{ textAlign: 'left', color: 'var(--fg-muted)', fontSize: 'var(--fs-11)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
                     <th style={{ padding: '6px 8px' }}>#</th>
-                    <th style={{ padding: '6px 8px' }}>Account (Debit)</th>
+                    <th style={{ padding: '6px 8px' }}>Account</th>
                     <th style={{ padding: '6px 8px' }}>Description</th>
                     <th style={{ padding: '6px 8px' }}>For</th>
                     <th style={{ padding: '6px 8px', textAlign: 'right' }}>Amount</th>
@@ -1052,7 +1052,7 @@ export const PaymentVoucherDetail = () => {
                       onUnit={(u) => setLinePurpose(l.rid, { unitId: u })} onProject={(p) => setLinePurpose(l.rid, { projectId: p })} />
                   </div>
                   <label className={voucherLineCss.cell}>
-                    <span className={styles.fieldLabel}>Account (Debit) *</span>
+                    <span className={styles.fieldLabel}>Account *</span>
                     <AccountSelect accounts={accounts} value={l.debitAccountCode} onChange={(v) => setLine(l.rid, { debitAccountCode: v })} className={styles.fieldInput} />
                   </label>
                   <div className={voucherLineCss.cell}>
@@ -1183,8 +1183,8 @@ export const PaymentVoucherDetail = () => {
                        advance. The total follows ticks + prepay (PV New's rule). */
                     <>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap', borderTop: '1px solid var(--line)', paddingTop: 'var(--space-3)', marginTop: 'var(--space-3)' }}>
-                        <b style={{ fontSize: 'var(--fs-13)' }}>Prepay (advance)</b>
-                        <span style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>pay ahead of any invoice — hangs on this supplier until knocked off</span>
+                        <b style={{ fontSize: 'var(--fs-13)' }}>Pay in advance</b>
+                        <span style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>kept as credit with this supplier until a bill uses it</span>
                         <span style={{ flex: 1 }} />
                         <label style={{ width: 160 }}>
                           <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Prepay amount</span>

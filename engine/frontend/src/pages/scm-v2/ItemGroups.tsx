@@ -214,10 +214,10 @@ export const ItemGroupsTab = () => {
     {
       key: 'actions', label: '', width: '96px', disableSort: true, disableFilter: true, getValue: () => '',
       render: (g) => {
-        const verb = statusOf(g) === 'unbound' ? 'Bind' : 'Edit';
+        const verb = statusOf(g) === 'unbound' ? 'Set' : 'Edit';
         /* Quiet on purpose: ten filled buttons down a column read as a wall (chew 10 Nov 2026, the keeper list). */
         return (
-          <Button variant="secondary" className="h-8 px-3" aria-label={`${verb} ${g.code}`} onClick={() => setOpenCode(g.code)}>
+          <Button variant="secondary" className="h-8 px-3" aria-label={`${verb === 'Set' ? 'Set accounts' : verb} ${g.code}`} onClick={() => setOpenCode(g.code)}>
             {verb}
           </Button>
         );
@@ -239,7 +239,7 @@ export const ItemGroupsTab = () => {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
         <div className="text-[13px] text-ink-muted" style={{ maxWidth: 760 }}>
-          <span className="font-semibold text-ink" data-testid="groups-bound">{boundCount} of {live.length} groups bound</span>
+          <span className="font-semibold text-ink" data-testid="groups-bound">{boundCount} of {live.length} groups set</span>
           {companies.length > 1 && <> · company <b>{companyCode}</b></>}
           {' '}— a group needs all four accounts before its sales and purchases can post. Accounts that have accounts under
           them are not offered: pick one of the accounts under it.
@@ -307,9 +307,9 @@ const AccountCell = ({ code, name }: { code: string | undefined; name: ReadonlyM
 };
 
 const StatusBadge = ({ status }: { status: GroupStatus }) => {
-  if (status === 'bound') return <Badge tone="success" size="sm" caseless>Bound</Badge>;
+  if (status === 'bound') return <Badge tone="success" size="sm" caseless>Accounts set</Badge>;
   if (status === 'off') return <Badge tone="neutral" size="sm" caseless>Off</Badge>;
-  return <Badge tone="error" size="sm" caseless>Not bound</Badge>;
+  return <Badge tone="error" size="sm" caseless>Not set</Badge>;
 };
 
 const fieldLabel = 'text-[13px] font-semibold text-ink';
@@ -416,7 +416,7 @@ const NewGroupDialog = ({
 
   return (
     <Modal title="New group" onClose={onClose} width="min(760px, 100%)" ariaLabel="New item group">
-      <p className={hint} style={{ margin: 0 }}>All four accounts must be bound before you can create it — a group without them cannot post.</p>
+      <p className={hint} style={{ margin: 0 }}>All four accounts must be set before you can create it; a group without them cannot post.</p>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 12 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <span className={fieldLabel}>Code</span>

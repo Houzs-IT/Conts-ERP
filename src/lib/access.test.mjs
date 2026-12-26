@@ -272,7 +272,7 @@ test('every menu screen names a permission area that exists, and only the powers
 
 test('the chart lines list the menu screens an area covers, and stays empty when the area is one screen of its own name', async () => {
   const { screensLinesFor } = await import('./areaScreens.ts');
-  assert.ok(screensLinesFor('ledger', 'Ledger').some(line => line.startsWith('Finance › Suppliers: AP invoices')));
+  assert.ok(screensLinesFor('ledger', 'Ledger').some(line => line.startsWith('Finance › Suppliers: Supplier bills')));
   assert.ok(screensLinesFor('finance', 'Finance').includes('Units › Owners: Owner statements, Owner payouts'));
   assert.deepEqual(screensLinesFor('dashboard', 'Dashboard'), []);
 });

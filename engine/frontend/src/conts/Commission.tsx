@@ -463,7 +463,7 @@ function Settle({ claims, onOpen }: { claims: Claim[]; onOpen: (soDocNo: string)
       <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end", justifyContent: "flex-end" }}>
         <span style={{ ...num, fontWeight: 600, flex: 1, minWidth: 200 }}>{chosen.length > 0 ? `${chosen.length} ticked · RM ${rm(chosenSen)}` : `${shown.length} claims · RM ${rm(shown.reduce((t, c) => t + c.share.claimableSen, 0))}`}</span>
         <label className={styles.field} style={{ width: 170 }}><span className={styles.fieldLabel}>Paid on</span><DateField value={paidOn} onChange={(v) => setPaidOn(v)} /></label>
-        <Button onClick={submit} disabled={settle.isPending || chosen.length === 0}>{settle.isPending ? "Saving…" : "Mark ticked as paid"}</Button>
+        <Button onClick={submit} disabled={settle.isPending || chosen.length === 0}>{settle.isPending ? "Saving…" : "Record payment"}</Button>
       </div>
       {note && <div role="alert" style={{ color: BAD }}>{note}</div>}
       {done && <div role="status" style={{ color: GOOD }}>{done}</div>}
