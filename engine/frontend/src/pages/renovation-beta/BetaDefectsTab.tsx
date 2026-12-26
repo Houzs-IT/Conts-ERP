@@ -4,7 +4,8 @@
    details and photos, who fixes it and by when, the after photo and "Mark complete" (to Check), then Close (to Done)
    or Redo (back to To fix). On a phone the columns scroll sideways, one column per screen. */
 
-import { useState, type FormEvent, type ReactElement, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactElement, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 import { CalendarDays, ChevronRight, MapPin, MessageCircle, Plus, RotateCcw, User } from "lucide-react";
 import { useQuery } from "../../hooks/useQuery";
 import { renovationApi } from "../projects/renovation/renovationApi";
@@ -56,7 +57,14 @@ export function BetaDefectsTab(p: BetaTabProps): ReactElement {
   const { projectId, today, detail, canWrite } = p;
   const q = useQuery(["renovation-beta", "defects", projectId], () => betaSiteApi.defects(projectId), [projectId]);
   const site = useQuery(["renovation-beta", "site", projectId], () => betaSiteApi.site(projectId), [projectId]);
-  const [reporting, setReporting] = useState(false);
+  const [params, setParams] = useSearchParams();
+  /* "+ Report a problem" on the Defects queue opens this tab with ?report=1 (experience walk W2-25): the form opens at
+     once, and the address forgets it so a refresh or Back does not open it again. */
+  const [reporting, setReporting] = useState(() => canWrite && params.get("report") === "1");
+  useEffect(() => {
+    if (params.get("report") !== "1") return;
+    setParams((prev) => { const next = new URLSearchParams(prev); next.delete("report"); return next; }, { replace: true });
+  }, [params, setParams]);
   const [openId, setOpenId] = useState<number | null>(null);
   const [handingOver, setHandingOver] = useState(false);
   const tickets = q.data?.defects ?? [];
