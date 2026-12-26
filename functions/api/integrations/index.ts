@@ -54,9 +54,13 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       lastSyncedAt: x?.last_sent ?? null,
       lastError: failedN ? `${failedN} ${failedN === 1 ? 'message' : 'messages'} failed in the last 7 days${x?.last_error ? `: ${x.last_error}` : '.'}` : null,
       unitsLinked: 0, syncInterval: 'As messages are sent', credentialMasked: null,
+      // Plain words for the owner; the key names go behind "Details for IT" (walk W8-27).
       detail: configured ? null : channel === 'email'
-        ? 'The email key (MAIL_API_KEY, Resend) is not set on this environment, so statement, payout and invite emails are not delivered. Management adds it once in Cloudflare.'
-        : 'The WhatsApp Business keys (WHATSAPP_TOKEN and WHATSAPP_PHONE_ID) are not set, so WhatsApp messages to direct guests wait to send. Management adds them once in Cloudflare.',
+        ? 'Not set up yet, so statement, payout and invite emails are not sent. Ask IT to add the email key.'
+        : 'Not set up yet, so WhatsApp messages to direct guests wait to send. Ask IT to add the WhatsApp keys.',
+      itDetail: configured ? null : channel === 'email'
+        ? 'The email key is the MAIL_API_KEY secret (Resend) of this Cloudflare Pages site.'
+        : 'The WhatsApp keys are the WHATSAPP_TOKEN and WHATSAPP_PHONE_ID secrets of this Cloudflare Pages site.',
     };
   };
 
@@ -71,7 +75,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     lastSyncedAt: hpAt,
     lastError: hpConfigured && hpAgeMs > HP_STALE_MS ? (hpAt ? 'The last full check was more than 30 minutes ago.' : 'No check has finished yet.') + ' See Import from HostPlatform to pull by hand.' : null,
     unitsLinked: 0, syncInterval: 'Every 5 minutes', credentialMasked: null,
-    detail: hpConfigured ? null : 'The HostPlatform keys (HOSTPLATFORM_BASE_URL and HOSTPLATFORM_ACCESS_TOKEN) are not set on this environment, so reservations are not pulled. Management adds them once in Cloudflare.',
+    detail: hpConfigured ? null : 'Not set up yet, so reservations are not pulled from HostPlatform. Ask IT to add the HostPlatform keys.',
+    itDetail: hpConfigured ? null : 'The HostPlatform keys are the HOSTPLATFORM_BASE_URL and HOSTPLATFORM_ACCESS_TOKEN secrets of this Cloudflare Pages site.',
   };
 
   // Credentials are never serialised, at any role.

@@ -19,6 +19,8 @@ import { INTEGRATION } from '../lib/vocabulary';
 import type { IntegrationState, Tone } from '../lib/types';
 import { CloseButton } from '../components/CloseButton';
 import { go } from '../lib/go';
+import { integrationTally } from '../lib/integrationTally';
+import { ItDetails } from '../components/ItDetails';
 
 /**
  * Integrations · /system/integrations (BUTTONS §14, api.md §10).
@@ -65,6 +67,8 @@ interface Row {
   credentialMasked: string | null;
   /** Server's plain-English state and next step, where it knows better than the generic line. */
   detail?: string | null;
+  /** The key names IT needs, kept behind "Details for IT" so the card itself stays in plain words (walk W8-27). */
+  itDetail?: string | null;
 }
 
 interface Payload { data: Row[]; generatedAt: string }
@@ -134,9 +138,7 @@ export default function IntegrationsPage() {
 
   const rows: Row[] = (data?.data ?? []).map(r => ({ ...r, ...edits[r.id] }));
   // The Channex panel above the provider cards counts as one more integration.
-  const problems = rows.filter(r => r.state === 'expired' || r.state === 'degraded' || r.state === 'failed').length + (channex === 'attention' ? 1 : 0);
-  const connected = rows.filter(r => r.state === 'connected' || r.state === 'degraded').length + (channex === 'connected' || channex === 'attention' ? 1 : 0);
-  const notConnected = rows.filter(r => r.state === 'not_connected').length + (channex === 'not_connected' ? 1 : 0);
+  const { problems, connected, notConnected, total, attentionHint } = integrationTally(rows, channex);
   const reconnectRow = reconnectId ? rows.find(r => r.id === reconnectId) ?? null : null;
   const manageRow = manageId ? rows.find(r => r.id === manageId) ?? null : null;
 
@@ -177,8 +179,8 @@ export default function IntegrationsPage() {
         actions={<Button size="sm" variant="secondary" icon={<Icon name="FileUp" size="sm" />} onClick={() => { go('/system/integrations/hostplatform'); }}>Import from HostPlatform</Button>} />
 
       <SystemStats loading={loading && rows.length === 0} stats={[
-        { label: 'Connected', value: data ? count(connected) : undefined, hint: `of ${count(connected + notConnected + problems)}` },
-        { label: 'Needs attention', value: data ? count(problems) : undefined, hint: problems ? 'Reconnect below' : 'All healthy', warn: problems > 0 },
+        { label: 'Connected', value: data ? count(connected) : undefined, hint: `of ${count(total)}` },
+        { label: 'Needs attention', value: data ? count(problems) : undefined, hint: attentionHint, warn: problems > 0 },
         { label: 'Not connected', value: data ? count(notConnected) : undefined, hint: 'Available to set up' },
         { label: 'Channel manager', value: channex === 'connected' ? 'Live' : channex === 'attention' ? 'Check' : channex === 'not_connected' ? 'Off' : undefined, hint: 'Channex', warn: channex === 'attention' },
       ]} />
@@ -208,6 +210,7 @@ export default function IntegrationsPage() {
                   </div>
 
                   <p className="m-0 text-copy leading-[1.5] text-[var(--color-ink-2)] [text-wrap:pretty]">{noteFor(row)}</p>
+                  <ItDetails text={row.itDetail} />
 
                   {row.lastError && (
                     <div className="text-meta text-danger">{row.lastError}</div>
@@ -317,6 +320,7 @@ function ManagePanel({
       <div className="py-5 px-[22px] flex flex-col gap-5 flex-1 overflow-y-auto">
         <Section label="Connection">
           <p className="m-0 text-copy leading-[1.5] text-[var(--color-ink-2)] [text-wrap:pretty]">{noteFor(row)}</p>
+          <ItDetails text={row.itDetail} />
           {row.lastError && <div className="mt-2 text-meta text-danger">{row.lastError}</div>}
         </Section>
 
