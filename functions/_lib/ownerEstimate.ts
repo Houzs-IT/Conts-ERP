@@ -23,6 +23,16 @@ export async function ownerMonths(env: Env, months: string[]): Promise<Map<strin
   return ownerMonthsFor((sql, ...args) => all(env, sql, ...args), months);
 }
 
+/** The owners' side of a range of months as the Dashboard and Performance both print it: the months of `ownerMonths`
+ *  added up, in whole sen. One function so the two screens cannot add up different things (Performance used to sum
+ *  the stored statements and read a share larger than the income). */
+export interface OwnerRangeTotals { statementIncome: number; ownerCosts: number; managementFees: number; netOwnerPayout: number; estimate: true }
+export function ownerRangeTotals(byMonth: Map<string, OwnerMonthTotals>): OwnerRangeTotals {
+  const months = [...byMonth.values()];
+  const sum = (k: keyof OwnerMonthTotals) => Math.round(months.reduce((n, m) => n + m[k], 0));
+  return { statementIncome: sum('income'), ownerCosts: sum('ownerCosts'), managementFees: sum('operatorShare'), netOwnerPayout: sum('netPayout'), estimate: true };
+}
+
 /** ownerMonths on any query function (scripts/api-checks/owner-months.mjs counts its queries). */
 export async function ownerMonthsFor(q: Query, months: string[]): Promise<Map<string, OwnerMonthTotals>> {
   const out = new Map<string, OwnerMonthTotals>();

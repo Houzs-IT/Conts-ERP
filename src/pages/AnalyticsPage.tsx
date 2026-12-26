@@ -46,7 +46,9 @@ interface UnitRow {
 }
 interface ChannelShare { channel: BookingChannel; revenue: number; share: number } // share is percent
 /** grossBookingValue is the Reservation Income (host payouts), the Dashboard's figure; otherUnitsIncome is what the units it leaves out brought in. */
-interface Totals { grossBookingValue: number; collectedRevenue: number; managementFees: number; netOwnerPayout: number; otherUnitsIncome?: number }
+interface Totals { grossBookingValue: number; collectedRevenue: number; managementFees: number; netOwnerPayout: number; otherUnitsIncome?: number;
+  /** The statement engine's own income and owner costs for the range, and that the split is an estimate (functions/_lib/ownerEstimate.ts). */
+  statementIncome?: number; ownerCosts?: number; estimate?: boolean }
 
 interface AnalyticsPayload {
   generatedAt: string; currency: string; range: Range;
@@ -278,8 +280,8 @@ export default function AnalyticsPage() {
           <TotalsRow items={[
             { label: 'Reservation Income', value: money(d.totals.grossBookingValue) },
             { label: 'Recorded as paid', value: money(d.totals.collectedRevenue) },
-            { label: 'Operator share', value: money(d.totals.managementFees) },
-            { label: 'Net Payout to Owner', value: money(d.totals.netOwnerPayout) },
+            { label: d.totals.estimate ? 'Operator share (estimate)' : 'Operator share', value: money(d.totals.managementFees) },
+            { label: d.totals.estimate ? 'Net Payout to Owner (estimate)' : 'Net Payout to Owner', value: money(d.totals.netOwnerPayout) },
           ]} />
           <span className="text-meta text-muted-ink -mt-2 [text-wrap:pretty]">
             Reservation Income is each reservation's host payout (from October 2026; earlier months, the payout recorded), the same figure as the
@@ -287,7 +289,9 @@ export default function AnalyticsPage() {
             {!blank && (d.totals.otherUnitsIncome ?? 0) > 0 && ` Reservations in rent to rent and non-rental units brought in ${rm(d.totals.otherUnitsIncome ?? 0)} more; it is left out here, as on the Dashboard.`}
           </span>
           <span className="text-meta text-muted-ink -mt-2 [text-wrap:pretty]">
-            Operator share and Net Payout to Owner come from the owner statements for these months. A month with no statements adds nothing yet.
+            Operator share and Net Payout to Owner are worked out like the owner statements, the Owners page and the Dashboard, for every month of the range
+            {!blank && d.totals.statementIncome != null ? `: gross income ${rm(d.totals.statementIncome)} less owner costs ${rm(d.totals.ownerCosts ?? 0)} is the operator share plus the owners' share; the net payout also adds minimum top-ups, fixed rents and Owner Adjustments` : ''}.
+            They are estimates until each month's statement is final, and are not a sum of the statements already saved.
           </span>
         </div>
       </Card>
