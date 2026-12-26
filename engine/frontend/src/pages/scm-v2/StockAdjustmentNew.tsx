@@ -372,10 +372,10 @@ function AdjustmentLineRow({
             placeholder="Type or pick a SKU code…"
             className={styles.fieldInput}
             aria-invalid={notSku && !typingSku ? true : undefined}
-            style={{ fontFamily: 'var(--font-mono)', ...(notSku && !typingSku ? { borderColor: 'var(--c-festive-b, #B8331F)' } : {}) }}
+            style={{ fontFamily: 'var(--font-mono)', ...(notSku && !typingSku ? { borderColor: 'var(--c-festive-b)' } : {}) }}
           />
           {notSku && !typingSku && (
-            <div role="alert" style={{ marginTop: 4, fontSize: 'var(--fs-12)', color: 'var(--c-festive-b, #B8331F)' }}>{notASkuWords(line.itemCode.trim())}</div>
+            <div role="alert" style={{ marginTop: 4, fontSize: 'var(--fs-12)', color: 'var(--c-festive-b)' }}>{notASkuWords(line.itemCode.trim())}</div>
           )}
           <datalist id={`stock-adjustment-skus-${line._key}`}>
             {sortByText(allSkus).map((p) => (
