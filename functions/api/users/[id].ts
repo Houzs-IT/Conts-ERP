@@ -4,7 +4,7 @@ import { hasRealEmail, isRenovationWorkerPosition } from '../../_lib/fieldPin';
 import { notify } from '../../_lib/notify';
 import { checkPhone } from '../../_lib/validate';
 import { forgetRules, isFieldKind, isSide, roleForKind, sideFits, userRolesReady } from '../../_lib/access';
-import { loadDepartment, otherManagers, parseExtraPositions } from '../../_lib/accessRules';
+import { loadDepartment, otherManagers, parseExtraPositions, THEIR_OWN_PLACE } from '../../_lib/accessRules';
 import { followLogin } from '../../_lib/fieldAccess';
 import { endEngineAccess, pushEngineRights, renameEngineAccount, roleMayUseEngine } from '../../_lib/engineAccessEnd';
 
@@ -77,6 +77,11 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     if (!isFieldLogin && isRenovationWorkerPosition(position?.name)) return fail('VALIDATION', 'Renovation workers sign in on the phone app and are added on HR > Employees.', 422, { positionId: 'Add Renovation workers on HR > Employees.' });
     // The hidden role is worked out from the department's kind on every save, so an old account cannot drift from it.
     job = { departmentId: department.id, positionId: position?.id ?? null, department: department.name, position: position?.name ?? null, side, role: before.role === 'renovator' ? 'renovator' : roleForKind(department.kind), moved };
+  }
+
+  if (job && before.role === 'management' && id !== session.userId && !before.email.toLowerCase().endsWith('@staging.invalid')
+    && (job.departmentId !== before.department_id || job.positionId !== before.position_id || job.role !== before.role)) {
+    return fail('FORBIDDEN', THEIR_OWN_PLACE, 403, { departmentId: 'Only they can change this.' });
   }
 
   // Extra roles: only a desk (staff) account holds them, and only desk positions; Management is Full already.

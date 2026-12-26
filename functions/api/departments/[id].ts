@@ -2,7 +2,7 @@ import { type Env, all, one, run, json, fail, audit, nowIso, transaction } from 
 import { endEngineAccess, pushEngineRights, roleMayUseEngine } from '../../_lib/engineAccessEnd';
 import { requireSession } from '../../_lib/auth';
 import { isFieldKind, isKind, isSide, roleForKind, forgetRules, userRolesReady } from '../../_lib/access';
-import { type Department, type Position, IN_DEPARTMENT, cleanName, isRecord, isSort, isUniqueViolation, loadDepartment, managersIn, otherManagers, parseDepartmentMove } from '../../_lib/accessRules';
+import { type Department, type Position, IN_DEPARTMENT, cleanName, isRecord, isSort, isUniqueViolation, loadDepartment, managersIn, otherManagers, otherManagersHere, parseDepartmentMove, THEIR_OWN_PLACE } from '../../_lib/accessRules';
 
 /** PATCH /api/departments/:id { name?, kind?, side?, sort? } -> { department }. Management only. A new name, kind or
  *  side is carried to every member in the same request: the text department, the hidden role, the side. */
@@ -39,6 +39,10 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     return fail('LAST_ADMIN', 'There must always be at least one active management account.', 409);
   }
 
+  if (kind !== undefined && kind !== cur.kind && cur.kind === 'management' && await otherManagersHere(env, 'department_id', id, session.userId) > 0) {
+    return fail('FORBIDDEN', THEIR_OWN_PLACE, 403, { kind: 'Other management accounts are in this department.' });
+  }
+
   const rolesReady = await userRolesReady(env);
   // Who is in it before the save re-roles them, so anyone who loses the supply chain can be signed out of it after.
   const members = await all<Member>(env, 'SELECT id, email, role, is_active FROM users WHERE department_id = ?', id);
@@ -55,7 +59,9 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
       }
       // Every save brings the members' hidden role back in line with the kind, so an old account cannot drift from it.
       // Owners have no department and are never touched.
-      await run(tx, `UPDATE users SET role = ? WHERE department_id = ? AND role <> 'owner' AND role <> ?`, roleForKind(kind ?? cur.kind), id, roleForKind(kind ?? cur.kind));
+      // Another management account's role is not rewritten by an ordinary save: only a kind change does that, refused above.
+      await run(tx, `UPDATE users SET role = ? WHERE department_id = ? AND role <> 'owner' AND role <> ?
+          AND (role <> 'management' OR id = ? OR ? = 1)`, roleForKind(kind ?? cur.kind), id, roleForKind(kind ?? cur.kind), session.userId, kind !== undefined && kind !== cur.kind ? 1 : 0);
       // A department on one side puts its people there; made 'both', each person's own Works on choice stands again.
       if (side && side !== cur.side && side !== 'both') await run(tx, 'UPDATE users SET side = ? WHERE department_id = ?', side, id);
       await audit(tx, {
@@ -125,6 +131,9 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
   // The people leave this department, and a move gives them a staff role: never the last management accounts.
   if (moveTarget && await managersIn(env, id) > 0 && await otherManagers(env, { departmentId: id }) === 0) {
     return fail('LAST_ADMIN', 'There must always be at least one active management account.', 409);
+  }
+  if (moveTarget && await otherManagersHere(env, 'department_id', id, session.userId) > 0) {
+    return fail('FORBIDDEN', THEIR_OWN_PLACE, 403);
   }
   const movers = moveTarget ? await all<Member>(env, `SELECT id, email, role, is_active FROM users WHERE ${inside}`, id, id) : [];
   await transaction(env, async tx => {

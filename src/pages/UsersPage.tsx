@@ -825,6 +825,7 @@ export default function UsersPage() {
             {(editing.role === 'owner' || isFieldLogin(editing)) && <PhoneInput label="Phone" value={editPhone} onChange={setEditPhone} error={editErrors.phone} />}
             {editing.role !== 'owner' && <PlaceFields departments={editDepartmentsOf(editing)} side={editSide} onSide={setEditSide} departmentId={editDepartmentId} positionId={editPositionId}
               onDepartment={v => { setEditDepartmentId(v); setEditPositionId(''); }} onPosition={setEditPositionId}
+              locked={editing.role === 'management' && editing.id !== me?.id ? 'Only they can change their department and position.' : undefined}
               errors={{ side: editErrors.side, departmentId: editErrors.departmentId, positionId: editErrors.positionId }} />}
             {editTakesExtras && (
               <ExtraRolesField departments={departments} mainPositionId={editPositionId} value={editExtras} onChange={setEditExtras} error={editErrors.extraPositionIds} />
@@ -946,10 +947,12 @@ function positionProblemOf(department: Department | undefined, positionId: strin
   return department.positions.length === 0 ? `${department.name} has no positions yet. Add one under Permissions > Setup first.` : 'Pick a position.';
 }
 
-function PlaceFields({ departments, side, onSide, departmentId, positionId, onDepartment, onPosition, errors }: {
+function PlaceFields({ departments, side, onSide, departmentId, positionId, onDepartment, onPosition, errors, locked }: {
   departments: Department[]; side: UserSide; onSide: (s: UserSide) => void; departmentId: string; positionId: string;
   onDepartment: (id: string) => void; onPosition: (id: string) => void;
   errors: { side?: string; departmentId?: string; positionId?: string };
+  /** Why the department and position cannot be changed here. */
+  locked?: string;
 }) {
   const offered = departments;
   const dept = offered.find(d => d.id === departmentId);
@@ -963,16 +966,17 @@ function PlaceFields({ departments, side, onSide, departmentId, positionId, onDe
     <div className="flex flex-col gap-2">
       <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-4">
         <div className="flex flex-col gap-1">
-          <Select label="Department" showLabel size="md" value={departmentId} onChange={pickDepartment} placeholder="Pick a department"
+          <Select label="Department" showLabel size="md" value={departmentId} onChange={pickDepartment} placeholder="Pick a department" disabled={!!locked}
             options={offered.map(d => ({ value: d.id, label: d.name }))} />
           {errors.departmentId && <span className={cx('text-meta', TONE.critical.text)}>{errors.departmentId}</span>}
         </div>
         <div className="flex flex-col gap-1">
-          <Select label="Position" showLabel size="md" value={positionId} onChange={onPosition} placeholder="Pick a position" disabled={!dept || hasNoPositions}
+          <Select label="Position" showLabel size="md" value={positionId} onChange={onPosition} placeholder="Pick a position" disabled={!!locked || !dept || hasNoPositions}
             options={(dept?.positions ?? []).map(p => ({ value: p.id, label: p.name }))} />
           {errors.positionId && !hasNoPositions && <span className={cx('text-meta', TONE.critical.text)}>{errors.positionId}</span>}
         </div>
       </div>
+      {locked && <span className="text-meta text-muted-ink">{locked}</span>}
       {dept && <span className="text-meta text-muted-ink">{departmentNote(dept)}</span>}
       {dept?.side === 'both' && (
         <div className="flex flex-col gap-1.5">
