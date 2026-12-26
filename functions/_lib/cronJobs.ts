@@ -1,6 +1,7 @@
 import { type Env, all, one, run, audit, nowIso, runAsImport } from './db';
 import { numericDate } from './format';
-import { ensureTurnovers, replanTurnover, CLEAN_KINDS_SQL } from './cleaning';
+import { ensureTurnovers, replanTurnover } from './cleaning';
+import { OVERDUE_TASKS_SQL, mytDayOf } from './taskDue';
 import { overdueCleans } from './cleanOverdue';
 import { cleanDeadline } from '../../src/lib/cleanOverdue';
 import { hostplatformConfigured, hostplatformProperties, hostplatformReservationPage, type HpReservation } from './hostplatform';
@@ -310,8 +311,7 @@ export async function overdueSweep(env: Env, o: RunOptions = {}): Promise<JobRep
   const cleans = (await overdueCleans(env, Date.parse(now))).filter(t => OPEN.includes(t.state));
   const others = await all<{ id: string; due_at: string; kind: string; state: string }>(env, `
     SELECT id, due_at, kind, state FROM tasks
-    WHERE state IN ('open','assigned','in_progress','reopened') AND kind NOT IN ${CLEAN_KINDS_SQL}
-      AND due_at ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' AND due_at::timestamptz < ?::timestamptz`, now);
+    WHERE ${OVERDUE_TASKS_SQL}`, now, mytDayOf(now));
   const tasks = [...cleans.map(t => ({ id: t.id, kind: t.kind, state: t.state })), ...others];
   const recentCleans = [
     ...cleans.filter(t => cleanDeadline(t.day, t.checkIn) >= weekAgo),

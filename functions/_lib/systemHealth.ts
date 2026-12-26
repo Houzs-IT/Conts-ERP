@@ -1,6 +1,6 @@
 import { type Env, all, one, nowIso } from './db';
 import { channexConfigured, channexListWebhooks } from './channex';
-import { CLEAN_KINDS_SQL } from './cleaning';
+import { OVERDUE_TASKS_SQL, UNREADABLE_DUE_TASKS_SQL, mytDayOf } from './taskDue';
 import { overdueCleans } from './cleanOverdue';
 import { hostplatformConfigured, hostplatformProperties } from './hostplatform';
 import { accountCounts } from '../../src/lib/accountState';
@@ -245,13 +245,16 @@ export async function measureHealth(env: Env, origin: string) {
 
   // The background worker leaves no record of running, so it is judged by the work it should have done.
   const jobs = guarded('jobs', 'Background jobs', async () => {
-    const other = await one<{ n: number }>(env, `SELECT count(*)::int AS n FROM tasks WHERE state IN ('open','assigned','in_progress') AND kind NOT IN ${CLEAN_KINDS_SQL} AND due_at IS NOT NULL AND due_at < ?`, ago(HOUR));
+    const hourAgo = ago(HOUR);
+    const other = await one<{ n: number }>(env, `SELECT count(*)::int AS n FROM tasks WHERE ${OVERDUE_TASKS_SQL}`, hourAgo, mytDayOf(hourAgo));
+    const unreadable = await one<{ n: number }>(env, `SELECT count(*)::int AS n FROM tasks WHERE ${UNREADABLE_DUE_TASKS_SQL}`);
     // A cleaning job falls due by the one overdue rule (src/lib/cleanOverdue.ts); an hour past it, the sweep should have marked it.
     const cleans = (await overdueCleans(env, Date.now() - HOUR)).filter(t => ['open', 'assigned', 'in_progress'].includes(t.state)).length;
     const tasks = { n: (other?.n ?? 0) + cleans };
     const mail = await one<{ n: number }>(env, "SELECT count(*)::int AS n FROM notification_log WHERE state = 'queued' AND channel <> 'in_app' AND queued_at < ?", ago(DAY));
     const left = [
       (tasks?.n ?? 0) > 0 ? `${plural(tasks!.n, 'job')} past due and not marked overdue` : '',
+      (unreadable?.n ?? 0) > 0 ? `${plural(unreadable!.n, 'job')} with a due date the sweep cannot read` : '',
       (mail?.n ?? 0) > 0 ? `${plural(mail!.n, 'message')} held for more than a day` : '',
     ].filter(Boolean);
     return left.length
