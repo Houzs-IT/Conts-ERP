@@ -58,8 +58,8 @@ export function ServiceSettingsView() {
     <div>
       <PageHeader
         eyebrow="Operations · Service"
-        title="Service maintenance"
-        description="Module defaults, picker lists that drive the case form, and the Lead Time Portal — manager-editable per-stage SLA targets."
+        title="Case settings"
+        description="Defaults, the picker lists the case form uses, and the Lead Time Portal, where a manager sets the days each stage may take."
       />
 
       <TabStrip
@@ -98,8 +98,8 @@ function GeneralTab() {
         <LookupManager
           apiPath="/api/assr/lookups/priorities"
           title="Priorities"
-          description="Drives the priority dot + auto-computed SLA deadline on each case. The SLA Hours column overrides the default per-priority SLA window."
-          extra={{ key: "sla_hours", addLabel: "SLA hrs", rowTitle: "SLA window in hours; blank = use module default", placeholder: "—" }}
+          description="Sets the priority dot and the deadline worked out for each case. Hours to deadline replaces the default time allowed for that priority."
+          extra={{ key: "sla_hours", addLabel: "Hours to deadline", rowTitle: "Hours allowed before the deadline; blank uses the default", placeholder: "—" }}
         />
         <LookupManager
           apiPath="/api/assr/lookups/product-categories"

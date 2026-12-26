@@ -155,7 +155,7 @@ function ProgressRow({ m, actions, p, hl }: { m: BoardModel; actions: ProgressAc
   // A handed-over job says so instead of its last design condition (owner, 24 Nov 2026).
   const pill = p.handedOver
     ? <CondPill text={`Handed over ${ds(p.handedOver)}`} words="Handed over" />
-    : <CondPill text={isPhone ? phoneCondition(st[1]) : `${st[0]} - ${st[1]}`} words={st[1]} />;
+    : <CondPill text={isPhone ? phoneCondition(st[1]) : st[1]} words={st[1]} />;
   return (
     <li style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: isPhone ? 10 : "14px 20px", padding: "14px 0", borderTop: `1px solid ${BETA.lineSoft}` }}>
       {isPhone ? (

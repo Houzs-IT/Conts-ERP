@@ -17,10 +17,10 @@ import { Dialog } from "./renovationUi";
 const dayInput = "w-24 shrink-0 rounded-md border border-border bg-surface px-3 py-2 text-sm";
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
-/** "12 days in Design · SLA 14 days", "Overdue by 5 days", or nothing to say. Pure, for the line and its test. */
+/** "12 days in Design · 14 days allowed", "Overdue by 5 days", or nothing to say. Pure, for the line and its test. */
 export function slaText(sla: Pick<StepSlaView, "daysIn" | "days" | "overdueBy">, stepLabel: string): { main: string; overdue: string | null } {
   const inStep = sla.daysIn != null ? `${plural(sla.daysIn, "day")} in ${stepLabel}` : `In ${stepLabel}`;
-  const allowed = sla.days != null ? `SLA ${plural(sla.days, "day")}` : "No SLA";
+  const allowed = sla.days != null ? `${plural(sla.days, "day")} allowed` : "No time limit";
   return { main: `${inStep} · ${allowed}`, overdue: sla.overdueBy != null ? `Overdue by ${plural(sla.overdueBy, "day")}` : null };
 }
 
@@ -54,7 +54,7 @@ function StepSlaDialog({ projectId, sla, onClose, onSaved }: { projectId: number
         const raw = (vals[s.key] ?? "").trim();
         await simpleApi.setStepSla(projectId, s.key, { days: raw === "" ? null : Number(raw) });
       }
-      onSaved(changed.length ? "SLA saved." : "Nothing changed.");
+      onSaved(changed.length ? "Time allowed saved." : "Nothing changed.");
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -64,23 +64,23 @@ function StepSlaDialog({ projectId, sla, onClose, onSaved }: { projectId: number
   async function resetToDefault(key: FlowStepKey, label: string) {
     setBusy(true);
     setError(null);
-    try { await simpleApi.setStepSla(projectId, key, { useDefault: true }); onSaved(`${label} is back on the default SLA.`); }
+    try { await simpleApi.setStepSla(projectId, key, { useDefault: true }); onSaved(`${label} is back on the default days.`); }
     catch (e) { setError(errorText(e)); }
     finally { setBusy(false); }
   }
 
   return (
-    <Dialog title="SLA for this project" onClose={onClose}
+    <Dialog title="Time allowed for this project" onClose={onClose}
       footer={<>
         <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
         <Button onClick={save} disabled={busy}>{busy ? "Saving..." : "Save"}</Button>
       </>}>
-      <p className="mb-3 text-sm text-ink-secondary">Days this project may stay in each step. Blank means no SLA. The default comes from Project Maintenance; a number here applies to this project only.</p>
+      <p className="mb-3 text-sm text-ink-secondary">Days this project may stay in each step. Blank means no time limit. The default comes from Project settings; a number here applies to this project only.</p>
       <ul className="space-y-2">
         {sla.steps.map((s) => (
           <li key={s.key} className="flex flex-wrap items-center gap-2">
             <span className={cn("w-28 shrink-0 text-sm", s.key === sla.stepKey ? "font-semibold text-ink" : "text-ink")}>{s.label}{s.key === sla.stepKey ? " (now)" : ""}</span>
-            <input className={dayInput} inputMode="numeric" aria-label={`Days allowed in ${s.label}`} placeholder="No SLA"
+            <input className={dayInput} inputMode="numeric" aria-label={`Days allowed in ${s.label}`} placeholder="No limit"
               value={vals[s.key] ?? ""} disabled={busy} onChange={(e) => setVals((v) => ({ ...v, [s.key]: e.target.value.replace(/[^\d]/g, "") }))} />
             <span className="text-xs text-ink-secondary">days</span>
             <span className="text-[11px] text-ink-secondary">
@@ -105,10 +105,10 @@ export function SlaDefaultsManager() {
   const ready = q.data?.slaReady !== false;
   return (
     <section className="rounded-md border border-border bg-surface p-4 sm:p-6 min-w-0" data-testid="sla-defaults">
-      <h2 className="text-[10px] font-semibold uppercase tracking-brand text-accent">SLA</h2>
+      <h2 className="text-[10px] font-semibold uppercase tracking-brand text-accent">Time allowed per step</h2>
       <p className="mt-1 mb-4 text-[12px] text-ink-secondary">
         How many days a project may stay in each step. A project takes the number when it enters the step and keeps it; it can be changed on the project itself.
-        Blank means no SLA. A project over its days shows "Overdue" on the project page and in the list.
+        Blank means no time limit. A project over its days shows "Overdue" on the project page and in the list.
       </p>
       {!ready && <p className="mb-2 text-sm text-ink-secondary">Time targets are not switched on yet. Ask IT to finish the system update.</p>}
       {error && <p role="alert" className="mb-2 text-sm text-err">{error}</p>}
@@ -118,7 +118,7 @@ export function SlaDefaultsManager() {
         {steps.map((s) => (
           <SlaRow key={s.step_key} s={s} disabled={!ready} onSave={async (days) => {
             setError(null); setSaved(null);
-            try { await simpleApi.setFlowStepSla(s.step_key, days); setSaved(`${s.label}: ${days == null ? "no SLA" : plural(days, "day")}.`); q.reload(); }
+            try { await simpleApi.setFlowStepSla(s.step_key, days); setSaved(`${s.label}: ${days == null ? "no time limit" : plural(days, "day")}.`); q.reload(); }
             catch (e) { setError(errorText(e)); }
           }} />
         ))}
@@ -136,7 +136,7 @@ function SlaRow({ s, disabled, onSave }: { s: FlowStepRow; disabled: boolean; on
     <li className={cn("flex min-w-0 flex-col gap-2 rounded-md border border-border-subtle bg-surface-2 p-3", !s.active && "opacity-60")}>
       <span className="text-sm font-semibold text-ink">{s.label}{!s.active && <span className="ml-1 text-[11px] font-normal text-ink-secondary">off</span>}</span>
       <span className="flex items-center gap-1.5">
-        <input className={cn(dayInput, "!w-full min-w-0 flex-1 text-right")} inputMode="numeric" aria-label={`Days allowed in ${s.label}`} placeholder="No SLA" value={v}
+        <input className={cn(dayInput, "!w-full min-w-0 flex-1 text-right")} inputMode="numeric" aria-label={`Days allowed in ${s.label}`} placeholder="No limit" value={v}
           disabled={disabled || busy} onChange={(e) => setV(e.target.value.replace(/[^\d]/g, ""))} />
         <span className="text-xs text-ink-secondary">days</span>
       </span>

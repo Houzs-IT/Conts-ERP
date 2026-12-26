@@ -187,7 +187,7 @@ const SLA_TONE: Record<SlaTone, { fg: string; bg: string }> = {
 const slaStateOf = (r: Any): { tone: SlaTone; label: string } => {
   if (stageOf(r) === "completed") return { tone: "done", label: "Closed" };
   const h = hoursToDeadline(r);
-  if (h == null || !isFinite(h)) return { tone: "ok", label: "No SLA" };
+  if (h == null || !isFinite(h)) return { tone: "ok", label: "No deadline" };
   if (h < 0) {
     const days = Math.floor(-h / 24);
     return { tone: "breach", label: days >= 1 ? `${days}d overdue` : `${Math.abs(Math.round(h))}h overdue` };
@@ -291,7 +291,7 @@ export function MobileServiceCase({ onBack, startNew = false }: { onBack?: () =>
 const SORT_MENU = [
   { key: "no", label: "Newest", by: "assr_no", dir: "desc" },
   { key: "old", label: "Oldest", by: "assr_no", dir: "asc" },
-  { key: "sla", label: "SLA", by: "hours_to_deadline", dir: "asc" },
+  { key: "sla", label: "Deadline", by: "hours_to_deadline", dir: "asc" },
   { key: "stuck", label: "Stuck", by: "days_in_stage", dir: "desc" },
   { key: "updated", label: "Updated", by: "updated_at", dir: "desc" },
   { key: "priority", label: "Priority", by: "priority", dir: "asc" },
@@ -1243,7 +1243,7 @@ function CaseDetail({ id, onBack }: { id: number; onBack: () => void }) {
                     Deadline {dm(get(c, "deadlineAt", "deadline_at"))} · {(PRIORITY_META[priorityOf(c)] ?? PRIORITY_META.normal).label}
                   </div>
                   <div style={{ fontSize: 15, fontWeight: 800, color: sla?.overdue ? RED : isCompleted ? GREY : GREEN, marginTop: 2 }}>
-                    {isCompleted ? "Closed" : sla ? sla.label : "No SLA deadline"}
+                    {isCompleted ? "Closed" : sla ? sla.label : "No deadline"}
                   </div>
                 </div>
 

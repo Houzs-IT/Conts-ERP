@@ -135,7 +135,7 @@ export function MyCases() {
         title="My cases"
         description={
           userName
-            ? `Service cases where you're the sales agent (matched on "${userName}").`
+            ? "Cases for your customers."
             : "Service cases where you're the sales agent."
         }
       />

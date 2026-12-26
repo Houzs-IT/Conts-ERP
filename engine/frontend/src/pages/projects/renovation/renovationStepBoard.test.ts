@@ -35,10 +35,10 @@ describe("board by step", () => {
   });
 });
 
-describe("SLA line", () => {
+describe("time allowed line", () => {
   it("days in step against the days allowed, and how far over", () => {
-    expect(slaText({ daysIn: 12, days: 14, overdueBy: null }, "Design")).toEqual({ main: "12 days in Design · SLA 14 days", overdue: null });
-    expect(slaText({ daysIn: 1, days: null, overdueBy: null }, "Signed")).toEqual({ main: "1 day in Signed · No SLA", overdue: null });
+    expect(slaText({ daysIn: 12, days: 14, overdueBy: null }, "Design")).toEqual({ main: "12 days in Design · 14 days allowed", overdue: null });
+    expect(slaText({ daysIn: 1, days: null, overdueBy: null }, "Signed")).toEqual({ main: "1 day in Signed · No time limit", overdue: null });
     expect(slaText({ daysIn: 20, days: 14, overdueBy: 6 }, "Design").overdue).toBe("Overdue by 6 days");
   });
 });

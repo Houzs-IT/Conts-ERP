@@ -243,13 +243,13 @@ function LineExtras({ line, disabled, showCost, onChange, suppliers }: Pick<Line
       )}
       {priced && (
         <label className="flex flex-col gap-0.5 text-[11px] text-ink-muted" title="Days after the project's Start project date">Processing (days after start)
-          <input className={inputCls} type="number" min={0} max={3650} inputMode="numeric" disabled={disabled} value={line.processingAfterDays ?? ''} placeholder="No SLA"
+          <input className={inputCls} type="number" min={0} max={3650} inputMode="numeric" disabled={disabled} value={line.processingAfterDays ?? ''} placeholder="Not set"
             onChange={(e) => onChange({ processingAfterDays: slaDays(e.target.value) })} />
         </label>
       )}
       {priced && (
         <label className="flex flex-col gap-0.5 text-[11px] text-ink-muted" title="Days after the project's Start project date">Delivery (days after start)
-          <input className={inputCls} type="number" min={0} max={3650} inputMode="numeric" disabled={disabled} value={line.deliveryAfterDays ?? ''} placeholder="No SLA"
+          <input className={inputCls} type="number" min={0} max={3650} inputMode="numeric" disabled={disabled} value={line.deliveryAfterDays ?? ''} placeholder="Not set"
             onChange={(e) => onChange({ deliveryAfterDays: slaDays(e.target.value) })} />
         </label>
       )}

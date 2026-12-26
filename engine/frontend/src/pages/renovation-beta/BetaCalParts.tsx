@@ -133,12 +133,12 @@ export function PoDoneButton({ projectId, today, onDone, onError }: { projectId:
     try {
       await markPoDone(projectId, today);
       await invalidateBeta(queryClient);
-      onDone("PO done");
+      onDone("Marked sent");
     } catch (e) {
       onError(errorText(e));
     } finally {
       setBusy(false);
     }
   }
-  return <button type="button" disabled={busy} onClick={() => void click()} style={BTN_CONFIRM}>PO done</button>;
+  return <button type="button" disabled={busy} onClick={() => void click()} style={BTN_CONFIRM}>Mark sent</button>;
 }

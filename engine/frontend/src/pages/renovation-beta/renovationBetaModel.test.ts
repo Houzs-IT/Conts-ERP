@@ -405,7 +405,7 @@ describe("stepperItems", () => {
     const sla = { stepKey: "renovation", enteredOn: TODAY, daysIn: 0, days: 45, overdueBy: null };
     expect(at("renovation", { sla })[3]?.sub).toBe("Day 1 of 45");
     expect(slaDayText(sla, TODAY)).toBe("Day 1 of 45");
-    expect(slaDayText({ ...sla, daysIn: 48, overdueBy: 3 }, TODAY)).toBe("3d over SLA");
+    expect(slaDayText({ ...sla, daysIn: 48, overdueBy: 3 }, TODAY)).toBe("3d late");
     expect(slaDayText({ ...sla, enteredOn: "2026-11-02", daysIn: 0 }, TODAY)).toBe("Starts 02/11");
     expect(slaDayText({ ...sla, days: null }, TODAY)).toBe("Day 1");
     expect(slaDayText(null, TODAY)).toBeNull();

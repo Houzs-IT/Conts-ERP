@@ -317,7 +317,7 @@ export function designTodoRows(m: BoardModel, p: DesignProject, canAssign: boole
   for (const x of g.todo) {
     if (x.p.id !== p.id) continue;
     const action: TodoAction = x.k === "as" ? { type: "design", label: "Assign", op: "assign" }
-      : x.k === "po" ? { type: "design", label: "PO done", op: "po" }
+      : x.k === "po" ? { type: "design", label: "Mark sent", op: "po" }
       : { type: "design", label: "Book time", op: "book", key: x.k };
     rows.push({ id: `todo-${x.k}`, tone: "warn", group: "to book", title: todoText(m, x), detail: null, action });
   }
@@ -700,10 +700,10 @@ export interface StepSlaDays { daysIn: number | null; days: number | null; overd
 
 /** "Day 1 of 45": the project list and the workspace stepper both read the step SLA (engine stepSla.ts: the day the
     project entered its current step and the days Project Maintenance allows for it), counted from Day 1 on the day it
-    entered. "3d over SLA" once past it, "Starts 2 Nov" when the step's first day is still ahead, null with no SLA data. */
+    entered. "3d late" once past it, "Starts 2 Nov" when the step's first day is still ahead, null with no SLA data. */
 export function slaDayText(sla: StepSlaDays | null | undefined, today: string): string | null {
   if (!sla) return null;
-  if (sla.overdueBy != null && sla.overdueBy > 0) return `${sla.overdueBy}d over SLA`;
+  if (sla.overdueBy != null && sla.overdueBy > 0) return `${sla.overdueBy}d late`;
   if (sla.enteredOn && sla.enteredOn.slice(0, 10) > today) return `Starts ${dayMonth(sla.enteredOn)}`;
   if (sla.daysIn == null) return null;
   return sla.days != null ? `Day ${sla.daysIn + 1} of ${sla.days}` : `Day ${sla.daysIn + 1}`;

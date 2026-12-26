@@ -315,7 +315,7 @@ export const ALL_NAV_TABS: NavTab[] = [
         // Lead Time tab. Old /assr?view=lead_time URL still works
         // (redirects in ServiceCases.tsx).
         to: "/assr?view=settings",
-        label: "Service maintenance",
+        label: "Case settings",
         icon: Wrench,
         perm: "service_cases.manage",
         hideForSalesRep: true,
@@ -382,7 +382,7 @@ export const ALL_NAV_TABS: NavTab[] = [
       },
       {
         to: "/projects?view=maintenance",
-        label: "Project maintenance",
+        label: "Project settings",
         icon: Wrench,
         pageAccessFull: "projects.maintenance",
       },
