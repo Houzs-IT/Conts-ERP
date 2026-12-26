@@ -4,7 +4,7 @@ import { requireSession, isFieldRole } from '../../_lib/auth';
 import { notify } from '../../_lib/notify';
 import { resolveUnit } from '../../_lib/ops';
 import { windowsFor, staysOverlapping, type RepairWindow } from '../../_lib/cleaning';
-import { onOpenTab, onOfficeTab, openOrder, isUrgent, needsSupport, awaitingOwner, typeOf } from '../../../src/lib/maintenanceOrder';
+import { onOpenTab, onOfficeTab, openOrder, isUrgent, needsSupport, awaitingOwner, typeOf, OPEN_JOB_SQL } from '../../../src/lib/maintenanceOrder';
 import { CATEGORIES, URGENCIES, SOURCES, CHARGE_TO, JOB_TYPES, SEVERITIES, DAY, assigneeUserId, pickAssignee, hasTechnicianList, hasBilling, hasBuildingJobs, jobPlaceJoin, toInstant, hasJobType, urgencyOf, approvalRules, ruleNeedsApproval, hasJobKind, hasOfficeReason,
   mayPriceOutsource, OUTSOURCE_MONEY_ONLY, phoneOutcomesReady, selfAssignee, hasPhoneOutcomes } from '../../_lib/maintenance';
 import { checkTaskJob } from '../../../src/lib/maintenanceTaskTypes';
@@ -31,7 +31,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const limit = Math.max(1, Math.min(200, Number(sp.get('limit')) || 50));
   const where: string[] = [], args: unknown[] = [];
   if (state) { where.push('m.state = ?'); args.push(state); }
-  if (firstView) where.push(`m.state != 'resolved'`);
+  if (firstView) where.push(OPEN_JOB_SQL('m'));
   if (unitId) { where.push('m.unit_id = ?'); args.push(unitId); }
   const placeJoin = await jobPlaceJoin(env);
   // A job of a kind only a contractor does (0461) waits for the office until one is named.
@@ -128,7 +128,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       generatedAt: nowIso(), billing, jobTypes, partial: true,
       data: pageIds.map(id => shape(byId.get(id), windows, billing, purchases)),
       summary: {
-        open: openTab.length, urgent: openTab.filter(isUrgent).length, support: openTab.filter(needsSupport).length,
+        // open: every job not done (the first view reads only those); toWork: the To work on tab, one part of it.
+        open: facts.length, toWork: openTab.length, urgent: facts.filter(isUrgent).length, support: openTab.filter(needsSupport).length,
         office: facts.filter(onOfficeTab).length,
         approval: facts.filter(awaitingOwner).length, passKeys: openTab.filter(i => typeOf(i) === 'pass_key').length,
         monthCost: money ? Number(cost?.sen ?? 0) : null,

@@ -44,7 +44,7 @@ import type { Me } from '../lib/claims';
 import { HistoryDisclosure, PhoneHistory, RecordHistory } from '../components/RecordHistory';
 import { passKeyStatus, passKeyDay, type PassKeyStatus, type PassKeyDay } from '../lib/passKeyStatus';
 import { TASK_CATEGORY_LABEL, PASS_KEY_CODE, type TaskCategory } from '../lib/maintenanceTaskTypes';
-import { typeOf, isUrgent, needsSupport, awaitingOwner, isOffDayPassKey as offDayPassKey, openOrder, waitingFor, onOfficeTab, isContractorJob, type JobType, type WaitingReason } from '../lib/maintenanceOrder';
+import { typeOf, isUrgent, needsSupport, awaitingOwner, isOffDayPassKey as offDayPassKey, openOrder, waitingFor, onOfficeTab, isContractorJob, isOpenJob, type JobType, type WaitingReason } from '../lib/maintenanceOrder';
 
 /* ---------- the API's shape (functions/api/maintenance/issues.ts) ---------- */
 
@@ -88,7 +88,7 @@ const waitingParts = (i: Issue) => i.state !== 'resolved' && i.approvalStatus ==
 /** `billing` is false until migration 0108 is applied; billing date, collected and contractor payment are then hidden. */
 interface Payload { billing?: boolean; jobTypes?: boolean; data: Issue[] }
 /** ?view=open: the Open tab's first rows and the counts, which show while the full list is still on its way. */
-interface FirstView extends Payload { partial: true; summary: { open: number; urgent: number; support: number; office?: number; approval: number; passKeys: number; monthCost: number | null } }
+interface FirstView extends Payload { partial: true; summary: { open: number; toWork: number; urgent: number; support: number; office?: number; approval: number; passKeys: number; monthCost: number | null } }
 interface FileItem extends MediaItem { stage: 'before' | 'after' | null; uploadedAt: string; byteSize?: number }
 
 type Tab = 'open' | 'pass_key' | 'office' | 'approval' | 'done' | 'history' | 'catalog' | 'rules' | 'profit' | 'job_list' | 'tech_pay';
@@ -170,13 +170,14 @@ export default function MaintenancePage() {
   }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const monthStart = mytDay(0).slice(0, 7);
-  const open = issues.filter(i => i.state !== 'resolved');
+  // Open is every job not done, as on the Dashboard and the unit page; the tabs below are its parts.
+  const open = issues.filter(isOpenJob);
   const approval = open.filter(awaitingOwner);
   const recentDone = issues.filter(i => i.state === 'resolved' && i.resolvedAt && Date.parse(i.resolvedAt) > Date.now() - 30 * 864e5);
-  // The header counts what the tabs count: a job waiting for its owner or for the office sits under that tab, not under
-  // Open (the same rule as onOpenTab, which counts the first view on the server).
+  // To work on: a job waiting for its owner or for the office sits under that tab instead (the same rule as onOpenTab,
+  // which counts the first view on the server).
   const openTab = open.filter(i => !awaitingOwner(i) && !isOffDayPassKey(i) && !waitingFor(i));
-  const urgent = openTab.filter(isUrgent).length;
+  const urgent = open.filter(isUrgent).length;
   const passKeys = openTab.filter(i => typeOf(i) === 'pass_key');
   const passKeysOn = (day: PassKeyDay): Issue[] => passKeys.filter(i => passKeyDay(i.dueOn ?? null, mytDay(1)) === day);
   const support = openTab.filter(needsSupport);
@@ -210,12 +211,12 @@ export default function MaintenancePage() {
   const historySpend = tab === 'history' ? rows.reduce((s, i) => s + (i.finalAmount ?? 0), 0) : 0;
 
   // Until the full list lands, the counts are the first view's (the same rules, counted on the server).
-  const counts = data ? { open: openTab.length, urgent, support: support.length, office: office.length, approval: approval.length, passKeys: passKeys.length, monthCost }
-    : early ? { ...early.summary, office: early.summary.office ?? early.summary.support, monthCost: early.summary.monthCost ?? 0 } : null;
+  const counts = data ? { open: open.length, toWork: openTab.length, urgent, support: support.length, office: office.length, approval: approval.length, passKeys: passKeys.length, monthCost }
+    : early ? { ...early.summary, toWork: early.summary.toWork ?? early.summary.open, office: early.summary.office ?? early.summary.support, monthCost: early.summary.monthCost ?? 0 } : null;
   const sub = counts
-    ? `${counts.open} open · ${counts.urgent} urgent${counts.office ? ` · ${counts.office} waiting for the office` : ''} · ${counts.approval} awaiting owner approval${money && !fromSnapshot && !first.fromSnapshot ? ` · this month ${rm(counts.monthCost)}` : ''}`
+    ? `${counts.open} open · ${counts.toWork} to work on${counts.office ? ` · ${counts.office} waiting for the office` : ''} · ${counts.approval} awaiting owner approval · ${counts.urgent} urgent${money && !fromSnapshot && !first.fromSnapshot ? ` · this month ${rm(counts.monthCost)}` : ''}`
     : 'Maintenance jobs on every unit';
-  // The first view only fills the Open tab with no search; any other view waits for the full list.
+  // The first view only fills the To work on tab with no search; any other view waits for the full list.
   const earlyRows = early && tab === 'open' && !ql ? early.data : null;
 
   async function createSku(input: CatalogInput) {
@@ -245,7 +246,7 @@ export default function MaintenancePage() {
         above={tab === 'history' && rows.length > 0 && money ? (
           <div className="text-copy text-muted-ink py-2 px-[22px] max-md:px-4 [border-bottom:1px_solid_var(--color-line-soft)]">{rows.length} {rows.length === 1 ? 'job' : 'jobs'} · {rm(historySpend)} spent{q ? ` matching "${q}"` : ''}</div>
         ) : undefined}
-        empty={{ title: tab === 'pass_key' ? `No pass key handovers ${passKeyDayShown}.` : tab === 'office' ? 'Nothing is waiting for the office.' : tab === 'approval' ? 'Nothing is waiting for an owner.' : tab === 'done' ? 'No job finished in the last 30 days.' : tab === 'history' ? 'No jobs yet.' : 'No open maintenance jobs.',
+        empty={{ title: tab === 'pass_key' ? `No pass key handovers ${passKeyDayShown}.` : tab === 'office' ? 'Nothing is waiting for the office.' : tab === 'approval' ? 'Nothing is waiting for an owner.' : tab === 'done' ? 'No job finished in the last 30 days.' : tab === 'history' ? 'No jobs yet.' : 'Nothing to work on.',
           action: tab === 'open' ? { label: 'Add maintenance job', onClick: () => setCreating(true) } : undefined }} />
     </>
   );
@@ -275,7 +276,7 @@ export default function MaintenancePage() {
           {/* The job tabs as one Segmented track with counts; search, Filters (with counts) and chips sit in the table's own toolbar. */}
           <div className="flex items-center gap-2 flex-wrap">
             <MetricSegmented<JobTab> label="Jobs" value={tab as JobTab} onChange={t => { setTab(t); setSelected(null); }} options={[
-              { key: 'open', label: 'Open', count: counts?.open },
+              { key: 'open', label: 'To work on', count: counts?.toWork },
               ...((data ?? early)?.jobTypes ? [{ key: 'pass_key' as const, label: 'Pass key', count: counts?.passKeys ?? 0 }] : []),
               { key: 'office', label: 'Waiting for office', short: 'For office', count: counts?.office, tone: counts?.office ? 'warning' as const : undefined },
               { key: 'approval', label: 'Awaiting owner approval', short: 'Owner approval', count: counts?.approval },
@@ -317,7 +318,6 @@ function moveSkip(i: Issue, move: Move): string | null {
 }
 const collectedText = (i: Issue) => (i.collectedAt ? `Collected ${dateShort(i.collectedAt)}` : COLLECT_FROM[i.chargeTo] && (i.finalAmount ?? i.quotedAmount) ? 'Not yet' : '');
 const paidText = (i: Issue) => (i.contractorPaidAt ? `Paid ${dateShort(i.contractorPaidAt)}` : i.contractorAmount != null ? 'Not yet' : '');
-const isOpenJob = (i: Issue): boolean => i.state !== 'resolved';
 const MOVE_DONE: Record<Move, string> = { start: 'started', end: 'marked repair finished', reopen: 'reopened', done: 'closed as done (no cost)' };
 const COST_SLIDER_START: RangeBounds = { lowest: 0, highest: 1000 };
 

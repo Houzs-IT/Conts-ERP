@@ -14,6 +14,7 @@ import { MODEL_LABEL } from '../../_lib/revenueModel';
 import { unitMonthPnl, cachedQuery } from '../../_lib/unitPnl';
 import { addressOf, ownerDetailsReady } from '../../_lib/ownerDetails';
 import { taskCleanersReady, cleanerNamesSql } from '../../_lib/taskCleaners';
+import { OPEN_JOB_SQL } from '../../../src/lib/maintenanceOrder';
 
 interface UnitRecords {
   channels: { channel: string }[];
@@ -177,7 +178,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
           SELECT AVG(rating) AS avg, COUNT(*) AS n FROM reviews WHERE unit_id = target.unit_id
         ) AS found) AS rating,
 
-        (SELECT COUNT(*)::int FROM maintenance_issues WHERE unit_id = target.unit_id AND state != 'resolved') AS open_jobs
+        (SELECT COUNT(*)::int FROM maintenance_issues m WHERE m.unit_id = target.unit_id AND ${OPEN_JOB_SQL('m')}) AS open_jobs
       FROM (SELECT ?::text AS unit_id) AS target`, unitId),
 
     stayMonths(env, `${month}-01`, monthEndEx, { unitId }),

@@ -1,4 +1,4 @@
-/** Which maintenance jobs the Open tab shows and in what order: one copy for the screen (MaintenancePage) and for the
+/** Which maintenance jobs the To work on tab shows and in what order: one copy for the screen (MaintenancePage) and for the
  *  server's first page of it (functions/api/maintenance/issues.ts ?view=open), so the first rows shown are the rows
  *  the full list puts first. */
 
@@ -16,6 +16,12 @@ export interface OrderFacts {
 }
 
 export const JOB_ORDER: Record<JobType, number> = { urgent: 0, pass_key: 1, normal: 2 };
+
+/** Open means not done (owner, 26 Dec 2026): a job awaiting its owner's approval, waiting for the office, or a pass key
+ *  for a later day is open too, as a part of it. The Dashboard, the Maintenance header and the unit page all count open
+ *  jobs by this one rule; OPEN_JOB_SQL is the same rule for the server's counts. */
+export const isOpenJob = (i: Pick<OrderFacts, 'state'>): boolean => i.state !== 'resolved';
+export const OPEN_JOB_SQL = (m: string): string => `${m}.state != 'resolved'`;
 
 export const typeOf = (i: Pick<OrderFacts, 'jobType' | 'urgency'>): JobType => i.jobType ?? (i.urgency === 'urgent' ? 'urgent' : 'normal');
 export const isUrgent = (i: Pick<OrderFacts, 'jobType' | 'urgency'>): boolean => typeOf(i) === 'urgent' || i.urgency === 'urgent';
@@ -42,8 +48,9 @@ export const isContractorJob = (i: OrderFacts): boolean =>
  *  technician asking for support. */
 export const onOfficeTab = (i: OrderFacts): boolean => !!waitingFor(i) || needsSupport(i);
 
-/** The Open tab: not finished, not waiting for its owner or for the office, not a pass key for a later day. A
- *  technician asking for support keeps his job under Open too: it is his, under way. */
+/** The To work on tab (named Open until 26 Dec 2026, when open came to mean every job not done): not finished, not
+ *  waiting for its owner or for the office, not a pass key for a later day. A technician asking for support keeps his
+ *  job here too: it is his, under way. */
 export const onOpenTab = (i: OrderFacts, tomorrow: string): boolean => i.state !== 'resolved' && !awaitingOwner(i) && !isOffDayPassKey(i, tomorrow) && !waitingFor(i);
 
 /** Open jobs in the order they are worked: Urgent, Pass key, then Normal one by one by due date (the day reported when none). */

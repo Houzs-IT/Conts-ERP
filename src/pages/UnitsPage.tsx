@@ -39,6 +39,7 @@ import { UnitCostsCard, BillModal } from './owners/Costs';
 import ContractTab, { ModelChip } from './units/ContractTab';
 import { PaysTo } from './units/PaysTo';
 import { bankName } from '../lib/vocabulary';
+import { isOpenJob } from '../lib/maintenanceOrder';
 import { PROPERTIES_FALLBACK, DETAIL_FALLBACK, mkUnit } from './units/fallback';
 import { RecordHistory } from '../components/RecordHistory';
 import {
@@ -419,7 +420,7 @@ function UnitRecord({ d, form, buildings, building, unitLabel, tab, setTab, canE
   const money = !!d.pnl;
   // A showroom or warehouse is never on the channels (0125): no channel card, no nightly price, no occupancy.
   const rental = (u.purpose ?? form?.purpose ?? 'rental') === 'rental';
-  const openIssues = d.openMaintenanceCount ?? d.maintenance.filter(m => m.state !== 'resolved').length;
+  const openIssues = d.openMaintenanceCount ?? d.maintenance.filter(isOpenJob).length;
   // Financial sections are absent from the payload for roles without access, so that tab is not offered.
   const tabs = TABS.filter(([k]) => k !== 'financials' || money);
   const shown: Tab = tabs.some(([k]) => k === tab) ? tab : 'overview';
