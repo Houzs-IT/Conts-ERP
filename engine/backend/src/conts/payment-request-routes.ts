@@ -432,13 +432,16 @@ export const myRequestFileHandler = async (c: Ctx): Promise<Response> => {
 /** The files finance attached to this request's payment vouchers (the bank slip, the receipt), for its asker to open
  *  from My claims once paid (staff, 24 Dec 2026: "after payment, how do we get the receipt?"). A voucher's files are
  *  scm.acc_pv_files (routes/pv-files.ts, bytes in SLIPS); the asker's own papers, copied onto the voucher when it was
- *  made, are left out (they are under Papers already), and so are cancelled vouchers'. */
+ *  made, are left out (they are under Papers already). Only a posted voucher's files are proof of payment: a draft's
+ *  are finance's working papers (walk W5-7, 26 Dec 2026: a draft voucher's file read "Payment proof from finance"
+ *  while the request still waited for payment). */
 type PaidFile = { id: string; pv_id: string; file_name: string; mime: string; file_key: string; created_at: string; pvNumber: string };
+export const proofVouchers = <T extends { status: string }>(pvs: readonly T[]): T[] => pvs.filter((p) => p.status === 'POSTED');
 async function paidFilesOf(c: Ctx, companyId: number): Promise<PaidFile[] | Response> {
   const sb = c.get('supabase');
   const { data: request } = await sb.from('payment_requests').select('id').eq('company_id', companyId).eq('id', c.req.param('id')).eq('requester_user_id', (c.get('staff') as Staff).userId).maybeSingle();
   if (!request) return c.json({ error: 'not_found' }, 404);
-  const pvs = live(await vouchersOf(sb, companyId, request.id)) as PvRef[];
+  const pvs = proofVouchers(await vouchersOf(sb, companyId, request.id));
   if (pvs.length === 0) return [];
   const { data: files, error } = await sb.from('acc_pv_files').select('id, pv_id, file_name, mime, file_key, created_at').eq('company_id', companyId).in('pv_id', pvs.map((p) => p.id)).order('sort_no');
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);

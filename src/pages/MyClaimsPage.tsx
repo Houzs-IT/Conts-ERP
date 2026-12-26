@@ -31,6 +31,7 @@ import {
   type BookedMatch, type ClaimFile, type ClaimLine, type Me, type MyFloat, type PaymentRequest, type Receipt, type ReceiptStatus
 } from '../lib/claims';
 import { owedFileHref, owedItems, owedWords, type InvoicesOwed, type OwedItem } from '../lib/invoiceOwed';
+import { hasPaymentProof } from '../lib/paymentProof';
 import { canResubmit, fixOnUtilityBills, lineDraftOf, reasonNote, wantedOnAgain } from '../lib/requestResubmit';
 import { balanceSen, billLabel, canAskBalance, onBill, quoteTotalOfNote, updatedFromBill } from '../lib/requestApInvoice';
 import { depositSen, percentOf } from '../lib/deposit';
@@ -620,7 +621,7 @@ function Papers({ files, hrefOf, title = 'Papers' }: { files: ClaimFile[]; hrefO
 }
 
 /** What finance attached to the payment (the bank slip, the receipt), to open or download once it is paid (staff,
- *  24 Dec 2026). Nothing shows until finance has attached something. */
+ *  24 Dec 2026). Shown once a voucher is posted (hasPaymentProof); the line below until finance has attached something. */
 function PaidPapers({ requestId }: { requestId: string }) {
   const paid = useApi<{ files: Array<{ id: string; name: string; mime: string; pvNumber: string }> }>(`/claims/requests/${requestId}/paid-files`);
   const files = paid.data?.files ?? [];
@@ -691,10 +692,11 @@ function RequestDetail({ request, onClose, onWithdraw, onEdit, onBalance }: { re
         { label: 'Asked on', value: date(request.createdAt) },
         { label: 'Pay by', value: request.wantedOn ? date(request.wantedOn) : 'Not set' },
         ...(request.renoReviewedBy ? [{ label: 'Reviewed by', value: request.renoReviewedBy }] : []),
-        ...(vouchers ? [{ label: 'Payment voucher', value: vouchers }] : []),
-        ...(bill ? [{ label: 'AP invoice', value: bill }] : []),
+        // Document numbers wrap: the grid cell clips one line (walk W5-7: the voucher number could not be read).
+        ...(vouchers ? [{ label: 'Payment voucher', value: <WrappedFact text={vouchers} /> }] : []),
+        ...(bill ? [{ label: 'AP invoice', value: <WrappedFact text={bill} /> }] : []),
         ...(request.parentRequestNo ? [{ label: 'Balance of', value: request.parentRequestNo }] : []),
-        ...((request.balanceRequests ?? []).length ? [{ label: 'Balance asked on', value: (request.balanceRequests ?? []).map(b => b.requestNo).join(', ') }] : []),
+        ...((request.balanceRequests ?? []).length ? [{ label: 'Balance asked on', value: <WrappedFact text={(request.balanceRequests ?? []).map(b => b.requestNo).join(', ')} /> }] : []),
       ]} />
       {reasonNote(request) && (reasonNote(request)!.now ? <Problem text={reasonNote(request)!.text} /> : <p className="m-0 text-meta text-muted-ink">{reasonNote(request)!.text}</p>)}
       {updatedFromBill(request) && <p className="m-0 text-meta text-muted-ink">Updated from the invoice: finance changed it to match the supplier's invoice.</p>}
@@ -709,7 +711,7 @@ function RequestDetail({ request, onClose, onWithdraw, onEdit, onBalance }: { re
       )}
       {request.note && <NoteBlock text={request.note} />}
       <Papers files={request.files} hrefOf={fileId => requestFileHref(request.id, fileId)} />
-      {request.vouchers.some(v => v.status !== 'CANCELLED') && <PaidPapers requestId={request.id} />}
+      {hasPaymentProof(request) && <PaidPapers requestId={request.id} />}
       {request.status === 'RENO_REVIEW' && <p className="m-0 text-meta text-muted-ink">Waiting for the renovation reviewer before finance sees it.</p>}
       {canWithdraw(request) && <p className="m-0 text-meta text-muted-ink">Finance has not started paying it, so you can still change it (Edit) or withdraw it.</p>}
       {canResubmit(request) && <p className="m-0 text-meta text-muted-ink">Change what is wrong and send it again. It keeps its number.</p>}
