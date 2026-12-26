@@ -9,6 +9,7 @@ import { supabaseAuth } from '../middleware/auth';
 import { canWriteScmConfig } from '../lib/houzs-perms';
 import { activeCompanyId, scopeToCompany,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
+import { patchOf } from '../lib/patch-schema';
 import type { Env, Variables } from '../env';
 
 type AppCtx = Context<{ Bindings: Env; Variables: Variables }>;
@@ -41,7 +42,7 @@ const createSchema = z.object({
   type:                    z.enum(['pwp', 'promo']).default('pwp'),  // promo lets a 0 reward redeem free (migration 0145)
   active:                  z.boolean().default(true),
 });
-const patchSchema = createSchema.partial();
+const patchSchema = patchOf(createSchema);
 
 // A SOFA trigger is matched EITHER by Combo (trigger_combo_ids) OR by Model
 // (trigger_eligible_model_ids) — never both, never neither. Mirrors the POS

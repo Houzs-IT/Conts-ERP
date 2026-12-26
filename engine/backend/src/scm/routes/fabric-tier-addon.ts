@@ -103,7 +103,7 @@ fabricTierAddonConfig.patch('/', async (c) => {
    Mirrors delivery-fees.ts /special. */
 
 const specialSchema = z.object({
-  modelId:    z.string().uuid(),
+  modelId:    z.guid(),
   tier2Delta: z.number().int().nonnegative().nullable(),
   tier3Delta: z.number().int().nonnegative().nullable(),
 });

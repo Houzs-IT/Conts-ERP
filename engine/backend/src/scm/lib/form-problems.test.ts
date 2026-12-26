@@ -35,6 +35,15 @@ describe('zodProblems: a rejected form body as plain sentences (audit 20 Nov 202
     expect(msgs).toContain('Stop 1: address cannot be empty.');
   });
 
+  it('a missing pick, a reference and a pattern each read as a sentence', () => {
+    const parsed = z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), orderId: z.guid(), kind: z.literal('PO'), who: z.number() })
+      .safeParse({ day: 'x', orderId: 'x', kind: 'SO', who: null });
+    if (parsed.success) throw new Error('expected a failure');
+    expect(zodProblems(parsed.error).map((p) => p.message)).toEqual([
+      'Day is not in the right format.', 'Order ID is not a valid reference.', 'Kind must be PO.', 'Who is missing.',
+    ]);
+  });
+
   it('the body is the validation_failed problems list the browser already renders', () => {
     const parsed = z.object({ amountSen: z.number().nonnegative() }).safeParse({ amountSen: -1 });
     if (parsed.success) throw new Error('expected a failure');

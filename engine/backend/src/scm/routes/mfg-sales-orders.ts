@@ -10354,7 +10354,7 @@ const paymentCreateSchema = z.object({
   approvalCode:       z.string().optional().nullable(),
   amountSen:        z.number().int().nonnegative(),
   accountSheet:       z.string().optional().nullable(),
-  collectedBy:        z.string().uuid().optional().nullable(),
+  collectedBy:        z.guid().optional().nullable(),
   note:               z.string().optional().nullable(),
   /* Owner 2026-07-13 — a payment slip is NOT always available (cash / walk-in
      receipts), so the slip is OPTIONAL. When the client DID upload one it still
@@ -10559,7 +10559,7 @@ const paymentPatchSchema = z.object({
   approvalCode:      z.string().optional().nullable(),
   amountSen:       z.number().int().nonnegative().optional(),
   accountSheet:      z.string().optional().nullable(),
-  collectedBy:       z.string().uuid().optional().nullable(),
+  collectedBy:       z.guid().optional().nullable(),
   /* Why the payment is being corrected — REQUIRED when the amend right is what
      opened the door (paymentMayChange says via 'amend'), optional otherwise
      (owner 2026-09-10: 靠权限改的来决定). Lands on the audit row and the

@@ -30,7 +30,7 @@ const CATEGORIES = ['sofa', 'bedframe', 'mattress', 'accessory', 'service'] as c
 type Category = (typeof CATEGORIES)[number];
 const putSchema = z.object({
   // null = the GLOBAL DEFAULT bucket; a uuid = that warehouse's override.
-  warehouseId: z.string().uuid().nullable(),
+  warehouseId: z.guid().nullable(),
   category: z.enum(CATEGORIES),
   leadDays: z.number().int().min(0),
 });

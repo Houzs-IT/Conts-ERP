@@ -34,39 +34,39 @@ export function fieldWords(key: string, labels: Record<string, string> = {}): st
 }
 
 const TYPE_WORDS: Record<string, string> = {
-  string: 'text', number: 'a number', integer: 'a whole number', boolean: 'yes or no',
-  date: 'a date', array: 'a list', object: 'a set of details',
+  string: 'text', number: 'a number', int: 'a whole number', boolean: 'yes or no',
+  date: 'a date', array: 'a list', object: 'a set of details', record: 'a set of details',
 };
+
+const NUMBER_ORIGINS = new Set<string>(['number', 'int', 'bigint']);
+const FORMAT_WORDS: Record<string, string> = { guid: 'reference', uuid: 'reference' };
 
 function issueWords(i: ZodIssue): string {
   switch (i.code) {
     case 'invalid_type':
-      if (i.received === 'undefined' || i.received === 'null') return 'is missing';
+      // zod 4 tells what it received only in its own message.
+      if (/received (undefined|null)$/.test(i.message)) return 'is missing';
       return `must be ${TYPE_WORDS[i.expected] ?? i.expected}`;
     case 'too_small': {
       const min = Number(i.minimum);
-      if (i.type === 'string') return min <= 1 ? 'cannot be empty' : `must be at least ${min} characters`;
-      if (i.type === 'array') return `needs at least ${min} ${min === 1 ? 'entry' : 'entries'}`;
-      if (i.type === 'number' || i.type === 'bigint') return i.inclusive ? `must be at least ${min}` : `must be more than ${min}`;
+      if (i.origin === 'string') return min <= 1 ? 'cannot be empty' : `must be at least ${min} characters`;
+      if (i.origin === 'array') return `needs at least ${min} ${min === 1 ? 'entry' : 'entries'}`;
+      if (NUMBER_ORIGINS.has(i.origin)) return i.inclusive ? `must be at least ${min}` : `must be more than ${min}`;
       return 'is too small';
     }
     case 'too_big': {
       const max = Number(i.maximum);
-      if (i.type === 'string') return `must be at most ${max} characters`;
-      if (i.type === 'array') return `can have at most ${max} ${max === 1 ? 'entry' : 'entries'}`;
-      if (i.type === 'number' || i.type === 'bigint') return i.inclusive ? `must be at most ${max}` : `must be less than ${max}`;
+      if (i.origin === 'string') return `must be at most ${max} characters`;
+      if (i.origin === 'array') return `can have at most ${max} ${max === 1 ? 'entry' : 'entries'}`;
+      if (NUMBER_ORIGINS.has(i.origin)) return i.inclusive ? `must be at most ${max}` : `must be less than ${max}`;
       return 'is too big';
     }
-    case 'invalid_enum_value':
-      return `must be one of: ${i.options.map(String).join(', ')}`;
-    case 'invalid_literal':
-      return `must be ${String(i.expected)}`;
-    case 'invalid_string':
-      return typeof i.validation === 'string' ? `is not a valid ${i.validation === 'uuid' ? 'reference' : i.validation}` : 'is not in the right format';
-    case 'invalid_date':
-      return 'is not a valid date';
+    case 'invalid_value':
+      return i.values.length === 1 ? `must be ${String(i.values[0])}` : `must be one of: ${i.values.map(String).join(', ')}`;
+    case 'invalid_format':
+      return i.format === 'regex' ? 'is not in the right format' : `is not a valid ${FORMAT_WORDS[i.format] ?? i.format}`;
     case 'not_multiple_of':
-      return `must be a multiple of ${String(i.multipleOf)}`;
+      return `must be a multiple of ${String(i.divisor)}`;
     case 'unrecognized_keys':
       return `has fields this form does not take (${i.keys.join(', ')})`;
     case 'custom':
@@ -77,12 +77,12 @@ function issueWords(i: ZodIssue): string {
 }
 
 /** Where the problem is, in words: ['payments', 1, 'amountSen'] with rowNoun "Payment" -> "Payment 2: amount". */
-function placeWords(path: ReadonlyArray<string | number>, opts: FormProblemOptions): string {
+function placeWords(path: ReadonlyArray<PropertyKey>, opts: FormProblemOptions): string {
   const parts: string[] = [];
   let field: string | null = null;
   for (const seg of path) {
     if (typeof seg === 'number') parts.push(`${opts.rowNoun ?? (field ? capitalise(singular(field)) : 'Row')} ${seg + 1}`);
-    else field = seg;
+    else field = String(seg);
   }
   const last = path[path.length - 1];
   const name = typeof last === 'string' ? fieldWords(last, opts.labels) : null;

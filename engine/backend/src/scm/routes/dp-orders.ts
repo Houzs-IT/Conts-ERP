@@ -152,19 +152,19 @@ const createSchema = z.object({
   // At most one source reference — which one is expected depends on the type,
   // but the resolver tolerates any and falls back to a manual (empty) snapshot.
   soDocNo: z.string().optional(),
-  doId: z.string().uuid().optional(),
+  doId: z.guid().optional(),
   assrCaseId: z.number().int().optional(),
-  supplierId: z.string().uuid().optional(),
+  supplierId: z.guid().optional(),
   projectId: z.number().int().optional(),
   // TRANSFER: the transfer document being driven, and/or the destination
   // warehouse directly (an ad-hoc move has no document — owner asked for both
   // paths). LORRY_SERVICE: the lorry being serviced, plus the workshop it is
   // going to, either picked directly or read off a work order. Columns: mig 0251.
-  stockTransferId: z.string().uuid().optional(),
-  warehouseId: z.string().uuid().optional(),
-  lorryId: z.string().uuid().optional(),
-  workshopId: z.string().uuid().optional(),
-  workOrderId: z.string().uuid().optional(),
+  stockTransferId: z.guid().optional(),
+  warehouseId: z.guid().optional(),
+  lorryId: z.guid().optional(),
+  workshopId: z.guid().optional(),
+  workOrderId: z.guid().optional(),
   requestedDate: z.string().optional(), // YYYY-MM-DD
   remark: z.string().optional(),
   // Manual overrides — applied ON TOP of the auto-filled snapshot so the operator
@@ -523,9 +523,9 @@ dpOrders.post('/:id/cancel', async (c) => {
 });
 
 const scheduleSchema = z.object({
-  lorryId: z.string().uuid(),
+  lorryId: z.guid(),
   tripDate: z.string(), // YYYY-MM-DD
-  tripId: z.string().uuid().optional(),
+  tripId: z.guid().optional(),
 });
 
 /* ── POST /api/scm/dp-orders/:id/schedule — assign lorry+date, MINT the DP no ─ */

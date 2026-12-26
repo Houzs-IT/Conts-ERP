@@ -39,12 +39,12 @@ const CATEGORIES = LEAD_CATEGORIES;
 type Category = LeadCategory;
 
 const putSchema = z.object({
-  supplierId: z.string().uuid(),
+  supplierId: z.guid(),
   category: z.enum(CATEGORIES),
   leadDays: z.number().int().min(0),
 });
 const deleteSchema = z.object({
-  supplierId: z.string().uuid(),
+  supplierId: z.guid(),
   category: z.enum(CATEGORIES),
 });
 
