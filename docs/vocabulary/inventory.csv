@@ -11537,7 +11537,7 @@ Account,src/pages/owners/PayoutDetails.tsx:55,arg:row
 Account holder,src/pages/owners/PayoutDetails.tsx:56,arg:row
 Not on file,src/pages/owners/PayoutDetails.tsx:56,arg:row
 Only the last four digits are shown. Showing the full number is recorded in the audit log.,src/pages/owners/PayoutDetails.tsx:58,jsx-text
-LIANG WOOI KEE,src/pages/owners/shared.tsx:60,prop:accountHolder
+SAMPLE OWNER FOUR,src/pages/owners/shared.tsx:60,prop:accountHolder
 Vista Jaya One #A-12-03,src/pages/owners/shared.tsx:60,arg:line
 Wong Mei Ling,src/pages/owners/shared.tsx:61,prop:accountHolder
 Arcoris #B-08-11,src/pages/owners/shared.tsx:61,arg:line
