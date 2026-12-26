@@ -14,6 +14,7 @@
 //   CANCELLED          → "Cancelled"
 
 import type { PoStatus } from './suppliers-queries';
+import { humaniseStatusKey } from './status-pill';
 
 export const PO_STATUS_LABEL: Record<PoStatus, string> = {
   DRAFT: 'Draft',
@@ -24,7 +25,7 @@ export const PO_STATUS_LABEL: Record<PoStatus, string> = {
 };
 
 export function poStatusLabel(status: PoStatus): string {
-  return PO_STATUS_LABEL[status] ?? status.replace(/_/g, ' ');
+  return PO_STATUS_LABEL[status] ?? humaniseStatusKey(status);
 }
 
 /** Display/printed PO number with its revision marker (owner 2026-07-27):

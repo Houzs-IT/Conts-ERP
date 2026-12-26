@@ -25,6 +25,7 @@ import { Skeleton } from "../components/Skeleton";
 import { Button } from "../components/Button";
 import { formatDate, formatDateTime, cn } from "../lib/utils";
 import type { AssrDetail, AssrStage } from "../types";
+import { humaniseStatusKey } from "../vendor/scm/lib/status-pill";
 
 type MyCase = {
   id: number;
@@ -77,7 +78,7 @@ function StagePill({ stage }: { stage: string }) {
         STAGE_COLOR[stage] ?? STAGE_COLOR.pending_review,
       )}
     >
-      {STAGE_LABEL[stage] ?? stage}
+      {STAGE_LABEL[stage] ?? humaniseStatusKey(stage)}
     </span>
   );
 }
@@ -191,7 +192,7 @@ export function MyCases() {
               {stagesPresent.map((s) => (
                 <FilterChip
                   key={s}
-                  label={STAGE_LABEL[s] ?? s}
+                  label={STAGE_LABEL[s] ?? humaniseStatusKey(s)}
                   count={counts[s]}
                   active={stageFilter === s}
                   onClick={() => setStageFilter(s)}

@@ -9,6 +9,7 @@ import { compareCalendarEvents } from "../lib/calendarSort";
 import "./mobile.css";
 import { useProjectsMode } from "../pages/projects/renovation/RenovationRoutes";
 import { MobileRenovationWeek } from "./MobileRenovationWeek";
+import { humaniseStatusKey } from "../vendor/scm/lib/status-pill";
 
 /**
  * Mobile Calendar screen — 1:1 with the owner's mobile design prototype,
@@ -783,7 +784,7 @@ function DaySheet({ year, month, day, events, onClose, onOpen }: {
                 <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 8 }}>
                   <span style={{ fontSize: 13.5, fontWeight: 800, color: e.kind === "task" && e.overdue ? "var(--red)" : "var(--ink)", lineHeight: 1.35, overflowWrap: "anywhere", minWidth: 0 }}>{e.label}</span>
                   {e.status && (
-                    <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: ".08em", textTransform: "uppercase", padding: "3px 9px", borderRadius: 20, background: `color-mix(in srgb, ${e.color} 16%, white)`, color: "var(--brand-d)", flex: "none" }}>{e.status}</span>
+                    <span style={{ fontSize: 10, fontWeight: 700, padding: "3px 9px", borderRadius: 20, background: `color-mix(in srgb, ${e.color} 16%, white)`, color: "var(--brand-d)", flex: "none" }}>{humaniseStatusKey(e.status)}</span>
                   )}
                 </div>
                 {(e.sub || e.organizer || (e.kind === "task" && e.initials)) && (

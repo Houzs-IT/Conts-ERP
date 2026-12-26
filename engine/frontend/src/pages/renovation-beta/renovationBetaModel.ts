@@ -13,6 +13,7 @@ import {
   APPT_LABEL, apptLeftText, apptWithDefault, dayWord, deadlineGroups, diff, ds, leftText, ord, todoText,
   type ApptKey, type BoardModel, type DesignProject, type Kind,
 } from "./renovationBetaBoard";
+import { humaniseStatusKey } from "../../vendor/scm/lib/status-pill";
 
 const day = (iso: string): string => iso.slice(0, 10);
 
@@ -107,7 +108,7 @@ const STATUS_LABEL: Record<BetaInstalment["status"], string> = { paid: "Paid", b
 /** The step an instalment unlocks, by its name; null when it is not tied to a step. */
 export function stageName(code: string | null): string | null {
   if (!code) return null;
-  return (STAGE_LABEL as Partial<Record<string, string>>)[code] ?? code;
+  return (STAGE_LABEL as Partial<Record<string, string>>)[code] ?? humaniseStatusKey(code);
 }
 
 export function paymentStrip(payments: BetaPayments): PaymentStrip | null {

@@ -4403,7 +4403,7 @@ const SpecialsHistoryDialog = ({
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                 <span style={{ fontFamily: 'var(--font-mark)', fontSize: 'var(--fs-16)', fontWeight: 700, color: '#11140f' }}>Effective from {entry.effectiveFrom}</span>
                 {entry.isPending && (
-                  <span style={{ background: 'rgba(232, 107, 58, 0.20)', color: '#0c3f39', padding: '2px 8px', borderRadius: 'var(--radius-pill)', fontSize: 'var(--fs-11)', fontWeight: 600 }}>PENDING</span>
+                  <span style={{ background: 'rgba(232, 107, 58, 0.20)', color: '#0c3f39', padding: '2px 8px', borderRadius: 'var(--radius-pill)', fontSize: 'var(--fs-11)', fontWeight: 600 }}>Pending</span>
                 )}
               </div>
               <div style={{ marginTop: 4, fontSize: 'var(--fs-12)', color: '#767b6e' }}>

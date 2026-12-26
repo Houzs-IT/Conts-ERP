@@ -108,6 +108,7 @@ vi.mock("../components/DataTable", () => ({
 
 import { MaintenanceSpend, lineCount, ownerPays, ownerPaysInFull, statusLabel, type JobCharge, type SpendRow } from "./MaintenanceSpend";
 import { checkCharges, markupPercent, senOf } from "./ChargeOwnerDialog";
+import { humaniseStatusKey } from "../vendor/scm/lib/status-pill";
 
 const draw = () => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -122,7 +123,8 @@ describe("maintenance spend", () => {
     expect(lineCount(1)).toBe("1 receipt line");
     expect(lineCount(8)).toBe("8 receipt lines");
     expect(statusLabel("HANDED_IN")).toBe("Waiting for a check");
-    expect(statusLabel("SOMETHING_NEW")).toBe("SOMETHING_NEW");
+    expect(statusLabel("SOMETHING_NEW")).toBe(humaniseStatusKey("SOMETHING_NEW"));
+    expect(statusLabel("SOMETHING_NEW")).not.toBe("SOMETHING_NEW");
   });
 
   it("says what the owner pays, from the job or the claim", () => {

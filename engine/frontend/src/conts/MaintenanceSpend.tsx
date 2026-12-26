@@ -33,6 +33,7 @@ import { FileButtons } from "./ClaimsParts";
 import { RECEIPT_STATUS, financeReceiptFileUrl } from "./claimsQueries";
 import { monthName, shiftMonth, thisMonth } from "./months";
 import { CONTS_EMBEDDED, openInPropertyOs } from "./embed";
+import { humaniseStatusKey } from "../vendor/scm/lib/status-pill";
 
 /** Where a job stands, as Property OS shows it. */
 export type JobStage = "done" | "repaired" | "open";
@@ -83,7 +84,7 @@ const TAB_LABEL: Record<Tab, string> = { claims: "Staff claims", finance: "Paid 
 
 export const lineCount = (n: number): string => `${n} ${n === 1 ? "receipt line" : "receipt lines"}`;
 /** A receipt's status in words, as on Petty cash. */
-export const statusLabel = (s: string): string => (RECEIPT_STATUS as Record<string, string>)[s] ?? s;
+export const statusLabel = (s: string): string => (RECEIPT_STATUS as Record<string, string>)[s] ?? humaniseStatusKey(s);
 /** A job's stage in Property OS's words. */
 export const STAGE: Record<JobStage, string> = { done: "Done", repaired: "Repair finished", open: "Open" };
 /** Who pays a job, as Property OS's Maintenance words it. */

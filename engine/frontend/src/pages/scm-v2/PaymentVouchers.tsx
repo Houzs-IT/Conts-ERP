@@ -23,7 +23,7 @@ import { deliverPdfBlob, type PdfAction } from '../../vendor/scm/lib/pdf-common'
 import { DataGridCompat, type GridColumn } from '../../components/DataGridCompat';
 import { cancelledDocNoClass, cancelledRowClass } from '../../lib/scm';
 import { StatusPill } from '../../vendor/scm/components/StatusPill';
-import { statusLabel } from '../../vendor/scm/lib/status-pill';
+import { humaniseStatusKey, statusLabel } from '../../vendor/scm/lib/status-pill';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { setupPageOf, type SetupPage } from '../../conts/setupPages';
@@ -649,7 +649,7 @@ export const PaymentVouchers = () => {
           />
           {/* The SO strip's own FilterPills slab (owner 2026-07-26). */}
           <FilterPills
-            options={STATUS_CHIPS.map((s) => ({ value: s as string, label: CHIP_LABELS[s] ?? s }))}
+            options={STATUS_CHIPS.map((s) => ({ value: s as string, label: CHIP_LABELS[s] ?? humaniseStatusKey(s) }))}
             value={statusChip}
             onChange={(v) => setStatusChip(v)}
           />

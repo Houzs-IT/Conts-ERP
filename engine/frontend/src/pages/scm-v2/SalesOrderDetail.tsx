@@ -218,6 +218,7 @@ import { CancelRequestPanel } from "../../vendor/scm/components/CancelRequestPan
 import { ADD_LINE_LABEL } from '../../vendor/scm/lib/add-line-handoff';
 import { useAddLineHandoff } from '../../vendor/scm/lib/useAddLineHandoff';
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
+import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 
 /** `rows` in the order `keys` names; rows it does not name keep their own order, after the named ones. */
 function sortByKeys<T extends { key: string }>(rows: readonly T[], keys: readonly string[]): T[] {
@@ -4545,7 +4546,7 @@ const HistoryPanel = memo(({
         className={`${styles.statusPill} ${STATUS_CLASS[status as SoStatus] ?? ''}`}
         style={HISTORY_STATUS_PILL_STYLE}
       >
-        {SO_STATUS_LABEL[status] ?? status.replace(/_/g, ' ')}
+        {SO_STATUS_LABEL[status] ?? humaniseStatusKey(status)}
       </span>
     );
   }, [renderDocTag]);
