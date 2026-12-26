@@ -10,6 +10,7 @@ export const allow = {
   'functions/api/auth/forgot-password.ts': 'Sends a reset email; no record the business reads changes.',
   'functions/api/messages/threads/[id].ts': 'Only flips a conversation\'s read / unread flag for the inbox view.',
   'functions/api/notifications/index.ts': 'Only marks bell notifications as seen.',
+  'functions/api/page-speed.ts': 'Passes the browser\'s page timings on to the IT Hub; nothing in Conts is stored or changed.',
   'functions/api/rate-cards/compute.ts': 'POST carries the inputs of a price calculation; nothing is stored.',
   'functions/api/supply-chain/mcp-recheck.ts': 'Answers the Dream Crafter AI Connector whether one person may still use it; reads only, nothing in Conts changes.',
   'functions/api/supply-chain/pnl-rental-split.ts': 'Answers the engine\'s Profit and loss · Rental with the Unit report\'s totals by contract type; reads only, nothing changes.',

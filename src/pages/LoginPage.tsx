@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSession, type TwoStep } from '../lib/session';
 import { ApiFailure, api } from '../lib/api';
+import { notMeasured } from '../lib/pageSpeedStart';
 import Icon from '../components/Icon';
 import { Logo } from '../components/Logo';
 import { isDreamCrafterHost } from '../lib/navigation';
@@ -77,6 +78,9 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
   // already-used or expired link otherwise renders an identical form and only
   // reveals the problem after a submit.
   const [link, setLink] = useState<ResetLink>({ status: 'checking' });
+
+  // This screen shows at whatever address was asked for: its time is not that page's.
+  useEffect(() => notMeasured(), []);
 
   useEffect(() => {
     let live = true;
