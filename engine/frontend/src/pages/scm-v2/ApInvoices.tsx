@@ -76,6 +76,14 @@ const myt = (): string => new Date(Date.now() + 8 * 3600_000).toISOString().slic
 
 const KIND_LABEL: Record<ApListRow['kind'], string> = { API: 'AP Invoice', PI: 'Purchase Invoice' };
 const soft: React.CSSProperties = { fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' };
+
+/** What the Status column adds to a posted bill the ledger does not hold (backend conts/bills-not-in-ledger.ts). */
+export const notInLedgerLabel = (r: Pick<ApListRow, 'notInLedgerReason'>): string =>
+  (r.notInLedgerReason === 'migrated' ? 'Not in this ledger' : 'Not in the ledger yet');
+const NOT_IN_LEDGER_WHY: Record<'no_journal' | 'migrated', string> = {
+  no_journal: 'This bill is posted as a document, but no journal was written for it, usually because its item group has no ledger account yet (Ledger setup). The Supplier ledger and the Creditor aging do not count it until it is in the ledger.',
+  migrated: 'This bill was brought over from the old system and was never booked in this ledger. The Supplier ledger and the Creditor aging do not count it.',
+};
 const chip = (on: boolean): React.CSSProperties => ({
   padding: '4px 10px', borderRadius: 999, fontSize: 'var(--fs-13)', cursor: 'pointer',
   border: '1px solid var(--c-line, rgba(34,31,32,0.2))',
@@ -464,7 +472,19 @@ export const ApInvoices = () => {
       render: (r) => <span style={{ fontWeight: r.outstandingSen > 0 ? 700 : 400 }}>{fmtSen(r.outstandingSen)}</span>,
       getValue: (r) => r.outstandingSen, exportValue: (r) => r.outstandingSen / 100, exportFormat: 'money',
     },
-    { key: 'status', label: 'Status', render: (r) => <span style={{ fontSize: 'var(--fs-11)' }}>{humaniseStatusKey(r.status)}</span>, getValue: (r) => r.status, filterCounts: facets?.status },
+    {
+      /* A bill can be posted as a document while no journal carries it (Conts: item groups without a ledger account).
+         The Supplier ledger and Creditor ageing then show nothing for it, so the status says so beside "Posted". */
+      key: 'status', label: 'Status',
+      render: (r) => (
+        <span style={{ fontSize: 'var(--fs-11)' }}>
+          {humaniseStatusKey(r.status)}
+          {r.inLedger === false && <span title={NOT_IN_LEDGER_WHY[r.notInLedgerReason ?? 'no_journal']} style={{ color: 'var(--c-orange)', fontWeight: 600 }}> · {notInLedgerLabel(r)}</span>}
+        </span>
+      ),
+      getValue: (r) => r.status, exportValue: (r) => (r.inLedger === false ? `${humaniseStatusKey(r.status)} - ${notInLedgerLabel(r)}` : humaniseStatusKey(r.status)),
+      filterCounts: facets?.status,
+    },
   ], [facets]);
 
   const formTitle = form?.fromRequest
