@@ -585,7 +585,7 @@ export const ApInvoices = () => {
           ariaLabel={`AP invoice ${detail.invoice.invoice_number}`}
           actions={(
             <>
-              <span style={soft}>{detail.invoice.status}</span>
+              <span style={soft}>{humaniseStatusKey(detail.invoice.status)}</span>
               {canCreate && byHand && detail.invoice.status !== 'CANCELLED' && (
                 <Button variant="secondary" size="sm" onClick={() => openEdit(detail)}>Edit</Button>
               )}

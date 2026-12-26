@@ -14,6 +14,7 @@ import { useAuth } from "../auth/AuthContext";
 import { cn, formatDate } from "../lib/utils";
 import { resolutionLabel } from "../components/StatusDot";
 import type { AssrMetrics } from "../types";
+import { humaniseStatusKey } from "../vendor/scm/lib/status-pill";
 
 // v3.1 enriched summary (mig 074 stage names + new aggregates)
 type AssrSummaryV31 = {
@@ -688,7 +689,7 @@ function DrillPanel({
                     {cs.customer_name || "—"}
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-ink-muted">
-                    <span>{STAGE_FUNNEL_LABEL[cs.stage] ?? cs.stage}</span>
+                    <span>{STAGE_FUNNEL_LABEL[cs.stage] ?? humaniseStatusKey(cs.stage)}</span>
                     {cs.complained_date && (
                       <>
                         <span>·</span>

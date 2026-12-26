@@ -44,6 +44,7 @@ import { DebtorBillForm, emptyBillForm, type BillFormMode, type BillFormSubmit, 
 import { generateDebtorBillPdf } from '../../vendor/scm/lib/debtor-bill-pdf';
 import { DebtorPartyForm } from './DebtorPartyForm';
 import { debtorPartyBody, debtorPartyFrom, emptyDebtorParty, partyAddressLines, type DebtorPartyValues } from '../../vendor/scm/lib/debtor-party';
+import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -372,7 +373,7 @@ export const OtherDebtors = () => {
                           <td style={{ padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--font-mono)', color: 'var(--fg-muted)' }}>
                             received {fmtRm(b.received_sen)}
                           </td>
-                          <td style={{ padding: '4px 8px', fontSize: 'var(--fs-11)' }}>{b.status}</td>
+                          <td style={{ padding: '4px 8px', fontSize: 'var(--fs-11)' }}>{humaniseStatusKey(b.status)}</td>
                           <td style={{ padding: '4px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                             <button type="button" aria-label={`Print ${b.bill_number}`} title="Print the invoice"
                               onClick={() => void generateDebtorBillPdf({ bill: b, debtor: detail.debtor, accountName: accountNameOf }, { action: 'print' })}

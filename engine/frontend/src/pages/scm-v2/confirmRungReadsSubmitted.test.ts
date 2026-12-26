@@ -119,6 +119,7 @@ const NOT_IN_SCOPE = new Set([
   'pages/announcements/InboxView.tsx',                 // an acknowledgement, not a document status
   'vendor/scm/lib/status-pill.ts',                     // holds every map, in scope and out
   'mobile/MobileModuleList.tsx',                       // holds every module's filters, in scope and out
+  'pages/scm-v2/DailyBank.tsx',                        // the daily close is a cash count, not one of the five documents
 ]);
 
 describe('no surface still calls the five documents\' confirm rung "Confirmed"', () => {

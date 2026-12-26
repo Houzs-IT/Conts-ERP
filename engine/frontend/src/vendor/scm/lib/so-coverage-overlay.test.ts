@@ -81,25 +81,25 @@ describe('overlaySoLineCoverage', () => {
     it('a stale READY is corrected to PENDING when live coverage says so', () => {
       const [r] = overlaySoLineCoverage([staleReady()],
         [cov('a', { stock_state: 'po', stock_status_effective: 'PENDING' })]);
-      expect(soLineStockPill(r as SoLineSourceFields)?.label).toBe('PENDING');
+      expect(soLineStockPill(r as SoLineSourceFields)?.label).toBe('Pending');
     });
 
     it('a stale PENDING is promoted to READY when live coverage says so', () => {
       const src = line('a', { stock_status: 'PENDING', stock_status_effective: 'PENDING' });
       const [r] = overlaySoLineCoverage([src],
         [cov('a', { stock_state: 'stock', stock_status_effective: 'READY' })]);
-      expect(soLineStockPill(r as SoLineSourceFields)?.label).toBe('READY');
+      expect(soLineStockPill(r as SoLineSourceFields)?.label).toBe('Ready');
     });
 
     it('no coverage yet leaves the stored verdict standing — the first paint', () => {
       const [r] = overlaySoLineCoverage([staleReady()], undefined);
-      expect(soLineStockPill(r as SoLineSourceFields)?.label).toBe('READY');
+      expect(soLineStockPill(r as SoLineSourceFields)?.label).toBe('Ready');
     });
 
     it('coverage with no verdict of its own does not blank the stored one', () => {
       const [r] = overlaySoLineCoverage([staleReady()],
         [cov('a', { stock_status_effective: null })]);
-      expect(soLineStockPill(r as SoLineSourceFields)?.label).toBe('READY');
+      expect(soLineStockPill(r as SoLineSourceFields)?.label).toBe('Ready');
     });
   });
 });

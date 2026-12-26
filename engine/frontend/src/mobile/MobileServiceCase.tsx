@@ -1470,7 +1470,7 @@ function CaseDetail({ id, onBack }: { id: number; onBack: () => void }) {
                         {st === "done" && (
                           <span style={{ fontSize: 10.5, color: GREEN, fontWeight: 600 }}>{h?.skipped ? "Skipped" : dm(get(h ?? {}, "exitedAt", "exited_at", "enteredAt", "entered_at"))}</span>
                         )}
-                        {st === "current" && <span style={{ fontSize: 9.5, fontWeight: 700, color: "#fff", background: BROWN, padding: "2px 7px", borderRadius: 999 }}>CURRENT</span>}
+                        {st === "current" && <span style={{ fontSize: 9.5, fontWeight: 700, color: "#fff", background: BROWN, padding: "2px 7px", borderRadius: 999 }}>Current</span>}
                         {st === "future" && <span style={{ fontSize: 10.5, color: GREY }}>Not started</span>}
                         <span style={{ color: "#c2c6bd", fontSize: 15, transform: open ? "rotate(90deg)" : "none", transition: "transform .15s" }}>›</span>
                       </button>

@@ -80,13 +80,13 @@ export function soLineStockPill(l: SoLineSourceFields): { label: string; cls: st
   if ((l.item_group ?? "").toUpperCase().includes("SERVICE")) {
     /* Conts (owner, 6 Nov 2026): a service is work to be finished, so it stays PENDING until someone completes it.
        Only the system rows (fees, renovation adjustments) have nothing to do. */
-    if (isSystemServiceCode(l.item_code)) return { label: "READY", cls: "bg-synced-bg text-synced" };
+    if (isSystemServiceCode(l.item_code)) return { label: "Ready", cls: "bg-synced-bg text-synced" };
     return l.stock_status === "READY"
-      ? { label: "COMPLETED", cls: "bg-synced-bg text-synced" }
-      : { label: "PENDING", cls: "bg-surface-dim text-ink-muted" };
+      ? { label: "Completed", cls: "bg-synced-bg text-synced" }
+      : { label: "Pending", cls: "bg-surface-dim text-ink-muted" };
   }
   const shipped = (l.delivered_qty ?? 0) > 0 && (l.remaining_qty ?? null) === 0;
-  if (shipped) return { label: "DELIVERED", cls: "bg-surface-dim text-ink-muted" };
+  if (shipped) return { label: "Delivered", cls: "bg-surface-dim text-ink-muted" };
   /* PREFER THE SERVER'S VERDICT. The `||` below is the rule this client used to
      own outright, and the SO list rolled up a DIFFERENT one — so the same order
      read READY here and SHORT on the board. Since 2026-08-17 both handlers stamp
@@ -98,9 +98,9 @@ export function soLineStockPill(l: SoLineSourceFields): { label: string; cls: st
   const effective = l.stock_status_effective
     ?? (l.stock_state === "stock" || l.stock_status === "READY" ? "READY"
       : l.stock_status === "PARTIAL" ? "PARTIAL" : "PENDING");
-  if (effective === "READY") return { label: "READY", cls: "bg-synced-bg text-synced" };
-  if (effective === "PARTIAL") return { label: "PARTIAL", cls: "bg-warning-bg text-warning-text" };
-  return { label: "PENDING", cls: "bg-surface-dim text-ink-muted" };
+  if (effective === "READY") return { label: "Ready", cls: "bg-synced-bg text-synced" };
+  if (effective === "PARTIAL") return { label: "Partial", cls: "bg-warning-bg text-warning-text" };
+  return { label: "Pending", cls: "bg-surface-dim text-ink-muted" };
 }
 
 export function SoStockPill({ line }: { line: SoLineSourceFields }) {

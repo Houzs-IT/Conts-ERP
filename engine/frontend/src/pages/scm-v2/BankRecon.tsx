@@ -44,6 +44,7 @@ import { PageHeader } from '../../components/Layout';
 import { DataTable, type Column } from '../../components/DataTable';
 import { fmtDate } from '../../vendor/shared/format';
 import { parseMoneyToSen } from '../../lib/money';
+import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 
 /* The redesign (owner's Claude Design, batch 3), titled "Bank reconciliation" as its menu entry is (owner, 26 Dec 2026)
    — a card per account, its months, one month at a time — and the card-money
@@ -468,7 +469,7 @@ const TRANSIT_COLUMNS: Column<InTransitLine>[] = [
   },
   { key: 'approval', label: 'Approval', render: (l) => l.approvalCode ?? '—', getValue: (l) => l.approvalCode ?? '' },
   { key: 'recordedBy', label: 'Recorded by', render: (l) => l.recordedBy ?? '—', getValue: (l) => l.recordedBy ?? '' },
-  { key: 'where', label: 'Where it is', render: (l) => IN_TRANSIT_STATE[l.state] ?? l.state, getValue: (l) => IN_TRANSIT_STATE[l.state] ?? l.state },
+  { key: 'where', label: 'Where it is', render: (l) => IN_TRANSIT_STATE[l.state] ?? humaniseStatusKey(l.state), getValue: (l) => IN_TRANSIT_STATE[l.state] ?? humaniseStatusKey(l.state) },
 ];
 
 const InTransitTab = () => {
@@ -485,7 +486,7 @@ const InTransitTab = () => {
       { key: 'amt', label: 'Amount', getValue: (l) => (l.amountSen / 100).toFixed(2) },
       { key: 'auth', label: 'Approval', getValue: (l) => l.approvalCode ?? '' },
       { key: 'who', label: 'Recorded by', getValue: (l) => l.recordedBy ?? '' },
-      { key: 'state', label: 'Status', getValue: (l) => IN_TRANSIT_STATE[l.state] ?? l.state },
+      { key: 'state', label: 'Status', getValue: (l) => IN_TRANSIT_STATE[l.state] ?? humaniseStatusKey(l.state) },
     ]));
   };
 

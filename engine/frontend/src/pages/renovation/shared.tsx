@@ -4,6 +4,7 @@ import { fmtDate as sharedFmtDate } from '../../vendor/shared/format';
 import { useState, type ReactNode } from 'react';
 import { formatRm } from '../../vendor/shared/renovation-money';
 import { STATUS_LABEL } from '../../lib/renovation/api';
+import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import { cn } from '../../lib/utils';
 
 export const rm = (sen: number | null | undefined): string => (sen === null || sen === undefined ? '—' : `RM ${formatRm(sen)}`);
@@ -27,7 +28,7 @@ const TONE: Record<string, string> = {
 export function StatusPill({ status, className }: { status: string; className?: string }) {
   return (
     <span className={cn('inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold', TONE[status] ?? TONE.DRAFT, className)}>
-      {STATUS_LABEL[status] ?? status}
+      {STATUS_LABEL[status] ?? humaniseStatusKey(status)}
     </span>
   );
 }

@@ -14,6 +14,7 @@ import { simpleApi, type TaskViewV2 } from "./simpleApi";
 import { TASK_STATUS_LABEL, errorText, shortDate, taskTone } from "./renovationModel";
 import { Dialog, Field, Pill, inputClass } from "./renovationUi";
 import { PeoplePicker } from "./PersonSelect";
+import { humaniseStatusKey } from "../../../vendor/scm/lib/status-pill";
 
 type Act = (fn: () => Promise<unknown>, ok?: string) => Promise<void>;
 
@@ -52,7 +53,7 @@ export function SiteTasksPanel({ projectId, tasks, canWrite, linesAvailable, onA
       {tasks.length > 0 && visible.length === 0 && <p className="mt-3 text-sm text-ink-secondary">No open site tasks.</p>}
       {stages.map((st) => (
         <div key={st} className="mt-3">
-          <div className="text-xs font-medium uppercase tracking-wide text-ink-secondary">{(STAGE_LABEL as Partial<Record<string, string>>)[st] ?? st}</div>
+          <div className="text-xs font-medium uppercase tracking-wide text-ink-secondary">{(STAGE_LABEL as Partial<Record<string, string>>)[st] ?? humaniseStatusKey(st)}</div>
           <ul className="mt-1 space-y-2">
             {visible.filter((t) => t.stage_key === st).map((t) => <SiteTaskRow key={t.id} t={t} canWrite={canWrite} onAct={onAct} onSkip={() => onSkip(t)} />)}
           </ul>

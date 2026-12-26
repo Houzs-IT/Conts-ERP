@@ -119,8 +119,8 @@ describe("SO quick-view drawer: per-line Stock", () => {
   it("adds a Stock column that renders each line's effective readiness", async () => {
     const drawer = await openDrawer();
     expect(within(drawer).getByText("Stock")).toBeTruthy();
-    expect(within(drawer).getByText("READY")).toBeTruthy();
-    expect(within(drawer).getByText("PENDING")).toBeTruthy();
+    expect(within(drawer).getByText("Ready")).toBeTruthy();
+    expect(within(drawer).getByText("Pending")).toBeTruthy();
   });
 
   it("renders the coverage-healed verdict — the same overlay the drill-down uses", async () => {
@@ -139,7 +139,7 @@ describe("SO quick-view drawer: per-line Stock", () => {
       ],
     };
     const drawer = await openDrawer();
-    expect(within(drawer).getByText("READY")).toBeTruthy();
+    expect(within(drawer).getByText("Ready")).toBeTruthy();
     expect(within(drawer).queryByText("PENDING")).toBeNull();
   });
 });
