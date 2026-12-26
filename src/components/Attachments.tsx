@@ -85,6 +85,23 @@ function useDropTarget(onFiles: (files: FileList) => void, enabled: boolean) {
 
 interface Pending { key: string; name: string; preview: string | null; video: boolean; state: 'queued' | 'uploading' | 'done' | 'failed'; error?: string }
 
+/** A saved photo's tile. One that cannot be loaded shows "Photo unavailable" and its name, as the engine's galleries do,
+ *  instead of the browser's broken-picture icon (walk W5-7, 26 Dec 2026); it still opens on click. */
+function PhotoThumb({ item }: { item: MediaItem }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 p-1.5 text-center text-muted-ink">
+        <Icon name="ImageOff" size="base" />
+        <span className="text-caption">Photo unavailable</span>
+        <span className="w-full truncate text-caption">{item.fileName}</span>
+      </span>
+    );
+  }
+  return <img src={item.url} alt={item.fileName} loading="lazy" onError={() => setFailed(true)}
+    className="w-full h-full object-cover block transition-transform duration-[var(--motion-standard)] group-hover:scale-[1.03]" />;
+}
+
 /** Thumbnails of the photos and videos already attached, then an "Add photo" tile. With `upload`, files picked or
  *  dropped go up one at a time (the caller's `upload` sends one file) and show on the grid while they do; refused
  *  files stay as a red tile saying why. Without `upload` the grid is read-only. */
@@ -184,7 +201,7 @@ export function MediaGallery({ items, upload, onDone, addLabel = 'Add photo', ca
                 )
                 : m.kind === 'video'
                 ? <video src={`${m.url}#t=0.1`} preload="metadata" muted playsInline className="w-full h-full object-cover block bg-charcoal" />
-                : <img src={m.url} alt={m.fileName} loading="lazy" className="w-full h-full object-cover block transition-transform duration-[var(--motion-standard)] group-hover:scale-[1.03]" />}
+                : <PhotoThumb item={m} />}
               <span aria-hidden className="absolute inset-0 rounded-control [box-shadow:inset_0_0_0_1px_var(--color-line-soft)]" />
               {m.kind === 'video' && (
                 <span className="absolute left-1.5 bottom-1.5 inline-flex items-center gap-1 h-5 pl-1 pr-1.5 rounded-pill bg-[var(--color-surface-scrim)] text-white text-caption font-medium">
