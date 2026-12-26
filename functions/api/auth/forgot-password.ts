@@ -23,7 +23,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const sent = await sendPasswordReset(env, accountOrigin(request, user.role), { id: user.id, email: address });
   if (sent.state === 'failed') {
-    return fail('EMAIL_NOT_SENT', `The account exists, but the reset email could not be sent (${(sent.reason ?? 'unknown error').replace(/\.$/, '')}). Ask a manager to reset your password in Users and roles.`, 502);
+    // The reason is for the server log, not the sign-in screen (walk W8-39: it showed the mail provider's words).
+    console.warn('[forgot-password] reset email not sent:', sent.reason ?? 'unknown error');
+    return fail('EMAIL_NOT_SENT', 'We could not send the email just now. Ask a manager to reset your password in Users and roles.', 502);
   }
   return json({ ok: true, sent: true });
 };

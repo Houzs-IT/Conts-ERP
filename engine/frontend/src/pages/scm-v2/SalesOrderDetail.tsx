@@ -313,13 +313,13 @@ const STATUS_CLASS: Record<string, string> = {
 const SO_STATUS_LABEL: Record<string, string> = {
   DRAFT:         'Draft',
   CONFIRMED:     'Submitted',
-  IN_PRODUCTION: 'In Production',
+  IN_PRODUCTION: 'In production',
   READY_TO_SHIP: 'Stock Ready',
   SHIPPED:       'Arranged',
   DELIVERED:     'Delivered',
   INVOICED:      'Invoiced',
   CLOSED:        'Closed',
-  ON_HOLD:       'On Hold',
+  ON_HOLD:       'On hold',
   CANCELLED:     'Cancelled',
 };
 
@@ -1107,14 +1107,18 @@ export const SalesOrderDetail = () => {
       field: 'Line items',
     };
   }, [addingDrafts, items, editingDrafts, renoLines, renoRooms, renoRowRoom]);
+  /* A line just added is still being filled: it counts on the "Can't save" pill only once Save has been pressed, so
+     adding a line does not flash the pill and push Save onto a second row (walk W1-23). Save itself still refuses it. */
+  const [saveTried, setSaveTried] = useState(false);
+  useEffect(() => { if (!isEditing) setSaveTried(false); }, [isEditing]);
   const editClientExtras = useMemo<SaveProblem[]>(() => {
-    const blankAddProblem = blankStagedAddProblem('saving');
+    const blankAddProblem = saveTried ? blankStagedAddProblem('saving') : null;
     const blankLine = Object.values(editingDrafts).some((d) => !d.itemCode.trim());
     return [
       ...(blankLine ? [{ code: 'line_unpicked', message: 'Every line must have a product selected before saving.', field: 'Line items' }] : []),
       ...(blankAddProblem ? [blankAddProblem] : []),
     ];
-  }, [editingDrafts, blankStagedAddProblem]);
+  }, [editingDrafts, blankStagedAddProblem, saveTried]);
   const editBlockingProblems = useMemo(() => [...editBackendProblems, ...editClientExtras], [editBackendProblems, editClientExtras]);
   const openEditBlockingList = () => {
     void notify({ title: saveProblemsTitle(editBlockingProblems.length), body: <SaveProblemsList problems={editBlockingProblems} />, tone: 'error' });
@@ -2512,6 +2516,7 @@ export const SalesOrderDetail = () => {
     if (savePressRef.current) return;
     savePressRef.current = true;
     setSavePressed(true);
+    setSaveTried(true);
     void (amendmentMode ? submitAmendment : saveEdit)().finally(() => { savePressRef.current = false; setSavePressed(false); });
   };
 

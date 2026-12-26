@@ -193,6 +193,9 @@ export const PaymentVoucherDetail = () => {
   /* The whole chart goes in: a header whose children are all retired is still
      a header (docs/bugs/0693). Names below read the unfiltered chart. */
   const accounts  = useMemo<Account[]>(() => postableAccounts(accountsQ.data?.accounts ?? []), [accountsQ.data]);
+  /* Paid From offers money only, as on the new voucher: the save refuses any other account, so the picker must not
+     offer one (walk W5-18). */
+  const moneyAccounts = useMemo<Account[]>(() => accounts.filter((a) => a.acc_money === true), [accounts]);
   const accountLabel = (code: string | null | undefined): string => {
     if (!code) return '—';
     /* Off the UNFILTERED chart: a refund's AR control line and a since-retired
@@ -525,7 +528,7 @@ export const PaymentVoucherDetail = () => {
   const onSave = async () => {
     const realLines = editLines.filter((l) => l.debitAccountCode && l.amountSen > 0);
     if (!payeeName.trim()) { notify({ title: 'Enter a payee', body: 'Who is this voucher paying?', tone: 'error' }); return; }
-    if (!creditAccountCode) { notify({ title: 'Pick a “Paid From” account', body: 'Choose the bank / cash / payables account.', tone: 'error' }); return; }
+    if (!creditAccountCode) { notify({ title: 'Pick a “Paid From” account', body: 'Choose the bank or cash account it is paid from.', tone: 'error' }); return; }
     if (isRefundPv && editRefundAmountSen <= 0) { void notify({ title: 'Enter the refund amount', body: 'How much goes back to the customer?', tone: 'error' }); return; }
     if (apEdit && !supplierId) { void notify({ title: 'Pick a supplier', body: 'An AP Payment settles a supplier — choose whose invoices this pays.', tone: 'error' }); return; }
     if (apEdit && !apAccountCode) { void notify({ title: 'No AP control account', body: 'The AP / Other Creditor role has no account yet — set it on Accounting.', tone: 'error' }); return; }
@@ -861,7 +864,7 @@ export const PaymentVoucherDetail = () => {
               </>)}
               <label className={styles.field}>
                 <span className={styles.fieldLabel}>Paid From (Credit) *</span>
-                <AccountSelect accounts={accounts} value={creditAccountCode} onChange={setCreditAccountCode} className={styles.fieldInput} />
+                <AccountSelect accounts={moneyAccounts} value={creditAccountCode} onChange={setCreditAccountCode} className={styles.fieldInput} />
               </label>
               <label className={styles.field}>
                 <span className={styles.fieldLabel}>Voucher Date *</span>

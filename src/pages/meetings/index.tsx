@@ -24,11 +24,13 @@ import { useToast } from "./use-toast";
 const COLOR_KEY = "meetings.colorBy";
 const PANEL_KEY = "meetings.panel";
 
-export function Meetings({ erpName = "Houzs ERP", embedded = false }: { erpName?: string; embedded?: boolean }) {
+/** `onNotConnected` hears when Meetings is not connected on this system, so the page can show its calm card instead. */
+export function Meetings({ erpName = "Houzs ERP", embedded = false, onNotConnected }: { erpName?: string; embedded?: boolean; onNotConnected?: (message: string) => void }) {
   const { tab, view, anchor, patch, setAnchor } = useMeetingsRoute();
   const isPhone = useMediaQuery(PHONE_QUERY);
   const { toast, flash, showError } = useToast();
-  const { boot, bootError, meetings, calError, hasLoadedCalendar, now, tick, reload } = useMeetingsData(view, anchor, isPhone);
+  const { boot, bootError, bootOff, meetings, calError, hasLoadedCalendar, now, tick, reload } = useMeetingsData(view, anchor, isPhone);
+  useEffect(() => { if (bootOff) onNotConnected?.(bootOff); }, [bootOff, onNotConnected]);
   const { mine, mineError, links, linksNextCursor, linksError, isLoadingMoreLinks, loadMoreLinks, log, logError } = useAdminTabData(tab, tick, boot, showError);
   const dialogs = useMeetingDialogs();
   const { detail, setDetail, quick, setQuick, editor, setEditor, setPendingFiles, pendingFiles, conflict, setConflict, scopeAsk, setScopeAsk, roomEdit, setRoomEdit, linkEdit, setLinkEdit, dialogError, setDialogError } = dialogs;

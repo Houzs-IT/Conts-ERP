@@ -42,6 +42,7 @@ import { smallerPhotos } from '../lib/smallerPhoto';
 import { LinesEditor, blankLine, toLines, type LineDraft } from './claims/ClaimLines';
 import { ClaimPos, useClaimPos, useOnePo } from './claims/ClaimPos';
 import { PaidBackTo, usePaidBackTo } from './claims/PaidBackTo';
+import { fixSentence, scrollToFirstMissing } from '../lib/formMissing';
 import { ClaimSection, FORM_FOOTER, GridRow, TWO_COLUMN_GRID, RowHelp } from './claims/FormLayout';
 import { SupplierPicker, type Supplier } from './claims/SupplierPicker';
 
@@ -170,6 +171,13 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   const [kept, setKept] = useState<ClaimFile[]>(seed?.files ?? []);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  /* Everything still missing, by field, found in one pass: each shows at its field and one sentence names them all
+     (walk W5-1: one message per press, and the receipt box off-screen above when the first one showed). */
+  const [misses, setMisses] = useState<Partial<Record<MissField, string>>>({});
+  const clearMiss = (field: MissField) => setMisses(m => (m[field] ? { ...m, [field]: undefined } : m));
+  const formRef = useRef<HTMLDivElement>(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => { if (attempt) scrollToFirstMissing(formRef.current); }, [attempt]);
   /* Claim to me */
   const [reading, setReading] = useState(false);
   const [spendDate, setSpendDate] = useState(todayMyt());
@@ -240,7 +248,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
      carries the number it started with, and only the latest one, still on Claim to me, fills anything. */
   const readNo = useRef(0);
   const dateTyped = useRef(false);
-  const switchKind = (k: Kind) => { if (k !== kind) { readNo.current++; setReading(false); setKind(k); setFiles([]); setProblem(null); } };
+  const switchKind = (k: Kind) => { if (k !== kind) { readNo.current++; setReading(false); setKind(k); setFiles([]); setProblem(null); setMisses({}); } };
   /* The form as it is NOW, for a bill read that comes back after the person changed it (a PO or supplier picked,
      a payee typed while reading): pick()'s own variables are the values from when the files were chosen. */
   const formNow = useRef({ amountSen, hasSupplierOrPo: false, payeeName, wantedOn, note, billTotalSen, depositPct });
@@ -258,6 +266,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   };
 
   async function pick(list: FileList) {
+    clearMiss('papers');
     /* Receipts add up on one claim: a receipt for each of several POs (their amounts are the POs' own), or a photo picked
        after the first for one PO. The amount is read from the first receipt only; a photo added later is kept, not read. */
     if (kind === 'claim' && (several || files.length > 0)) {
@@ -302,22 +311,32 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
     if (read.vendorName) setVendorName(v => v || read.vendorName || '');
   }
 
+  // A field the person changes is no longer reported missing; the next press checks everything again.
+  useEffect(() => { setMisses(m => (m.lines ? { ...m, lines: undefined } : m)); }, [lines]);
+  useEffect(() => { setMisses(m => (m.payee ? { ...m, payee: undefined } : m)); }, [supplier, poId, payeeName]);
+  useEffect(() => { setMisses(m => (m.pos ? { ...m, pos: undefined } : m)); }, [claimPos.totalSen]);
+  useEffect(() => { if (!paidBack.wrong) setMisses(m => (m.paidTo ? { ...m, paidTo: undefined } : m)); }, [paidBack.wrong]);
+
   async function send() {
     setProblem(null);
+    const miss: Partial<Record<MissField, string>> = {};
     const onPos = several ? claimPos.lines() : null;
-    if (onPos && !onPos.ok) return setProblem(onPos.message);
+    if (onPos && !onPos.ok) miss.pos = onPos.message;
     const askedSen = several ? claimPos.totalSen : amountSen;
-    if (!askedSen || askedSen <= 0) return setProblem(kind === 'claim' ? 'Enter the amount on the receipt.' : 'Enter the bill or quotation total.');
-    if (kind === 'claim' && files.length === 0) return setProblem(several ? 'Add the receipts.' : 'Add a photo of the receipt.');
+    if (!askedSen || askedSen <= 0) miss.amount = kind === 'claim' ? 'Enter the amount on the receipt.' : 'Enter the bill or quotation total.';
+    if (kind === 'claim' && files.length === 0) miss.papers = several ? 'Add the receipts.' : 'Add a photo of the receipt.';
     if (kind === 'direct') {
-      if (type === 'DEPOSIT' && billTotalSen != null && depositAmtSen! >= billTotalSen) return setProblem('A deposit is less than the bill: clear the deposit to pay the whole bill.');
-      if (!supplier && !poId && (type === 'DEPOSIT' || !payeeName.trim())) return setProblem(type === 'DEPOSIT' ? 'A deposit is paid to a supplier on the list.' : 'Choose the supplier, a PO, or type who is paid.');
-      if (files.length + kept.length === 0) return setProblem('Add the invoice, receipt or quotation.');
+      if (type === 'DEPOSIT' && billTotalSen != null && depositAmtSen! >= billTotalSen) miss.amount ??= 'A deposit is less than the bill: clear the deposit to pay the whole bill.';
+      if (!supplier && !poId && (type === 'DEPOSIT' || !payeeName.trim())) miss.payee = type === 'DEPOSIT' ? 'A deposit is paid to a supplier on the list.' : 'Choose the supplier, a PO, or type who is paid.';
+      if (files.length + kept.length === 0) miss.papers = 'Add the invoice, receipt or quotation.';
     }
-    const built = onPos ?? toLines(lines, askedSen);
-    if (!built.ok) return setProblem(built.message);
+    const built = onPos ?? toLines(lines, askedSen ?? 0);
+    // The lines are checked against the amount, so they are judged only once there is one.
+    if (!built.ok && !miss.amount && !miss.pos) miss.lines = built.message;
     const paidTo = transfer ? paidBack.check() : null;
-    if (paidTo && !paidTo.ok) return setProblem(paidTo.wrong === 'payee' ? 'Choose who paid.' : 'Check the bank account the money goes to.');
+    if (paidTo && !paidTo.ok) miss.paidTo = paidTo.wrong === 'payee' ? 'Choose who paid.' : 'Check the bank account the money goes to.';
+    setMisses(miss);
+    if (!askedSen || !built.ok || (paidTo && !paidTo.ok) || Object.values(miss).some(Boolean)) { setAttempt(n => n + 1); return; }
     /* Booked before? (finance, 18 Dec 2026: an AutoCount bill was paid again in the ERP.) The person decides; a reviewer
        sending someone else's request on, and a claim for several POs (each PO is its own bill), are not asked. */
     if (!reviewing && !several) {
@@ -372,6 +391,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
 
   const claim = kind === 'claim';
   const shownSen = several ? claimPos.totalSen : amountSen;
+  const missSentence = fixSentence(MISS_ORDER.map(f => misses[f] && missName(f, claim, several)));
   const keptHref = (fileId: string) => (reviewing ? renoReviewFileHref(reviewing.request.id, fileId) : requestFileHref(editing?.id ?? '', fileId));
   const papersRow = (label: string, hint: string) => (
     <>
@@ -379,6 +399,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
         busy={reading} compact />
       <ClaimPapers saved={kept} hrefOf={keptHref} picked={files} onRemoveSaved={fileId => setKept(k => k.filter(x => x.id !== fileId))}
         onRemovePicked={index => setFiles(list => removeReceipt(list, index))} />
+      <MissLine text={misses.papers} />
     </>
   );
   const summary = (
@@ -399,7 +420,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
     </Card>
   );
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] gap-4 items-start">
+    <div ref={formRef} className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] gap-4 items-start">
       {bookedDialog}
       <Card className="claim-form-compact p-4 sm:p-5 flex flex-col gap-4">
         {reviewing ? (
@@ -427,7 +448,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
                 options={[{ value: 'float', label: 'Petty cash' }, { value: 'finance', label: 'Finance, by transfer' }]} />
             </ClaimSection>
           )}
-          {several ? <ClaimPos claim={claimPos} /> : (
+          {several ? <><ClaimPos claim={claimPos} /><MissLine text={misses.pos} /></> : (
             <ClaimSection title="Supplier and PO" hint="Optional: when you paid a supplier, or for a PO">
               <div className={TWO_COLUMN_GRID}>
                 <div className="min-w-0">
@@ -447,7 +468,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
               <DateField label={several ? 'Date paid' : 'Date on the receipt'} required value={spendDate} onChange={v => { setSpendDate(v); dateTyped.current = true; }} max={todayMyt()} />
               {several ? <p className="m-0 min-w-0 text-meta text-muted-ink sm:col-span-2 sm:self-end sm:min-h-[var(--control-height)] sm:flex sm:items-center">When the receipts have different dates, use the latest.</p> : (
                 <>
-                  <MoneyInput label="Amount" required valueSen={amountSen} onChangeSen={setAmountSen} />
+                  <MoneyInput label="Amount" required valueSen={amountSen} onChangeSen={v => { setAmountSen(v); clearMiss('amount'); }} error={misses.amount} />
                   <Field label="Shop (optional)" value={vendorName} onChange={e => setVendorName(e.target.value)} maxLength={200} />
                 </>
               )}
@@ -469,11 +490,12 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
                 {!supplier && type === 'PAYMENT' && <Field label="Pay to (not on the list)" value={payeeName} onChange={e => setPayeeName(e.target.value)} maxLength={200} />}
               </div>
               {!supplier && type === 'PAYMENT' && <RowHelp>Finance checks the payee before paying.</RowHelp>}
+              <MissLine text={misses.payee} />
             </ClaimSection>
             <ClaimSection title="Money and papers">
               {papersRow(files.length ? 'Add more papers' : 'Add the invoice, receipt or quotation', `Photos or PDFs, ${MAX_REQUEST_FILES} at most. Empty fields are filled from them; check before you send.`)}
               <GridRow>
-                <MoneyInput label="Bill or quotation total" required valueSen={billTotalSen} onChangeSen={v => { setBillTotalSen(v); shareOf(v, depositPct); }} />
+                <MoneyInput label="Bill or quotation total" required valueSen={billTotalSen} onChangeSen={v => { setBillTotalSen(v); shareOf(v, depositPct); clearMiss('amount'); }} error={misses.amount} />
                 <Field label="Deposit % (optional)" numeric inputMode="decimal" value={depositPct} trailing="%" placeholder="e.g. 50"
                   onChange={e => { setDepositPct(e.target.value); setDepositAmtSen(e.target.value.trim() ? depositSen(billTotalSen, e.target.value) : null); }} />
                 <MoneyInput label="Deposit amount (optional)" valueSen={depositAmtSen} onChangeSen={v => { setDepositAmtSen(v); setDepositPct(v == null ? '' : percentOf(v, billTotalSen) ?? depositPct); }} />
@@ -493,13 +515,14 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
           <ClaimSection title="What it was for" hint={lines.length > 1 ? 'The lines must add up to the amount' : 'Finance chooses the account while checking'}>
             {onePo && lines.some(l => l.where === 'none') && <RowHelp>{poGoesTo(onePo)}</RowHelp>}
             <LinesEditor lines={lines} setLines={setLines} totalSen={amountSen} department={me.lineDepartment} recoverOn={kind === 'direct' ? 'paid' : 'checked'} />
+            <MissLine text={misses.lines} />
           </ClaimSection>
         )}
         {transfer && <PaidBackTo to={paidBack} />}
         <ClaimSection title="Note">
           <Field label="Anything finance should know (optional)" value={note} onChange={e => setNote(e.target.value)} maxLength={500} />
         </ClaimSection>
-        {problem && <div role="alert" className={cx('px-3 py-2 rounded-control text-copy', TONE.critical.bg, TONE.critical.text)}>{problem}</div>}
+        {(missSentence ?? problem) && <div role="alert" className={cx('px-3 py-2 rounded-control text-copy', TONE.critical.bg, TONE.critical.text)}>{missSentence ?? problem}</div>}
         <div className={FORM_FOOTER}>
           {reviewing && <Button variant="secondary" disabled={busy} onClick={() => setIsSendingBack(true)}>Send back</Button>}
           <Button variant="primary" loading={busy} disabled={reading} disabledReason="Reading the papers first." onClick={() => void send()}>{claim ? 'Hand in' : editing ? (editing.status === 'SUBMITTED' || editing.status === 'RENO_REVIEW' ? 'Save changes' : 'Send to finance again') : 'Send to finance'}</Button>
@@ -521,6 +544,19 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
       <div className="max-lg:order-first max-lg:hidden">{summary}</div>
     </div>
   );
+}
+
+type MissField = 'pos' | 'amount' | 'papers' | 'payee' | 'lines' | 'paidTo';
+/* In the order the form shows them, so the sentence reads as the page does. */
+const MISS_ORDER: MissField[] = ['pos', 'payee', 'papers', 'amount', 'lines', 'paidTo'];
+const missName = (f: MissField, claim: boolean, several: boolean): string => ({
+  pos: 'the purchase orders', amount: claim ? 'the amount' : 'the bill total', papers: claim ? (several ? 'the receipts' : 'the receipt photo') : 'the papers',
+  payee: 'who is paid', lines: 'the lines', paidTo: 'the bank account',
+} satisfies Record<MissField, string>)[f];
+
+/** What a field still needs, under the field. */
+function MissLine({ text }: { text?: string }) {
+  return text ? <span data-missing="true" className="text-meta text-danger">{text}</span> : null;
 }
 
 function Files({ r, hrefOf = receiptFileHref }: { r: { id: string; files: ClaimFile[] }; hrefOf?: (receiptId: string, fileId: string) => string }) {

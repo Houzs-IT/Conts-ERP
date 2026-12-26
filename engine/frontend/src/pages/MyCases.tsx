@@ -16,6 +16,7 @@ import { Send, User, Package, MessageSquare, Search, X } from "lucide-react";
 import { api } from "../api/client";
 import { formatPhone } from "../vendor/shared/phone";
 import { ASSR_STAGE_LABEL } from "../vendor/scm/lib/assr-stage-labels";
+import { ASSR_STAGES } from "../vendor/scm/lib/assr/stages";
 import { useQuery } from "../hooks/useQuery";
 import { useToast } from "../hooks/useToast";
 import { PageHeader } from "../components/Layout";
@@ -42,19 +43,19 @@ type MyCase = {
   sales_agent: string | null;
 };
 
+/* The stage words come from the stage table, the same as the case page (W2-32); this screen keeps its own chip order. */
+const SHORT: Record<string, string> = Object.fromEntries(ASSR_STAGES.map((s) => [s.key, s.short]));
 const STAGE_LABEL: Record<string, string> = {
-  pending_review: "Review",
-  under_verification: "Verification",
-  pending_solution: "Solution",
-  pending_supplier_pickup: "Pickup / Return",
-  pending_item_ready: "Pending Item Ready",
-  pending_delivery_service: "Delivery / Service",
-  completed: "Completed",
+  pending_review: SHORT.pending_review,
+  under_verification: SHORT.under_verification,
+  pending_solution: SHORT.pending_solution,
+  pending_supplier_pickup: SHORT.pending_supplier_pickup,
+  pending_item_ready: SHORT.pending_item_ready,
+  pending_delivery_service: SHORT.pending_delivery_service,
+  completed: SHORT.completed,
   // Read, not retyped. This exact string had six hand-written homes and the
   // customer portal's copy — the only one a customer reads — had none at all
-  // and printed the raw slug. (The rows ABOVE are this screen's short pill
-  // vocabulary, a different question, and still a hand-written copy shared
-  // with the other pill screens — see BUG-HISTORY, not yet unified.)
+  // and printed the raw slug.
   voided: ASSR_STAGE_LABEL.voided,
 };
 
@@ -72,7 +73,7 @@ function StagePill({ stage }: { stage: string }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider",
+        "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-semibold",
         STAGE_COLOR[stage] ?? STAGE_COLOR.pending_review,
       )}
     >

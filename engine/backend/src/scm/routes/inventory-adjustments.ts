@@ -55,6 +55,7 @@ import { activeCompanyId, requireActiveCompanyId, companyDocPrefix, NOT_THIS_COM
 import { assertWarehouseInCompany } from '../lib/ref-in-company';
 import { recordEntityAudit, compactChanges, fieldChange, assertAuditWritable, auditUnavailableBody } from '../lib/entity-audit';
 import { resolveCallerStaffId } from '../lib/salesScope';
+import { canViewScmFinance } from '../lib/houzs-perms';
 import { scmDb, companyScope, CENTRALISED, type ScopedDb } from '../lib/scopedDb';
 import { mintMonthlyDocNo, insertWithDocNoRetry, docMonthTag } from '../lib/doc-no';
 import { paginateAll, chunkIn } from '../lib/paginate-all';
@@ -235,9 +236,11 @@ inventoryAdjustments.get('/:id', async (c) => {
     .select(HEADER).eq('id', id).maybeSingle();
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   if (!header) return c.json(NOT_THIS_COMPANY, 404);
+  /* A caller who sees cost gets the cost each found line was entered at, so the saved document shows what was typed
+     (walk W4-19); everyone else gets the lines as before. */
   const { data: lines, error: lErr } = await db.from('stock_adjustment_lines', CENTRALISED(
     'the company-scoped header read above is the gate; these are that document\'s own lines',
-  )).select(LINE).eq('stock_adjustment_id', id).order('line_no');
+  )).select(canViewScmFinance(c) ? `${LINE}, unit_cost_sen` : LINE).eq('stock_adjustment_id', id).order('line_no');
   if (lErr) return c.json({ error: 'load_failed', reason: lErr.message }, 500);
   return c.json({ adjustment: { ...(header as Record<string, unknown>), lines } });
 });

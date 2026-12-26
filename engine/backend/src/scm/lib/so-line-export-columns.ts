@@ -138,10 +138,10 @@ export const SO_STATUS_WORDS: Readonly<Record<string, string>> = {
   DELIVERED: 'Delivered',
   COMPLETED: 'Completed',
   CLOSED: 'Closed',
-  IN_PRODUCTION: 'In Production',
-  READY_TO_SHIP: 'Ready to Ship',
+  IN_PRODUCTION: 'In production',
+  READY_TO_SHIP: 'Ready to ship',
   SHIPPED: 'Shipped',
-  ON_HOLD: 'On Hold',
+  ON_HOLD: 'On hold',
 };
 
 export type SoDeliveryState = 'none' | 'partial' | 'full';
@@ -176,5 +176,5 @@ export function soListStatusWord(
     else if (deliveryState === 'partial') word = 'Partially Delivered';
     else if (deliveryState === 'full') word = 'Delivered';
   }
-  return onHold === true && raw.toUpperCase() !== 'ON_HOLD' ? `${word} (On Hold)` : word;
+  return onHold === true && raw.toUpperCase() !== 'ON_HOLD' ? `${word} (On hold)` : word;
 }

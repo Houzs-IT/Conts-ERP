@@ -5,6 +5,7 @@
    A hidden group or sub-category is offered only to the SKU that already has it. */
 import type { CatalogGroup } from '../../../vendor/shared/renovation-catalog';
 import { useRenovationCatalog } from '../../../vendor/scm/lib/renovation-catalog-queries';
+import { MISSING_FIELD_STYLE } from '../../../lib/missingFields';
 import styles from '../Products.module.css';
 
 export function CatalogCategoryPicker({
@@ -12,11 +13,14 @@ export function CatalogCategoryPicker({
   sub,
   onChange,
   idPrefix = 'cat',
+  subMissing = false,
 }: {
   group: CatalogGroup;
   sub: string | null;
   onChange: (next: { group: CatalogGroup; sub: string | null }) => void;
   idPrefix?: string;
+  /** The form was sent with no sub-category (trade) picked: the picker is marked red. */
+  subMissing?: boolean;
 }) {
   const catalog = useRenovationCatalog();
   const subs = catalog.pickable(group, sub);
@@ -44,6 +48,8 @@ export function CatalogCategoryPicker({
         <select
           id={`${idPrefix}-sub`}
           className={styles.fieldSelect}
+          aria-invalid={subMissing ? true : undefined}
+          style={subMissing ? MISSING_FIELD_STYLE : undefined}
           value={sub ?? ''}
           onChange={(e) => onChange({ group, sub: e.target.value || null })}
         >

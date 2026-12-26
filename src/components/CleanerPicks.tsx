@@ -5,11 +5,12 @@ import Icon from './Icon';
 import { Button } from './Button';
 import { cx } from '../lib/design-tokens';
 import { dayLabel, mytDay } from './ops/OpsUi';
+import { cleanerLoad } from '../lib/cleanerLoad';
 
 /** Hint shown beside a cleaner in a picker: the outsourced company, or the load on `day` (the roster must be
  *  fetched for that same day: useCleaners' `date`). An internal cleaner with no login is flagged: the job reaches no phone. */
 export const cleanerHint = (c: Cleaner, day?: string) => (c.employmentType === 'outsourced' ? (c.vendorName ?? 'Outsourced')
-  : `${c.userId ? '' : 'No app access · '}${c.busy} open ${!day || day === mytDay(0) ? 'today' : `on ${dayLabel(day)}`}`);
+  : `${c.userId ? '' : 'No app access · '}${cleanerLoad(c.busy, c.overdue, !day || day === mytDay(0) ? 'today' : `on ${dayLabel(day)}`)}`);
 
 /** Tick one or more cleaners (owner, 11 Oct 2026: a big unit can take two or three people). The order they are
  *  ticked in is kept: the first one is the job's main cleaner. */

@@ -65,7 +65,8 @@ describe('Outstanding: who owes us', () => {
     expect(asked.at(-1)).toBe('so');
     const row = within(screen.getByText('TC-SO-2611-009').closest('tr')!);
     expect(row.queryByText('RENO_CONFIRMED')).toBeNull();
-    expect(row.getByText(/^Reno confirmed$/i)).toBeTruthy();
+    /* The sales order list's own word for a contract, from status-pill.ts (W5-40). */
+    expect(row.getByText('Contract confirmed')).toBeTruthy();
     expect(row.queryByText('2026-11-26')).toBeNull();
   });
 });

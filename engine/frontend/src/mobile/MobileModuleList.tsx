@@ -1261,7 +1261,7 @@ export const MODULE_CONFIGS: Record<string, ModuleConfig> = {
     chips: [
       { key: "all", label: "All", match: () => true },
       { key: "pending", label: "Pending", match: (r) => r.progress?.statusLabel === "Pending" },
-      { key: "progress", label: "In Progress", match: (r) => r.progress?.bucket === "in_progress" },
+      { key: "progress", label: "In progress", match: (r) => r.progress?.bucket === "in_progress" },
       { key: "overdue", label: "Overdue", match: (r) => Boolean(r.progress?.overdue) },
       { key: "done", label: "Completed", match: (r) => r.progress?.statusLabel === "Completed" },
     ],

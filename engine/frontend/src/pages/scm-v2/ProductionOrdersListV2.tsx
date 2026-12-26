@@ -158,7 +158,7 @@ const STATUS_TONE: Record<
   /* ON_HOLD (mig 0318, owner 2026-08-21) — the REVERSIBLE stop the purchase
      side never had. A held Production Order is not receivable: grns.ts filters receivable
      Production Orders through an allow-list, so the block needs no code here. */
-  ON_HOLD:            { tone: "warning", label: "On Hold",            bucket: "on_hold" },
+  ON_HOLD:            { tone: "warning", label: "On hold",            bucket: "on_hold" },
 };
 
 const statusFor = (
@@ -174,7 +174,7 @@ const statusFor = (
 type ProductionRowExtra = { plan_start?: string | null; progress?: ProductionProgress; assigned_to?: string[]; production_time_hours?: number | string | null; actual_minutes?: number };
 const extraOf = (r: PoHeaderRow): ProductionRowExtra => r as unknown as ProductionRowExtra;
 const PROGRESS_TONE: Record<string, "success" | "warning" | "error" | "neutral"> = {
-  Draft: "neutral", Pending: "warning", "In Progress": "neutral", Overdue: "error", "On Hold": "neutral", Completed: "success", Cancelled: "error",
+  Draft: "neutral", Pending: "warning", "In progress": "neutral", Overdue: "error", "On hold": "neutral", Completed: "success", Cancelled: "error",
 };
 
 // ─── GRN No cell ────────────────────────────────────────────────────────────
@@ -1350,9 +1350,9 @@ export function ProductionOrdersListV2() {
     { value: "all", label: `All · ${counts.all}` },
     { value: "draft", label: `Draft · ${counts.draft}` },
     { value: "pending", label: `Pending · ${counts.pending}` },
-    { value: "in_progress", label: `In Progress · ${counts.in_progress}` },
+    { value: "in_progress", label: `In progress · ${counts.in_progress}` },
     { value: "overdue", label: `Overdue · ${counts.overdue}` },
-    { value: "on_hold", label: `On Hold · ${counts.on_hold ?? 0}` },
+    { value: "on_hold", label: `On hold · ${counts.on_hold ?? 0}` },
     { value: "completed", label: `Completed · ${counts.completed}` },
     { value: "cancelled", label: `Cancelled · ${counts.cancelled}` },
   ];
@@ -1412,9 +1412,9 @@ export function ProductionOrdersListV2() {
         {/* Stat strip */}
         <div className="mb-3 hidden flex-wrap gap-2 md:flex">
           <StatCard compact pending={statsPending} {...statsFail} label="Pending" value={counts.pending.toLocaleString("en-MY")} subtitle="Not started yet" tone="warning" />
-          <StatCard compact pending={statsPending} {...statsFail} label="In Progress" value={counts.in_progress.toLocaleString("en-MY")} subtitle="Started, not finished" />
+          <StatCard compact pending={statsPending} {...statsFail} label="In progress" value={counts.in_progress.toLocaleString("en-MY")} subtitle="Started, not finished" />
           <StatCard compact pending={statsPending} {...statsFail} label="Overdue" value={counts.overdue.toLocaleString("en-MY")} subtitle="Past plan finish" tone={counts.overdue > 0 ? "error" : undefined} />
-          <StatCard compact pending={statsPending} {...statsFail} label="On Hold" value={(counts.on_hold ?? 0).toLocaleString("en-MY")} subtitle="Stopped for now" />
+          <StatCard compact pending={statsPending} {...statsFail} label="On hold" value={(counts.on_hold ?? 0).toLocaleString("en-MY")} subtitle="Stopped for now" />
           <StatCard compact pending={statsPending} {...statsFail} label="Completed" value={counts.completed.toLocaleString("en-MY")} subtitle="Sent for GR and DO" tone="success" />
         </div>
 

@@ -186,8 +186,8 @@ export function QuotationEditor() {
       {canQuote && !quotation.lockedAt && revision.revNo === quotation.currentRev && (
         <div className="flex flex-wrap gap-2">
           {quotation.status === 'DRAFT' && <Button variant="secondary" icon={<Send size={15} />} onClick={() => status('SENT')}>Mark sent</Button>}
-          {quotation.status === 'SENT' && <Button variant="secondary" icon={<FileCheck2 size={15} />} onClick={() => status('ACCEPTED', `Mark ${revision.docNo} accepted by the customer?`)}>Accepted</Button>}
-          {(quotation.status === 'DRAFT' || quotation.status === 'SENT') && <Button variant="ghost" onClick={() => status('REJECTED', 'Mark this quotation rejected?')}>Rejected</Button>}
+          {quotation.status === 'SENT' && <Button variant="secondary" icon={<FileCheck2 size={15} />} onClick={() => status('ACCEPTED', `Mark ${revision.docNo} accepted by the customer?`)}>Mark accepted</Button>}
+          {quotation.status === 'SENT' && <Button variant="ghost" onClick={() => status('REJECTED', 'Mark this quotation rejected?')}>Mark rejected</Button>}
           {quotation.status === 'ACCEPTED' && <Button variant="ghost" onClick={() => status('SENT')}>Undo accept</Button>}
           {quotation.status !== 'ACCEPTED' && quotation.status !== 'DRAFT' && <Button variant="secondary" onClick={newRevision}>New revision R{quotation.currentRev + 1}</Button>}
           {quotation.status === 'ACCEPTED' && <Button onClick={convert}>Convert to sales order</Button>}

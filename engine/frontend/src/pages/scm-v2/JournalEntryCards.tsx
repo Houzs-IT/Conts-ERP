@@ -54,6 +54,7 @@ const jeTh: React.CSSProperties = {
 };
 const jeTd: React.CSSProperties = { padding: '5px 8px', verticalAlign: 'middle', borderBottom: '1px solid var(--border-weak, #e3e1da)' };
 import styles from './Suppliers.module.css';
+import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 
 const fmt = (sen: number | null | undefined) => fmtSen(sen);
 
@@ -82,9 +83,17 @@ export const btnStyle = (primary?: boolean): React.CSSProperties => ({
   cursor: 'pointer',
 });
 
-/* JE status label — REVERSED wins over POSTED, then DRAFT. */
+/* JE status label — Reversed wins over Posted, then Draft. Words, not the stored flags in capitals (experience walk
+   W6-15: the list read "POSTED" / "DRAFT"). */
 export const jeStatus = (r: JournalEntry): string =>
-  r.reversed ? 'REVERSED' : r.posted ? 'POSTED' : 'DRAFT';
+  r.reversed ? 'Reversed' : r.posted ? 'Posted' : 'Draft';
+
+/* Where an entry came from, in words (the detail card printed the stored source type, "MANUAL"). */
+const SOURCE_WORD: Record<string, string> = {
+  SI: 'Sales invoice', SI_REVERSAL: 'Sales invoice reversal', PI: 'Purchase invoice', PI_REVERSAL: 'Purchase invoice reversal',
+  PV: 'Payment voucher', PV_REVERSAL: 'Payment voucher reversal', MANUAL: 'Manual', MANUAL_REVERSAL: 'Manual reversal',
+};
+export const jeSourceWord = (sourceType: string): string => SOURCE_WORD[sourceType] ?? humaniseStatusKey(sourceType);
 
 /* RM string → integer sen; null when the input is not money. */
 export const rmToSen = (raw: string): number | null => {
@@ -348,7 +357,7 @@ export const JeDetailCard = ({ id, onClose, onCopy, onEdit }: { id: string; onCl
           <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'center', flexWrap: 'wrap' }}>
             <span className={styles.codeChip}>{je.je_no}</span>
             <span>{fmtDateOrDash(je.entry_date)}</span>
-            <span>{je.source_type}{je.source_doc_no ? ` · ${je.source_doc_no}` : ''}</span>
+            <span>{jeSourceWord(je.source_type)}{je.source_doc_no ? ` · ${je.source_doc_no}` : ''}</span>
             <span className={`${styles.statusPill} ${je.posted ? styles.statusActive : styles.statusInactive}`}>{jeStatus(je)}</span>
             <span style={{ flex: 1 }} />
             {je.source_type === 'MANUAL' && !je.posted && !je.reversed && (

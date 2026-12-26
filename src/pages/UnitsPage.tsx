@@ -561,7 +561,7 @@ function UnitRecord({ d, form, buildings, building, unitLabel, tab, setTab, canE
             : <Card><SectionTitle title="Channels" /><div className="py-4 px-5 text-copy text-muted-ink [border-top:1px_solid_var(--color-line-soft)]">A {u.purpose} unit is not connected to Airbnb, Booking.com or any other channel, and takes no reservations.</div></Card>}
           {d.pnl && (
             <Card>
-              <SectionTitle title={`${periodLabel} P and L`} />
+              <SectionTitle title={`${periodLabel} P&L`} />
               <div className="[border-top:1px_solid_var(--color-line-soft)]"><PnlTable rows={d.pnl} hideZero /></div>
             </Card>
           )}

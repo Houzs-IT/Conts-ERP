@@ -4,13 +4,14 @@
    terms and letterheads. */
 
 import { useMemo } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useDocByRef, useDocNumberInAddress, type DocRefSpec } from '../docRef';
 import { authedFetch, humanApiError } from '../../vendor/scm/lib/authed-fetch';
 import type { RenoLineKind } from '../../vendor/shared/renovation-money';
 import type { PrintFormat } from './print-formats';
 import { setDocLetterhead } from './renovation-doc-theme';
 import type { ContractOutcome } from '../../conts/newContract';
+import { statusLabel, statusVocabulary } from '../../vendor/scm/lib/status-pill';
 
 export type Highlight = 'NONE' | 'GREY' | 'PINK';
 
@@ -326,6 +327,13 @@ export function useQuotation(ref: string | undefined, rev?: number) {
   return useDocByRef(spec, ref ?? null);
 }
 
+/** Reads a saved quotation into the cache its page reads, so the page opens drawn after Save as Draft instead of on
+ *  "Loading quotation…" (walk W1-16). */
+export function prefetchQuotation(client: QueryClient, id: string): Promise<void> {
+  const spec = quotationRef(undefined);
+  return client.prefetchQuery({ queryKey: spec.detailKey(id), queryFn: () => spec.fetchDetail(id), staleTime: 30_000 });
+}
+
 export function useQuotationNumberInAddress(ref: string | undefined, rev: number | undefined, view: QuotationView | undefined): void {
   const spec = useMemo(() => quotationRef(rev), [rev]);
   useDocNumberInAddress(spec, ref, view);
@@ -472,7 +480,9 @@ export const CONTRACT_NEXT_STATUS: Record<string, Array<{ to: string; label: str
   RENO_COMPLETED: [{ to: 'CLOSED', label: 'Close contract' }],
 };
 
-export const STATUS_LABEL: Record<string, string> = {
-  DRAFT: 'Draft', SENT: 'Sent', ACCEPTED: 'Accepted', REJECTED: 'Rejected', EXPIRED: 'Expired', APPROVED: 'Approved', CANCELLED: 'Cancelled',
-  RENO_CONFIRMED: 'Confirmed', RENO_IN_PROGRESS: 'In progress', RENO_COMPLETED: 'Completed', CLOSED: 'Closed',
-};
+/* The words come from status-pill.ts, the one status dictionary, so a contract reads "Contract confirmed" here as it does on
+   the sales order list (this map used to say "Confirmed"). */
+export const STATUS_LABEL: Record<string, string> = Object.fromEntries(
+  statusVocabulary('renovation').map((s) => [s, statusLabel('renovation', s)]),
+);
+

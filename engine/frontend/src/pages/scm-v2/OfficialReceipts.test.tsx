@@ -77,7 +77,7 @@ describe('the OR book', () => {
   test('a draft offers Print + Confirm received to finance; a formal row only prints', async () => {
     perms.finance = true;
     draw();
-    await waitFor(() => expect(screen.getByText('HCDraftOR-2609-002')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTitle('HCDraftOR-2609-002')).toBeTruthy());
     expect(screen.getByText('HCCOR-2609-001')).toBeTruthy();
     /* One Confirm received (the draft), two Prints (both rows). */
     expect(screen.getAllByText('Confirm received')).toHaveLength(1);
@@ -87,7 +87,7 @@ describe('the OR book', () => {
   test('anyone without the finance key sees no Confirm received', async () => {
     perms.finance = false;
     draw();
-    await waitFor(() => expect(screen.getByText('HCDraftOR-2609-002')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTitle('HCDraftOR-2609-002')).toBeTruthy());
     expect(screen.queryByText('Confirm received')).toBeNull();
     perms.finance = true;
   });
@@ -95,10 +95,10 @@ describe('the OR book', () => {
   /* W5-36: "Draft" here against "Received" on Money received, for the same payment. */
   test('each receipt says "Received - waiting for finance to confirm" or "Confirmed", never Draft or Formal', async () => {
     draw();
-    await waitFor(() => expect(screen.getByText('HCDraftOR-2609-002')).toBeTruthy());
-    expect(screen.getByText('HCDraftOR-2609-002').closest('tr')!.textContent).toContain('Received - waiting for finance to confirm');
+    await waitFor(() => expect(screen.getByTitle('HCDraftOR-2609-002')).toBeTruthy());
+    expect(screen.getByTitle('HCDraftOR-2609-002').closest('tr')!.textContent).toContain('Received - waiting for finance to confirm');
     expect(screen.getByText('HCCOR-2609-001').closest('tr')!.textContent).toContain('Confirmed');
-    for (const row of [screen.getByText('HCDraftOR-2609-002'), screen.getByText('HCCOR-2609-001')]) {
+    for (const row of [screen.getByTitle('HCDraftOR-2609-002'), screen.getByText('HCCOR-2609-001')]) {
       expect(row.closest('tr')!.textContent).not.toMatch(/\bDraft\b|\bFormal\b/);
     }
   });
@@ -106,15 +106,15 @@ describe('the OR book', () => {
   test('Waiting for confirmation lists the drafts', async () => {
     fetchMock.mockClear();
     draw();
-    await waitFor(() => expect(screen.getByText('HCDraftOR-2609-002')).toBeTruthy());
-    fireEvent.click(screen.getByText('Waiting for confirmation'));
+    await waitFor(() => expect(screen.getByTitle('HCDraftOR-2609-002')).toBeTruthy());
+    fireEvent.click(screen.getByText('Waiting for finance to confirm'));
     await waitFor(() => expect(listPaths()).toContain(`/accounting/receipts?status=DRAFT&month=${mytMonth()}`));
   });
 
   test('Print opens the shared preview, then hands the ROW to the pdf (draft prints the watermark side)', async () => {
     pdfMock.mockClear();
     draw();
-    await waitFor(() => expect(screen.getByText('HCDraftOR-2609-002')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTitle('HCDraftOR-2609-002')).toBeTruthy());
     fireEvent.click(screen.getAllByText('Print')[0]!);
     expect(await screen.findByRole('dialog', { name: 'Print preview' })).toBeTruthy();
     expect(pdfMock).not.toHaveBeenCalled();
@@ -249,7 +249,7 @@ describe('the OR book', () => {
   test('opens on this month: the list carries it and sums under the rows; the check names the totals, the difference and the payment without a receipt', async () => {
     fetchMock.mockClear();
     draw();
-    await waitFor(() => expect(screen.getByText('HCDraftOR-2609-002')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTitle('HCDraftOR-2609-002')).toBeTruthy());
     expect(listPaths()).toContain(`/accounting/receipts?month=${mytMonth()}`);
     expect(fetchMock.mock.calls.some(([p]) => p === `/accounting/receipts/check?month=${mytMonth()}`)).toBe(true);
     expect((screen.getByLabelText('Receipts month') as HTMLInputElement).value).toBe(mytMonth());
@@ -280,7 +280,7 @@ describe('the OR book', () => {
 
   test('the list opens again on the month it was left on (owner, 25 Dec 2026)', async () => {
     const first = draw();
-    await waitFor(() => expect(screen.getByText('HCDraftOR-2609-002')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTitle('HCDraftOR-2609-002')).toBeTruthy());
     fireEvent.click(screen.getByText('Any month'));
     await waitFor(() => expect(listPaths()).toContain('/accounting/receipts'));
     first.unmount();

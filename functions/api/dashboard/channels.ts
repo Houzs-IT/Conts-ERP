@@ -9,8 +9,9 @@ import { CHANNEL_LABEL } from '../../_lib/hostplatformImport';
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
-  // Money by channel is management's, like the money KPI tiles; others get the card empty rather than an error.
-  if (!(session.manage || can(session, 'finance', 'view'))) return json({ generatedAt: new Date().toISOString(), channels: [] });
+  // Money by channel is management's, like the money KPI tiles; others get the card empty rather than an error, marked so
+  // the card says why it is empty instead of "no reservations" (walk W7-7).
+  if (!(session.manage || can(session, 'finance', 'view'))) return json({ generatedAt: new Date().toISOString(), channels: [], restricted: true });
 
   const url = new URL(request.url);
   const period = url.searchParams.get('period') ?? mytToday().slice(0, 7);

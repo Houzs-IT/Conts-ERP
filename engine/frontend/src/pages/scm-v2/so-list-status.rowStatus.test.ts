@@ -36,13 +36,13 @@ describe("soRowStatus", () => {
 
   it("and SAYS the stored status disagrees, because that is the tab it sits under", () => {
     const r = row({ delivery_state: "full", lifecycle_state: "delivered" });
-    expect(r.storedLabel).toBe("In Production");
+    expect(r.storedLabel).toBe("In production");
   });
 
   it("a partial delivery reads Partially Delivered, not Delivered", () => {
     const r = row({ delivery_state: "partial", lifecycle_state: "delivered" });
     expect(r.label).toBe("Partially Delivered");
-    expect(r.storedLabel).toBe("In Production");
+    expect(r.storedLabel).toBe("In production");
   });
 
   it("no marker when the two agree — the marker must mean something", () => {
@@ -60,7 +60,7 @@ describe("soRowStatus", () => {
      makes with its own `unknown`. */
   it("a payload with neither field falls back to the stored status, with no marker", () => {
     const r = row();
-    expect(r.label).toBe("In Production");
+    expect(r.label).toBe("In production");
     expect(r.storedLabel).toBeNull();
   });
 
