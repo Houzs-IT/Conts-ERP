@@ -343,7 +343,9 @@ export async function setQuotationStatus(db: RenoDb, actor: RenoActor, id: strin
   return { status: to, version: Number(v.version) };
 }
 
-export async function listQuotations(db: RenoDb, companyId: number, f: { projectId?: number | null; status?: string | null; q?: string | null; limit?: number }) {
+/** `ids`: only these quotations (lib/renovation-quotation-scope.ts, the caller's sales scope); null or absent lists every
+ *  one, an empty list none. */
+export async function listQuotations(db: RenoDb, companyId: number, f: { projectId?: number | null; status?: string | null; q?: string | null; limit?: number; ids?: readonly string[] | null }) {
   const rows = await db.q(
     `select ${Q_COLS}, p.name as project_name, p.code as project_code, b.name as brand_name, r.id as revision_id, r.doc_no, r.customer_name, r.building, r.unit_no, r.doc_date::text as doc_date,
             r.doc_discount_sen, r.print_format
@@ -356,9 +358,10 @@ export async function listQuotations(db: RenoDb, companyId: number, f: { project
         and ($3::text is null or q.status = $3)
         and ($4::text is null or q.quote_no ilike '%' || $4 || '%' or r.customer_name ilike '%' || $4 || '%' or r.building ilike '%' || $4 || '%'
              or p.name ilike '%' || $4 || '%' or p.code ilike '%' || $4 || '%')
+        and ($6::text is null or q.id::text = any(string_to_array($6, ',')))
       order by q.created_at desc
       limit $5`,
-    [companyId, f.projectId ?? null, f.status ?? null, f.q ?? null, Math.min(f.limit ?? 200, 500)],
+    [companyId, f.projectId ?? null, f.status ?? null, f.q ?? null, Math.min(f.limit ?? 200, 500), f.ids == null ? null : f.ids.join(',')],
   );
   const structures = await readSectionsMany(db, 'revision', rows.map((r) => String(r.revision_id)));
   const totals = new Map<string, number>();

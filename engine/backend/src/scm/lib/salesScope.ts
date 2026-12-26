@@ -18,7 +18,8 @@
 // VISIBILITY RULE (owner spec, 2026-07): view-all callers (`*` wildcard or
 // `scm.so.view_all`) are unrestricted; everyone else sees SELF + FULL
 // REPORTING CHAIN — every user under them in the public.users.manager_id
-// tree, any depth (services/orgScope.ts). This supersedes the old
+// tree, any depth (services/orgScope.ts), and on Conts every user under them
+// in Property OS's Reports to (contsReportUserIds below). This supersedes the old
 // sales_reps-subtree tier AND the old "non-reps see all" fallback: a
 // non-admin caller without view_all is ALWAYS scoped now.
 //
@@ -35,6 +36,34 @@ import { subtreeUserIds } from "../../services/orgScope";
    a one-element impossible id keeps `.in('salesperson_id', scope)` valid
    while matching nothing — fail closed, never open. */
 const MATCH_NOTHING_STAFF_ID = "00000000-0000-0000-0000-000000000000";
+
+/**
+ * Conts: the engine accounts under the caller in Property OS's reporting line (System > Users > Reports to,
+ * public.conts_staff.manager_id, migration-pg 0299), at any depth, matched by email, as the project screens read it
+ * (services/renovation/teamScope.ts). Property OS signs people on without ever filling the engine's own
+ * users.manager_id, so without this a Conts manager saw only their own orders (owner, 26 Dec 2026: "a manager sees
+ * their reports' as well"). Empty when the view is missing (a Houzs-only database) or the read fails: the engine's own
+ * line then stands alone, never anything wider.
+ */
+async function contsReportUserIds(env: Env, houzsUserId: number): Promise<number[]> {
+  try {
+    // UNION (not UNION ALL) drops rows already seen, so a reporting loop ends instead of recursing forever.
+    const rows = await env.DB.prepare(
+      `WITH RECURSIVE team AS (
+         SELECT s.id::text AS id, lower(s.email) AS email
+           FROM conts_staff s JOIN users me ON lower(me.email) = lower(s.email)
+          WHERE me.id = ?
+         UNION
+         SELECT s.id::text, lower(s.email) FROM conts_staff s JOIN team t ON to_jsonb(s)->>'manager_id' = t.id
+       )
+       SELECT u.id FROM users u WHERE lower(u.email) IN (SELECT email FROM team)`,
+    ).bind(houzsUserId).all<{ id: number | string }>();
+    return rows.results.map((r) => Number(r.id)).filter((id) => Number.isFinite(id));
+  } catch (e) {
+    console.log(`[salesScope] reporting line read failed for user=${houzsUserId}: ${String(e instanceof Error ? e.message : e).slice(0, 160)}`);
+    return [];
+  }
+}
 
 /**
  * The scm.staff uuids (salesperson_id vocabulary) a caller may see, or
@@ -57,7 +86,8 @@ export async function resolveSalesScopeIds(
     return [MATCH_NOTHING_STAFF_ID];
   }
   // Self + full downline chain (users.manager_id tree, cycle-guarded).
-  const userIds = await subtreeUserIds(env, Number(houzsUserId));
+  const engineLine = await subtreeUserIds(env, Number(houzsUserId));
+  const userIds = [...new Set([...engineLine, ...(await contsReportUserIds(env, Number(houzsUserId)))])];
   // Map integer user ids → scm.staff uuids via the mig-0066 sync link
   // (staff.user_id). Every non-disabled user has a deterministic staff row
   // (md5('houzs-user:'||id)::uuid) from the 0066 backfill + trigger.
@@ -101,11 +131,18 @@ export async function salesDocOutOfScope(
    20260909T1000 added `collaborator_staff_ids` (what was granted) and the
    trigger-maintained `access_staff_ids` (salesperson_id + collaborators), and
    the two helpers below are the ONLY place a scoped SO read should express the
-   rule. Everything else on the sales side — DO, SI, delivery returns,
+   rule. Everything else on the sales side — SI, delivery returns,
    consignment, quotes, reports, AR reconciliation — deliberately keeps
    `.in('salesperson_id', …)`: those documents snapshot the rep who sold the
    order, which is what commission is booked from. See docs/modules/
    so-handover.md §"Reach".
+
+   Conts (owner, 26 Dec 2026, decision 2 option A: a salesperson sees their own
+   whole chain) moves two documents onto the order's rule: a DELIVERY ORDER is
+   seen by whoever may see its sales order (applyDoScope / doDocOutOfScope
+   below), and a renovation QUOTATION by its salesperson or by whoever may see
+   the order it became (lib/renovation-quotation-scope.ts). Visibility only:
+   commission is still booked from each document's own salesperson.
 
    Owner 2026-09-11: the same two helpers also honour `open_to_all` (boolean,
    mig 20260911T1500) — an order flagged open is visible to (and, subject to the
@@ -135,9 +172,80 @@ export function applySoScope<T>(q: T, scopeIds: string[] | null): T {
      still matches nothing on the overlap term (no order carries the all-zeros
      uuid); such a caller now additionally sees open orders, which is the point. */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the SCM PostgREST client is untyped throughout this module.
-  return (q as any).or(
-    `access_staff_ids.ov.{${scopeIds.join(",")}},open_to_all.is.true,salesperson_id.is.null`,
-  ) as T;
+  return (q as any).or(soScopeOr(scopeIds)) as T;
+}
+
+/** The SO rule as one PostgREST or= body, for `mfg_sales_orders` itself or for an embed of it (applyDoScope). */
+function soScopeOr(scopeIds: readonly string[]): string {
+  return `access_staff_ids.ov.{${scopeIds.join(",")}},open_to_all.is.true,salesperson_id.is.null`;
+}
+
+/** The columns of an order the SO rule reads, as PostgREST returns them. */
+export interface SoScopeRow {
+  salesperson_id?: string | null;
+  access_staff_ids?: readonly (string | null)[] | null;
+  open_to_all?: boolean | null;
+}
+
+/** The SO rule for an order already read with SO_SCOPE_COLS: shared with someone in the scope, open to all, or sold by
+ *  nobody. The same answer applySoScope gives in SQL and soDocOutOfScope gives for one document. */
+export function soRowInScope(so: SoScopeRow, scopeIds: readonly string[]): boolean {
+  if (so.open_to_all === true || so.salesperson_id === null) return true;
+  return soRowSoldByScope(so, scopeIds);
+}
+
+/** The order is sold by someone in the scope: its salesperson or one it is shared with (access_staff_ids), never just
+ *  because it is open to all or has no salesperson. "Their own orders", for showing selling money on them. */
+export function soRowSoldByScope(so: SoScopeRow, scopeIds: readonly string[]): boolean {
+  const access = (so.access_staff_ids ?? []).filter((x): x is string => !!x);
+  if (access.length > 0) return access.some((a) => scopeIds.includes(a));
+  return so.salesperson_id != null && scopeIds.includes(so.salesperson_id);
+}
+
+export const SO_SCOPE_COLS = "salesperson_id, access_staff_ids, open_to_all";
+
+/* ── DELIVERY ORDERS follow their sales order (Conts, owner 26 Dec 2026) ──────
+   A scoped caller sees the delivery orders of the sales orders they may see:
+   their own and their reports', those shared with them, those open to all and
+   those with no salesperson. A delivery order linked to no sales order is no
+   one's chain and stays hidden from them; view-all callers are untouched.
+
+   The DO carries only a snapshot of the salesperson, which goes stale when an
+   order is handed over and is empty on an order sold by no one, so the list
+   joins each DO to its order instead (PostgREST resource embedding, as the GRN
+   list's supplier filter does). The embed is EMPTY, so it filters without
+   adding a column to the row: `doScopeSelect` and `applyDoScope` always go
+   together, an or= on an embed the select does not name is a 400. */
+export const DO_SO_SCOPE_EMBED = "so_scope:mfg_sales_orders!so_doc_no!inner()";
+
+/** The DO select with the order embed the scope filters on, for a scoped caller. */
+export function doScopeSelect(cols: string, scopeIds: string[] | null): string {
+  return scopeIds ? `${cols}, ${DO_SO_SCOPE_EMBED}` : cols;
+}
+
+/** Keep only the delivery orders whose sales order the caller may see. The query must select doScopeSelect(…). */
+export function applyDoScope<T>(q: T, scopeIds: string[] | null): T {
+  if (!scopeIds) return q;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the SCM PostgREST client is untyped throughout this module.
+  return (q as any).or(soScopeOr(scopeIds), { referencedTable: "so_scope" }) as T;
+}
+
+/** The single-document form of applyDoScope, for a DO read by address: true answers 404. A DO whose order cannot be
+ *  read is refused, never shown. */
+export async function doDocOutOfScope(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the SCM PostgREST client is untyped throughout this module.
+  sb: any,
+  env: Env,
+  houzsUserId: number | null | undefined,
+  canViewAll: boolean,
+  soDocNo: string | null | undefined,
+): Promise<boolean> {
+  const ids = await resolveSalesScopeIds(sb, env, houzsUserId, canViewAll);
+  if (ids === null) return false; // unrestricted
+  if (!soDocNo) return true;
+  const { data, error } = await sb.from("mfg_sales_orders").select(SO_SCOPE_COLS).eq("doc_no", soDocNo).maybeSingle();
+  if (error || !data) return true;
+  return !soRowInScope(data as SoScopeRow, ids);
 }
 
 /**

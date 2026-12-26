@@ -186,9 +186,9 @@ unbilledDeliveries.get('/', async (c) => {
   const from = c.req.query('from');
   const to = c.req.query('to');
 
-  /* Row-level visibility — the SAME rule and source of truth as the DO list
-     handler (delivery-orders-mfg.ts `.in('salesperson_id', scopeIds)`) and the
-     DO detail listing in reports.ts. Without it a scoped rep would read every
+  /* Row-level visibility on the DO's own salesperson, as the DO detail listing
+     in reports.ts (the DO list follows the sales order since 26 Dec 2026,
+     salesScope.applyDoScope). Without it a scoped rep would read every
      other rep's delivered value through this report while being correctly
      blocked on the module page. Resolved ONCE, outside the pager, so every page
      of a wide range uses one scope.

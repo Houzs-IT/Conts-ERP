@@ -53,11 +53,22 @@ export function fakeSb(
      fake without it cannot reproduce. The exact production number is UNKNOWN
      (docs/bugs/0447): pass whichever value the test is arguing about. */
   maxRows: number | null = null,
+  /* FOREIGN KEYS an embed may name by its column hint, as `'delivery_orders.so_doc_no': 'mfg_sales_orders.doc_no'`.
+     Only an embed written `alias:table!fk_column!inner(...)` uses them: its rows must have a matching row there, and an
+     `or(..., { referencedTable: alias })` filters on that row (salesScope.applyDoScope). An embed of a key not listed
+     here THROWS rather than matching everything. Every other embed is ignored, as before. */
+  foreignKeys: Record<string, string> = {},
 ) {
   const from = (table: string) => {
     const mintId = (n: number): string | number => (numericIdTables.includes(table) ? n : `row-${n}`);
     tables[table] ??= [];
     const filters: Array<(r: Row) => boolean> = [];
+    /** Inner embeds the select named, by alias: the parent column and the row it points at. */
+    const innerEmbeds = new Map<string, { table: string; local: string; foreign: string }>();
+    const relatedRows = (embed: { table: string; local: string; foreign: string }, r: Row): Row[] =>
+      r[embed.local] == null || !Object.hasOwn(tables, embed.table)
+        ? []
+        : tables[embed.table].filter((x) => String(x[embed.foreign]) === String(r[embed.local]));
     const sorts: Array<{ col: string; asc: boolean }> = [];
     let limitN: number | null = null;
     let pendingInsert: Row | null = null;
@@ -216,6 +227,16 @@ export function fakeSb(
       select(cols?: string, opts?: { count?: string; head?: boolean }) {
         const gone = (missing[table] ?? []).filter((c) => (cols ?? '').split(',').map((x) => x.trim()).includes(c));
         if (gone.length) columnError = { code: '42703', message: `column ${table}.${gone[0]} does not exist` };
+        /* `alias:table!fk_column!inner(...)`: an inner join, so a parent with no row there is dropped. The embedded
+           columns are not handed back; nothing reads them yet (applyDoScope's embed selects none). */
+        for (const [, alias, target, hint] of (cols ?? '').matchAll(/(\w+):(\w+)!(\w+)!inner\(/g)) {
+          const key = `${table}.${hint}`;
+          const [foreignTable, foreignCol] = (Object.hasOwn(foreignKeys, key) ? foreignKeys[key] : '').split('.');
+          if (foreignTable !== target || !foreignCol) throw new Error(`fake-postgrest: no foreign key ${table}.${hint} -> ${target} was declared`);
+          const embed = { table: target, local: hint, foreign: foreignCol };
+          innerEmbeds.set(alias, embed);
+          filters.push((r) => relatedRows(embed, r).length > 0);
+        }
         if (opts?.count) wantCount = true;
         if (opts?.head) headOnly = true;
         selectCalled = true;
@@ -335,16 +356,22 @@ export function fakeSb(
       },
       /* PostgREST `or=(a.op.v,b.op.v)`: the row passes when ANY term does. Only
          the term shapes the list readers send are understood — `ilike` (the
-         search box), `eq`, `in.(…)` (approval / project code docs) and
-         `is.true|false|null` (the hold marker); anything
-         else THROWS, for the reason `not()` above gives. */
-      or(expr: string) {
-        const terms = String(expr).split(/,(?![^()]*\))/).map((t) => {
+         search box), `eq`, `in.(…)` (approval / project code docs),
+         `is.true|false|null` (the hold marker) and `ov.{…}` (array overlap, the
+         sales scope's access_staff_ids: salesScope.applySoScope); anything
+         else THROWS, for the reason `not()` above gives. With `referencedTable`
+         the terms test the row an inner embed of that alias points at. */
+      or(expr: string, opts?: { referencedTable?: string; foreignTable?: string }) {
+        const terms = String(expr).split(/,(?![^()]*\))(?![^{}]*\})/).map((t) => {
           const [col, op, ...rest] = t.split('.');
           const val = rest.join('.');
           if (op === 'in') {
             const vals = val.replace(/^\(|\)$/g, '').split(',').map((v) => v.replace(/^"|"$/g, ''));
             return (r: Row) => vals.includes(String(r[col!]));
+          }
+          if (op === 'ov') {
+            const vals = val.replace(/^\{|\}$/g, '').split(',').map((v) => v.replace(/^"|"$/g, ''));
+            return (r: Row) => Array.isArray(r[col!]) && (r[col!] as unknown[]).some((x) => vals.includes(String(x)));
           }
           if (op === 'ilike') {
             const rx = new RegExp(`^${val.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*')}$`, 'i');
@@ -355,7 +382,14 @@ export function fakeSb(
           if (op === 'is' && val === 'null') return (r: Row) => r[col!] === null || r[col!] === undefined;
           throw new Error(`fake-postgrest: or(${t}) is not implemented`);
         });
-        filters.push((r) => terms.some((f) => f(r)));
+        const embedAlias = opts?.referencedTable ?? opts?.foreignTable;
+        if (embedAlias === undefined) {
+          filters.push((r) => terms.some((f) => f(r)));
+          return builder;
+        }
+        const embed = innerEmbeds.get(embedAlias);
+        if (!embed) throw new Error(`fake-postgrest: or() on ${embedAlias}, which no alias:table!fk!inner(...) in the select names`);
+        filters.push((r) => relatedRows(embed, r).some((x) => terms.some((f) => f(x))));
         return builder;
       },
       order(col?: string, opts?: { ascending?: boolean }) {
