@@ -98,7 +98,7 @@ describe('an advice something is in the way of', () => {
      he can see is one he can explain. */
   test('a day that differs carries the advice figure, the report figure and the gap', () => {
     render(<PayoutAdviceTab />);
-    const row = screen.getByText('2026-08-15').closest('tr') as HTMLElement;
+    const row = screen.getByText('15/08/2026').closest('tr') as HTMLElement;
     const cells = [...row.querySelectorAll('td')].map((td) => td.textContent);
     expect(cells).toContain('RM 3,000.00');
     expect(cells).toContain('RM 3,120.50');

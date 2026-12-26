@@ -134,6 +134,7 @@ import { ByProjectsMode, RenovationProjectRoute } from "./projects/renovation/Re
 import { CreateRenovationPanel } from "./projects/renovation/CreateRenovationPanel";
 import { RenovationListAside, RenovationProjectCard, RenovationStepTiles, renovationColumns, useRenovationBoard } from "./projects/renovation/renovationListParts";
 import { RenovationStepBoard } from "./projects/renovation/RenovationStepBoard";
+import { fmtDate } from "../vendor/shared/format";
 
 /** The board loads every filtered project in one page: the list endpoint's largest page. */
 const BOARD_MAX = 200;
@@ -4354,7 +4355,7 @@ function ProjectSpecStrip({
               className={SPEC_INPUT_CLASS}
             />
           ) : (
-            <SpecValue mono>{p.start_date ?? "—"}</SpecValue>
+            <SpecValue mono>{fmtDate(p.start_date)}</SpecValue>
           )}
         </SpecCell>
         <SpecCell label="End">
@@ -4378,7 +4379,7 @@ function ProjectSpecStrip({
               className={SPEC_INPUT_CLASS}
             />
           ) : (
-            <SpecValue mono>{p.end_date ?? "—"}</SpecValue>
+            <SpecValue mono>{fmtDate(p.end_date)}</SpecValue>
           )}
         </SpecCell>
         {editing && (<>

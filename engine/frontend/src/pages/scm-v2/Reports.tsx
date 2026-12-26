@@ -199,7 +199,7 @@ export const PnLTab = () => {
               {q.data.stock?.closingProvisional && (
                 <tr>
                   <td colSpan={3} style={{ padding: '4px 10px 8px', fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
-                    Closing stock is what the shelves hold as of {q.data.stock.asOf} — provisional until the month-end close books it.
+                    Closing stock is what the shelves hold as of {fmtDate(q.data.stock.asOf)} — provisional until the month-end close books it.
                   </td>
                 </tr>
               )}

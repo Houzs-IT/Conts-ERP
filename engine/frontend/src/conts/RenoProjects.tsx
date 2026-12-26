@@ -20,6 +20,7 @@ import { RenoCloseOut } from "./RenoCloseOut";
 import { CHANGE_KEY, useCostAlerts } from "./renoCostReviewQueries";
 import { STAGE_LABEL as RENO_STAGE_LABEL } from "../vendor/shared/renovation-stages";
 import { humaniseStatusKey, statusLabel } from "../vendor/scm/lib/status-pill";
+import { fmtDate } from "../vendor/shared/format";
 
 const statusWord = (r: { stage: string | null; status: string }): string =>
   (r.stage ? (RENO_STAGE_LABEL as Readonly<Record<string, string | undefined>>)[r.stage] ?? humaniseStatusKey(r.stage) : statusLabel("so", r.status));
@@ -98,7 +99,7 @@ const COLUMNS: Column<RenoProjectRow>[] = [
     { key: "kind", label: "Type", defaultHidden: true, render: (r) => (r.kind === "INHOUSE_RENOVATION" ? "In-house renovation" : "Renovation"), getValue: (r) => r.kind },
     /* The project stage in words, or the contract status in the sales order list's words; it printed the stored "design" (W6-21). */
     { key: "status", label: "Status", render: (r) => statusWord(r), getValue: (r) => statusWord(r) },
-    { key: "handover", label: "Handover", defaultHidden: true, render: (r) => r.handoverDate ?? "—", getValue: (r) => r.handoverDate ?? "" },
+    { key: "handover", label: "Handover", defaultHidden: true, render: (r) => fmtDate(r.handoverDate), getValue: (r) => r.handoverDate ?? "" },
     {
       key: "completionBp", label: "Completion %", align: "right", description: "Cost booked against the expected cost. A dash: no expected cost yet.",
       render: (r) => <span style={num}>{pct(completionShown(r))}</span>, getValue: (r) => completionShown(r) ?? -1e9,

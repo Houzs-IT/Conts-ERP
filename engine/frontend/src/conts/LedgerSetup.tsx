@@ -33,6 +33,7 @@ import { RenovationOpening } from "./RenovationOpening";
 import { AutocountContract } from "./AutocountContract";
 import { OpeningDeposits } from "./OpeningDeposits";
 import { BANK_AND_VOUCHER_NUMBERING } from "./setupPages";
+import { fmtDate } from "../vendor/shared/format";
 
 const isClearingCode = (code: string): boolean => /^32[67]-/.test(code);
 const rm = (sen: number): string => (sen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -136,7 +137,7 @@ function GoLiveChecklist({ ledgerStartDate, onOpen }: { ledgerStartDate: string 
   rows.push({
     key: "start", label: "Books start date",
     state: ledgerStartDate ? "done" : "todo",
-    detail: ledgerStartDate ? `The books start on ${ledgerStartDate}.` : "Not set: every document posts as it does today.",
+    detail: ledgerStartDate ? `The books start on ${fmtDate(ledgerStartDate)}.` : "Not set: every document posts as it does today.",
     action: open("golive", "Books start date", "Books"),
   });
   if (s) {
@@ -167,7 +168,7 @@ function GoLiveChecklist({ ledgerStartDate, onOpen }: { ledgerStartDate: string 
       key: "opening", label: "Opening balances",
       state: !c ? "wait" : !c.openingJeNo ? "todo" : c.balanced ? "done" : "warn",
       detail: !c ? (opening.isError ? "The opening check could not be loaded." : "Checking…")
-        : !c.openingJeNo ? `Not imported yet: AutoCount's trial balance on ${c.openingDay}, then the open invoices and bills.`
+        : !c.openingJeNo ? `Not imported yet: AutoCount's trial balance on ${fmtDate(c.openingDay)}, then the open invoices and bills.`
           : c.balanced ? `Imported as ${c.openingJeNo}, and the figures agree.` : `Imported as ${c.openingJeNo}, but the figures do not agree yet.`,
       action: open("golive", "Opening balances", "Opening balances"),
     });

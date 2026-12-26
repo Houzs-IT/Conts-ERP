@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { PageHeader } from "../components/Layout";
 import { DataTable, type Column } from "../components/DataTable";
-import { fmtSenPlain } from "../vendor/shared/format";
+import { fmtDate, fmtSenPlain } from "../vendor/shared/format";
 import { useSuppliers } from "../vendor/scm/lib/suppliers-queries";
 import { useDebtors } from "./debtorQueries";
 import { usePartyLedger, type PartyKind, type PartyLedgerLine } from "./partyLedgerQueries";
@@ -20,7 +20,7 @@ const num: React.CSSProperties = { fontVariantNumeric: "tabular-nums" };
 type Row = PartyLedgerLine & { key: string };
 
 const COLUMNS: Column<Row>[] = [
-  { key: "date", label: "Date", render: (l) => l.date, getValue: (l) => l.date },
+  { key: "date", label: "Date", render: (l) => fmtDate(l.date), getValue: (l) => l.date },
   { key: "doc", label: "Document", render: (l) => <span style={{ fontFamily: "var(--font-mono)" }}>{l.doc ?? l.jeNo}</span>, getValue: (l) => l.doc ?? l.jeNo },
   { key: "description", label: "Description", render: (l) => l.description ?? "—", getValue: (l) => l.description ?? "" },
   { key: "jeNo", label: "Journal", render: (l) => <span style={{ color: "var(--fg-muted)" }}>{l.jeNo}</span>, getValue: (l) => l.jeNo },
@@ -113,10 +113,10 @@ export function PartyLedger() {
             {d.party.control_account && <span style={{ color: "var(--fg-muted)" }}> · under {d.party.control_account}</span>}
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 16 }}>
-            <Figure label={`Brought forward (${from})`} sen={d.openingSen} />
+            <Figure label={`Brought forward (${fmtDate(from)})`} sen={d.openingSen} />
             <Figure label="Debits in the period" sen={d.debitSen} />
             <Figure label="Credits in the period" sen={d.creditSen} />
-            <Figure label={`${owes} at ${to}`} sen={d.closingSen} tone={d.closingSen < 0 ? "bad" : undefined}
+            <Figure label={`${owes} at ${fmtDate(to)}`} sen={d.closingSen} tone={d.closingSen < 0 ? "bad" : undefined}
               hint={d.closingSen < 0 ? (kind === "debtor" ? "In credit: paid more than owed" : "Paid ahead: they owe us")
                 : (kind === "debtor" ? unconfirmedReceivedLine(d.unconfirmedReceived, fmtSenPlain) : null) ?? undefined} />
           </div>

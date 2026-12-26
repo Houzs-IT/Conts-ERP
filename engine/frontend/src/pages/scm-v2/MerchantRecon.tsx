@@ -715,7 +715,7 @@ const BatchRows = ({ batch, onOpen, openOnly }: {
           <tr key={r.id}>
             {i === 0 && reportCell(rows.length)}
             <td>
-              <div>{r.txn_date}</div>
+              <div>{fmtDate(r.txn_date)}</div>
               <div className={grid.sub}>line {r.line_no}</div>
             </td>
             <td>{r.ref ? <b>{r.ref}</b> : <span className={grid.sub}>—</span>}</td>
@@ -729,7 +729,7 @@ const BatchRows = ({ batch, onOpen, openOnly }: {
                 : stack((o) => <b>{o.docNo}</b>)}
             </td>
             <td>{stack((o) => o.customer)}</td>
-            <td>{stack((o) => o.paidOn)}</td>
+            <td>{stack((o) => (o.paidOn ? fmtDate(o.paidOn) : null))}</td>
             <td>{stack((o) => o.code)}</td>
             <td className={grid.num}>{stack((o) => fmt(o.amountSen))}</td>
 
@@ -932,7 +932,7 @@ const BatchView = ({ batchId, onBack }: { batchId: number; onBack: () => void })
           <tbody>
             {noChoice.map((r) => (
               <tr key={r.id}>
-                <td>{r.txn_date}<div className={grid.sub}>line {r.line_no}</div></td>
+                <td>{fmtDate(r.txn_date)}<div className={grid.sub}>line {r.line_no}</div></td>
                 <td>{r.ref ? <b>{r.ref}</b> : <span className={grid.sub}>—</span>}</td>
                 <td className={grid.num}>{fmt(r.gross_sen)}</td>
                 <td className={grid.num}>{fmt(r.fee_sen)}</td>
@@ -1071,7 +1071,7 @@ const FindTheSale = ({ rowId, grossSen, picked, shown, onToggle }: {
                   )}
                 </td>
                 <td style={cell}>{p.customerName ?? '—'}</td>
-                <td style={cell}>{p.paidOn}</td>
+                <td style={cell}>{fmtDate(p.paidOn)}</td>
                 <td style={cell}>{p.approvalCode ?? '—'}</td>
                 <td style={num}>{fmt(p.amountSen)}</td>
               </tr>
@@ -1133,7 +1133,7 @@ const SettlementLine = ({ row }: { row: SettlementRow }) => {
     }} className="space-y-2">
       <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'baseline', flexWrap: 'wrap' }}>
         <span className={styles.codeChip}>Line {row.line_no}</span>
-        <span>{row.txn_date}</span>
+        <span>{fmtDate(row.txn_date)}</span>
         {row.ref && <span>ref <b>{row.ref}</b></span>}
         <span style={{ flex: 1 }} />
         <span><b>{fmt(row.gross_sen)}</b> gross</span>
@@ -1187,7 +1187,7 @@ const SettlementLine = ({ row }: { row: SettlementRow }) => {
                       <span style={{ marginLeft: 6, fontSize: 'var(--fs-12)', color: 'var(--text-soft, #8a8578)' }}>Untagged merchant</span>
                     )}
                   </td>
-                  <td style={cell}>{p.paidOn}</td>
+                  <td style={cell}>{fmtDate(p.paidOn)}</td>
                   <td style={cell}>{p.approvalCode ?? '—'}</td>
                   <td style={num}>{fmt(p.amountSen)}</td>
                 </tr>

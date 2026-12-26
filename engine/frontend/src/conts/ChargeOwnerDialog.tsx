@@ -17,7 +17,7 @@ import { Modal } from "../vendor/scm/components/Modal";
 import { Badge } from "../components/Badge";
 import { Button } from "../components/Button";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
-import { fmtSenPlain } from "../vendor/shared/format";
+import { fmtSenPlain, fmtDate } from "../vendor/shared/format";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
 import { monthName } from "./months";
 import { UnitPicker } from "./Pickers";
@@ -115,7 +115,7 @@ const ruled = (i: number): CSSProperties => (i > 0 ? { borderTop: "1px solid var
 
 /** The payment, as its document has it. */
 function PaymentPanel({ row }: { row: FinanceRow }) {
-  const facts: Array<[string, string]> = [["Date", row.date], ["Paid to", row.paidTo ?? "—"], ["Booked on", row.unitLabel ?? "—"]];
+  const facts: Array<[string, string]> = [["Date", fmtDate(row.date)], ["Paid to", row.paidTo ?? "—"], ["Booked on", row.unitLabel ?? "—"]];
   return (
     <section aria-label="Payment" style={panel}>
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16 }}>

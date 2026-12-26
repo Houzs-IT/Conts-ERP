@@ -27,6 +27,7 @@ import {
   fairLabel,
   type FairPendingRow,
 } from '../../vendor/scm/lib/fair-options-queries';
+import { fmtDate } from '../../vendor/shared/format';
 
 const GROUPS = [
   { key: 'AMBIGUOUS', title: 'Pick one', hint: 'Two booths fit this order. Choose the fair it belongs to.' },
@@ -109,7 +110,7 @@ function PendingRow(props: {
   return (
     <div style={{ border: '1px solid var(--c-border, #ddd)', borderRadius: 8, padding: 10, display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
       <span style={{ fontFamily: 'monospace', fontSize: 13 }}>{row.doc_no}</span>
-      <span style={{ fontSize: 13, opacity: 0.8 }}>{row.so_date ?? '—'}</span>
+      <span style={{ fontSize: 13, opacity: 0.8 }}>{fmtDate(row.so_date)}</span>
       <span style={{ fontSize: 13 }}>{row.venue || '(no place)'}</span>
       <span style={{ fontSize: 12, opacity: 0.7 }}>{row.branding || 'no brand'}</span>
       <span style={{ fontSize: 13, marginInlineStart: 'auto' }}>{money(row.local_total_sen)}</span>

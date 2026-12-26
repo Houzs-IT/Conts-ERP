@@ -34,6 +34,7 @@ import {
   DOC_TYPES, DOC_LABEL, STATUS_TONE,
   type VehicleDetailPayload, type DocView,
 } from "./FleetHealth";
+import { fmtDate } from "../vendor/shared/format";
 
 /** A titled block with the accent rule, so the page reads as sections rather
  *  than one long scroll — the complaint that produced this page. */
@@ -201,7 +202,7 @@ export function LorryRecord() {
                           <AttachmentStrip docId={doc.id} files={doc.files ?? []} onChanged={refresh} />
                         </div>
                         <div className="text-right">
-                          <div className="tabular-nums text-ink">{doc.expiryDate ?? "—"}</div>
+                          <div className="tabular-nums text-ink">{fmtDate(doc.expiryDate)}</div>
                           <div className={cn(
                             "text-[10.5px]",
                             doc.tone === "crit" ? "text-err" : doc.tone === "warn" ? "text-warning-text" : "text-ink-muted",

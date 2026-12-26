@@ -24,7 +24,7 @@ import { DataTable, type Column } from "../components/DataTable";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { useChoice } from "../vendor/scm/components/ChoiceDialog";
 import { Modal } from "../vendor/scm/components/Modal";
-import { fmtSenPlain } from "../vendor/shared/format";
+import { fmtSenPlain, fmtDate } from "../vendor/shared/format";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
 import {
   CHARGE_STATE, ChargeBadge, ChargeOwnerDialog, PLACEMENT_SHORT, SOURCE, chargeState, chargedOf, type FinanceRow,
@@ -100,7 +100,7 @@ export function ownerPays(r: SpendRow, jobsToChoose = 0): { sen: number | null; 
   if (r.jobId) {
     const j = r.jobCharge;
     if (!j) return { sen: null, why: "Set in the job" };
-    if (j.ownerChargedSen) return { sen: j.ownerChargedSen, why: j.billingDate ? `Charged, billed ${j.billingDate}` : "Charged" };
+    if (j.ownerChargedSen) return { sen: j.ownerChargedSen, why: j.billingDate ? `Charged, billed ${fmtDate(j.billingDate)}` : "Charged" };
     if (j.stage === "done") return { sen: null, why: j.chargeTo && j.chargeTo !== "owner" ? `Done · ${PAYER[j.chargeTo] ?? j.chargeTo}` : "Done, nothing charged" };
     const who = j.chargeTo && j.chargeTo !== "owner" ? ` · ${PAYER[j.chargeTo] ?? j.chargeTo}` : "";
     const quote = j.quoteSen != null && (!j.chargeTo || j.chargeTo === "owner") ? ` · quote ${fmtSenPlain(j.quoteSen)}` : "";
@@ -119,7 +119,7 @@ export function ownerPaysInFull(r: SpendRow, jobsToChoose = 0): string {
     const j = r.jobCharge;
     if (!j) return "What the owner pays is set in the job, in Maintenance.";
     if (j.ownerChargedSen) {
-      return `The owner is charged RM ${fmtSenPlain(j.ownerChargedSen)} through the job${j.billingDate ? `, billed ${j.billingDate}` : ""}. `
+      return `The owner is charged RM ${fmtSenPlain(j.ownerChargedSen)} through the job${j.billingDate ? `, billed ${fmtDate(j.billingDate)}` : ""}. `
         + "This receipt is part of the job's cost, so it is not charged on its own.";
     }
     const payer = j.chargeTo && j.chargeTo !== "owner" ? PAYER_NAMED[j.chargeTo] ?? j.chargeTo : null;
@@ -214,7 +214,7 @@ function SpendLineDialog({ r, choices, mayChoose, busy, onChoose, onClose }: {
     try { await onChoose(r, setProblem); } finally { setChoosing(false); }
   };
   const owner = ownerPays(r, choices.length);
-  const facts: Array<[string, string]> = [["Date", r.spendDate], ["Unit", r.unitLabel ?? "—"], ["Shop", r.shop ?? "—"], ["Handed in by", r.handedInBy || "—"]];
+  const facts: Array<[string, string]> = [["Date", fmtDate(r.spendDate)], ["Unit", r.unitLabel ?? "—"], ["Shop", r.shop ?? "—"], ["Handed in by", r.handedInBy || "—"]];
   const title = (
     <span>
       {r.receiptNo}
@@ -352,7 +352,7 @@ export function MaintenanceSpend() {
     const jobId = await choose({
       title: `Which job is ${r.receiptNo}'s RM ${fmtSenPlain(r.amountSen)} for?`,
       body: `${r.unitLabel ?? "The unit"}${r.what ? `: ${r.what}` : ""}. Its cost then counts on the job, and the owner is charged through the job.`,
-      options: jobs.map((j) => ({ value: j.id, label: j.title, detail: [j.reportedOn ? `Reported ${j.reportedOn}` : null, STAGE[j.stage]].filter(Boolean).join(" · ") })),
+      options: jobs.map((j) => ({ value: j.id, label: j.title, detail: [j.reportedOn ? `Reported ${fmtDate(j.reportedOn)}` : null, STAGE[j.stage]].filter(Boolean).join(" · ") })),
     });
     if (!jobId) return;
     say(null);
@@ -382,7 +382,7 @@ export function MaintenanceSpend() {
 
   const columns = useMemo<Column<SpendRow>[]>(() => [
     {
-      key: "date", label: "Date", render: (r) => <span style={num}>{r.spendDate}</span>, getValue: (r) => r.spendDate,
+      key: "date", label: "Date", render: (r) => <span style={num}>{fmtDate(r.spendDate)}</span>, getValue: (r) => r.spendDate,
       filterType: "date", dateValue: (r) => r.spendDate,
     },
     { key: "unit", label: "Unit", render: (r) => (r.unitLabel ? <span style={{ whiteSpace: "nowrap", fontWeight: 600 }}>{r.unitLabel}</span> : dash), getValue: (r) => r.unitLabel ?? "" },
@@ -436,7 +436,7 @@ export function MaintenanceSpend() {
   ], [choices, mayChoose, link.isPending]);
 
   const financeColumns = useMemo<Column<FinanceRow>[]>(() => [
-    { key: "date", label: "Date", width: "100px", render: (r) => <span style={num}>{r.date}</span>, getValue: (r) => r.date, filterType: "date", dateValue: (r) => r.date },
+    { key: "date", label: "Date", width: "100px", render: (r) => <span style={num}>{fmtDate(r.date)}</span>, getValue: (r) => r.date, filterType: "date", dateValue: (r) => r.date },
     {
       key: "payment", label: "Payment", width: "185px",
       render: (r) => (

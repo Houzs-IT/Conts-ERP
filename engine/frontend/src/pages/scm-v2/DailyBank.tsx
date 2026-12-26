@@ -123,7 +123,7 @@ export const DailyBank = () => {
           display: 'flex', gap: 'var(--space-5)', flexWrap: 'wrap',
         }}>
           <div>
-            <div className={styles.subtitle}>Can actually move ({totals.date})</div>
+            <div className={styles.subtitle}>Can actually move ({fmtDate(totals.date)})</div>
             <div style={{ fontSize: 'var(--fs-24, 24px)', fontWeight: 900, color: 'var(--c-secondary-a, #2F5D4F)' }}>{fmt(totals.availableSen)}</div>
           </div>
           <div>
@@ -224,7 +224,7 @@ const drawBoard = (b: DailyBankBoard): HTMLCanvasElement => {
   };
   const nl = (n = 1) => { y += lineH * n; };
 
-  text(`DAILY BANK — ${b.date}`, P, { bold: true, size: 20 });
+  text(`DAILY BANK — ${fmtDate(b.date)}`, P, { bold: true, size: 20 });
   nl(1.5);
   text(`Can actually move: ${fmtSen(b.availableSen)}`, P, { bold: true, size: 17, color: '#2F5D4F' });
   nl();

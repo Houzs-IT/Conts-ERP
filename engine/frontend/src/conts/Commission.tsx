@@ -20,6 +20,7 @@ import { Button } from "../components/Button";
 import { StatCard } from "../components/StatCard";
 import { Modal } from "../vendor/scm/components/Modal";
 import { DateField } from "../vendor/scm/components/DateField";
+import { fmtDate } from "../vendor/shared/format";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
 import { useDialog } from "../hooks/useDialog";
 import {
@@ -39,7 +40,6 @@ const MUTED = "var(--fg-muted)";
 const num: React.CSSProperties = { fontVariantNumeric: "tabular-nums" };
 const today = (): string => new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
 const rm = (sen: number): string => new Intl.NumberFormat("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(sen / 100);
-const rm0 = (sen: number): string => new Intl.NumberFormat("en-MY", { maximumFractionDigits: 2 }).format(sen / 100);
 const errText = (e: unknown): string => (e instanceof Error ? e.message : "Not saved.");
 const sum = (shares: CommissionShare[], k: "totalSen" | "earnedSen" | "paidSen" | "claimableSen"): number => shares.reduce((t, s) => t + s[k], 0);
 const ROLE = { sales: "Salesperson", manager: "Sales manager" } as const;
@@ -54,7 +54,7 @@ const moneyCol = <T,>(key: string, label: string, get: (r: T) => number, opts: {
 
 const ORDER_COLUMNS: Column<CommissionRow>[] = [
   { key: "so", label: "SO", render: (r) => <Link to={`/scm/sales-orders/${encodeURIComponent(r.soDocNo)}`} onClick={(e) => e.stopPropagation()}>{r.soDocNo}</Link>, getValue: (r) => r.soDocNo },
-  { key: "date", label: "SO date", render: (r) => r.soDate ?? "—", getValue: (r) => r.soDate ?? "" },
+  { key: "date", label: "SO date", render: (r) => fmtDate(r.soDate), getValue: (r) => r.soDate ?? "" },
   { key: "project", label: "Project", render: (r) => <span style={{ fontWeight: 600 }}>{r.projectName || r.customerName}</span>, getValue: (r) => `${r.projectCode ?? ""} ${r.projectName} ${r.customerName}` },
   { key: "brand", label: "Brand", render: (r) => r.branding ?? "—", getValue: (r) => r.branding ?? "" },
   { key: "sp", label: "Salesperson", render: (r) => r.salespersonName ?? <span style={{ color: BAD }}>None</span>, getValue: (r) => r.salespersonName ?? "" },
@@ -176,7 +176,7 @@ function OrderDialog({ row, payouts, canPay, onClose }: { row: CommissionRow; pa
       <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-4)", fontSize: "var(--fs-13)" }}>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
           <span style={{ ...chip, fontFamily: "var(--font-mono, ui-monospace, monospace)", fontWeight: 600 }}>{row.soDocNo}</span>
-          <span style={{ color: MUTED }}>{row.soDate ?? ""}</span>
+          <span style={{ color: MUTED }}>{row.soDate ? fmtDate(row.soDate) : ""}</span>
           {row.branding && <span style={chip}>{row.branding}</span>}
         </div>
 
@@ -214,7 +214,7 @@ function OrderDialog({ row, payouts, canPay, onClose }: { row: CommissionRow; pa
                       <td style={{ padding: "8px 0 8px 12px", fontWeight: 600 }}>{p.source === "SO" ? "Sales order" : p.source === "VO" ? p.ref : "Other changes"}</td>
                       <td style={{ paddingLeft: 8 }}>{monthLabel(p.month)}</td>
                       <td style={td}>{rm(p.sen)}</td>
-                      {showSales && <td style={{ ...td, color: MUTED }}>{rm0(p.monthSalesSen)}</td>}
+                      {showSales && <td style={{ ...td, color: MUTED }}>{rm(p.monthSalesSen)}</td>}
                       {showSales && <td style={td}>{pctText(p.salesBp)} · <strong>{rm(p.salesSen)}</strong></td>}
                       {showManager && <td style={td}>{pctText(p.managerBp)} · <strong>{rm(p.managerSen)}</strong></td>}
                       <td style={{ ...td, paddingRight: 12 }}><span style={{ ...chip, color: p.lockedAt ? MUTED : GOOD }}>{p.lockedAt ? "Locked" : "Month open"}</span></td>
@@ -271,7 +271,7 @@ function OrderDialog({ row, payouts, canPay, onClose }: { row: CommissionRow; pa
             <div className="rounded-xl border border-border bg-surface shadow-stone">
               {payouts.map((p, i) => (
                 <div key={p.id} style={{ display: "flex", gap: 12, alignItems: "center", padding: "8px 12px", borderTop: i ? "1px solid var(--line)" : undefined, textDecoration: p.voidedAt ? "line-through" : undefined, color: p.voidedAt ? MUTED : undefined }}>
-                  <span style={{ width: 96, color: MUTED }}>{p.paidOn}</span><span style={{ flex: 1 }}>{p.staffName}{p.note ? ` · ${p.note}` : ""}</span>
+                  <span style={{ width: 96, color: MUTED }}>{fmtDate(p.paidOn)}</span><span style={{ flex: 1 }}>{p.staffName}{p.note ? ` · ${p.note}` : ""}</span>
                   <span style={{ ...num, fontWeight: 600 }}>RM {rm(p.amountSen)}</span>
                   {/* Asked here, not in a pop-up: a pop-up opens behind this dialog. */}
                   {!p.voidedAt && canPay && takingBack !== p.id && <Button variant="ghost" onClick={() => { setNote(null); setTakingBack(p.id); }}>Take back</Button>}
@@ -383,7 +383,7 @@ function Settle({ claims, onOpen }: { claims: Claim[]; onOpen: (soDocNo: string)
     setNote(null); setDone(null);
     if (chosen.length === 0) { setNote("Tick the claims you are paying."); return; }
     if (!paidOn) { setNote("Enter the date it was paid."); return; }
-    if (!(await dialog.confirm(`Mark ${chosen.length} claim${chosen.length === 1 ? "" : "s"} as paid on ${paidOn}, RM ${rm(chosenSen)} in total?`))) return;
+    if (!(await dialog.confirm(`Mark ${chosen.length} claim${chosen.length === 1 ? "" : "s"} as paid on ${fmtDate(paidOn)}, RM ${rm(chosenSen)} in total?`))) return;
     try {
       await settle.mutateAsync({ paidOn, note: "", items: chosen.map((c) => ({ soDocNo: c.row.soDocNo, staffId: c.share.staffId, amountSen: c.share.claimableSen })) });
       setPicked({}); setDone(`Recorded ${chosen.length} payout${chosen.length === 1 ? "" : "s"}, RM ${rm(chosenSen)}.`);
@@ -444,7 +444,7 @@ function Settle({ claims, onOpen }: { claims: Claim[]; onOpen: (soDocNo: string)
                 <td style={{ paddingLeft: 8 }}>
                   <button type="button" className="font-semibold text-primary hover:underline" onClick={() => onOpen(c.row.soDocNo)} style={{ border: 0, background: "none", padding: 0, cursor: "pointer", font: "inherit" }}>{c.row.soDocNo}</button>
                 </td>
-                <td style={{ paddingLeft: 8, color: MUTED, whiteSpace: "nowrap" }}>{c.row.soDate ?? ""}</td>
+                <td style={{ paddingLeft: 8, color: MUTED, whiteSpace: "nowrap" }}>{c.row.soDate ? fmtDate(c.row.soDate) : ""}</td>
                 <td style={{ paddingLeft: 8 }}>{c.row.projectName || c.row.customerName}</td>
                 <td style={td}>{rm(c.share.totalSen)}</td>
                 <td style={{ ...td, paddingRight: 12 }}>
@@ -473,7 +473,7 @@ function Settle({ claims, onOpen }: { claims: Claim[]; onOpen: (soDocNo: string)
 
 /* ── Payouts ────────────────────────────────────────────────────────────── */
 const PAYOUT_COLUMNS: Column<CommissionPayout>[] = [
-  { key: "date", label: "Paid on", render: (r) => r.paidOn, getValue: (r) => r.paidOn },
+  { key: "date", label: "Paid on", render: (r) => fmtDate(r.paidOn), getValue: (r) => r.paidOn },
   { key: "person", label: "Person", render: (r) => <span style={{ fontWeight: 600 }}>{r.staffName}</span>, getValue: (r) => r.staffName },
   { key: "so", label: "SO", render: (r) => r.soDocNo, getValue: (r) => r.soDocNo },
   moneyCol<CommissionPayout>("amount", "Amount (RM)", (r) => r.amountSen),
@@ -585,7 +585,7 @@ function PaidTable({ payouts, projectOf, onOpen }: { payouts: CommissionPayout[]
         <tbody>
           {payouts.map((p) => (
             <tr key={p.id} style={{ borderTop: "1px solid var(--border)", height: 44 }}>
-              <td style={{ ...panelCell, color: MUTED, whiteSpace: "nowrap" }}>{p.paidOn}</td>
+              <td style={{ ...panelCell, color: MUTED, whiteSpace: "nowrap" }}>{fmtDate(p.paidOn)}</td>
               <td style={panelCell}><OrderButton soDocNo={p.soDocNo} onOpen={onOpen} /></td>
               <td className="hidden sm:table-cell" style={panelCell}>{projectOf(p.soDocNo)}</td>
               <td style={{ ...panelMoney, fontWeight: 600 }}>{rm(p.amountSen)}</td>
@@ -683,11 +683,11 @@ function Payouts({ data, claims, onOpen }: { data: CommissionData; claims: Claim
     if (chosen.length === 0) { setNote("Tick the orders you are paying."); return; }
     if (!paidOn) { setNote("Enter the date it was paid."); return; }
     const sen = claimSum(chosen);
-    if (!(await dialog.confirm(`Record RM ${rm(sen)} paid to ${person.name} on ${paidOn} for ${chosen.length} order${chosen.length === 1 ? "" : "s"}?`))) return;
+    if (!(await dialog.confirm(`Record RM ${rm(sen)} paid to ${person.name} on ${fmtDate(paidOn)} for ${chosen.length} order${chosen.length === 1 ? "" : "s"}?`))) return;
     try {
       await settle.mutateAsync({ paidOn, note: "", items: chosen.map((c) => ({ soDocNo: c.row.soDocNo, staffId: c.share.staffId, amountSen: c.share.claimableSen })) });
       setPicked({}); setMonth(paidOn.slice(0, 7));
-      setDone(`Recorded RM ${rm(sen)} paid to ${person.name} on ${paidOn}. It now shows under ${monthLabel(paidOn.slice(0, 7))}.`);
+      setDone(`Recorded RM ${rm(sen)} paid to ${person.name} on ${fmtDate(paidOn)}. It now shows under ${monthLabel(paidOn.slice(0, 7))}.`);
     } catch (e) { setNote(errText(e)); }
   };
 
@@ -813,7 +813,7 @@ function SchemeCard({ scheme, initial, data, onDone, readOnly }: { scheme: Commi
   const adminOnly = !data.viewer.isAdmin;
   const [t, setT] = useState<SchemeInput>(initial);
   const [rates, setRates] = useState({ manager: pctInput(initial.managerBp), company: pctInput(initial.companyPoolBp) });
-  const [tiers, setTiers] = useState(initial.tiers.map((x) => ({ from: rm0(x.fromSen).replace(/,/g, ""), pct: pctInput(x.bp) })));
+  const [tiers, setTiers] = useState(initial.tiers.map((x) => ({ from: String(x.fromSen / 100), pct: pctInput(x.bp) })));
   const [note, setNote] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [relock, setRelock] = useState(false);
@@ -1047,10 +1047,10 @@ function PersonPane({ data, person, onOpen }: { data: CommissionData; person: Pe
                   <span style={{ height: 4, borderRadius: 2, background: "var(--line)", overflow: "hidden" }}>
                     <span style={{ display: "block", height: "100%", width: `${Math.round((((x?.salesSen ?? 0) + team) / maxSales) * 100)}%`, background: GOOD }} />
                   </span>
-                  <span style={num}>Own RM {rm0(x?.salesSen ?? 0)}{x?.salesBp != null && (x.salesSen) !== 0 ? ` · ${pctText(x.salesBp)}` : ""}</span>
-                  {team !== 0 && <span style={num}>Team RM {rm0(team)}</span>}
-                  <span style={{ ...num, fontWeight: 600 }}>Comm RM {rm0(x?.commissionSen ?? 0)}</span>
-                  {claimedIn(mo) > 0 && <span style={{ color: GOOD }}>Claimed RM {rm0(claimedIn(mo))}</span>}
+                  <span style={num}>Own RM {rm(x?.salesSen ?? 0)}{x?.salesBp != null && (x.salesSen) !== 0 ? ` · ${pctText(x.salesBp)}` : ""}</span>
+                  {team !== 0 && <span style={num}>Team RM {rm(team)}</span>}
+                  <span style={{ ...num, fontWeight: 600 }}>Comm RM {rm(x?.commissionSen ?? 0)}</span>
+                  {claimedIn(mo) > 0 && <span style={{ color: GOOD }}>Claimed RM {rm(claimedIn(mo))}</span>}
                 </button>
               );
             })}
@@ -1074,7 +1074,7 @@ function PersonPane({ data, person, onOpen }: { data: CommissionData; person: Pe
                   <tr key={i} style={{ borderTop: "1px solid var(--line)" }}>
                     <td style={{ padding: "6px 0 6px 14px" }}><span style={{ fontWeight: 600 }}>{l.portion.source === "OTHER" ? "Other" : l.portion.source}</span> {l.row.soDocNo}{l.portion.source === "VO" ? ` ${l.portion.ref}` : ""}</td>
                     <td style={{ paddingLeft: 8 }}>{l.row.projectName || l.row.customerName}</td>
-                    <td style={{ paddingLeft: 8 }}>{l.portion.date}</td>
+                    <td style={{ paddingLeft: 8 }}>{fmtDate(l.portion.date)}</td>
                     <td style={{ paddingLeft: 8, color: l.role === "manager" ? MUTED : undefined }}>{asText(l)}</td>
                     <td style={td}>{rm(l.portion.sen)}</td>
                     <td style={td}>{pctText(l.rateBp)}</td>
@@ -1111,7 +1111,7 @@ function PersonPane({ data, person, onOpen }: { data: CommissionData; person: Pe
                 <Fragment key={row.soDocNo}>
                   <tr style={{ borderTop: "1px solid var(--line)", cursor: "pointer" }} onClick={() => setOpenDoc(openDoc === row.soDocNo ? null : row.soDocNo)}>
                     <td style={{ padding: "6px 0 6px 14px", fontWeight: 600, whiteSpace: "nowrap" }}>{openDoc === row.soDocNo ? "▾" : "▸"} {row.soDocNo}</td>
-                    <td style={{ paddingLeft: 8, color: MUTED, whiteSpace: "nowrap" }}>{row.soDate ?? ""}</td>
+                    <td style={{ paddingLeft: 8, color: MUTED, whiteSpace: "nowrap" }}>{row.soDate ? fmtDate(row.soDate) : ""}</td>
                     <td style={{ paddingLeft: 8 }}>{row.projectName || row.customerName}</td>
                     <td style={{ paddingLeft: 8, color: MUTED }}>{share.role === "manager" ? `Manager · ${row.salespersonName ?? "team"}` : "Own sale"}</td>
                     <td style={td}>{rm(share.totalSen)}</td>

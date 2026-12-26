@@ -537,11 +537,11 @@ export const PaymentDriftCard = ({ d }: { d: PaymentDrift }) => {
                 <td>{r.fields.map((f) => driftWords[f]).join(', ')}</td>
                 <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
                   {fmt(r.paymentAmountSen)}<br />
-                  <span style={{ color: soft, fontSize: 'var(--fs-12)' }}>{r.paidOn || 'no date'} · {r.paymentMethod}</span>
+                  <span style={{ color: soft, fontSize: 'var(--fs-12)' }}>{r.paidOn ? fmtDateOrDash(r.paidOn) : 'no date'} · {r.paymentMethod}</span>
                 </td>
                 <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
                   {fmt(r.entryAmountSen)}<br />
-                  <span style={{ color: soft, fontSize: 'var(--fs-12)' }}>{r.entryDate} · {r.entryMethod ?? 'not stated'}</span>
+                  <span style={{ color: soft, fontSize: 'var(--fs-12)' }}>{fmtDateOrDash(r.entryDate)} · {r.entryMethod ?? 'not stated'}</span>
                 </td>
               </tr>
             ))}

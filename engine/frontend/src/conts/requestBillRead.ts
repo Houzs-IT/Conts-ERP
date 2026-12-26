@@ -4,7 +4,7 @@
 // lands on the form. Pure, so it is tested on its own.
 import type { BillExtraction, VendorMemory } from "../vendor/scm/lib/payment-voucher-queries";
 import { upperFill } from "../vendor/scm/lib/ocr-fill";
-import { fmtSen } from "../vendor/shared/format";
+import { fmtSen, fmtDate } from "../vendor/shared/format";
 import type { ApFormLine, ApFormValues } from "../pages/scm-v2/ApInvoiceForm";
 
 export type ReadBill = { extraction: BillExtraction; supplierMatch: { id: string; name: string } | null; memory: VendorMemory | null };
@@ -49,7 +49,7 @@ export function fillFromPapers(base: ApFormValues, read: ReadBill): { values: Ap
   };
   const note = [
     "Read from the request's papers — check every figure before saving.",
-    ex.invoiceNumber ? `Invoice ${upperFill(ex.invoiceNumber)}${ex.invoiceDate ? ` of ${ex.invoiceDate}` : ""}.` : "No invoice number was readable.",
+    ex.invoiceNumber ? `Invoice ${upperFill(ex.invoiceNumber)}${ex.invoiceDate ? ` of ${fmtDate(ex.invoiceDate)}` : ""}.` : "No invoice number was readable.",
     quote ? "The paper reads as a quotation: ticked Quotation." : null,
     how,
     !base.supplierId && read.supplierMatch ? `Looks like supplier ${read.supplierMatch.name}.` : null,

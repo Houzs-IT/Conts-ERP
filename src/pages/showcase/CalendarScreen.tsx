@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useApi } from '../../lib/useApi';
-import { rm, count, monthLabel, weekdayDate, weekdayShort, dateShort, year, nights as nightsLabel, buildingName } from '../../lib/format';
+import { rm, count, monthLabel, weekdayDate, weekdayShort, dateShort, dateRange, nights as nightsLabel, buildingName } from '../../lib/format';
 import ChannelMark from '../../components/ChannelMark';
 import Icon from '../../components/Icon';
 import { addDays, daysBetween, type CalendarData, type CalendarStay, type Listing } from './model';
@@ -137,7 +137,7 @@ export function CalendarScreen({ listings, today, listingsShown, showPrice, setS
         <PropertyDropdown listings={listings} value={view === 'month' ? monthProp : prop} onChange={id => { setProp(id); setSel(null); }}
           allLabel={view === 'timeline' ? 'All properties' : undefined} totalLabel={count(listingsShown)} />
         {view === 'timeline'
-          ? <div className="sc-pill" style={{ cursor: 'default', fontWeight: 600 }}>{dateShort(from)} – {dateShort(addDays(from, DAYS - 1))} {year(addDays(from, DAYS - 1))}</div>
+          ? <div className="sc-pill" style={{ cursor: 'default', fontWeight: 600 }}>{dateRange(from, addDays(from, DAYS - 1))}</div>
           : <MonthNav month={month} min={min} max={max} onChange={setMonth} />}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
           <Legend />

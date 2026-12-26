@@ -46,6 +46,13 @@ describe('Outstanding — PO Chasing tab', () => {
     expect(screen.getByText('9058-1NA')).toBeTruthy();
   });
 
+  test('a date reads day first on screen, never as the stored day (W5-40)', () => {
+    open();
+    const row = screen.getByText('AERO-MP (K)').closest('tr')!;
+    expect(row.textContent).toContain('23/09/2026');
+    expect(row.textContent).not.toContain('2026-09-23');
+  });
+
   test('cross-company filter chips appear when both companies are present', () => {
     open();
     expect(screen.getByText('All companies')).toBeTruthy();

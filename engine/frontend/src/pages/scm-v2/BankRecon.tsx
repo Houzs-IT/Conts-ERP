@@ -290,7 +290,7 @@ const StatementTransactions = ({ batchId }: { batchId: number }) => {
                     );
                     return (
                       <tr key={r.id}>
-                        <td>{r.txn_date}</td>
+                        <td>{fmtDate(r.txn_date)}</td>
                         <td>{r.ref ? <b>{r.ref}</b> : <span className={grid.sub}>—</span>}</td>
                         <td>{stack((l) => <b>{l.doc_no ?? l.payment_id}</b>)}</td>
                         <td>{stack((l) => l.customer_name)}</td>
@@ -360,7 +360,7 @@ const BatchReceipts = ({ batchId, onBack }: { batchId: number; onBack: () => voi
           <tbody>
             {receipts.map((r) => (
               <tr key={r.id} style={rowLine}>
-                <td style={cell}>{r.received_on}</td>
+                <td style={cell}>{fmtDate(r.received_on)}</td>
                 <td style={num}>{fmt(r.amount_sen)}</td>
                 <td style={cell}>{r.je_no ?? '—'}</td>
                 <td style={cell}>{r.created_by ?? '—'}</td>

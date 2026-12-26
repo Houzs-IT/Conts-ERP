@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { uploadSlipFull, ALLOWED_SLIP_MIMES } from "../vendor/scm/lib/slip";
 import "./mobile.css";
+import { fmtDate } from "../vendor/shared/format";
 
 /* Mileage capture — the mobile DRIVER action for Fleet Maintenance Phase 2.
    The driver marks the day "fully complete" after the last drop and enters the
@@ -260,7 +261,7 @@ export function MobileMileageCapture({ onBack }: { onBack: () => void }) {
               <div style={{ fontSize: 14, fontWeight: 700, color: "var(--ink)" }}>{selected.plate}</div>
               <div style={{ fontSize: 11, color: "var(--mut)" }}>
                 {[selected.driverName, selected.region].filter(Boolean).join(" · ") || "—"}
-                {selected.mileageKm != null ? ` · last ${selected.mileageKm.toLocaleString()} km${selected.mileageDate ? ` (${selected.mileageDate})` : ""}` : " · no reading yet"}
+                {selected.mileageKm != null ? ` · last ${selected.mileageKm.toLocaleString()} km${selected.mileageDate ? ` (${fmtDate(selected.mileageDate)})` : ""}` : " · no reading yet"}
               </div>
             </div>
 

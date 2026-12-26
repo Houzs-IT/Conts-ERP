@@ -17,7 +17,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Download, Printer } from "lucide-react";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
-import { fmtSenPlain } from "../vendor/shared/format";
+import { fmtSenPlain, fmtDate } from "../vendor/shared/format";
 import { mergeColumns, monthlyLinesAtLevel, monthsBack, pnlLines, type FlatLine, type MonthlyLine } from "../vendor/scm/lib/report-monthly";
 import type { ReportSheet } from "../vendor/scm/lib/report-sheet";
 import { downloadReportXlsx } from "../vendor/scm/lib/report-sheet-xlsx";
@@ -122,7 +122,7 @@ function CheckedLines({ title, lines }: { title: string; lines: readonly Checked
         <tbody>
           {lines.map((l, i) => (
             <tr key={`${l.jeNo}-${i}`}>
-              <td style={left}>{l.date}</td>
+              <td style={left}>{fmtDate(l.date)}</td>
               <td style={left}>{l.jeNo}</td>
               <td style={{ ...left, whiteSpace: "normal" }}>{l.source}{l.notes ? <span style={{ color: C.muted }}> · {l.notes}</span> : null}</td>
               <td style={left}>{l.accountCode} · {l.accountName}</td>
