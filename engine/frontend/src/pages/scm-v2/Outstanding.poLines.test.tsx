@@ -30,14 +30,14 @@ import { Outstanding } from './Outstanding';
 
 const open = () => {
   render(<MemoryRouter><Outstanding /></MemoryRouter>);
-  fireEvent.click(screen.getByText('PO Chasing'));
+  fireEvent.click(screen.getByText('Purchase order lines to chase'));
 };
 
 describe('Outstanding — PO Chasing tab', () => {
   test('the tile shows the outstanding line count and opens the chasing view', () => {
     open();
     // 4 fixture lines → the eyebrow reports the count.
-    expect(screen.getByText(/4 PO lines/)).toBeTruthy();
+    expect(screen.getByText(/4 purchase order lines/)).toBeTruthy();
     // grouped by supplier — both creditors are present as group headers.
     expect(screen.getAllByText('ARMANI SOFA SDN. BHD.').length).toBeGreaterThan(0);
     expect(screen.getAllByText('ZOE HOME SDN BHD').length).toBeGreaterThan(0);
