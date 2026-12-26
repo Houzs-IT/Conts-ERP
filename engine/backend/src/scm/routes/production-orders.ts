@@ -1228,7 +1228,7 @@ productionOrders.patch('/:id', async (c) => {
 });
 
 /** Exported for its test, which mounts it without the router's sign-in middleware. */
-export async function bulkSupplierDateHandler(c: any) {
+export async function bulkSupplierDateHandler(c: Context): Promise<Response> {
   let body: Record<string, unknown>;
   try { body = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }
   const sb = c.get('supabase');

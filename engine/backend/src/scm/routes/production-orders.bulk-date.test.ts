@@ -15,15 +15,15 @@ const order = (i: number, companyId = 1): Row => ({
 const line = (i: number): Row => ({ id: `l${i}`, production_order_id: `o${i}`, company_id: 1, supplier_delivery_date_2: null });
 
 function app(sb: unknown) {
-  const a = new Hono();
+  const a = new Hono<{ Variables: Record<string, unknown> }>();
   a.use('*', async (c, next) => {
-    c.set('companyId' as never, 1 as never);
-    c.set('supabase' as never, sb as never);
-    c.set('user' as never, { id: 'staff' } as never);
-    c.set('houzsUser' as never, { id: 9, name: 'Mei' } as never);
+    c.set('companyId', 1);
+    c.set('supabase', sb);
+    c.set('user', { id: 'staff' });
+    c.set('houzsUser', { id: 9, name: 'Mei' });
     await next();
   });
-  a.post('/bulk-supplier-date', bulkSupplierDateHandler);
+  a.post('/bulk-supplier-date', (c) => bulkSupplierDateHandler(c));
   return a;
 }
 const apply = (sb: unknown, poIds: string[]) => app(sb).request('/bulk-supplier-date', {
@@ -32,10 +32,11 @@ const apply = (sb: unknown, poIds: string[]) => app(sb).request('/bulk-supplier-
 });
 
 /* The fake answers at once; these hold each order's first read a moment and count how many are open together. */
-function slowReads(sb: any, failId?: string) {
+type FakeSb = ReturnType<typeof fakeSb>;
+function slowReads(sb: FakeSb, failId?: string) {
   let open = 0; let most = 0;
   const from = sb.from.bind(sb);
-  const wrapped = {
+  const wrapped: FakeSb = {
     ...sb,
     from: (t: string) => {
       const q = from(t);
