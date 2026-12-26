@@ -117,8 +117,9 @@ export const BankMonthTab = () => {
       {cards.length > 0 && <BankCards cards={cards} selected={card?.code ?? null} onSelect={(code) => setParam({ account: code, month: null, tab: null })} />}
       {/* Spoken only over lists that came back (the empty-state rule). */}
       {q.data && setup.data && cards.length === 0 && (
-        <div className={look.empty}>
-          No bank account takes statements in this company yet. Set one up under <Link to="/scm/settlement-setup">Recon setup</Link> and its card appears here.
+        <div className={look.empty} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
+          <span>No bank account takes statements in this company yet. Add one on Bank and voucher numbering, under Bank statements, and it shows here.</span>
+          <Link to="/scm/settlement-setup" className={look.solid} style={{ textDecoration: 'none' }}>Set one up</Link>
         </div>
       )}
       {card && <MonthStrip bank={card.bank} months={mine} selected={month} onPick={(m) => setParam({ account: card.code, month: m, tab: null })} onUpload={upload} />}

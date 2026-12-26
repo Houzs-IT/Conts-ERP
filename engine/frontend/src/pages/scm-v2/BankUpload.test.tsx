@@ -10,9 +10,10 @@
 //     account and the month the file starts in.
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, test, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ upload: vi.fn() }));
+const state = vi.hoisted(() => ({ upload: vi.fn(), noAccounts: false }));
 
 vi.mock('../../vendor/scm/lib/pdf-text', () => ({
   PDF_TEXT_KIND: 'houzs-pdf-text/1',
@@ -23,7 +24,7 @@ vi.mock('./bank-queries', async (importOriginal) => ({
   leftForYou: (await importOriginal<typeof import('./bank-queries')>()).leftForYou,
   useBankSetup: () => ({
     data: {
-      accounts: [{ account_code: '310-0010', bank_code: 'MBB', bank_name: 'Maybank', account_name: 'MAYBANK CA', account_no: '0000564418610346', statement_format: 'CSV', is_active: true, ready: true }],
+      accounts: state.noAccounts ? [] : [{ account_code: '310-0010', bank_code: 'MBB', bank_name: 'Maybank', account_name: 'MAYBANK CA', account_no: '0000564418610346', statement_format: 'CSV', is_active: true, ready: true }],
       recognises: ['MBB', 'PBB', 'AEON', 'HLB'],
     },
     isLoading: false,
@@ -120,5 +121,20 @@ describe('uploading', () => {
     fireEvent.click(go);
     expect(await screen.findByText(/it is not a Maybank statement/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
+  });
+});
+
+/* Walk W6-5 (owner, 26 Dec 2026): the drawer sent finance to "Recon setup", a name no menu had, with no way there. */
+describe('with no bank account set up', () => {
+  test('says where one is added and opens that page', () => {
+    state.noAccounts = true;
+    try {
+      render(<MemoryRouter><BankUploadDrawer account={null} onClose={vi.fn()} /></MemoryRouter>);
+      expect(screen.getByText(/Add one on Bank and voucher numbering, under Bank statements/)).toBeTruthy();
+      expect(screen.getByRole('link', { name: 'Set one up' }).getAttribute('href')).toBe('/scm/settlement-setup');
+      expect(screen.queryByText(/Recon setup/)).toBeNull();
+    } finally {
+      state.noAccounts = false;
+    }
   });
 });

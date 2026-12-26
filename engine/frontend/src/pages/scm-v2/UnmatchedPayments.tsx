@@ -32,7 +32,7 @@ const LISTS: ReadonlyArray<{ key: ListKey; label: string; sub: string; file: str
 
 const ABOUT: Record<ListKey, string> = {
   payments: 'Every customer payment on a sales order or invoice that is not matched yet: still waiting for finance to confirm it '
-    + '(a card payment is confirmed on Merchant recon), or confirmed and not matched to a bank statement line on Bank recon. '
+    + '(a card payment is confirmed on Merchant recon), or confirmed and not matched to a bank statement line on Bank reconciliation. '
     + 'Not listed: money moved between orders, customer credit applied, payments dated before the books start, and cancelled orders.',
   bank: 'Lines on an uploaded bank statement that no entry in the books is matched to and nobody has set aside: a card payout waiting '
     + 'for its merchant report, and other money in or out — each with the entries of the same amount it could be.',
@@ -44,8 +44,8 @@ export const STATE_WORDS: Record<UnmatchedState, { label: string; to: string; go
   CARD_NOT_REPORTED: { label: 'Card: no merchant report has it yet', to: '/scm/merchant-recon', go: 'Merchant recon' },
   CARD_TO_CONFIRM: { label: 'Card: on a merchant report, not confirmed', to: '/scm/merchant-recon', go: 'Merchant recon' },
   CONFIRMED_NOT_POSTED: { label: 'Confirmed, not in the books', to: '/scm/accounting?tab=check', go: 'Self-check' },
-  NOT_MATCHED: { label: 'Not matched to the bank statement', to: '/scm/bank-recon', go: 'Bank recon' },
-  NO_STATEMENT: { label: 'Bank statement not uploaded yet', to: '/scm/bank-recon', go: 'Bank recon' },
+  NOT_MATCHED: { label: 'Not matched to the bank statement', to: '/scm/bank-recon', go: 'Bank reconciliation' },
+  NO_STATEMENT: { label: 'Bank statement not uploaded yet', to: '/scm/bank-recon', go: 'Bank reconciliation' },
 };
 const PAYMENT_STATES = (Object.keys(STATE_WORDS) as UnmatchedState[]).map((k) => ({ key: k, label: STATE_WORDS[k].label }));
 
@@ -106,7 +106,7 @@ export const BANK_COLUMNS: Column<UnmatchedBankLine>[] = [
   moneyColumn<UnmatchedBankLine>((r) => r.amountSen),
   { key: 'what', label: 'What', render: (r) => `${WHAT_WORDS[r.what]}${r.acquirerCode ? ` · ${r.acquirerCode}` : ''}`, getValue: (r) => WHAT_WORDS[r.what] },
   { key: 'note', label: 'Why it is open', render: (r) => r.note ?? '—', getValue: (r) => r.note ?? '' },
-  { key: 'go', label: '', render: () => <Link to="/scm/bank-recon">Bank recon</Link>, disableSort: true, disableFilter: true },
+  { key: 'go', label: '', render: () => <Link to="/scm/bank-recon">Bank reconciliation</Link>, disableSort: true, disableFilter: true },
 ];
 
 type Chip = { key: string; label: string; n: number; sen: number };

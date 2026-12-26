@@ -220,6 +220,17 @@ describe('the accounts and their months', () => {
     expect(screen.queryByText('to decide')).toBeNull();
   });
 
+  /* Walk W6-5 (owner, 26 Dec 2026): "Set one up under Recon setup" named a page by a name no menu had, and did not
+     look like a way there. */
+  test('with no bank account to show, says where one is added and opens that page from a button', () => {
+    setUp({ months: [] });
+    show();
+    expect(screen.getByText(/Add one on Bank and voucher numbering, under Bank statements/)).toBeTruthy();
+    const go = screen.getByRole('link', { name: 'Set one up' });
+    expect(go.getAttribute('href')).toBe('/scm/settlement-setup');
+    expect(screen.queryByText(/Recon setup/)).toBeNull();
+  });
+
   /* Owner, 2026-09-13: by month 这里我无法分辨什么也会，你可能做成两个 tab? One
      account's months at a time; the other account is one press on its card. */
   test('shows one account at a time, the other one press away on its card', () => {
