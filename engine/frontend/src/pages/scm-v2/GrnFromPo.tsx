@@ -68,7 +68,7 @@ const STORAGE_KEY = 'grn-from-po.layout.v1';
 
 /* Houzs-style compact pill controls for the toolbar filters — matches the
    inputs on Create-PO-from-SO so the density is identical. */
-const RED = 'var(--c-festive-b, #B8331F)';
+const RED = 'var(--c-festive-b)';
 
 const FILTER_INPUT: CSSProperties = {
   height: 28,

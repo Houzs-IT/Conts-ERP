@@ -329,7 +329,7 @@ export const PurchaseInvoiceFromGrn = () => {
         <div style={{ padding: '0 var(--space-4)' }}>
           <UnrecognisedScopeNotice unknown={scope.unknown} />
           {qtyProblems.length > 0 && (
-            <div role="alert" style={{ margin: 'var(--space-2) 0', fontSize: 'var(--fs-13)', color: 'var(--c-festive-b, #B8331F)' }}>
+            <div role="alert" style={{ margin: 'var(--space-2) 0', fontSize: 'var(--fs-13)', color: 'var(--c-festive-b)' }}>
               <strong>Fix the red quantities to continue.</strong>
               <ul style={{ margin: '2px 0 0', paddingLeft: 18 }}>
                 {qtyProblems.map(({ line, problem }) => <li key={line.grnItemId}>{line.grnDocNo} · {line.itemCode}: {problem}</li>)}
@@ -512,7 +512,7 @@ export const PurchaseInvoiceFromGrn = () => {
                         aria-label={`Bill qty for ${l.itemCode}`}
                         aria-invalid={qtyProblem ? true : undefined}
                         className={styles.fieldInput}
-                        style={{ textAlign: 'right', padding: '4px 6px', fontSize: 'var(--fs-13)', ...(qtyProblem ? { borderColor: 'var(--c-festive-b, #B8331F)', color: 'var(--c-festive-b, #B8331F)' } : {}) }}
+                        style={{ textAlign: 'right', padding: '4px 6px', fontSize: 'var(--fs-13)', ...(qtyProblem ? { borderColor: 'var(--c-festive-b)', color: 'var(--c-festive-b)' } : {}) }}
                       />
                       <span style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontSize: 'var(--fs-12)' }}>
                         {fmtRm(pickQty * l.unitPriceSen)}

@@ -80,7 +80,7 @@ import { useAccounts, postableAccounts } from '../../vendor/scm/lib/accounting-q
 import { AccountSelect } from '../../vendor/scm/components/AccountSelect';
 
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
-const RED = 'var(--c-festive-b, #B8331F)';
+const RED = 'var(--c-festive-b)';
 const redIf = (problem: string | null): React.CSSProperties => (problem ? { borderColor: RED, color: RED } : {});
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
 

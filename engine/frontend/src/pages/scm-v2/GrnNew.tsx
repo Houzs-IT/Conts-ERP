@@ -1349,8 +1349,8 @@ export const GrnNew = () => {
                           // the create payload + inventory rollup stay correct.
                           setLine(l.rid, { qtyReceived: v, qtyAccepted: v, qtyRejected: 0 });
                         }}
-                        className={styles.fieldInput} style={{ textAlign: 'right', ...(qtyProblem ? { borderColor: 'var(--c-festive-b, #B8331F)', color: 'var(--c-festive-b, #B8331F)' } : {}) }} />
-                      {qtyProblem && <span role="alert" style={{ fontSize: 'var(--fs-12)', color: 'var(--c-festive-b, #B8331F)' }}>{qtyProblem}</span>}
+                        className={styles.fieldInput} style={{ textAlign: 'right', ...(qtyProblem ? { borderColor: 'var(--c-festive-b)', color: 'var(--c-festive-b)' } : {}) }} />
+                      {qtyProblem && <span role="alert" style={{ fontSize: 'var(--fs-12)', color: 'var(--c-festive-b)' }}>{qtyProblem}</span>}
                     </label>
                     <label className={styles.field}>
                       <span className={styles.fieldLabel}>Unit Price ({currency})</span>
