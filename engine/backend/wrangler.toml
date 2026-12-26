@@ -52,5 +52,10 @@ bucket_name = "theconts-scm-staging"
 binding = "SESSION_CACHE"
 id = "f229cb147fae4565891ab83fd42b9af2"
 
+# Request timings for the health page; writing needs no secrets (26 Dec 2026).
+[[analytics_engine_datasets]]
+binding = "ERP_METRICS"
+dataset = "conts_engine_metrics_staging"
+
 [alias]
 zod = "./node_modules/zod"
