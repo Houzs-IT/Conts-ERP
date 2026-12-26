@@ -34,10 +34,10 @@ import { proxyFallbackPayload, type PhotoUrlPayload } from '../lib/photoProxyFal
 import { unknownProductCodeRefusal } from '../lib/validate-item-codes';
 import { recordEntityAudit, diffFields, compactChanges, fieldChange, statusChange } from '../lib/entity-audit';
 import { PO_LINE_AUDIT_FIELDS, PO_LINE_AUDIT_SELECT } from '../lib/entity-audit-fields';
-import { eager } from '../lib/concurrency';
+import { eager, mapBounded } from '../lib/concurrency';
 import { skuCategoryResolver, lineIdentityFields } from '../lib/sku-category';
 import { readMfgProductBindings } from '../lib/supplier-bindings';
-import { VALID_STATUSES, addPoLineHandler, parseBulkSupplierDateBody, createMfgPurchaseOrderHandler, cancelPurchaseOrderHandler, reopenPurchaseOrderHandler } from './mfg-purchase-orders';
+import { VALID_STATUSES, addPoLineHandler, parseBulkSupplierDateBody, createMfgPurchaseOrderHandler, cancelPurchaseOrderHandler, reopenPurchaseOrderHandler, BULK_SUPPLIER_DATE_CONCURRENCY, splitBulkDateOutcomes, type BulkDateOutcome } from './mfg-purchase-orders';
 import { computeMrp } from './mrp';
 import { postGrnAndRollup, recordGrnCreate } from './grns';
 import { createDoFromSoLinesHandler, deductInventoryForDo, patchDeliveryOrderStatusHandler, soDeliverableRemaining } from './delivery-orders-mfg';
@@ -1227,7 +1227,8 @@ productionOrders.patch('/:id', async (c) => {
   return c.json({ purchaseOrder: data });
 });
 
-productionOrders.post('/bulk-supplier-date', async (c) => {
+/** Exported for its test, which mounts it without the router's sign-in middleware. */
+export async function bulkSupplierDateHandler(c: Context): Promise<Response> {
   let body: Record<string, unknown>;
   try { body = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }
   const sb = c.get('supabase');
@@ -1236,21 +1237,27 @@ productionOrders.post('/bulk-supplier-date', async (c) => {
   const parsed = parseBulkSupplierDateBody(body);
   if (!parsed.ok) return c.json(parsed.payload, parsed.status);
   const { slot, date, poIds, applyToLines } = parsed.req;
-  const updated: Array<{ id: string; poNumber: string | null }> = [];
-  const skipped: Array<{ id: string; poNumber: string | null; reason: string }> = [];
-  for (const id of poIds) {
-    const { data: beforeRow } = await scopeToCompanyId(sb.from('production_orders').select(PO_AUDIT_SELECT).eq('id', id), co.companyId).maybeSingle();
-    if (!beforeRow) { skipped.push({ id, poNumber: null, reason: 'Not found in this company.' }); continue; }
-    const before = beforeRow as unknown as Record<string, unknown>;
-    const poNumber = (before.po_number as string | null) ?? null;
-    const written = await cascadePoSupplierDate(sb, {
-      companyId: co.companyId, poId: id, before, slot: slot as SupplierDateSlot, date, applyToLines, actor: c.get('houzsUser') ?? null, note: null,
-    });
-    if (!written.ok) { skipped.push({ id, poNumber, reason: written.reason }); continue; }
-    updated.push({ id, poNumber });
-  }
+  /* A few orders at a time, each on its own (BULK_SUPPLIER_DATE_CONCURRENCY): one that fails is named in `skipped`
+     with its reason and the rest still go through. Results come back in the order picked. */
+  const outcomes = await mapBounded(poIds, BULK_SUPPLIER_DATE_CONCURRENCY, async (id): Promise<BulkDateOutcome> => {
+    let poNumber: string | null = null;
+    try {
+      const { data: beforeRow } = await scopeToCompanyId(sb.from('production_orders').select(PO_AUDIT_SELECT).eq('id', id), co.companyId).maybeSingle();
+      if (!beforeRow) return { id, poNumber: null, reason: 'Not found in this company.' };
+      const before = beforeRow as unknown as Record<string, unknown>;
+      poNumber = (before.po_number as string | null) ?? null;
+      const written = await cascadePoSupplierDate(sb, {
+        companyId: co.companyId, poId: id, before, slot: slot as SupplierDateSlot, date, applyToLines, actor: c.get('houzsUser') ?? null, note: null,
+      });
+      return written.ok ? { id, poNumber, reason: null } : { id, poNumber, reason: written.reason };
+    } catch (e) {
+      return { id, poNumber, reason: `Not saved: ${e instanceof Error ? e.message : String(e)}` };
+    }
+  });
+  const { updated, skipped } = splitBulkDateOutcomes(outcomes);
   return c.json({ slot, date, applyToLines, updated, skipped, slotColumn: SUPPLIER_DATE_SLOT_COL[slot as SupplierDateSlot] });
-});
+}
+productionOrders.post('/bulk-supplier-date', bulkSupplierDateHandler);
 
 /* A finished or cancelled order's lines stay as they were (audit item 10): they are what its GR and DO were raised from. */
 const linesClosed = (status: string): boolean => status === 'RECEIVED' || status === 'CANCELLED';

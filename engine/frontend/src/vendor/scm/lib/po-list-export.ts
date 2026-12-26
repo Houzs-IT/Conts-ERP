@@ -99,3 +99,25 @@ export async function fetchPoExportRows<T extends EnrichableMrpRow & { id: strin
   await Promise.all(Array.from({ length: Math.min(ENRICH_CONCURRENCY, chunks.length) }, worker));
   return rows.map((r) => applyListMrpEnrichment(r, byId.get(r.id)));
 }
+
+/** Every order id a list's filters match, read page by page as the list itself reads one page: what "Tick all" ticks
+ *  (owner, 26 Dec 2026: ticking every row of a page stopped at the 50 shown). At most `max` ids; `total` says how many
+ *  matched, so a caller can say when it took fewer. */
+export async function fetchAllListIds(
+  path: '/production-orders' | '/mfg-purchase-orders',
+  f: PoListFilterParams,
+  max = 1000,
+): Promise<{ ids: string[]; total: number }> {
+  const ids: string[] = [];
+  let total = 0;
+  for (let page = 0; ids.length < max; page += 1) {
+    const usp = poListParams(f);
+    usp.set('page', String(page));
+    usp.set('pageSize', '100');
+    const r = await authedFetch<{ purchaseOrders: Array<{ id: string }>; total: number }>(`${path}?${usp.toString()}`);
+    total = r.total;
+    ids.push(...r.purchaseOrders.map((o) => o.id));
+    if (r.purchaseOrders.length < 100 || ids.length >= total) break;
+  }
+  return { ids: [...new Set(ids)].slice(0, max), total };
+}
