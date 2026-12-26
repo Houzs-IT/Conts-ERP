@@ -8,14 +8,14 @@ import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DocHeader, QuotationListRow, QuotationStatus, QuotationView } from '../../lib/renovation/api';
 
-const h = vi.hoisted(() => ({ sent: [] as Array<{ path: string; method: string; body: unknown }>, rows: [] as unknown[] }));
+const h = vi.hoisted(() => ({ sent: [] as Array<{ path: string; method: string; body: unknown }>, rows: [] as unknown[], view: undefined as unknown }));
 
 vi.mock('../../lib/renovation/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/renovation/api')>()),
   renoSend: (path: string, method: string, body: unknown) => { h.sent.push({ path, method, body }); return Promise.resolve({ status: 'CANCELLED', version: 4 }); },
   useBrands: () => ({ data: { brands: [] } }),
   useQuotations: () => ({ data: { quotations: h.rows }, error: null, isLoading: false, refetch: vi.fn() }),
-  useQuotation: () => ({ data: undefined, error: null, isLoading: true }),
+  useQuotation: () => ({ data: h.view, error: null, isLoading: h.view === undefined }),
 }));
 vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ can: () => true, pageAccess: () => 'full', user: { id: 1 } }) }));
 vi.mock('../../hooks/useToast', () => ({ useToast: () => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn() }) }));
@@ -27,8 +27,8 @@ vi.mock('../renovation/renovationPackagePick', async (importOriginal) => ({
 
 import { PromptProvider } from '../../vendor/scm/components/PromptDialog';
 import { QuotationActions, QuotationNotices } from './renovationQuotationChrome';
-import { QuotationsList } from '../renovation/QuotationsList';
-import { CANCELLED_NOTICE } from '../renovation/renovationQuotationCancel';
+import { QuotationDrawer, QuotationsList } from '../renovation/QuotationsList';
+import { cancelledNotice } from '../renovation/renovationQuotationCancel';
 
 const header: DocHeader = {
   printFormat: 'AMOUNT', attention: '', customerName: 'Mr Tan', building: 'Ava', unitNo: 'A-1', preparedBy: '', docDate: '2026-12-20',
@@ -56,7 +56,7 @@ const actions = (view: QuotationView) => wrap(
   <QuotationActions view={view} canQuote editable={view.editable} sections={[]} header={view.revision.header} instalments={[]} brandId={null} onEdit={vi.fn()} />,
 );
 
-afterEach(() => { cleanup(); h.sent.length = 0; h.rows = []; });
+afterEach(() => { cleanup(); h.sent.length = 0; h.rows = []; h.view = undefined; });
 
 describe('Cancel quotation', () => {
   it('is offered on a draft and on a sent quotation', () => {
@@ -109,8 +109,46 @@ describe('Cancel quotation', () => {
     expect(screen.queryByRole('button', { name: /New revision/ })).toBeNull();
     cleanup();
     wrap(<QuotationNotices view={viewOf('CANCELLED')} editable={false} />);
-    expect(screen.getByText(CANCELLED_NOTICE)).toBeTruthy();
+    expect(screen.getByText(cancelledNotice(null))).toBeTruthy();
     expect(screen.queryByText(/start a new revision/)).toBeNull();
+  });
+});
+
+/* The cancel's audit row, as GET /quotations/:id hands it over (renovation-quotation.ts readCancellation). */
+const BY_LEE = { by: 'Lee Wei Siang', on: '2026-12-26', reason: 'made by mistake' };
+const AFTER = 'It keeps its number and can no longer be sent, accepted or revised.';
+const listRowOf = (view: QuotationView): QuotationListRow => ({
+  ...view.quotation, docNo: view.revision.docNo, customerName: 'Mr Tan', building: 'Ava', unitNo: 'A-1', docDate: '2026-12-20',
+  printFormat: 'AMOUNT', totalSen: 0, projectCode: null, brandName: null,
+});
+
+describe('the banner on a cancelled quotation says who cancelled it, when and why', () => {
+  it('in the audit row\'s words, the day as dd/mm/yyyy, the reason only when one was given', () => {
+    expect(cancelledNotice(BY_LEE)).toBe(`Cancelled by Lee Wei Siang on 26/12/2026: made by mistake. ${AFTER}`);
+    expect(cancelledNotice({ ...BY_LEE, reason: null })).toBe(`Cancelled by Lee Wei Siang on 26/12/2026. ${AFTER}`);
+    expect(cancelledNotice({ ...BY_LEE, reason: 'Customer chose another contractor!' }))
+      .toBe(`Cancelled by Lee Wei Siang on 26/12/2026: Customer chose another contractor! ${AFTER}`);
+    expect(cancelledNotice({ ...BY_LEE, by: null })).toBe(`Cancelled on 26/12/2026: made by mistake. ${AFTER}`);
+    expect(cancelledNotice(null)).toBe(`This quotation was cancelled. ${AFTER}`);
+  });
+
+  it('on the full page', () => {
+    wrap(<QuotationNotices view={{ ...viewOf('CANCELLED'), cancellation: BY_LEE }} editable={false} />);
+    expect(screen.getByText(`Cancelled by Lee Wei Siang on 26/12/2026: made by mistake. ${AFTER}`)).toBeTruthy();
+  });
+
+  it('on the quick view from the list', () => {
+    const view: QuotationView = { ...viewOf('CANCELLED'), cancellation: BY_LEE };
+    h.view = view;
+    wrap(<QuotationDrawer row={listRowOf(view)} onClose={vi.fn()} />);
+    expect(screen.getByText(`Cancelled by Lee Wei Siang on 26/12/2026: made by mistake. ${AFTER}`)).toBeTruthy();
+  });
+
+  it('not on the quick view of a quotation that is not cancelled', () => {
+    const view = viewOf('SENT');
+    h.view = view;
+    wrap(<QuotationDrawer row={listRowOf(view)} onClose={vi.fn()} />);
+    expect(screen.queryByText(new RegExp(AFTER))).toBeNull();
   });
 });
 

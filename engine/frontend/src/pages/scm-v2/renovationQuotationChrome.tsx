@@ -13,7 +13,7 @@ import {
 } from '../../lib/renovation/api';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { usePrompt } from '../../vendor/scm/components/PromptDialog';
-import { CANCELLED_NOTICE, cancelPrompt, isCancellable } from '../renovation/renovationQuotationCancel';
+import { cancelledNotice, cancelPrompt, isCancellable } from '../renovation/renovationQuotationCancel';
 import { useConvertAskingCustomer } from '../renovation/useCustomerForSo';
 import { HeaderForm, InstalmentEditor, totalsOfSections, TotalsCard } from '../renovation/DocParts';
 import { discountLinesToHeader } from './renovationQuotationForm';
@@ -153,7 +153,7 @@ export function QuotationNotices({ view, editable }: { view: QuotationView; edit
     );
   }
   if (quotation.status === 'CANCELLED') {
-    return <div className="rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">{CANCELLED_NOTICE}</div>;
+    return <div className="rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">{cancelledNotice(view.cancellation)}</div>;
   }
   if (editable || revision.revNo !== quotation.currentRev || quotation.status === 'DRAFT') return null;
   return <div className="rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">This revision is {quotation.status.toLowerCase()}; start a new revision to change it.</div>;

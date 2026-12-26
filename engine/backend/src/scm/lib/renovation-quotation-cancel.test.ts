@@ -3,7 +3,7 @@
  * every status change (with the reason as its note), and nothing moves a cancelled quotation again. On a scripted
  * database; scripts/api-checks/renovation-sales.mjs runs the same flow on Postgres with every migration. */
 import { describe, expect, it } from 'vitest';
-import { newRevision, quotationTransitionAllowed, setQuotationStatus, type QuotationStatus, type RenoActor } from './renovation-quotation';
+import { newRevision, quotationTransitionAllowed, readCancellation, setQuotationStatus, type QuotationStatus, type RenoActor } from './renovation-quotation';
 import { RenoError, type RenoDb } from './renovation-db';
 
 const actor: RenoActor = { name: 'Jin', staffId: '00000000-0000-4000-8000-000000000001', userId: 11, companyId: 1, docPrefix: 'TC-' };
@@ -99,5 +99,36 @@ describe('cancelling a quotation', () => {
     const refused = await refusalOf(newRevision(db, actor, 'q-1', 3));
     expect([refused.status, refused.code]).toEqual([409, 'quotation_cancelled']);
     expect(db.call('insert into scm.reno_quotation_revisions')).toBeUndefined();
+  });
+});
+
+describe('who cancelled it, on which day and why (the banner on a cancelled quotation)', () => {
+  class AuditDb implements RenoDb {
+    readonly calls: Array<{ text: string; params: readonly unknown[] }> = [];
+    constructor(private readonly rows: unknown[]) {}
+    async q<T>(text: string, params: readonly unknown[] = []): Promise<T[]> {
+      this.calls.push({ text, params });
+      return (text.includes('from scm.entity_audit_log') ? this.rows : []) as T[];
+    }
+  }
+
+  it('reads the latest status change to Cancelled of that quotation, on the Malaysian calendar day', async () => {
+    const db = new AuditDb([{ actor_name: 'Lee Wei Siang', on_date: '2026-12-26', reason: ' made by mistake ' }]);
+    await expect(readCancellation(db, 'q-1')).resolves.toEqual({ by: 'Lee Wei Siang', on: '2026-12-26', reason: 'made by mistake' });
+    const read = db.calls.at(0);
+    const sql = read?.text.replace(/\s+/g, ' ') ?? '';
+    expect(sql).toContain("where entity_type = 'reno_quotation' and entity_id = $1 and action = 'STATUS'");
+    expect(sql).toContain(`field_changes @> '[{"field": "status", "to": "CANCELLED"}]'::jsonb`);
+    expect(sql).toContain("(created_at at time zone 'Asia/Kuala_Lumpur')::date");
+    expect(sql).toContain('order by created_at desc limit 1');
+    expect(read?.params).toEqual(['q-1']);
+  });
+
+  it('no reason, or a blank one, reads as none; no name reads as none; no row reads as nothing to say', async () => {
+    await expect(readCancellation(new AuditDb([{ actor_name: 'Jin', on_date: '2026-12-27', reason: null }]), 'q-1'))
+      .resolves.toEqual({ by: 'Jin', on: '2026-12-27', reason: null });
+    await expect(readCancellation(new AuditDb([{ actor_name: ' ', on_date: '2026-12-27', reason: '  ' }]), 'q-1'))
+      .resolves.toEqual({ by: null, on: '2026-12-27', reason: null });
+    await expect(readCancellation(new AuditDb([]), 'q-1')).resolves.toBeNull();
   });
 });

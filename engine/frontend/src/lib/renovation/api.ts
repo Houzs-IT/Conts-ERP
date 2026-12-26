@@ -147,6 +147,13 @@ export interface Revision {
   instalments: Instalment[]; totals: DocTotals;
 }
 
+/** Who cancelled a quotation, on which Malaysian day (YYYY-MM-DD) and why, from its audit log. */
+export interface QuotationCancellation {
+  by: string | null;
+  on: string;
+  reason: string | null;
+}
+
 export interface QuotationView {
   quotation: QuotationHead;
   revisions: Array<{ revNo: number; docNo: string; frozenAt: string | null; createdAt: string }>;
@@ -154,6 +161,8 @@ export interface QuotationView {
   editable: boolean;
   /** Migration 0116 is in: the quotation keeps its site address and property. */
   propertyReady?: boolean;
+  /** Set on a cancelled quotation when its audit log says who cancelled it. */
+  cancellation?: QuotationCancellation | null;
 }
 
 export interface BillRow {

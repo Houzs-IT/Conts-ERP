@@ -266,6 +266,29 @@ async function revisionId(db: RenoDb, quotationId: string, revNo: number): Promi
   return r.id;
 }
 
+export interface QuotationCancellation {
+  /** Who cancelled it, as the audit row names them (their name, or their email when the account has none). */
+  by: string | null;
+  /** The Malaysian calendar day it was cancelled, YYYY-MM-DD. */
+  on: string;
+  reason: string | null;
+}
+
+/** Who cancelled a quotation, on which day and why: its latest status change to Cancelled on the audit log, where
+ *  setQuotationStatus keeps the reason as the row's note. Null when the log holds none. */
+export async function readCancellation(db: RenoDb, quotationId: string): Promise<QuotationCancellation | null> {
+  const row = (await db.q<{ actor_name: string | null; on_date: string; reason: string | null }>(
+    `select actor_name_snapshot as actor_name, (created_at at time zone 'Asia/Kuala_Lumpur')::date::text as on_date, note as reason
+       from scm.entity_audit_log
+      where entity_type = 'reno_quotation' and entity_id = $1 and action = 'STATUS'
+        and field_changes @> '[{"field": "status", "to": "CANCELLED"}]'::jsonb
+      order by created_at desc limit 1`,
+    [quotationId],
+  )).at(0);
+  if (!row) return null;
+  return { by: row.actor_name?.trim() || null, on: row.on_date, reason: row.reason?.trim() || null };
+}
+
 export async function getQuotation(db: RenoDb, idOrQuoteNo: string, companyId: number, revNo?: number) {
   const matchColumn = UUID_RE.test(idOrQuoteNo) ? 'q.id' : 'q.quote_no';
   const [r] = await db.q(
@@ -286,6 +309,7 @@ export async function getQuotation(db: RenoDb, idOrQuoteNo: string, companyId: n
     revision,
     editable: head.status === 'DRAFT' && !head.lockedAt && revision.revNo === head.currentRev,
     propertyReady: await quotePropertyReady(db),
+    cancellation: head.status === 'CANCELLED' ? await readCancellation(db, head.id) : null,
   };
 }
 
