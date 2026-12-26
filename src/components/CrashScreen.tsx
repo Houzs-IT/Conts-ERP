@@ -1,5 +1,6 @@
 import { Component, type ReactNode } from 'react';
 import { Button } from './Button';
+import { reportError } from '../lib/fe-rum';
 
 /** A newer deploy removed the files this tab was built against (React.lazy then gets no module). */
 export function isStaleBuildError(error: unknown) {
@@ -16,7 +17,7 @@ export class CrashScreen extends Component<Props, State> {
 
   static getDerivedStateFromError(error: unknown): State { return { error }; }
 
-  componentDidCatch(error: unknown) { console.error(error); }
+  componentDidCatch(error: unknown) { console.error(error); reportError(error); }
 
   render() {
     if (!this.state.error) return this.props.children;

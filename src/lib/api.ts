@@ -1,4 +1,5 @@
 import type { ApiError } from './types';
+import { apiStarted } from './fe-rum';
 import { clearSnapshots, saveSnapshot } from './snapshots';
 
 // Fields written out rather than as constructor parameter properties, so Node can load this file for tests (type
@@ -181,18 +182,21 @@ async function requestOnce<T>(path: string, init: RequestInit | undefined, isRea
   // Writes are never retried, not even after a 503: the first attempt may have been applied. (One carrying an
   // Idempotency-Key could be, since the server would hand back the first answer; nothing replays them yet.)
   let res: Response | undefined;
+  // Timed for front-end telemetry (lib/fe-rum.ts), retries included: it is the wait the person sees.
+  const timed = apiStarted(init?.method ?? 'GET', path);
   for (let attempt = 0; attempt < (isRead ? 2 : 1); attempt++) {
     if (attempt > 0) await new Promise((r) => setTimeout(r, 300));
     try {
       res = await send();
     } catch (e) {
       // A cancelled request is passed on as it is (useApi ignores it); it is not "could not reach the server".
-      if (isAbort(e) || init?.signal?.aborted) throw e;
+      if (isAbort(e) || init?.signal?.aborted) { timed(null); throw e; }
       res = undefined;
       continue;
     }
     if (!(isRead ? RETRY_READ_STATUS : RETRY_STATUS).has(res.status)) break;
   }
+  timed(res?.status ?? 0);
   if (intent) {
     // A 409 with Retry-After is "the first one is still being saved": that one's answer is still to come.
     const answered = res && !RETRY_STATUS.has(res.status) && !(res.status === 409 && res.headers.has('retry-after'));
@@ -275,8 +279,9 @@ export async function downloadFile(path: string, params?: Record<string, string 
   const p = new URLSearchParams();
   Object.entries(params ?? {}).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') p.set(k, String(v)); });
   let res: Response;
-  try { res = await fetch(`/api${path}${p.toString() ? `?${p}` : ''}`, { credentials: 'include' }); }
-  catch { throw new ApiFailure(0, 'NETWORK', CODE_MESSAGE.NETWORK); }
+  const timed = apiStarted('GET', path);
+  try { res = await fetch(`/api${path}${p.toString() ? `?${p}` : ''}`, { credentials: 'include' }); timed(res.status); }
+  catch { timed(0); throw new ApiFailure(0, 'NETWORK', CODE_MESSAGE.NETWORK); }
   if (!res.ok) {
     const body = await res.json().catch(() => null) as ApiError | null;
     throw new ApiFailure(res.status, body?.error?.code ?? 'UNKNOWN', friendlyMessage(res.status, body?.error?.code, body?.error?.message ?? 'The download failed. Try again.'));

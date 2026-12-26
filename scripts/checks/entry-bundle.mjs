@@ -13,8 +13,9 @@ import { runCheck, runIfMain, ROOT } from './_lib.mjs';
  *  section itself loads on its own (src/pages/reviews/ReservationReview.tsx). 152 on 27 Nov 2026: main measured 151.00 KB,
  *  so any change to a lazy chunk (its file name is in the entry) tipped it over; the AI Connector help work moved
  *  0.01 KB and adds nothing to the entry itself (its page is lazy; the ?highlight= helper loads only when asked). 154 on 26 Dec 2026: the react-router-dom patch update adds
- *  0.2 KB to this script (152.83 KB before, 153.04 KB after). */
-export const BUDGET_KB = 154;
+ *  0.2 KB to this script (152.83 KB before, 153.04 KB after). 156 on 26 Dec 2026: front-end telemetry (lib/fe-rum.ts) must run before the
+ *  first read to time sign-in and stuck screens, so it cannot load lazily (154.76 KB with it). */
+export const BUDGET_KB = 156;
 
 const SAMPLE = { 'assets/index-fat.js': 283 * 1024, 'assets/index-slim.js': 150 * 1024 };
 const gzipKB = (src, rel) => {

@@ -13,7 +13,10 @@ import { installNumberWheelGuard } from './lib/numberWheel';
 import { indexedDbBackend, setSnapshotBackend } from './lib/snapshots';
 import { installActionGuard } from './lib/snapshotView';
 import { signInToEngineAtLoad } from './lib/engineSignIn';
+import { initFeRum } from './lib/fe-rum';
 
+// First, so the sign-in and first reads below are timed (lib/fe-rum.ts).
+initFeRum();
 signInToEngineAtLoad(window.location.pathname);
 initTheme();
 installNumberWheelGuard();

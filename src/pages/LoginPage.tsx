@@ -15,6 +15,7 @@ import { EmployeeIdInput } from '../components/inputs/EmployeeIdInput';
 import { PinHelpSheet } from '../components/PinHelpSheet';
 import '../styles/login.css';
 import { go } from '../lib/go';
+import { setScreenLabel } from '../lib/fe-rum';
 
 type Screen = 'signin' | 'pin' | 'forgot' | 'change' | 'reset' | 'code';
 
@@ -58,6 +59,8 @@ function rememberSignIn(way: 'pin' | 'signin') {
 
 export default function LoginPage({ forceChangePassword = false, resetToken = null }: { forceChangePassword?: boolean; resetToken?: string | null }) {
   const { user, logout, login, loginPin, verifyCode, requestReset, changePassword, resetPassword, checkResetToken } = useSession();
+  // This screen shows on any address; telemetry files it under one name.
+  useEffect(() => { setScreenLabel('/login'); return () => setScreenLabel(null); }, []);
   const [screen, setScreen] = useState<Screen>(forceChangePassword ? 'change' : resetToken ? 'reset' : startsOnPin() ? 'pin' : 'signin');
   const [email, setEmail] = useState('');
   // The number after EMP-, which the box always shows.
