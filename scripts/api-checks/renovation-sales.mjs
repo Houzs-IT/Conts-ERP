@@ -203,6 +203,22 @@ await db.q(`alter table scm.reno_quotations drop constraint reno_quotations_stat
 await db.q(`alter table scm.reno_quotations add constraint reno_quotations_status_check
   check (status in ('DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED', 'CANCELLED'))`);
 check('and the quotation stays a draft', (await M.getQuotation(db, cw.id, 1)).quotation.status === 'DRAFT');
+/* The banner on a cancelled quotation: who, on which Malaysian day and why, from its latest status change to Cancelled. */
+const cxBanner = (await M.getQuotation(db, cx.id, 1)).cancellation;
+check('a cancelled quotation reads who cancelled it, on which day and why', cxBanner?.by === actor.name && cxBanner.on === M.todayKl()
+  && cxBanner.reason === 'Customer went with another contractor', JSON.stringify(cxBanner));
+check('cancelled with no reason: the reason reads as none', (await M.getQuotation(db, cy.id, 1)).cancellation?.reason === null);
+check('a quotation that is not cancelled carries no cancellation', (await M.getQuotation(db, cz.id, 1)).cancellation === null
+  && (await M.getQuotation(db, cw.id, 1)).cancellation === null);
+await db.q(`insert into scm.entity_audit_log (company_id, entity_type, entity_id, entity_doc_no, action, actor_name_snapshot, field_changes, note, source, created_at)
+  values (1, 'reno_quotation', $1, $2, 'STATUS', 'Someone Earlier', '[{"field": "status", "from": "DRAFT", "to": "CANCELLED"}]'::jsonb, 'an older reason', 'renovation', now() - interval '3 days'),
+         (1, 'reno_quotation', $1, $2, 'STATUS', 'Someone Later', '[{"field": "status", "from": "CANCELLED", "to": "SENT"}]'::jsonb, 'not a cancel', 'renovation', now() + interval '1 minute')`,
+  [cx.id, cx.quoteNo]);
+const cxLatest = (await M.getQuotation(db, cx.id, 1)).cancellation;
+check('the latest cancel row is read, never an older one or a later move to another status',
+  cxLatest?.by === actor.name && cxLatest.reason === 'Customer went with another contractor', JSON.stringify(cxLatest));
+const [klDay] = await db.q(`select (timestamptz '2026-12-25 16:30:00+00' at time zone 'Asia/Kuala_Lumpur')::date::text as d`);
+check('the day is the Malaysian one (16:30 UTC on 25 Dec is 26 Dec in Kuala Lumpur)', klDay.d === '2026-12-26', klDay.d);
 
 /* ---------- convert ---------- */
 await refusal('draft quotation cannot convert', 'not_accepted', () => tx((d) => M.convertQuotationToSo(d, actor, tq.id, { version: tqv.quotation.version })));

@@ -12,7 +12,7 @@ import { Button } from '../../components/Button';
 import { useAuth } from '../../auth/AuthContext';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { usePrompt } from '../../vendor/scm/components/PromptDialog';
-import { CANCELLED_NOTICE, cancelPrompt, isCancellable } from './renovationQuotationCancel';
+import { cancelledNotice, cancelPrompt, isCancellable } from './renovationQuotationCancel';
 import { useToast } from '../../hooks/useToast';
 import {
   contractPostingWarning, instalmentsForSave, refusalOf, renoSend, sectionsForSave, sectionsWithRemarkInItem, useBrands, useQuotation, useQuotationNumberInAddress, useRenoMutation, useTerms,
@@ -121,7 +121,7 @@ export function QuotationEditor() {
   if (q.isLoading || !header || !q.data) {
     return <div className="p-8 text-center text-[13px] text-ink-muted">{q.error ? refusalOf(q.error).message : 'Loading quotation…'}</div>;
   }
-  const { quotation, revision, revisions } = q.data;
+  const { quotation, revision, revisions, cancellation } = q.data;
   const version = quotation.version;
 
   const save = () => (partyProblems.length ? Promise.resolve(setError(partyProblems.join(' '))) : act(() => renoSend(`/quotations/${quotation.id}`, 'PUT', {
@@ -190,7 +190,7 @@ export function QuotationEditor() {
         </div>
       )}
       {quotation.status === 'CANCELLED' && (
-        <div className="rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">{CANCELLED_NOTICE}</div>
+        <div className="rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">{cancelledNotice(cancellation)}</div>
       )}
       {!editable && !quotation.convertedSoDocNo && revision.revNo === quotation.currentRev && quotation.status !== 'DRAFT' && quotation.status !== 'CANCELLED' && (
         <div className="rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">This revision is {quotation.status.toLowerCase()}; start a new revision to change it.</div>
