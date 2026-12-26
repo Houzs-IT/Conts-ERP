@@ -97,7 +97,7 @@ describe('StockTransferNew — the next step after Post', () => {
     const qtyInput = document.querySelector('tbody input[aria-label^="Qty for"]') as HTMLInputElement;
     fireEvent.focus(qtyInput);
     fireEvent.change(qtyInput, { target: { value: qty } });
-    fireEvent.click(screen.getByRole('button', { name: /Post Transfer/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Move stock/ }));
   };
 
   /* Post takes its key from the form's content first (lib/idempotency.ts contentKeyFor), so the request goes out a
@@ -135,7 +135,7 @@ describe('StockTransferNew — the next step after Post', () => {
     draw();
     fillAndPost('3');
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Stay here' }));
-    expect(screen.queryByRole('button', { name: /Post Transfer/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Move stock/ })).toBeNull();
     expect(screen.getByRole('button', { name: /New stock transfer/ })).toBeTruthy();
     expect(transferCalls).toHaveLength(1);
   });

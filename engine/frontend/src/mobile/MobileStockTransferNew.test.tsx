@@ -56,7 +56,7 @@ const fillAndCreate = () => {
   fireEvent.click(screen.getByText('+ Add item'));
   fireEvent.click(screen.getByText('pick CH-1'));
   fireEvent.change(selects()[2]!, { target: { value: '' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Create transfer' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Move stock' }));
 };
 
 describe('MobileStockTransferNew — the next step after Create', () => {
@@ -95,7 +95,7 @@ describe('MobileStockTransferNew — the next step after Create', () => {
     fireEvent.change(screen.getByPlaceholderText('Remarks (optional) — shown as Description 2'), {
       target: { value: 'DO-4596 ART0496' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Create transfer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move stock' }));
     expect((calls[0]! as unknown as { items: Array<{ notes?: string }> }).items[0]!.notes).toBe('DO-4596 ART0496');
   });
 });

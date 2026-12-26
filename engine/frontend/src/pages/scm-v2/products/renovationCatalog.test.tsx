@@ -258,19 +258,19 @@ describe('RenovationSkuMaster', () => {
     fireEvent.click(screen.getAllByText('HK-1')[0]);
     expect(open.mock.calls[0][0].id).toBe('a');
     expect(screen.getAllByTitle('Cost derived from supplier').length).toBeGreaterThan(0);
-    expect(screen.getAllByTitle('No supplier cost — fix in Binding')).toHaveLength(1);
+    expect(screen.getAllByTitle('No supplier price yet')).toHaveLength(1);
   });
 
-  test('each row offers Edit and Deactivate without opening the SKU first, and Deactivate asks before it saves', async () => {
+  test('each row offers Edit and Make inactive without opening the SKU first, and Make inactive asks before it saves', async () => {
     h.patch.mockClear();
     h.rows = [sku({ id: 'a', code: 'HK-1', name: 'Hacking', category: 'WORKS', category_group: 'WORKS', sub_category: 'HACKING', uom: 'LOT' })];
     wrap(<RenovationSkuMaster onImport={() => {}} onOpenSuppliers={() => {}} />);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Deactivate HK-1' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Make inactive HK-1' })[0]);
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
-    await vi.waitFor(() => expect(screen.queryByText('Deactivate HK-1?')).toBeNull());
+    await vi.waitFor(() => expect(screen.queryByText('Make HK-1 inactive?')).toBeNull());
     expect(h.patch).not.toHaveBeenCalled();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Deactivate HK-1' })[0]);
-    fireEvent.click(await screen.findByRole('button', { name: 'Deactivate' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Make inactive HK-1' })[0]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Make inactive' }));
     await vi.waitFor(() => expect(h.patch).toHaveBeenCalledTimes(1));
     expect(h.patch.mock.calls[0][0]).toEqual({ id: 'a', status: 'INACTIVE' });
     expect(screen.queryByRole('dialog', { name: 'SKU HK-1' })).toBeNull();
@@ -284,8 +284,8 @@ describe('RenovationSkuMaster', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Edit HK-1' })[0]);
     const drawer = screen.getByRole('dialog', { name: 'SKU HK-1' });
     expect(within(drawer).getAllByRole('button').slice(-2).map((button) => button.textContent)).toEqual(['Close', 'Save']);
-    fireEvent.click(screen.getByText('Make inactive'));
-    expect(await screen.findByText('Deactivate HK-1?')).toBeTruthy();
+    fireEvent.click(within(drawer).getByText('Make inactive'));
+    expect(await screen.findByText('Make HK-1 inactive?')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     fireEvent.click(within(drawer).getByText('Close'));
     expect(screen.queryByRole('dialog', { name: 'SKU HK-1' })).toBeNull();
@@ -333,14 +333,14 @@ describe('PhotoGallery on a SKU', () => {
 describe('AddSupplierBinding — first supplier', () => {
   test('defaults to main when the SKU has no supplier yet', () => {
     wrap(<AddSupplierBinding productCode="HK-1" productName="Hacking" hasBindings={false} />);
-    fireEvent.click(screen.getByText('+ Add supplier binding'));
+    fireEvent.click(screen.getByText('+ Add supplier price'));
     fireEvent.change(screen.getByLabelText('Supplier'), { target: { value: 'sup-1' } });
     fireEvent.click(screen.getByText('Add'));
     expect(h.bind.mock.calls[0][0]).toMatchObject({ isMainSupplier: true });
   });
   test('stays secondary by default once the SKU has a supplier', () => {
     wrap(<AddSupplierBinding productCode="HK-1" productName="Hacking" hasBindings />);
-    fireEvent.click(screen.getByText('+ Add supplier binding'));
+    fireEvent.click(screen.getByText('+ Add supplier price'));
     fireEvent.change(screen.getByLabelText('Supplier'), { target: { value: 'sup-1' } });
     fireEvent.click(screen.getByText('Add'));
     expect(h.bind.mock.calls[0][0]).toMatchObject({ isMainSupplier: false });

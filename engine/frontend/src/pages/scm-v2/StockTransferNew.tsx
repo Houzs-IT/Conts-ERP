@@ -69,7 +69,7 @@ const todayISO = () => {
    the Stock Transfer and Stock Take PDFs print the same key, and a second
    hand-written copy of a display rule is the drift `warehouse-label.ts` already
    documents the cost of. */
-const humanizeVariantKey = (k: string): string => variantKeyLabel(k, '(unclassified)');
+const humanizeVariantKey = (k: string): string => variantKeyLabel(k, 'No options');
 
 // Sentinel for the "no bucket picked yet" option — distinct from '' (which is a
 // real, pickable unclassified bucket).
@@ -307,7 +307,7 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
     if (!canSave) {
       notify({
         title: needsBucket
-          ? 'Pick the exact version for every line — that is the exact stock the transfer moves.'
+          ? 'Pick which stock each line moves.'
           : 'Pick From + To warehouses (must differ), date, and at least one valid line.',
         tone: 'error',
       });
@@ -366,7 +366,7 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
               </Button>
               <Button variant="primary" size="md" onClick={onSave} disabled={create.isPending}>
                 <Save {...ICON} />
-                {create.isPending ? 'Posting…' : 'Post Transfer'}
+                {create.isPending ? 'Moving…' : 'Move stock'}
               </Button>
             </div>
           )
@@ -463,7 +463,7 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
             <thead>
               <tr>
                 <th style={{ width: '22%' }}>SKU *</th>
-                <th>Variant *</th>
+                <th>Which stock *</th>
                 <th style={{ width: 110, textAlign: 'right' }}>Available</th>
                 <th style={{ width: 110, textAlign: 'right' }}>Qty *</th>
                 <th style={{ width: 200 }}>Remarks</th>
@@ -524,9 +524,8 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
             }}>
               <AlertTriangle size={16} strokeWidth={1.75} style={{ flexShrink: 0, marginTop: 2 }} />
               <span>
-                <strong>Pick the exact version on every line.</strong>
-                {' '}That is the exact stock (fabric / height / special) the transfer moves —
-                a transfer without it would leave stock and material planning wrong.
+                <strong>Pick which stock each line moves.</strong>
+                {' '}An item with options (size, colour) is kept as separate stock for each option, so say which one moves.
               </span>
             </div>
           )}
@@ -536,7 +535,7 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
 
       {created && resultOpen && (
         <ActionResultDialog
-          title={`Stock transfer ${created.transferNo} posted`}
+          title={`Stock moved: ${created.transferNo}`}
           body="The stock has moved. Open the transfer, or start the next one."
           primaryLabel="Open transfer"
           onPrimary={() => navigate(`/scm/stock-transfers/${created.id}`)}

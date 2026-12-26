@@ -1011,7 +1011,7 @@ export const Mrp = () => {
       {dialog && dialog.kind === 'confirm' && (
         <div className={styles.dialogBackdrop} onClick={() => setDialog(null)}>
           <div className={styles.dialog} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <h2 className={styles.dialogTitle}>Proceed PO</h2>
+            <h2 className={styles.dialogTitle}>Make PO</h2>
             <p className={styles.dialogBody}>
               Generate purchase orders for {dialog.count} {dialog.count === 1 ? 'line' : 'lines'}
               {' '}({dialog.units} {dialog.units === 1 ? 'unit' : 'units'}) in{' '}
@@ -1145,7 +1145,7 @@ export const Mrp = () => {
                   snapshot (option B). Distinct from Refresh, which only re-reads. */}
               <button type="button" className={TOOLBAR_BTN} onClick={() => regenerate.mutate()} disabled={regenerate.isPending}
                 title="Recompute the MRP plan from current stock, orders and deliveries, and save it">
-                <RefreshCw {...ICON} className={regenerate.isPending ? 'animate-spin' : undefined} /> {regenerate.isPending ? 'Regenerating…' : 'Regenerate'}
+                <RefreshCw {...ICON} className={regenerate.isPending ? 'animate-spin' : undefined} /> {regenerate.isPending ? 'Recalculating…' : 'Recalculate'}
               </button>
               {data?.stored && data.computedAt && (
                 <span className="inline-flex items-center gap-1 text-xs opacity-70" title="When this plan was last calculated">
@@ -1154,8 +1154,8 @@ export const Mrp = () => {
               )}
               {isAdmin && (
                 <button type="button" className={TOOLBAR_BTN} onClick={onBackfillWarehouses} disabled={backfilling}
-                  title="Bind a warehouse to older SOs that have none, derived from each SO's State">
-                  {backfilling ? 'Re-binding…' : 'Re-bind WH'}
+                  title="Give older sales orders without a warehouse one, from each order's state">
+                  {backfilling ? 'Reassigning…' : 'Reassign warehouse'}
                 </button>
               )}
               {/* Lead Times is SCM master-data config (order-N-days-early per
@@ -1166,7 +1166,7 @@ export const Mrp = () => {
                   own Proceed PO consumes. */}
               {canWriteScmConfig && (
                 <button type="button" className={TOOLBAR_BTN} onClick={() => setShowLeadTimes(true)}
-                  title="Set how many days early each category's PO is ordered (applied when you Proceed PO)">
+                  title="Set how many days early each category's PO is ordered (applied when you press Make PO)">
                   <Clock {...ICON} /> Lead Times
                 </button>
               )}
@@ -1187,7 +1187,7 @@ export const Mrp = () => {
           >
             {createPos.isPending
               ? 'Processing…'
-              : `Proceed PO (${selectedShortCount})`}
+              : `Make PO (${selectedShortCount})`}
           </Button>
         }
       />

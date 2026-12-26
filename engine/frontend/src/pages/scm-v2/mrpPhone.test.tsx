@@ -72,7 +72,7 @@ describe('MRP on a phone', () => {
     expect((screen.getByRole('button', { name: 'Tick what to order' }) as HTMLButtonElement).disabled).toBe(true);
     const first = screen.getAllByTestId('mrp-phone-card')[0]!;
     fireEvent.click(within(first).getByRole('checkbox', { name: /SOONER/ }));
-    expect(screen.getByRole('button', { name: 'Proceed PO (1)' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Make PO (1)' })).toBeTruthy();
     fireEvent.click(within(first).getByRole('button', { name: 'Show all details' }));
     expect(within(first).getByTestId('mrp-phone-line')).toBeTruthy();
   });
