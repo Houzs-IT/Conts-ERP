@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState, type ReactNode } from 
 import { createPortal } from 'react-dom';
 import { Button } from './Button';
 import { leaveAloneLabel } from '../lib/dialogWords';
+import { DIALOG_OVER_LAYER } from '../lib/layers';
 
 export interface ConfirmSpec {
   title: string;
@@ -60,8 +61,8 @@ export function ConfirmDialog({ spec, busy: busyProp, onClose }: { spec: Confirm
   }
 
   return createPortal(
-    <div role="alertdialog" aria-modal="true" aria-label={spec.title}
-      className="fixed inset-0 z-[80] grid place-items-center p-4 sm:p-6 bg-[var(--color-surface-scrim)] [animation:fade-in_var(--motion-standard)_var(--ease-out)_both]">
+    <div role="alertdialog" aria-modal="true" aria-label={spec.title} style={{ zIndex: DIALOG_OVER_LAYER }}
+      className="fixed inset-0 grid place-items-center p-4 sm:p-6 bg-[var(--color-surface-scrim)] [animation:fade-in_var(--motion-standard)_var(--ease-out)_both]">
       <div onClick={busy ? undefined : onClose} className="absolute inset-0" />
       <form ref={ref} onSubmit={e => { e.preventDefault(); void go(); }}
         className="relative w-full max-w-[440px] bg-card rounded-card shadow-[var(--shadow-overlay)] overflow-hidden [animation:dialog-in_var(--motion-slow)_var(--ease-out)_both]">

@@ -7,6 +7,7 @@ import { CHANNEL_META, cx } from '../lib/design-tokens';
 import type { BookingChannel } from '../lib/types';
 import type { AnyTone } from '../lib/status';
 import { initials } from '../lib/format';
+import { ABOVE_DIALOGS_LAYER } from '../lib/layers';
 
 /**
  * Pieces of the shared table (DataTable.tsx): a floating panel that is not clipped by the table's scroll box,
@@ -77,8 +78,7 @@ export function Floating({ anchor, fallback, open, onClose, width = 260, maxHeig
   if (!open || !pos) return null;
   return createPortal(
     <div ref={panel} role="dialog" aria-label={label} tabIndex={-1} {...(live ? { 'data-live': '' } : {})}
-      // Above every dialog (z 50 to 70) so a list opened inside one is never behind it; below ConfirmDialog (80).
-      style={{ position: 'fixed', top: pos.top, bottom: pos.bottom, left: pos.left, width: pos.w, maxHeight: pos.maxH, zIndex: 75 }}
+      style={{ position: 'fixed', top: pos.top, bottom: pos.bottom, left: pos.left, width: pos.w, maxHeight: pos.maxH, zIndex: ABOVE_DIALOGS_LAYER }}
       className="outline-none overflow-auto bg-card border border-solid border-line rounded-card shadow-[var(--shadow-overlay)] text-ink font-sans [animation:dialog-in_var(--motion-fast)_var(--ease-out)_both]">
       {children}
     </div>,
