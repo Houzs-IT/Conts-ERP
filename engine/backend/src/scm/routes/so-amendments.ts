@@ -36,8 +36,8 @@ import { DESK, judgeLaneHandover, judgeLaneMove } from '../lib/amendment-lane-ha
 import { countCancelRequestsAwaitingSigner } from '../lib/cancel-pending-count';
 import { approveKeysFor } from '../shared/document-cancel';
 import { CANCEL_REQUESTS_TABLE } from './document-cancel-routes';
-import { hasHouzsPerm, holdsHouzsPermLiterally, canViewAllSales, canViewScmFinance, canWriteScmConfig } from '../lib/houzs-perms';
-import { resolveSalesScopeIds, applySoScope, soDocOutOfScope, resolveCallerStaffId, resolveUserIdByStaffId, soRowSoldByScope, SO_SCOPE_COLS, type SoScopeRow } from '../lib/salesScope';
+import { hasHouzsPerm, holdsHouzsPermLiterally, canViewAllSales, canWriteScmConfig } from '../lib/houzs-perms';
+import { resolveSalesScopeIds, applySoScope, soDocOutOfScope, resolveCallerStaffId, resolveUserIdByStaffId } from '../lib/salesScope';
 import {
   notifySoAmendmentResolved,
   notifySoAmendmentHandedOver,
@@ -315,21 +315,16 @@ soAmendments.get('/', async (c) => {
 
   let rows = (data ?? []) as Array<{ so_doc_no?: string | null }>;
   const scopeIds = await resolveSalesScopeIds(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c));
-  /* The orders the caller sells: their own, their reports', those shared with them. A VO on one of them shows its
-     amounts to them, as they are selling prices and not cost (owner, 26 Dec 2026, decision 2 option A). */
-  const soldByCaller = new Set<string>();
   if (scopeIds && rows.length > 0) {
     // Resolve which of the listed amendments' SOs the caller may see — a single
     // bounded query over the ≤500 doc_nos on the page (access_staff_ids ∩ scope,
     // so an order SHARED with the caller lists its amendments too).
     const docNos = [...new Set(rows.map((r) => r.so_doc_no).filter((x): x is string => !!x))];
     const { data: soRows } = await scopeToCompany(applySoScope(sb.from('mfg_sales_orders')
-      .select(`doc_no, ${SO_SCOPE_COLS}`)
+      .select('doc_no')
       .in('doc_no', docNos), scopeIds), c);
-    const visible = (soRows ?? []) as Array<{ doc_no: string } & SoScopeRow>;
-    const allowed = new Set(visible.map((r) => r.doc_no));
+    const allowed = new Set(((soRows ?? []) as Array<{ doc_no: string }>).map((r) => r.doc_no));
     rows = rows.filter((r) => r.so_doc_no != null && allowed.has(r.so_doc_no));
-    for (const so of visible) if (soRowSoldByScope(so, scopeIds)) soldByCaller.add(so.doc_no);
   }
 
   /* Bound-PO enrichment (owner 2026-07-27 — "这个应该出现在 PO Amendment"): each
@@ -407,13 +402,14 @@ soAmendments.get('/', async (c) => {
   } catch (e) {
     console.warn('[so-amendments] project names skipped', e instanceof Error ? e.message : e);
   }
-  /* What each renovation VO changed (owner, 6 Nov 2026). Never blocks the queue: a row with no `vo` shows dashes. */
+  /* What each renovation VO changed (owner, 6 Nov 2026), with its amounts on every VO listed: the net, the contract
+     before and after and the line prices are selling prices, never cost, and whoever this list answers has Sales access
+     (the area guard on /so-amendments). Finance and purchasing included, whatever their Project finances level (owner,
+     26 Dec 2026). Never blocks the queue: a row with no `vo` shows dashes. */
   let voById = new Map<string, VoListDetail>();
   try {
-    const voRows = (rows as Array<{ id: string; so_doc_no?: string | null; resolution?: string | null }>).filter((r) => r.resolution === 'RENOVATION_VO');
-    const finance = canViewScmFinance(c);
-    const soOf = new Map(voRows.map((r) => [r.id, r.so_doc_no ?? '']));
-    voById = await voListDetails(sb, voRows.map((r) => r.id), (id) => finance || soldByCaller.has(soOf.get(id) ?? ''));
+    const voRows = (rows as Array<{ id: string; resolution?: string | null }>).filter((r) => r.resolution === 'RENOVATION_VO');
+    voById = await voListDetails(sb, voRows.map((r) => r.id));
   } catch (e) {
     console.warn('[so-amendments] VO detail skipped', e instanceof Error ? e.message : e);
   }

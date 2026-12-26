@@ -20,7 +20,9 @@ import { Card, ErrorBanner, todayIso } from '../renovation/shared';
 import { SaveAsPackageDialog } from '../renovation/renovationPackagePick';
 
 /** The header a copied quotation starts with: who the customer is and where the work is are cleared (the copy is
-    for someone else), the dates restart today, and the package's own wording, discount and print setup stay. */
+    for someone else), the dates restart today, and the package's own wording, discount and print setup stay. The
+    salesperson is cleared too: the server then makes the person copying it its salesperson (owner, 26 Dec 2026: a
+    quotation belongs to whoever opened it). */
 export function copiedHeader(h: DocHeader, brandId: number | null): DocHeader {
   return {
     ...h,
@@ -28,7 +30,7 @@ export function copiedHeader(h: DocHeader, brandId: number | null): DocHeader {
     attention: '', customerName: '', customerPhone: '', customerEmail: '',
     building: '', unitNo: '', siteAddress: '', propertyType: '', layoutLabel: '',
     bedrooms: null, bedroomsText: '', bathrooms: null, builtUpSqft: null, landAreaSqft: null, landSize: '',
-    state: '', city: '', postcode: '',
+    state: '', city: '', postcode: '', salespersonId: '',
     docDate: todayIso(), lastAmended: null, validUntil: null,
   };
 }

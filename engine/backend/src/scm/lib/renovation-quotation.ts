@@ -154,6 +154,20 @@ export async function projectExists(db: RenoDb, projectId: number, companyId?: n
   return rows.length > 0;
 }
 
+/** The salesperson a new quotation takes when the form names none (owner, 26 Dec 2026: "a quotation belongs to whoever
+ *  opened it"): the person opening it, by their own staff row. A project with a salesperson keeps the quotation its
+ *  salesperson's, as converting it does (renovation-so.ts), so nothing is stamped there. '' when no one is found. */
+export async function openerAsSalesperson(db: RenoDb, actor: RenoActor, projectId: number | null): Promise<string> {
+  if (actor.userId == null) return '';
+  if (projectId != null) {
+    const project = (await db.q<{ salesperson: string | null }>(
+      `select to_jsonb(p)->>'salesperson_staff_id' as salesperson from public.projects p where p.id = $1`, [projectId])).at(0);
+    if (project?.salesperson) return '';
+  }
+  const opener = (await db.q<{ id: string }>(`select id::text as id from scm.staff where user_id = $1 order by id limit 1`, [actor.userId])).at(0);
+  return opener?.id ?? '';
+}
+
 export async function createQuotation(
   db: RenoDb,
   actor: RenoActor,
@@ -185,6 +199,7 @@ export async function createQuotation(
   }
   /* A quotation for a project starts from the project's customer and property where the form left them blank. */
   const header = fillBlanksFromProject(mergeHeader(base, body.header), await readProjectParty(db, body.projectId, actor.companyId));
+  if (!header.salespersonId.trim()) header.salespersonId = await openerAsSalesperson(db, actor, body.projectId);
   if (!instalments) {
     const terms = await instalmentsFromTerms(db, actor.companyId, header.termTemplateId, brandId);
     instalments = terms.rows;

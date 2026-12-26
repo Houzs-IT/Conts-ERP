@@ -23,6 +23,10 @@ describe('copiedHeader', () => {
     expect([out.bedrooms, out.bathrooms, out.builtUpSqft]).toEqual([null, null, null]);
   });
 
+  it('carries no salesperson, so the person copying it becomes its salesperson', () => {
+    expect(out.salespersonId).toBe('');
+  });
+
   it('restarts the dates', () => {
     expect(out.docDate).not.toBe('2026-10-01');
     expect(out.lastAmended).toBeNull();

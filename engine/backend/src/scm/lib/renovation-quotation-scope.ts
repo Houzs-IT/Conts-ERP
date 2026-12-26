@@ -1,10 +1,9 @@
 /* Whose quotation it is (owner, 26 Dec 2026, decision 2 option A: a salesperson sees their own whole chain). A scoped
    caller (lib/salesScope.ts: themselves and everyone who reports to them) sees a quotation when
      - its salesperson is in their scope: the current revision's, else its project's, the one converting it would take
-       (lib/renovation-so.ts);
-     - or it became a sales order they may see: shared with them, open to all, or sold by no one (the SO rule);
-     - or no one sells it and it was never converted: open to everyone, as an order with no salesperson is (owner,
-       25 Nov 2026).
+       (lib/renovation-so.ts), else the person who opened it (owner, 26 Dec 2026: "a quotation belongs to whoever opened
+       it; how can it have no salesperson?");
+     - or it became a sales order they may see: shared with them, open to all, or sold by no one (the SO rule).
    Anything else answers as missing, in the list and by address. View-all callers see every quotation, as before.
    The facts are read through PostgREST and decided here, so the list and the detail cannot disagree. */
 import type { Variables } from '../env';
@@ -17,30 +16,57 @@ type Sb = Variables['supabase'];
 
 export interface QuotationOwner {
   id: string;
-  /** The current revision's salesperson, else its project's; null when neither names one. */
+  /** The current revision's salesperson, else its project's, else the person who opened it; null when none is known. */
   salespersonId: string | null;
-  convertedSoDocNo: string | null;
   /** The order it was converted to, as read; null when it was not converted or that order is gone. */
   convertedSo: SoScopeRow | null;
 }
 
 export function quotationInScope(q: QuotationOwner, scopeIds: readonly string[]): boolean {
   if (q.salespersonId !== null && scopeIds.includes(q.salespersonId)) return true;
-  if (q.convertedSo !== null && soRowInScope(q.convertedSo, scopeIds)) return true;
-  return q.salespersonId === null && q.convertedSoDocNo === null;
+  return q.convertedSo !== null && soRowInScope(q.convertedSo, scopeIds);
 }
 
-interface HeadRow { id: string; current_rev: number | string; project_id: number | string | null; converted_so_doc_no: string | null }
+interface HeadRow {
+  id: string; current_rev: number | string; project_id: number | string | null; converted_so_doc_no: string | null; created_by: string | null;
+}
 interface RevisionRow { quotation_id: string; rev_no: number | string; salesperson_id: string | null }
 interface ProjectRow { id: number | string; salesperson_staff_id: string | null }
 interface OrderRow extends SoScopeRow { doc_no: string }
+interface StaffRow { id: string; name: string | null; user_id: number | string }
 
-const HEAD_COLS = 'id, current_rev, project_id, converted_so_doc_no';
+const HEAD_COLS = 'id, current_rev, project_id, converted_so_doc_no, created_by';
 
 const unreadable = (detail: string): RenoError => {
   console.error('[renovation] quotation scope read failed:', detail);
   return new RenoError(503, 'database_busy', 'The quotations could not be read just now. Please try again.');
 };
+
+/** A person's name as two spellings of it compare: spaces trimmed and single, any case. */
+const personNameKey = (name: string | null | undefined): string => (name ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+/* Who opened a quotation is kept only as a name: reno_quotations.created_by holds the signed-in person's name, or the
+   email of an account with no name (routes/renovation.ts actorOf), never an id. An account's staff rows carry the
+   same name, with the same email stand-in (scm.sync_user_to_staff), so the name finds the person while exactly one
+   account carries it. A name two accounts share, or one no account carries now (renamed since), names no one: such a
+   quotation stays with the callers who see every quotation, and setting its salesperson gives it back to someone.
+   Any one of the account's staff rows will do: the scope holds every staff row of each account in it. */
+async function openersByName(sb: Sb, names: readonly string[]): Promise<Map<string, string>> {
+  const wanted = new Set(names.map(personNameKey).filter((k) => k !== ''));
+  if (wanted.size === 0) return new Map();
+  const staff = await paginateAll<StaffRow>((from, to) =>
+    sb.from('staff').select('id, name, user_id').not('user_id', 'is', null).order('id').range(from, to));
+  if (staff.error) throw unreadable(staff.error.message);
+  const byName = new Map<string, { accounts: Set<string>; staffId: string }>();
+  for (const s of staff.data ?? []) {
+    const key = personNameKey(s.name);
+    if (!wanted.has(key)) continue;
+    const seen = byName.get(key);
+    if (seen) seen.accounts.add(String(s.user_id));
+    else byName.set(key, { accounts: new Set([String(s.user_id)]), staffId: s.id });
+  }
+  return new Map([...byName].filter(([, v]) => v.accounts.size === 1).map(([key, v]) => [key, v.staffId]));
+}
 
 async function ownersOf(sb: Sb, heads: readonly HeadRow[]): Promise<QuotationOwner[]> {
   if (heads.length === 0) return [];
@@ -63,10 +89,12 @@ async function ownersOf(sb: Sb, heads: readonly HeadRow[]): Promise<QuotationOwn
   }
   const projectSalesperson = new Map(projects.data.map((p) => [Number(p.id), p.salesperson_staff_id]));
   const orderByDocNo = new Map(orders.data.map((o) => [o.doc_no, o]));
-  return heads.map((h) => ({
+  const salespeople = heads.map((h) =>
+    revisionSalesperson.get(h.id) ?? (h.project_id === null ? null : projectSalesperson.get(Number(h.project_id)) ?? null));
+  const openers = await openersByName(sb, heads.flatMap((h, i) => (salespeople[i] === null && h.created_by ? [h.created_by] : [])));
+  return heads.map((h, i) => ({
     id: h.id,
-    salespersonId: revisionSalesperson.get(h.id) ?? (h.project_id === null ? null : projectSalesperson.get(Number(h.project_id)) ?? null),
-    convertedSoDocNo: h.converted_so_doc_no,
+    salespersonId: salespeople[i] ?? openers.get(personNameKey(h.created_by)) ?? null,
     convertedSo: h.converted_so_doc_no === null ? null : orderByDocNo.get(h.converted_so_doc_no) ?? null,
   }));
 }

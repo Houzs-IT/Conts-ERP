@@ -140,8 +140,9 @@ export async function salesDocOutOfScope(
    Conts (owner, 26 Dec 2026, decision 2 option A: a salesperson sees their own
    whole chain) moves two documents onto the order's rule: a DELIVERY ORDER is
    seen by whoever may see its sales order (applyDoScope / doDocOutOfScope
-   below), and a renovation QUOTATION by its salesperson or by whoever may see
-   the order it became (lib/renovation-quotation-scope.ts). Visibility only:
+   below), and a renovation QUOTATION by its salesperson (the person who opened
+   it, when none is named) or by whoever may see the order it became
+   (lib/renovation-quotation-scope.ts). Visibility only:
    commission is still booked from each document's own salesperson.
 
    Owner 2026-09-11: the same two helpers also honour `open_to_all` (boolean,
@@ -191,12 +192,6 @@ export interface SoScopeRow {
  *  nobody. The same answer applySoScope gives in SQL and soDocOutOfScope gives for one document. */
 export function soRowInScope(so: SoScopeRow, scopeIds: readonly string[]): boolean {
   if (so.open_to_all === true || so.salesperson_id === null) return true;
-  return soRowSoldByScope(so, scopeIds);
-}
-
-/** The order is sold by someone in the scope: its salesperson or one it is shared with (access_staff_ids), never just
- *  because it is open to all or has no salesperson. "Their own orders", for showing selling money on them. */
-export function soRowSoldByScope(so: SoScopeRow, scopeIds: readonly string[]): boolean {
   const access = (so.access_staff_ids ?? []).filter((x): x is string => !!x);
   if (access.length > 0) return access.some((a) => scopeIds.includes(a));
   return so.salesperson_id != null && scopeIds.includes(so.salesperson_id);
