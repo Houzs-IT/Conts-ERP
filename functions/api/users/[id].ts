@@ -94,17 +94,17 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params,
     if (current.length) extraRoles = { before: current.map(r => r.position_id), after: [] };
   }
   if (extras?.ok) {
-    if (!(await userRolesReady(env))) return fail('NOT_READY', 'Extra roles need a system update from IT first.', 409);
+    if (!(await userRolesReady(env))) return fail('NOT_READY', 'Extra positions need a system update from IT first.', 409);
     const role = job?.role ?? before.role;
     if (extras.value.length && (role === 'management' || role === 'owner')) {
-      return fail('VALIDATION', 'Only desk staff can hold extra roles. Management has full access already.', 422, { extraPositionIds: 'Not for this account.' });
+      return fail('VALIDATION', 'Only desk staff can hold extra positions. Management has full access already.', 422, { extraPositionIds: 'Not for this account.' });
     }
     const found = extras.value.length
       ? await all<{ id: string; kind: string }>(env,
         `SELECT p.id, d.kind FROM positions p JOIN departments d ON d.id = p.department_id WHERE p.id IN (${extras.value.map(() => '?').join(', ')})`, ...extras.value)
       : [];
     if (found.length !== extras.value.length || found.some(p => p.kind !== 'staff')) {
-      return fail('VALIDATION', 'Extra roles must be desk positions from the list.', 422, { extraPositionIds: 'Choose desk positions only.' });
+      return fail('VALIDATION', 'Extra positions must be desk positions from the list.', 422, { extraPositionIds: 'Choose desk positions only.' });
     }
     const mainPosition = job ? job.positionId : before.position_id;
     const current = await all<{ position_id: string }>(env, 'SELECT position_id FROM user_roles WHERE user_id = ? ORDER BY position_id', id);

@@ -179,7 +179,7 @@ function MoneyPanel({ d, onRecord, onRemove, onChangeAmount }: { d: Detail; onRe
   return (
     <div className="flex flex-col gap-2">
       <div className="border border-solid border-line rounded-card overflow-hidden">
-        <Group title="Guest paid">
+        <Group title="Guest total">
           {room && <Line label={roomLabel} value={rm(room.amount)} />}
           {fees.map(l => <Line key={l.key} label={l.label} sub={l.sub} value={rm(l.amount)} />)}
           <Line strong label={dead ? `Total (MYR) before it was ${d.state === 'cancelled' ? 'cancelled' : 'marked no-show'}` : 'Total (MYR)'}

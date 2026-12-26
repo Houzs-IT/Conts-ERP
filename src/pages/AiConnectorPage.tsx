@@ -172,7 +172,7 @@ function AdminView({ ov, reload }: { ov: Overview; reload: () => void }) {
         <StatTile label="Refused (24 h)" value={String(ov.stats.refusedToday)} />
       </StatRow>
 
-      <Section title="Waiting for approval" sub="Staff who pressed Request access.">
+      <Section title="Staff asking for access" sub="They pressed Request access.">
         {ov.requests.length === 0 ? <Empty>No one is waiting.</Empty> : (
           <div>
             {ov.requests.map(r => (
@@ -237,7 +237,7 @@ function AdminView({ ov, reload }: { ov: Overview; reload: () => void }) {
       </Section>
 
       {ov.limits && (
-        <Section title="Limits" sub="Fixed for everyone; the admin leak check is not counted.">
+        <Section title="Limits" sub="Fixed for everyone.">
           <p className="m-0 text-copy text-ink">
             Each person can make up to {ov.limits.perMinute} lookups a minute, so an AI app stuck in a loop is stopped. Over that, it is told to wait a minute. There is no daily limit.
           </p>

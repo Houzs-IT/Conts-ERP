@@ -785,7 +785,7 @@ export default function UsersPage() {
             <Select label="Reports to" showLabel size="md" value={managerId} onChange={setManagerId} placeholder="No manager"
               options={managerOptions(staff)} />
             <div className="text-meta text-muted-ink leading-[1.5]">
-              Works on closes the other side’s screens; the department and position set their permissions. The reporting line is for escalation and rosters only. A cleaner or technician added here is on HR &gt; Employees too. Owners are added from their own record under Owners.
+              A person only sees the side (The Conts or Dream Crafter) their department works on; the department and position set their permissions. The reporting line is for escalation and rosters only. A cleaner or technician added here is on HR &gt; Employees too. Owners are added from their own record under Owners.
             </div>
           </form>
           {lastTempPassword && (
@@ -1047,7 +1047,7 @@ function UserQuickView({ u, roles, side, manager, actions, onCopy, onClose }: {
           {actions.map(a => (
             <Button key={a.key} size="sm" variant={a.danger ? 'danger' : a.key === 'edit' ? 'primary' : 'secondary'}
               icon={<Icon name={a.icon} size="sm" />} onClick={() => { onClose(); a.run(); }}>
-              {a.key === 'edit' ? 'Edit roles' : a.label}
+              {a.key === 'edit' ? 'Edit user' : a.label}
             </Button>
           ))}
         </div>

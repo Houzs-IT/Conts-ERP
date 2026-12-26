@@ -351,7 +351,7 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
 
           {forceChangePassword && (
             <Button type="button" variant="tertiary" size="touch" className="self-center" onClick={() => { void logout(); }}>
-              Log out
+              Sign out
             </Button>
           )}
 

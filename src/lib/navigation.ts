@@ -344,7 +344,7 @@ export const NAV: NavGroup[] = [
       { key: 'salesOrders', label: 'Sales orders', icon: 'shopping-cart', path: '/sales/orders' },
       // The Packages module (owner, 20 Nov 2026): packages and kits for the renovation sales order: engine only.
       { key: 'renoPackages', label: 'Packages', icon: 'package', path: '/sales/packages', area: 'scPackages' },
-      { key: 'salesOrderAmendment', label: 'VO', icon: 'file-pen-line', path: '/sales/amendments', area: 'scVariationOrders' },
+      { key: 'salesOrderAmendment', label: 'Variation orders', icon: 'file-pen-line', path: '/sales/amendments', area: 'scVariationOrders' },
       { key: 'deliveryOrders', label: 'Delivery orders', icon: 'truck', path: '/sales/delivery-orders', area: 'scDeliveryOrders' },
       { key: 'salesInvoices', label: 'Sales invoices', icon: 'receipt', path: '/sales/invoices', area: 'scInvoices' },
       { key: 'salesReturns', label: 'Delivery returns', icon: 'undo-2', path: '/sales/returns', area: 'scDeliveryReturns' },
@@ -365,7 +365,7 @@ export const NAV: NavGroup[] = [
       { key: 'purchaseOrders', label: 'Purchase orders', icon: 'clipboard-list', path: '/procurement/purchase-orders' },
       { key: 'poAmendments', label: 'PO amendments', icon: 'file-diff', path: '/procurement/po-amendments' },
       { key: 'cancellationRequests', label: 'Cancellation requests', icon: 'ban', path: '/procurement/cancellations' },
-      { key: 'goodsReceived', label: 'Goods receipt', icon: 'package-check', path: '/procurement/goods-received', area: 'scGoodsReceipt' },
+      { key: 'goodsReceived', label: 'Goods receipts', icon: 'package-check', path: '/procurement/goods-received', area: 'scGoodsReceipt' },
       { key: 'purchaseInvoices', label: 'Purchase invoices', icon: 'receipt-text', path: '/procurement/purchase-invoices', area: 'scInvoices' },
       { key: 'purchaseReturns', label: 'Purchase returns', icon: 'package-x', path: '/procurement/purchase-returns' },
     ] },
@@ -387,8 +387,8 @@ export const NAV: NavGroup[] = [
       { key: 'racksBins', label: 'Racks & bins', icon: 'archive', path: '/procurement/racks' },
       { key: 'stock', label: 'Stock', icon: 'boxes', path: '/procurement/stock' },
       { key: 'adjustments', label: 'Stock adjustments', icon: 'sliders-horizontal', path: '/procurement/adjustments', area: 'scStockAdjustments' },
-      { key: 'stockTransfers', label: 'Transfers', icon: 'arrow-left-right', path: '/procurement/stock-transfers', area: 'scStockTransfers' },
-      { key: 'stockTakes', label: 'Stock take', icon: 'clipboard-check', path: '/procurement/stock-takes', area: 'scStockTakes' },
+      { key: 'stockTransfers', label: 'Stock transfers', icon: 'arrow-left-right', path: '/procurement/stock-transfers', area: 'scStockTransfers' },
+      { key: 'stockTakes', label: 'Stock takes', icon: 'clipboard-check', path: '/procurement/stock-takes', area: 'scStockTakes' },
     ] },
     // Houzs keeps credit / debit notes under Finance > Money in; finance roles only.
   ] },

@@ -66,9 +66,9 @@ export function parsePositionMove(body: unknown): Parsed<MoveToPosition | null> 
 /** Extra roles a person holds besides their own department and position (migration 0349), as position ids. */
 export const MAX_EXTRA_ROLES = 10;
 export function parseExtraPositions(v: unknown): Parsed<string[]> {
-  if (!Array.isArray(v) || !v.every((id): id is string => typeof id === 'string' && id.length > 0)) return { ok: false, message: 'Choose extra roles from the list.' };
+  if (!Array.isArray(v) || !v.every((id): id is string => typeof id === 'string' && id.length > 0)) return { ok: false, message: 'Choose extra positions from the list.' };
   const ids = [...new Set(v)];
-  if (ids.length > MAX_EXTRA_ROLES) return { ok: false, message: `A person can hold at most ${MAX_EXTRA_ROLES} extra roles.` };
+  if (ids.length > MAX_EXTRA_ROLES) return { ok: false, message: `A person can hold at most ${MAX_EXTRA_ROLES} extra positions.` };
   return { ok: true, value: ids };
 }
 

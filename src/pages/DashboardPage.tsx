@@ -80,7 +80,7 @@ function RevenueHero({ label, value, period, points, delta, className }: {
       <Figure value={value} className="leading-none font-semibold tracking-[-0.02em] text-gold text-headline" />
       <span className="text-meta text-on-dark">
         {delta.period && delta.against
-          ? <><span className="font-semibold" style={{ color: tone[delta.tone === 'critical' || delta.tone === 'warning' ? delta.tone : 'success'].bg }}>{ARROW[delta.direction]} {delta.value.toFixed(1)}%</span> {shortMonth(delta.period)} vs {shortMonth(delta.against)}</>
+          ? <><span className="font-semibold" style={{ color: tone[delta.tone === 'critical' || delta.tone === 'warning' ? delta.tone : 'success'].bg }}>{ARROW[delta.direction]} {delta.value.toFixed(1)}%</span> {shortMonth(delta.period)} vs {shortMonth(delta.against)}, the last two full months</>
           : period ? `${monthLabel(period)} to date` : null}
       </span>
       {xy.length > 1 && (
@@ -548,7 +548,7 @@ export default function DashboardPage() {
                     <span className={cx('text-meta font-semibold whitespace-nowrap', TONE[tp.delta.tone].text)}
                       title={`Earnings in ${monthLabel(tp.delta.period)} against ${monthLabel(tp.delta.against)}, the last two complete months`}>
                       {ARROW[tp.delta.direction]} {tp.delta.value.toFixed(1)}%
-                      <span className="font-normal text-muted-ink"> {shortMonth(tp.delta.period)} vs {shortMonth(tp.delta.against)}</span>
+                      <span className="font-normal text-muted-ink"> {shortMonth(tp.delta.period)} vs {shortMonth(tp.delta.against)}, the last two full months</span>
                     </span>
                   )}
                 </div>

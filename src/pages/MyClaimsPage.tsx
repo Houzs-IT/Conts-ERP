@@ -365,7 +365,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
           { spendDate, amountSen: askedSen, note: note.trim() || undefined, lines: built.lines, ...bill,
             ...(several ? {} : { vendorName: vendorName.trim() || undefined, supplierId: supplier?.id, purchaseOrderId: poId || undefined }),
             ...(paidTo ? { payBack: 'finance', ...paidTo.send } : {}) }, await smallerPhotos(files));
-        toast({ tone: 'success', title: `Receipt ${made.receiptNo} handed in`, body: made.route === 'float' ? 'Your department\'s petty cash pays you back.' : `Finance pays ${paidTo?.name ?? 'you'} back by transfer.` });
+        toast({ tone: 'success', title: `Claim ${made.receiptNo} handed in`, body: made.route === 'float' ? 'Your department\'s petty cash pays you back.' : `Finance pays ${paidTo?.name ?? 'you'} back by transfer.` });
       } else {
         const body = {
           type, supplierId: supplier?.id, purchaseOrderId: poId || undefined, payeeName: !poId && !supplier ? payeeName.trim() || undefined : undefined,
@@ -589,7 +589,7 @@ const isPaidBack = (receipt: Receipt) => !NOT_PAID_BACK.has(receipt.status);
 function receiptsTotalRow(receipts: Receipt[]): TotalRow {
   const counted = receipts.filter(isPaidBack);
   return {
-    label: <>Total <span className="font-normal text-muted-ink">· {plural(counted.length, 'receipt')}</span></>,
+    label: <>Total <span className="font-normal text-muted-ink">· {plural(counted.length, 'claim')}</span></>,
     cells: { amount: rm(counted.reduce((sumSen, receipt) => sumSen + receipt.amountSen, 0)) },
   };
 }
@@ -682,7 +682,7 @@ function Problem({ text }: { text: string }) {
 /** One receipt in full, for looking back at it: what was paid, what for, how it is paid back, and the photos. */
 function ReceiptDetail({ receipt, onClose, onDelete }: { receipt: Receipt; onClose: () => void; onDelete: () => void }) {
   return (
-    <Modal title={`Receipt ${receipt.receiptNo}`} eyebrow="My claims" size="md" onClose={onClose}
+    <Modal title={`Claim ${receipt.receiptNo}`} eyebrow="My claims" size="md" onClose={onClose}
       footer={<>
         {canDeleteReceipt(receipt) && <Button variant="danger" className="mr-auto" icon={<Icon name="Trash2" size="sm" />} onClick={onDelete}>Delete</Button>}
         <Button variant="secondary" onClick={onClose}>Close</Button>
@@ -699,7 +699,7 @@ function ReceiptDetail({ receipt, onClose, onDelete }: { receipt: Receipt; onClo
       {receipt.rejectReason && <Problem text={receipt.rejectReason} />}
       <DetailLines lines={receipt.lines} totalSen={receipt.amountSen} />
       {receipt.note && <NoteBlock text={receipt.note} />}
-      <Papers files={receipt.files} hrefOf={fileId => receiptFileHref(receipt.id, fileId)} />
+      <Papers files={receipt.files} hrefOf={fileId => receiptFileHref(receipt.id, fileId)} title="Receipt" />
     </Modal>
   );
 }
@@ -814,7 +814,7 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
   const [openRequest, setOpenRequest] = useState<PaymentRequest | null>(null);
   const rCols: Column<Receipt>[] = [
     { key: 'date', label: 'Date', type: 'date', value: r => r.spendDate, phone: 'meta' },
-    { key: 'no', label: 'Receipt', value: r => r.receiptNo, sub: r => r.poNumber ?? null },
+    { key: 'no', label: 'Claim', value: r => r.receiptNo, sub: r => r.poNumber ?? null },
     { key: 'shop', label: 'Shop', value: r => r.vendorName ?? '', sub: r => r.lines.map(l => l.description).filter(Boolean).join('; '), phone: 'title' },
     { key: 'amount', label: 'Amount', type: 'money', value: r => r.amountSen, struck: r => !isPaidBack(r) },
     { key: 'status', label: 'Status', type: 'status', status: receiptStatus, width: REASON_COLUMN_WIDTH_PX, alert: receiptRejectionAlert, sub: r => (receiptRejectionAlert(r) ? null : r.rejectReason ?? paybackTo(r)) },
@@ -851,7 +851,7 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
   ];
   return (
     <div className="flex flex-col gap-4">
-      <DataTable id="my-claims-receipts" toolbar={<MonthToolbar title="My receipts" count={receipts.data?.receipts.length} month={month} onMonthChange={onMonthChange} />} columns={rCols} rows={receipts.data?.receipts ?? null} rowKey={r => r.id} totalRow={receipts.data ? receiptsTotalRow(receipts.data.receipts) : undefined} loading={receipts.loading} error={receipts.error} onRetry={receipts.reload}
+      <DataTable id="my-claims-receipts" toolbar={<MonthToolbar title="My claims" count={receipts.data?.receipts.length} month={month} onMonthChange={onMonthChange} />} columns={rCols} rows={receipts.data?.receipts ?? null} rowKey={r => r.id} totalRow={receipts.data ? receiptsTotalRow(receipts.data.receipts) : undefined} loading={receipts.loading} error={receipts.error} onRetry={receipts.reload}
         onRowClick={setOpenReceipt} empty={{ title: noReceiptsIn(month), body: 'Receipts are listed by the date on the receipt.', action: { label: 'Hand in a receipt', onClick: () => onHandIn('claim') } }} />
       <DataTable id="my-claims-requests" toolbar={<TableTitle title="Asked finance to pay" count={requests.data?.requests.length} note="all months" />} columns={qCols} rows={requests.data?.requests ?? null} rowKey={q => q.id} loading={requests.loading} error={requests.error} onRetry={requests.reload}
         onRowClick={setOpenRequest} empty={{ title: 'Nothing asked yet', action: { label: 'Ask finance to pay', onClick: () => onHandIn('direct') } }} />
@@ -1000,7 +1000,7 @@ function KeptFloat() {
           </Card>
         </div>
       )}
-      <DataTable id="my-claims-float" toolbar={<MonthToolbar title="Receipts on the float" count={q.data?.receipts.length} month={month} onMonthChange={setMonth} />} columns={cols} rows={q.data?.receipts ?? null} rowKey={r => r.id} loading={q.loading} error={q.error} onRetry={q.reload}
+      <DataTable id="my-claims-float" toolbar={<MonthToolbar title="Claims on the float" count={q.data?.receipts.length} month={month} onMonthChange={setMonth} />} columns={cols} rows={q.data?.receipts ?? null} rowKey={r => r.id} loading={q.loading} error={q.error} onRetry={q.reload}
         empty={{ title: noReceiptsIn(month) }} />
     </div>
   );
@@ -1017,6 +1017,6 @@ function RenoReview({ onOpen }: { onOpen: (request: PaymentRequest) => void }) {
   ];
   return (
       <DataTable id="my-claims-reno-review" toolbar={<TableTitle title="Waiting for your review" count={queue.data?.requests.length} />} columns={cols} rows={queue.data?.requests ?? null} rowKey={q => q.id}
-        loading={queue.loading} error={queue.error} onRetry={queue.reload} onRowClick={onOpen} empty={{ title: 'Nothing to review', body: 'Renovation Request payment requests show here before finance.' }} />
+        loading={queue.loading} error={queue.error} onRetry={queue.reload} onRowClick={onOpen} empty={{ title: 'Nothing to review', body: 'Payment requests from your team wait here for your OK before they go to finance.' }} />
   );
 }
