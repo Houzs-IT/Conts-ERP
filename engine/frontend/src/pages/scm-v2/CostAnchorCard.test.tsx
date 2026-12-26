@@ -71,6 +71,16 @@ describe('CostAnchorCard', () => {
     expect(screen.getByText(/not priced from suppliers/)).toBeTruthy();
   });
 
+  /* Experience walk W3-8: a customer-supplied SKU (cost 0 by design) showed red "Missing price · binding gap". */
+  it('customer-supplied: no warning, no Fix in Binding, cost RM 0.00 and why', () => {
+    renderCard({ ...base, state: 'customer', anchorSupplierId: null, anchorSupplierName: null, costSen: 0, costedCount: 0, totalCount: 1 }, vi.fn(), 'cust-1');
+    expect(screen.getByText('Customer-supplied')).toBeTruthy();
+    expect(screen.getByText('RM 0.00')).toBeTruthy();
+    expect(screen.getByText(/The customer supplies this item/)).toBeTruthy();
+    expect(screen.queryByText(/Missing price|binding gap|Empty/)).toBeNull();
+    expect(screen.queryByText('Fix in Binding')).toBeNull();
+  });
+
   it('cost hidden (finance-gated, costSen null) still shows the anchor and state', () => {
     renderCard({ ...base, costSen: null });
     expect(screen.getByText('—')).toBeTruthy();

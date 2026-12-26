@@ -11,6 +11,7 @@ const fmtRmSen = (sen: number): string => fmtSen(sen);
      · conflict — amber "took highest" (suppliers differ).
      · empty    — red "Missing price — fix in Binding" (opens the supplier).
      · service  — "not supplier-derived".
+     · customer — customer-supplied: cost 0 by design, no warning (experience walk W3-8).
    The cost figure is finance-gated server-side (costSen null when hidden). Editing
    the cost is not done here (owner ruling: cost derives from the supplier side);
    the CTA jumps to the supplier so the price can be fixed at its source. Lives in
@@ -94,6 +95,19 @@ export const CostAnchorCard = ({
           {top(figure('—', false), pill('var(--badge-text-fg, #5d6357)', 'var(--bg-subtle, #eceeea)', 'Service item'))}
           {line(<span style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-12)' }}>
             Service items are not priced from suppliers — cost is labour / freight, set separately.
+          </span>)}
+        </div>
+      </section>
+    );
+  }
+  if (anchor.state === 'customer') {
+    return (
+      <section style={{ marginBottom: 'var(--space-5)' }}>
+        {label}
+        <div style={cardStyle}>
+          {top(figure(anchor.costSen != null ? fmtRmSen(anchor.costSen) : '—', false), pill('var(--badge-text-fg, #5d6357)', 'var(--bg-subtle, #eceeea)', 'Customer-supplied'))}
+          {line(<span style={{ color: 'var(--fg-muted)', fontSize: 'var(--fs-12)' }}>
+            The customer supplies this item, so it costs nothing and no purchase order is raised.
           </span>)}
         </div>
       </section>

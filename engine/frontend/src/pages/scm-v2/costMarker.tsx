@@ -2,7 +2,7 @@ import type { MfgProductRow } from '../../vendor/scm/lib/mfg-products-queries';
 
 /* B1 — the SKU Master cost-column marker on the derived cost (Price 2 / base
    price = the Product Maintenance cost). teal dot = derived cleanly, amber dot =
-   suppliers differ (took highest), red "Gap" chip = no supplier cost. Service and
+   suppliers differ (took highest), red "Gap" chip = no supplier cost. Service, customer-supplied and
    un-annotated rows get nothing. The full detail (which supplier) is one
    double-click away in the drawer, so the list stays clean (owner's rule). */
 export const costMarker = (state?: MfgProductRow['costAnchorState']) => {

@@ -249,8 +249,10 @@ export function deriveProductCostFromSuppliers(
  *   · ok       — a single supplier, or all costed suppliers agree.
  *   · conflict — >1 costed supplier and they DIFFER; the highest set was taken.
  *   · empty    — no costed supplier (nothing bound, or the price is blank/zero).
- *   · service  — a SERVICE-category SKU; cost is labour/freight, not supplier-derived. */
-export type CostAnchorState = 'ok' | 'conflict' | 'empty' | 'service';
+ *   · service  — a SERVICE-category SKU; cost is labour/freight, not supplier-derived.
+ *   · customer — customer-supplied (main supplier CUSTOMER): it costs 0 by design and no PO is raised, so a blank
+ *                price is not a gap (experience walk W3-8: CUS-COUNTERTOP showed a red "Missing price"). */
+export type CostAnchorState = 'ok' | 'conflict' | 'empty' | 'service' | 'customer';
 
 export type CostAnchorResult = {
   state: CostAnchorState;
@@ -289,6 +291,12 @@ export function comparableCostSen(
   });
 }
 
+/** A SKU's main supplier: the binding marked main, else the first one (the rule customerGoodsCodes in
+ *  renovation-flow-rules.ts uses to call a SKU customer-supplied). */
+export function mainSupplierIdOf(bindings: ReadonlyArray<Pick<SupplierBindingCost, 'supplier_id' | 'is_main_supplier'>>): string | null {
+  return (bindings.find((b) => b.is_main_supplier) ?? bindings[0])?.supplier_id ?? null;
+}
+
 /**
  * Classify a SKU's supplier bindings for DISPLAY: which supplier anchors the
  * derived cost and in what state. Runs the exact rule the write path runs
@@ -302,10 +310,14 @@ export function comparableCostSen(
 export function resolveProductCostAnchor(
   category: AnchorCategory | null,
   bindings: readonly SupplierBindingCost[],
+  opts: { customerSupplied?: boolean } = {},
 ): CostAnchorResult {
   const totalCount = bindings.length;
   if ((category ?? '').toUpperCase() === 'SERVICE') {
     return { state: 'service', reason: null, anchorSupplierId: null, costSen: null, costedCount: 0, totalCount };
+  }
+  if (opts.customerSupplied) {
+    return { state: 'customer', reason: null, anchorSupplierId: null, costSen: 0, costedCount: 0, totalCount };
   }
   const lane = laneFor(category);
   const costed = bindings.filter((x) => hasCostTier(lane, x));

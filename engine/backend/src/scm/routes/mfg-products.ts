@@ -25,7 +25,8 @@ import { SKU_NEVER_DELETED, skusAreNeverDeleted } from '../lib/sku-never-deleted
 import { callerCompanySide, parseCompanySide, parseBrandingFilter, writeCompanySide, writeCompanySides } from '../lib/sku-company-side';
 import { productToBindingPatch, type ProductSeatCost } from '../lib/cost-anchor-sync';
 import { autoDeriveEnabled, mergeRetailOntoDerivedSeatGrid } from '../lib/auto-derive-cost';
-import { resolveProductCostAnchor, comparableCostSen, type SupplierBindingCost } from '../lib/derive-product-cost-from-suppliers';
+import { resolveProductCostAnchor, comparableCostSen, mainSupplierIdOf, type SupplierBindingCost } from '../lib/derive-product-cost-from-suppliers';
+import { CUSTOMER_SUPPLIER_CODE, isCustomerGoods } from '../lib/renovation-flow-rules';
 import { readMfgProductBindings } from '../lib/supplier-bindings';
 import { moduleCodeFromSku, normalizeSofaTier, parseDefaultFreeGifts } from '../shared';
 import { canEditSku, canWriteScmConfig, canViewScmProductCost, hasHouzsPerm, SKU_EDIT_KEY } from '../lib/houzs-perms';
@@ -284,10 +285,16 @@ export const listMfgProductsHandler = async (c: AppContext) => {
         arr.push({ supplier_id: b.supplier_id, is_main_supplier: b.is_main_supplier, unit_price_sen: b.unit_price_sen, price_matrix: b.price_matrix });
         byCode.set(b.item_code, arr);
       }
+      /* A customer-supplied SKU (main supplier CUSTOMER) costs 0 by design: no "Gap" marker. A failed read of the
+         CUSTOMER row only leaves those SKUs marked as before. */
+      const { data: customer } = await scopeToCompany(supabase.from('suppliers').select('id').eq('code', CUSTOMER_SUPPLIER_CODE), c).maybeSingle();
+      const customerId = (customer as { id: string } | null)?.id ?? null;
       for (const p of products) {
+        const rows = byCode.get(String(p.code)) ?? [];
         p.costAnchorState = resolveProductCostAnchor(
           (p.category as string | null) ?? null,
-          byCode.get(String(p.code)) ?? [],
+          rows,
+          { customerSupplied: customerId != null && mainSupplierIdOf(rows) === customerId },
         ).state;
       }
     }
@@ -1656,8 +1663,9 @@ mfgProducts.get('/:id/suppliers', async (c) => {
     is_main_supplier: boolean | null;
     unit_price_sen: number | null;
     price_matrix: unknown;
-    suppliers?: { name?: string | null } | null;
+    suppliers?: { name?: string | null; code?: string | null } | null;
   }>;
+  const mainRow = rows.find((r) => r.is_main_supplier) ?? rows.at(0);
   const resolved = resolveProductCostAnchor(
     (product as { category: string | null }).category,
     rows.map((r) => ({
@@ -1666,6 +1674,7 @@ mfgProducts.get('/:id/suppliers', async (c) => {
       unit_price_sen: r.unit_price_sen,
       price_matrix: r.price_matrix,
     })),
+    { customerSupplied: isCustomerGoods((product as { code: string }).code, mainRow?.suppliers?.code ?? null) },
   );
   const anchorSupplierName =
     resolved.anchorSupplierId != null
