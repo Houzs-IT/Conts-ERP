@@ -120,8 +120,8 @@ export const ERRORS: HowToError[] = [
     meaning: 'A VO moved the contract sum after you opened the bill.', cause: 'The instalment amount was recalculated.', fix: 'Check the new amount and bill again.' },
   { id: 'reno-defect-photo', module: 'Projects (Dream Crafter)', match: 'Add a photo or video of the problem.',
     meaning: 'A defect needs at least one photo or video.', cause: 'The contractor must see the problem.', fix: 'Add a photo, then Add to To fix.' },
-  { id: 'reno-brand', module: 'Projects (Dream Crafter)', match: 'Choose the brand: Dream Crafter or The Conts.',
-    meaning: 'The project has no brand.', cause: 'Every customer project names its brand (letterhead and finance type).', fix: 'Pick Dream Crafter or The Conts under Brand.' },
+  { id: 'reno-brand', module: 'Projects (Dream Crafter)', match: 'Choose the brand on the project first',
+    meaning: 'The project has no brand.', cause: 'Every customer project names its brand (letterhead and finance type); the create form lists Brand among the missing fields.', fix: 'Pick Dream Crafter or The Conts under Brand on the project.' },
   // ── the AI Connector's own refusals ─────────────────────────────────────────
   { id: 'ai-record-changed', module: 'AI Connector', match: 'Not done: the record changed since this was proposed',
     meaning: 'Someone changed the record after the AI showed you the change, so the AI did nothing.', cause: 'The AI reads the record again just before it saves.',
