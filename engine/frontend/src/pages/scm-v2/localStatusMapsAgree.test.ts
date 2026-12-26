@@ -404,3 +404,30 @@ describe('an unmapped status reads as words', () => {
     expect(statusLabel('po', 'SOME_NEW_STATE')).toBe('Some new state');
   });
 });
+
+/* A status tab built as text (`{ value: "on_hold", label: `On Hold · ${counts.on_hold}` }`) is not a map, so the scan
+   above never read it: on 26 Dec 2026 three lists still said "On Hold" on the tab beside "On hold" on the pill. */
+describe('status tabs built as text spell the status as the pill does', () => {
+  const TAB_PAGES: ReadonlyArray<readonly [rel: string, docType: StatusDocType]> = [
+    ['pages/scm-v2/PurchaseOrdersListV2.tsx', 'po'],
+    ['pages/scm-v2/GoodsReceivedListV2.tsx', 'grn'],
+    ['pages/scm-v2/PurchaseInvoicesListV2.tsx', 'pi'],
+  ];
+  const TAB = /value:\s*"([a-z_]+)",\s*label:\s*`([^`$]+?) · \$\{/g;
+
+  it('reads tabs on every page, and a tab named after a status matches its pill', () => {
+    const wrong: string[] = [];
+    for (const [rel, docType] of TAB_PAGES) {
+      let compared = 0;
+      for (const m of read(rel).matchAll(TAB)) {
+        const key = m[1].toUpperCase();
+        if (!statusVocabulary(docType).includes(key)) continue;
+        compared++;
+        const pill = statusLabel(docType, key);
+        if (m[2] !== pill) wrong.push(`${rel}: the ${m[1]} tab reads "${m[2]}", its pill "${pill}"`);
+      }
+      expect(compared, rel).toBeGreaterThan(0);
+    }
+    expect(wrong).toEqual([]);
+  });
+});

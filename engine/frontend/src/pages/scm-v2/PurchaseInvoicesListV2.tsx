@@ -1192,7 +1192,7 @@ export function PurchaseInvoicesListV2() {
     { value: "partial", label: `Partial · ${counts.partial}`, moneySen: tabMoney.partial },
     { value: "paid", label: `Paid · ${counts.paid}`, moneySen: tabMoney.paid },
     { value: "cancelled", label: `Cancelled · ${counts.cancelled}` },
-    { value: "on_hold", label: `On Hold · ${counts.on_hold ?? 0}` },
+    { value: "on_hold", label: `On hold · ${counts.on_hold ?? 0}` },
   ];
 
   return (

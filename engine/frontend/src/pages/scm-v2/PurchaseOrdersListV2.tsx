@@ -1529,7 +1529,7 @@ export function PurchaseOrdersListV2() {
     { value: "partial", label: `Partial · ${counts.partial}`, moneySen: tabMoney.partial },
     { value: "received", label: `Received · ${counts.received}`, moneySen: tabMoney.received },
     { value: "cancelled", label: `Cancelled · ${counts.cancelled}` },
-    { value: "on_hold", label: `On Hold · ${counts.on_hold ?? 0}` },
+    { value: "on_hold", label: `On hold · ${counts.on_hold ?? 0}` },
   ];
 
   return (
