@@ -41,7 +41,7 @@ jobs:
             npx --yes wrangler@4 r2 bucket create conts-db-backups
             npx --yes wrangler@4 r2 bucket lifecycle add conts-db-backups keep-90-days --expire-days 90 --force
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: scripts/backup-dump.sh
           sparse-checkout-cone-mode: false
