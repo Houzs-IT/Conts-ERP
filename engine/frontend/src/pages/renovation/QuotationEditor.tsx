@@ -11,6 +11,8 @@ import { PageHeader } from '../../components/Layout';
 import { Button } from '../../components/Button';
 import { useAuth } from '../../auth/AuthContext';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
+import { usePrompt } from '../../vendor/scm/components/PromptDialog';
+import { CANCELLED_NOTICE, cancelPrompt, isCancellable } from './renovationQuotationCancel';
 import { useToast } from '../../hooks/useToast';
 import {
   contractPostingWarning, instalmentsForSave, refusalOf, renoSend, sectionsForSave, sectionsWithRemarkInItem, useBrands, useQuotation, useQuotationNumberInAddress, useRenoMutation, useTerms,
@@ -40,6 +42,7 @@ export function QuotationEditor() {
   const terms = useTerms();
   const navigate = useNavigate();
   const toast = useToast();
+  const prompt = usePrompt();
   const { can } = useAuth();
   const canQuote = can('scm.renovation.quote');
 
@@ -138,6 +141,12 @@ export function QuotationEditor() {
     if (!(await serviceConfirm({ title: `Start revision R${quotation.currentRev + 1}?`, body: `${revision.docNo} is frozen as sent; the new revision is a copy you can edit.` }))) return;
     await act(() => renoSend(`/quotations/${quotation.id}/revisions`, 'POST', { version })).then(() => setParams({}, { replace: true })).catch(() => undefined);
   };
+  const cancelQuotation = async () => {
+    if (dirty) { setError('Save your changes first.'); return; }
+    const reason = await prompt(cancelPrompt(quotation.quoteNo));
+    if (reason === null) return;
+    await act(() => renoSend(`/quotations/${quotation.id}/status`, 'POST', { status: 'CANCELLED', version, reason: reason.trim() || null })).catch(() => undefined);
+  };
   const convert = async () => {
     if (!(await serviceConfirm({ title: 'Convert to the sales order?', body: `Every line of ${revision.docNo} becomes the contract of this project, and the quotation locks.`, confirmLabel: 'Convert' }))) return;
     setError(null);
@@ -180,7 +189,10 @@ export function QuotationEditor() {
           Converted to sales order <Link className="font-semibold underline" to={`/scm/renovation/contracts/${encodeURIComponent(quotation.convertedSoDocNo)}`}>{quotation.convertedSoDocNo}</Link>. This quotation is locked.
         </div>
       )}
-      {!editable && !quotation.convertedSoDocNo && revision.revNo === quotation.currentRev && quotation.status !== 'DRAFT' && (
+      {quotation.status === 'CANCELLED' && (
+        <div className="rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">{CANCELLED_NOTICE}</div>
+      )}
+      {!editable && !quotation.convertedSoDocNo && revision.revNo === quotation.currentRev && quotation.status !== 'DRAFT' && quotation.status !== 'CANCELLED' && (
         <div className="rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">This revision is {quotation.status.toLowerCase()}; start a new revision to change it.</div>
       )}
       {canQuote && !quotation.lockedAt && revision.revNo === quotation.currentRev && (
@@ -189,8 +201,9 @@ export function QuotationEditor() {
           {quotation.status === 'SENT' && <Button variant="secondary" icon={<FileCheck2 size={15} />} onClick={() => status('ACCEPTED', `Mark ${revision.docNo} accepted by the customer?`)}>Mark accepted</Button>}
           {quotation.status === 'SENT' && <Button variant="ghost" onClick={() => status('REJECTED', 'Mark this quotation rejected?')}>Mark rejected</Button>}
           {quotation.status === 'ACCEPTED' && <Button variant="ghost" onClick={() => status('SENT')}>Undo accept</Button>}
-          {quotation.status !== 'ACCEPTED' && quotation.status !== 'DRAFT' && <Button variant="secondary" onClick={newRevision}>New revision R{quotation.currentRev + 1}</Button>}
+          {quotation.status !== 'ACCEPTED' && quotation.status !== 'DRAFT' && quotation.status !== 'CANCELLED' && <Button variant="secondary" onClick={newRevision}>New revision R{quotation.currentRev + 1}</Button>}
           {quotation.status === 'ACCEPTED' && <Button onClick={convert}>Convert to sales order</Button>}
+          {isCancellable(quotation.status, quotation.lockedAt) && <Button variant="ghost" disabled={run.isPending} onClick={cancelQuotation}>Cancel quotation</Button>}
           <Button variant="ghost" icon={<FileDown size={15} />} onClick={() => setIsSavingPackage(true)}>Save as package</Button>
         </div>
       )}

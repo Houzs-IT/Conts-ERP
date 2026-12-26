@@ -12,6 +12,8 @@ import {
   type ContractPosting, type DocHeader, type DocSection, type Instalment, type QuotationView,
 } from '../../lib/renovation/api';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
+import { usePrompt } from '../../vendor/scm/components/PromptDialog';
+import { CANCELLED_NOTICE, cancelPrompt, isCancellable } from '../renovation/renovationQuotationCancel';
 import { useConvertAskingCustomer } from '../renovation/useCustomerForSo';
 import { HeaderForm, InstalmentEditor, totalsOfSections, TotalsCard } from '../renovation/DocParts';
 import { discountLinesToHeader } from './renovationQuotationForm';
@@ -54,9 +56,11 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
   const [error, setError] = useState<string | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
   const [isSavingPackage, setIsSavingPackage] = useState(false);
+  const prompt = usePrompt();
   const run = useRenoMutation(async (fn: () => Promise<unknown>) => fn());
   const busy = run.isPending;
   const current = canQuote && !quotation.lockedAt && revision.revNo === quotation.currentRev;
+  const cancellable = current && isCancellable(quotation.status, quotation.lockedAt);
 
   const act = async (fn: (version: number) => Promise<unknown>) => {
     setError(null);
@@ -73,6 +77,11 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
     if (!(await serviceConfirm({ title: `Start revision R${quotation.currentRev + 1}?`, body: `${revision.docNo} is frozen as sent; the new revision is a copy you can edit.` }))) return;
     await act((version) => renoSend(`/quotations/${quotation.id}/revisions`, 'POST', { version }));
     setParams({}, { replace: true });
+  };
+  const cancelQuotation = async () => {
+    const reason = await prompt(cancelPrompt(quotation.quoteNo));
+    if (reason === null) return;
+    await act((version) => renoSend(`/quotations/${quotation.id}/status`, 'POST', { status: 'CANCELLED', version, reason: reason.trim() || null }));
   };
   const convert = async () => {
     if (!(await serviceConfirm({ title: 'Convert to the sales order?', body: `Every line of ${revision.docNo} becomes the contract of this project, and the quotation locks.`, confirmLabel: 'Convert' }))) return;
@@ -120,8 +129,9 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
       {current && quotation.status === 'SENT' && <Button variant="primary" icon={<FileCheck2 size={15} />} disabled={busy} onClick={() => status('ACCEPTED', `Mark ${revision.docNo} accepted by the customer?`)}>Mark accepted</Button>}
       {current && quotation.status === 'SENT' && <Button variant="danger" disabled={busy} onClick={() => status('REJECTED', 'Mark this quotation rejected?')}>Mark rejected</Button>}
       {current && quotation.status === 'ACCEPTED' && <Button variant="secondary" disabled={busy} onClick={() => status('SENT')}>Undo accept</Button>}
-      {current && quotation.status !== 'ACCEPTED' && quotation.status !== 'DRAFT' && <Button variant="secondary" disabled={busy} onClick={newRevision}>New revision R{quotation.currentRev + 1}</Button>}
+      {current && quotation.status !== 'ACCEPTED' && quotation.status !== 'DRAFT' && quotation.status !== 'CANCELLED' && <Button variant="secondary" disabled={busy} onClick={newRevision}>New revision R{quotation.currentRev + 1}</Button>}
       {current && quotation.status === 'ACCEPTED' && <Button disabled={busy} onClick={convert}>Convert to sales order</Button>}
+      {cancellable && <Button variant="ghost" disabled={busy} onClick={cancelQuotation}>Cancel quotation</Button>}
       {editable && <Button icon={<Pencil size={15} />} disabled={busy} onClick={onEdit}>Edit</Button>}
       {error && <div className="basis-full"><ErrorBanner error={error} onClose={() => setError(null)} /></div>}
       <SaveAsPackageDialog docNo={revision.docNo} defaultName={`${header.building || header.customerName} ${header.unitNo}`.trim()} sections={sections}
@@ -141,6 +151,9 @@ export function QuotationNotices({ view, editable }: { view: QuotationView; edit
         Converted to sales order <Link className="font-semibold underline" to={`/scm/renovation/contracts/${encodeURIComponent(quotation.convertedSoDocNo)}`}>{quotation.convertedSoDocNo}</Link>. This quotation is locked.
       </div>
     );
+  }
+  if (quotation.status === 'CANCELLED') {
+    return <div className="rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">{CANCELLED_NOTICE}</div>;
   }
   if (editable || revision.revNo !== quotation.currentRev || quotation.status === 'DRAFT') return null;
   return <div className="rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">This revision is {quotation.status.toLowerCase()}; start a new revision to change it.</div>;

@@ -218,9 +218,11 @@ renovation.post('/quotations/:id/revisions', handle(PERM.quote, async (c, { tx }
 renovation.post('/quotations/:id/status', handle(PERM.quote, async (c, { tx }) => {
   await refuseQuotationOutOfScope(c, param(c, 'id'));
   const b = await json(c);
-  const status = z.enum(['DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED']).safeParse(b.status);
+  const status = z.enum(['DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED', 'CANCELLED']).safeParse(b.status);
   if (!status.success) throw new RenoError(400, 'invalid_status', 'Unknown quotation status.');
-  return c.json(await tx((db) => setQuotationStatus(db, actorOf(c), param(c, 'id'), status.data as QuotationStatus, intParam(b.version, 'version'))));
+  const reason = z.string().trim().max(500).nullish().safeParse(b.reason);
+  if (!reason.success) throw new RenoError(400, 'invalid_reason', 'Keep the reason to 500 characters or fewer.');
+  return c.json(await tx((db) => setQuotationStatus(db, actorOf(c), param(c, 'id'), status.data as QuotationStatus, intParam(b.version, 'version'), reason.data || null)));
 }));
 
 renovation.post('/quotations/:id/convert', handle(PERM.quote, async (c, { tx, sqlRead }) => {

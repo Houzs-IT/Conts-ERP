@@ -1,0 +1,135 @@
+/* Quotations are never deleted (owner, 26 Dec 2026): they are rejected, revised, or cancelled. Cancel is offered on a
+ * draft or sent quotation only, asks first in plain words with an optional reason, and a cancelled quotation shows
+ * why it cannot change. The list finds it under Cancelled and leaves it out of the open value. */
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import type { ReactNode } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { DocHeader, QuotationListRow, QuotationStatus, QuotationView } from '../../lib/renovation/api';
+
+const h = vi.hoisted(() => ({ sent: [] as Array<{ path: string; method: string; body: unknown }>, rows: [] as unknown[] }));
+
+vi.mock('../../lib/renovation/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/renovation/api')>()),
+  renoSend: (path: string, method: string, body: unknown) => { h.sent.push({ path, method, body }); return Promise.resolve({ status: 'CANCELLED', version: 4 }); },
+  useBrands: () => ({ data: { brands: [] } }),
+  useQuotations: () => ({ data: { quotations: h.rows }, error: null, isLoading: false, refetch: vi.fn() }),
+  useQuotation: () => ({ data: undefined, error: null, isLoading: true }),
+}));
+vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ can: () => true, pageAccess: () => 'full', user: { id: 1 } }) }));
+vi.mock('../../hooks/useToast', () => ({ useToast: () => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn() }) }));
+vi.mock('./renovationQuotationPrint', () => ({ QuotationSoPrint: () => null }));
+vi.mock('../renovation/renovationPackagePick', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../renovation/renovationPackagePick')>()),
+  SaveAsPackageDialog: () => null,
+}));
+
+import { PromptProvider } from '../../vendor/scm/components/PromptDialog';
+import { QuotationActions, QuotationNotices } from './renovationQuotationChrome';
+import { QuotationsList } from '../renovation/QuotationsList';
+import { CANCELLED_NOTICE } from '../renovation/renovationQuotationCancel';
+
+const header: DocHeader = {
+  printFormat: 'AMOUNT', attention: '', customerName: 'Mr Tan', building: 'Ava', unitNo: 'A-1', preparedBy: '', docDate: '2026-12-20',
+  lastAmended: null, validUntil: null, intro: null, termsNote: '', termTemplateId: null, docDiscountSen: 0, docDiscountLabel: '', promoLines: [],
+};
+
+const viewOf = (status: QuotationStatus, more: Partial<QuotationView['quotation']> = {}): QuotationView => ({
+  quotation: {
+    id: 'q-1', quoteNo: 'QT-2612-005', projectId: null, brandId: null, status, currentRev: 1, acceptedRev: status === 'ACCEPTED' ? 1 : null,
+    convertedSoDocNo: null, lockedAt: null, templateId: null, version: 3, createdAt: '2026-12-20T00:00:00Z', ...more,
+  },
+  revisions: [{ revNo: 1, docNo: 'QT-2612-005', frozenAt: null, createdAt: '2026-12-20T00:00:00Z' }],
+  revision: {
+    id: 'rev-1', revNo: 1, docNo: 'QT-2612-005', frozenAt: null, header: { ...header }, sections: [], instalments: [],
+    totals: { listSen: 0, netSen: 0, docDiscountSen: 0, finalSen: 0, totalDiscountSen: 0, overriddenLines: 0 },
+  },
+  editable: status === 'DRAFT',
+});
+
+const wrap = (ui: ReactNode) => render(
+  <QueryClientProvider client={new QueryClient()}><MemoryRouter><PromptProvider>{ui}</PromptProvider></MemoryRouter></QueryClientProvider>,
+);
+
+const actions = (view: QuotationView) => wrap(
+  <QuotationActions view={view} canQuote editable={view.editable} sections={[]} header={view.revision.header} instalments={[]} brandId={null} onEdit={vi.fn()} />,
+);
+
+afterEach(() => { cleanup(); h.sent.length = 0; h.rows = []; });
+
+describe('Cancel quotation', () => {
+  it('is offered on a draft and on a sent quotation', () => {
+    actions(viewOf('DRAFT'));
+    expect(screen.getByRole('button', { name: 'Cancel quotation' })).toBeTruthy();
+    cleanup();
+    actions(viewOf('SENT'));
+    expect(screen.getByRole('button', { name: 'Cancel quotation' })).toBeTruthy();
+  });
+
+  it('is never offered on an accepted, converted, rejected or already cancelled quotation', () => {
+    for (const view of [
+      viewOf('ACCEPTED'), viewOf('SENT', { lockedAt: '2026-12-21T00:00:00Z', convertedSoDocNo: 'TC-SO-2612-001' }), viewOf('REJECTED'), viewOf('CANCELLED'),
+    ]) {
+      actions(view);
+      expect(screen.queryByRole('button', { name: 'Cancel quotation' })).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('asks first in plain words, and sends the cancel with the reason typed', async () => {
+    actions(viewOf('SENT'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel quotation' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Cancel quotation QT-2612-005?' });
+    expect(dialog.textContent).toContain('It stays in the list under Cancelled, with its number, and no longer counts in the open value.');
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '  Customer went with another contractor ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel quotation' }));
+    await waitFor(() => expect(h.sent).toHaveLength(1));
+    expect(h.sent[0]).toEqual({
+      path: '/quotations/q-1/status', method: 'POST', body: { status: 'CANCELLED', version: 3, reason: 'Customer went with another contractor' },
+    });
+  });
+
+  it('the reason may be left blank; Go back sends nothing', async () => {
+    actions(viewOf('DRAFT'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel quotation' }));
+    let dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Go back' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(h.sent).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel quotation' }));
+    dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel quotation' }));
+    await waitFor(() => expect(h.sent).toHaveLength(1));
+    expect(h.sent[0]?.body).toEqual({ status: 'CANCELLED', version: 3, reason: null });
+  });
+
+  it('a cancelled quotation offers no new revision and says why it cannot change', () => {
+    actions(viewOf('CANCELLED'));
+    expect(screen.queryByRole('button', { name: /New revision/ })).toBeNull();
+    cleanup();
+    wrap(<QuotationNotices view={viewOf('CANCELLED')} editable={false} />);
+    expect(screen.getByText(CANCELLED_NOTICE)).toBeTruthy();
+    expect(screen.queryByText(/start a new revision/)).toBeNull();
+  });
+});
+
+describe('the quotation list', () => {
+  const row = (id: string, status: QuotationStatus, totalSen: number): QuotationListRow => ({
+    ...viewOf(status).quotation, id, quoteNo: id, docNo: id, customerName: 'Mr Tan', building: 'Ava', unitNo: 'A-1', docDate: '2026-12-20',
+    printFormat: 'AMOUNT', totalSen, projectCode: null, brandName: null,
+  });
+
+  it('finds a cancelled quotation under Cancelled and leaves it out of the open value', () => {
+    h.rows = [row('QT-1', 'DRAFT', 10_000), row('QT-2', 'SENT', 20_000), row('QT-3', 'CANCELLED', 40_000)];
+    wrap(<QuotationsList />);
+    const open = screen.getByText('Open Value').closest('div')?.parentElement;
+    expect(open?.textContent).toContain('300.00');
+    expect(open?.textContent).not.toContain('700.00');
+    const pill = screen.getByRole('button', { name: /Cancelled/ });
+    expect(pill.textContent).toContain('1');
+    fireEvent.click(pill);
+    expect(screen.queryByText('QT-1')).toBeNull();
+    expect(screen.getAllByText('QT-3').length).toBeGreaterThan(0);
+  });
+});
