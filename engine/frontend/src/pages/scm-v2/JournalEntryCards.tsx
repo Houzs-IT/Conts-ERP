@@ -282,7 +282,7 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
                 value={l.credit} onChange={(e) => setLine(i, { credit: e.target.value, debit: e.target.value ? '' : l.debit })} />,
               note: <input style={{ ...fieldStyle, width: '100%' }} placeholder="Line note" aria-label={`Line ${i + 1} note`}
                 value={l.notes} onChange={(e) => setLine(i, { notes: e.target.value })} />,
-              department: <SubDepartmentSelect style={{ ...fieldStyle, width: '100%', ...(l.accountCode && !l.department ? { borderColor: 'var(--c-festive-b, #B8331F)' } : {}) }} label={`Line ${i + 1} department`} blank="Department…"
+              department: <SubDepartmentSelect style={{ ...fieldStyle, width: '100%', ...(l.accountCode && !l.department ? { borderColor: 'var(--c-festive-b)' } : {}) }} label={`Line ${i + 1} department`} blank="Department…"
                 value={{ department: l.department, subDepartmentId: l.subDepartmentId ?? null }} onChange={(v) => setLine(i, { ...v, unitId: v.department === 'rental' ? l.unitId ?? null : null })} />,
               project: <ProjectPicker value={l.projectId ?? null} onChange={(id) => setLine(i, { projectId: id })} placeholder="No project" ariaLabel={`Line ${i + 1} project`} inputClass="" />,
               /* A unit only on a Rental line. */
@@ -322,7 +322,7 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
         <SaveBlockedIndicator problems={problems} onOpen={() => setShowWhy((v) => !v)} />
       </div>
       {showWhy && problems.length > 0 && (
-        <ul role="alert" style={{ margin: 0, paddingLeft: 18, fontSize: 'var(--fs-13)', lineHeight: 1.5, color: 'var(--c-festive-b, #B8331F)' }}>
+        <ul role="alert" style={{ margin: 0, paddingLeft: 18, fontSize: 'var(--fs-13)', lineHeight: 1.5, color: 'var(--c-festive-b)' }}>
           {problems.map((p) => <li key={p.code}>{p.message}</li>)}
         </ul>
       )}
