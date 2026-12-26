@@ -52,6 +52,10 @@ export function useAddPhotos(orderId: string) {
   );
 }
 
+/** Complete's toast. A clock still running is stopped by Complete, and the toast says so (experience walk W4-10). */
+export const completedWords = (poNumber: string, stoppedClocks: number): string =>
+  `${poNumber} complete. GR and DO are ready.${stoppedClocks > 0 ? ` ${stoppedClocks} clock${stoppedClocks === 1 ? '' : 's'} stopped.` : ''}`;
+
 /** Start and Complete, with their one reminder. The screen supplies the buttons; both behave alike on desktop and phone. */
 export function useProductionPress(order: { id: string; po_number: string; title: string }, refetch: () => void) {
   const materials = useProductionMaterials(order.id);
@@ -80,8 +84,8 @@ export function useProductionPress(order: { id: string; po_number: string; title
   };
   const complete = async () => {
     try {
-      await completeProductionOrder(order.id, setCompleting);
-      toast.success(`${order.po_number} complete. GR and DO are ready.`);
+      const { stoppedClocks } = await completeProductionOrder(order.id, setCompleting);
+      toast.success(completedWords(order.po_number, stoppedClocks));
     } catch (e) {
       notify({ title: "Complete stopped", body: `${message(e)} What was already raised stays; Retry carries on from there.`, tone: "error" });
     } finally {

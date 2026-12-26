@@ -708,6 +708,9 @@ const materialKeys = (id: string) => [['production-order-materials', id], ['prod
 const refreshOrder = (qc: ReturnType<typeof useQueryClient>, id: string) => {
   for (const k of materialKeys(id)) void qc.invalidateQueries({ queryKey: k });
   void qc.invalidateQueries({ queryKey: ['production-order-detail', id] });
+  /* Complete, hold and undoing Start stop whoever is on the clock: the worker hours are read again, or they kept
+     showing "Running" (experience walk W4-10). */
+  void qc.invalidateQueries({ queryKey: ['production-order-hours', id] });
   void qc.invalidateQueries({ queryKey: ['production-orders'] });
   void qc.invalidateQueries({ queryKey: ['production-orders-paged'] });
   // Start and Return stock move stock and the order's SO lines; on-hand screens read ['inventory'].
@@ -770,12 +773,16 @@ export function useSetProductionTime(id: string) {
     onSuccess: () => refreshOrder(qc, id),
   });
 }
-/** Complete is three requests, each small enough for the free Workers plan and each safe to repeat. */
-export async function completeProductionOrder(id: string, onStep?: (label: string) => void): Promise<void> {
+/** Complete is three requests, each small enough for the free Workers plan and each safe to repeat. Answers how many
+    clocks its steps stopped (an older server does not say: 0). */
+export async function completeProductionOrder(id: string, onStep?: (label: string) => void): Promise<{ stoppedClocks: number }> {
+  let stoppedClocks = 0;
   for (const [step, label] of [['grn', 'Receiving…'], ['do', 'Raising delivery…'], ['deliver', 'Delivering…']] as const) {
     onStep?.(label);
-    await authedFetch(`/production-orders/${id}/complete`, { method: 'POST', body: JSON.stringify({ step }) });
+    const r = await authedFetch<{ stoppedClocks?: number } | null>(`/production-orders/${id}/complete`, { method: 'POST', body: JSON.stringify({ step }) });
+    stoppedClocks += Number(r?.stoppedClocks) || 0;
   }
+  return { stoppedClocks };
 }
 
 export function useProductionMaterials(id: string) {
@@ -925,7 +932,9 @@ export function useProductionHoursAction(id: string) {
         case 'delete': return authedFetch<{ ok: true }>(`/production-orders/${id}/hours/${a.entryId}`, { method: 'DELETE' });
       }
     },
-    onSuccess: () => {
+    /* Settled, not only success: a refusal ("That person is not on the clock on this order") means the screen is out
+       of date, so it is read again too (experience walk W4-10). */
+    onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['production-order-hours', id] });
       void qc.invalidateQueries({ queryKey: ['production-orders'] });
       void qc.invalidateQueries({ queryKey: ['production-orders-paged'] });

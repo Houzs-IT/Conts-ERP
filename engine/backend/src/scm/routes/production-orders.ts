@@ -1845,9 +1845,10 @@ productionOrders.post('/:id/complete', async (c) => {
   }).eq('id', o.id);
   if (problem) return c.json({ error: 'step_failed', step, message: problem }, 409);
   /* The work is done: whoever is still on the clock is stopped now, and again after each later step (Start time is
-     refused once completion has begun, production-hours.ts; this catches a timer that slipped in between). */
-  await stopRunningTimers(sb, o.id, actorName(c));
-  return c.json({ ok: true, step });
+     refused once completion has begun, production-hours.ts; this catches a timer that slipped in between). The count
+     goes back so the screen can say it (experience walk W4-10). */
+  const stoppedClocks = await stopRunningTimers(sb, o.id, actorName(c));
+  return c.json({ ok: true, step, stoppedClocks });
 });
 
 
