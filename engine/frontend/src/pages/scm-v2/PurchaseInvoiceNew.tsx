@@ -63,6 +63,8 @@ import { useDebouncedValue } from '../../vendor/scm/lib/hooks';
 import { sortByText, sortByNumeric } from '../../vendor/scm/lib/sort-options';
 import { MoneyInput } from '../../vendor/scm/components/MoneyInput';
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
+import { SaveBlockedIndicator } from '../../vendor/scm/components/SaveBlockedIndicator';
+import { billQtyProblem } from '../../lib/typedQty';
 import { ActionResultDialog } from '../../vendor/scm/components/ActionResultDialog';
 import styles from './SalesOrderDetail.module.css';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
@@ -78,6 +80,8 @@ import { useAccounts, postableAccounts } from '../../vendor/scm/lib/accounting-q
 import { AccountSelect } from '../../vendor/scm/components/AccountSelect';
 
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
+const RED = 'var(--c-festive-b, #B8331F)';
+const redIf = (problem: string | null): React.CSSProperties => (problem ? { borderColor: RED, color: RED } : {});
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
 
 const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => {
@@ -137,6 +141,8 @@ type DraftLine = {
   /* The PO line's price, shown beside Unit Price for reference (owner
      2026-09-14). Display only: the server stamps its own copy at insert. */
   poUnitPriceSen?: number | null;
+  /* What the goods-receipt line still has to bill, when the line came from one: more than this is refused. */
+  remaining?: number | null;
 };
 
 export const PurchaseInvoiceNew = () => {
@@ -265,6 +271,7 @@ export const PurchaseInvoiceNew = () => {
            the PO price when the order named one, else the receipt's. */
         unitPriceSen: defaultPiUnitPriceSen(it.po_unit_price_sen ?? null, it.unit_price_sen ?? 0),
         poUnitPriceSen: it.po_unit_price_sen ?? null,
+        remaining:      it._remaining,
         notes:          '',
         sourcePo:       { source_po_id: it.source_po_id ?? null, source_po_number: it.source_po_number ?? null },
       }));
@@ -574,6 +581,14 @@ export const PurchaseInvoiceNew = () => {
     }]);
 
   const canSave = !!supplierId && lines.length > 0 && lines.every((l) => l.qty > 0);
+  /* A typed quantity stands (owner, 26 Dec 2026): not whole, or over what the receipt line has left to bill, it stays
+     red and the invoice waits (experience walk W3-23: 5.5 silently became 5). */
+  const qtyProblems = lines.flatMap((l, idx) => {
+    if (!l.itemCode.trim() && !l.accountCode) return [];
+    const problem = billQtyProblem(l.qty, l.remaining ?? null);
+    return problem ? [{ code: 'qty', line: String(idx + 1), message: `Line ${idx + 1}${l.itemCode ? ` (${l.itemCode})` : ''}: ${problem}` }] : [];
+  });
+  const showQtyProblems = () => setDialog({ title: 'Fix the red quantities', body: qtyProblems.map((p) => p.message).join('\n') });
 
   /* asDraft = "Save as Draft": create the PI as DRAFT (no AP/GL post, no GRN
      consume) so the operator can review/correct first, then Confirm on the detail
@@ -593,6 +608,7 @@ export const PurchaseInvoiceNew = () => {
       return;
     }
     if (!canSave) { setDialog({ title: 'Check the quantities', body: 'Each line needs qty > 0.' }); return; }
+    if (qtyProblems.length > 0) { showQtyProblems(); return; }
     try {
       const payload = {
         // Manual: no GRN / PO behind it. GRN-sourced: carry both FKs through.
@@ -697,11 +713,12 @@ export const PurchaseInvoiceNew = () => {
             </Button>
             {/* Save as Draft — creates the PI as DRAFT (no AP post / GRN consume);
                 Confirm later on the detail page. Mirrors the SO Draft flow. */}
-            <Button variant="ghost" size="md" onClick={() => onSave(true)} disabled={saving}>
+            <SaveBlockedIndicator problems={qtyProblems} onOpen={showQtyProblems} />
+            <Button variant="ghost" size="md" onClick={() => onSave(true)} disabled={saving || qtyProblems.length > 0}>
               <Save {...ICON} />
               {saving ? 'Saving…' : 'Save as Draft'}
             </Button>
-            <Button variant="primary" size="md" onClick={() => onSave(false)} disabled={saving}>
+            <Button variant="primary" size="md" onClick={() => onSave(false)} disabled={saving || qtyProblems.length > 0}>
               <Save {...ICON} />
               {saving ? 'Saving…' : 'Create Purchase Invoice'}
             </Button>
@@ -945,6 +962,7 @@ export const PurchaseInvoiceNew = () => {
                 return variants;
               })() });
             const isManualLine = l.grnItemId === null;
+            const qtyProblem = l.itemCode.trim() || l.accountCode ? billQtyProblem(l.qty, l.remaining ?? null) : null;
             const compact = isManualLine && !l.useItem && !l.itemCode.trim();
             const linkBtn: React.CSSProperties = { alignSelf: 'flex-start', background: 'none', border: 'none', padding: 0, cursor: 'pointer',
               color: 'var(--c-accent, #8a6d3b)', fontSize: 'var(--fs-12)', fontWeight: 600 };
@@ -965,9 +983,10 @@ export const PurchaseInvoiceNew = () => {
                       </label>
                       <label className={styles.field}>
                         <span className={styles.fieldLabel}>Qty</span>
-                        <NumberInput value={l.qty} sign="unsigned" decimal={false}
-                          onValueChange={(n) => setLine(l.rid, { qty: Math.max(0, n ?? 0) })}
-                          className={styles.fieldInput} style={{ textAlign: 'right' }} />
+                        <NumberInput value={l.qty} sign="unsigned" decimal aria-label={`Line ${idx + 1} qty`}
+                          onValueChange={(n) => setLine(l.rid, { qty: n ?? 0 })}
+                          className={styles.fieldInput} style={{ textAlign: 'right', ...redIf(qtyProblem) }} />
+                        {qtyProblem && <span role="alert" style={{ fontSize: 'var(--fs-12)', color: RED }}>{qtyProblem}</span>}
                       </label>
                       <label className={styles.field}>
                         <span className={styles.fieldLabel}>Unit Price ({currency})</span>
@@ -1140,9 +1159,10 @@ export const PurchaseInvoiceNew = () => {
                 <div className={styles.formGrid4} style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))' }}>
                   <label className={styles.field}>
                     <span className={styles.fieldLabel}>Qty</span>
-                    <NumberInput value={l.qty} sign="unsigned" decimal={false}
-                      onValueChange={(n) => setLine(l.rid, { qty: Math.max(0, n ?? 0) })}
-                      className={styles.fieldInput} style={{ textAlign: 'right' }} />
+                    <NumberInput value={l.qty} sign="unsigned" decimal aria-label={`Line ${idx + 1} qty`}
+                      onValueChange={(n) => setLine(l.rid, { qty: n ?? 0 })}
+                      className={styles.fieldInput} style={{ textAlign: 'right', ...redIf(qtyProblem) }} />
+                    {qtyProblem && <span role="alert" style={{ fontSize: 'var(--fs-12)', color: RED }}>{qtyProblem}</span>}
                   </label>
                   <label className={styles.field}>
                     <span className={styles.fieldLabel}>Unit Price ({currency})</span>
