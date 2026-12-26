@@ -321,7 +321,7 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
               <Button variant="secondary" onClick={() => void toggleActive()} disabled={save.isPending}>
                 {row.status === 'ACTIVE' ? 'Make inactive' : 'Make active'}
               </Button>
-              <Button variant="secondary" onClick={() => setIsHistoryOpen(true)}><History size={14} strokeWidth={1.75} /> Status history</Button>
+              <Button variant="secondary" onClick={() => setIsHistoryOpen(true)}><History size={14} strokeWidth={1.75} /> Active / inactive history</Button>
             </div>
           </section>
         </div>
@@ -336,6 +336,7 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
             entityType="MFG_PRODUCT"
             entityId={row.id}
             recordLabel={row.code}
+            title="Active / inactive history"
             entityName="SKU"
             labels={SKU_AUDIT_LABELS}
             statusDocType="sku"

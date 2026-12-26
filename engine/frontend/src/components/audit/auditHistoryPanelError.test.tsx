@@ -107,7 +107,7 @@ describe('a refused history is not an empty history', () => {
     };
     panel({ entries: [entry] });
     expect(screen.queryByText(/No history yet/i)).toBeNull();
-    expect(screen.getByText(/Created/)).toBeTruthy();
+    expect(screen.getByText(/Created/i)).toBeTruthy();
   });
 });
 

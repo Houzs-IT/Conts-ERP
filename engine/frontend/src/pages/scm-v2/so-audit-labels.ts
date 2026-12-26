@@ -5,17 +5,22 @@
 
 import type { AuditLabelDictionary } from '../../components/audit/audit-labels';
 
+/* Each action reads as the rest of a sentence after the person's name (components/audit/audit-labels.ts). */
 const ACTIONS: Record<string, string> = {
-  CREATE:         'Created order',
-  UPDATE_DETAILS: 'Updated details',
-  UPDATE_STATUS:  'Status changed',
-  ADD_LINE:       'Added line',
-  UPDATE_LINE:    'Updated line',
-  DELETE_LINE:    'Removed line',
-  ADD_PAYMENT:    'Added payment',
-  UPDATE_PAYMENT: 'Edited payment',
-  DELETE_PAYMENT: 'Removed payment',
-  turned_into_contract: 'Turned into a renovation contract',
+  CREATE:         'created this order',
+  UPDATE_DETAILS: 'changed the details',
+  UPDATE_STATUS:  'changed the status',
+  ADD_LINE:       'added a line',
+  UPDATE_LINE:    'changed a line',
+  DELETE_LINE:    'removed a line',
+  ADD_PAYMENT:    'added a payment',
+  UPDATE_PAYMENT: 'changed a payment',
+  DELETE_PAYMENT: 'removed a payment',
+  turned_into_contract: 'turned it into a renovation contract',
+  VO_CREATE:      'made a VO',
+  VO_STATUS:      "changed a VO's status",
+  VO_APPLY:       'applied a VO to this order',
+  CREDIT_CONTRACT: 'credited part of the contract',
 };
 
 const FIELDS: Record<string, string> = {

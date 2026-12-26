@@ -203,11 +203,11 @@ describe("SO V2 History related documents", () => {
 
     const dialog = screen.getByRole("dialog", { name: /sales order history/i });
     expect(dialog.textContent).toMatch(/\(2\)/);
-    const created = screen.getByText("Created purchase order");
+    const created = screen.getByText("created this purchase order");
     const link = screen.getByRole("link", { name: "HC-PO-2608-012" });
     expect(link.getAttribute("href")).toBe("/scm/purchase-orders/po-uuid-1");
     /* Newest first: the PO (10:30) sits above the SO status change (09:53). */
-    const status = screen.getAllByText("Status changed").find((el) => dialog.contains(el))!;
+    const status = screen.getAllByText("changed the status").find((el) => dialog.contains(el))!;
     expect(created.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
@@ -221,7 +221,7 @@ describe("SO V2 Recent activity", () => {
        formatting of it could ever produce h:mm. The hour is `numeric` and the
        suite's timezone is not pinned, so match 1-or-2 digits rather than
        asserting a wall-clock hour this test does not control. */
-    expect(screen.getByText(/Status changed/)).toBeTruthy();
+    expect(screen.getByText(/Changed the status/)).toBeTruthy();
     expect(screen.getAllByText(/\d{1,2}:\d{2}/).length).toBeGreaterThan(0);
   });
 

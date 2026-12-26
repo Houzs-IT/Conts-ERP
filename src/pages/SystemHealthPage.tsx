@@ -11,6 +11,9 @@ import { cx } from '../lib/design-tokens';
 import { BUILD_ID } from '../lib/buildId';
 import { StatRow, StatTile, Segmented } from '../components/Metric';
 import { SLOW_MS, VERY_SLOW_MS, fmtMs, healthBand, needsAttention, notSetUp, notSetUpLine } from '../lib/healthBand';
+import { ACTION } from '../components/RecordHistory';
+import { feedPhrase } from '../lib/auditFeedWords';
+import { ROLE_LABEL } from '../lib/vocabulary';
 
 // System Health, laid out like the Hookka /admin/health page so the two can be moved between systems:
 // a status banner, a grid of stat cards fed by one live payload, then the audit feed with its range and
@@ -28,12 +31,20 @@ interface LivePayload {
 }
 type Detail = Record<string, unknown> | null;
 interface AuditRow { id: number; created_at: string; actor_label: string; action: string; entity_type: string; entity_id: string; before: Detail; after: Detail }
-interface AuditFeed { total: number; data: AuditRow[]; summary: { byAction: { action: string; n: number }[]; byResource: { resource: string; n: number }[] } }
+interface AuditFeed { total: number; data: AuditRow[]; names?: Record<string, string>; summary: { byAction: { action: string; n: number }[]; byResource: { resource: string; n: number }[] } }
 
 type Range = '24h' | '7d' | '30d' | '90d';
 const RANGES: Range[] = ['24h', '7d', '30d', '90d'];
 const REFRESH_MS = 60_000;
 const words = (s: string) => s.replace(/[._]/g, ' ');
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const known = (action: string): string | undefined => ACTION[action];
+
+/** A feed row's record by the name people know it by, never by its id (W8-29). */
+const nameOf = (r: AuditRow, names: Record<string, string>): string | null =>
+  names[`${r.entity_type}:${r.entity_id}`] ?? (r.entity_type === 'role_access' ? ROLE_LABEL[r.entity_id] ?? null : null);
+/** The rest of the row's sentence after the person: "invited W8 Walk Test". */
+const said = (r: AuditRow, names: Record<string, string>) => feedPhrase(r.action, nameOf(r, names), known);
 
 type CardTone = 'neutral' | 'warning' | 'critical';
 const INK: Record<CardTone, string> = { neutral: 'var(--color-ink)', warning: 'var(--color-warning-fg)', critical: 'var(--color-critical-fg)' };
@@ -134,6 +145,8 @@ export default function SystemHealthPage() {
   }, [d, live.error]);
 
   const rows = feed.data?.data ?? [];
+  const names = useMemo(() => feed.data?.names ?? {}, [feed.data]);
+  const columns = useMemo(() => auditColumns(names), [names]);
   const open = rows.find(r => r.id === openRow) ?? null;
   // The same checks the band names (src/lib/healthBand.ts); integrations never set up have their own neutral line.
   const attention = d ? needsAttention(d.checks) : [];
@@ -204,11 +217,11 @@ export default function SystemHealthPage() {
         </>
       )}
 
-      <DataTable<AuditRow> id="health.audit" urlPrefix="audit." columns={AUDIT_COLUMNS}
+      <DataTable<AuditRow> id="health.audit" urlPrefix="audit." columns={columns}
         rows={feed.data ? rows : null} rowKey={r => String(r.id)} loading={feed.loading} error={feed.error} onRetry={reloadFeed}
         onRowClick={r => setOpenRow(openRow === r.id ? null : r.id)} rowTone={r => (r.id === openRow ? 'gold' : null)}
         noun={['event', 'events']} exportName={`audit-${range}${sensitiveOnly ? '-sensitive' : ''}`} selectionKey={`${range}|${sensitiveOnly}`}
-        renderCard={r => <AuditCard r={r} />}
+        renderCard={r => <AuditCard r={r} names={names} />}
         filtered={sensitiveOnly} onClearFilters={() => { setSensitiveOnly(false); setLimit(100); }}
         empty={{ title: `No events in the last ${range}.`, icon: 'ClipboardCheck' }}
         header={
@@ -227,7 +240,7 @@ export default function SystemHealthPage() {
             </div>
             {(feed.data?.summary.byAction.length ?? 0) > 0 && (
               <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(280px,1fr))]">
-                <Breakdown title="By action" items={feed.data!.summary.byAction.map(a => ({ label: words(a.action), count: a.n }))} />
+                <Breakdown title="By action" items={feed.data!.summary.byAction.map(a => ({ label: capital(feedPhrase(a.action, null, known)), count: a.n }))} />
                 <Breakdown title="By resource" items={feed.data!.summary.byResource.map(a => ({ label: words(a.resource), count: a.n }))} />
               </div>
             )}
@@ -237,7 +250,7 @@ export default function SystemHealthPage() {
           <div className="px-[22px] max-md:px-4 py-3 bg-page [border-bottom:1px_solid_var(--color-line-soft)]">
             <div className="flex items-center justify-between gap-3">
               <span className="text-meta text-muted-ink">
-                <span className="font-semibold text-ink">{open.actor_label} · {words(open.action)}</span> · {dateTime(open.created_at)} · record {/^[0-9a-f-]{20,}$/i.test(String(open.entity_id)) ? String(open.entity_id).slice(0, 6).toUpperCase() : String(open.entity_id).replace(/_/g, ' ').replace(/:/g, ' · ')}
+                <span className="font-semibold text-ink">{open.actor_label || 'System'} {said(open, names)}</span> · {dateTime(open.created_at)}
               </span>
               <Button size="sm" variant="tertiary" icon={<Icon name="X" size="sm" />} onClick={() => setOpenRow(null)}>Close</Button>
             </div>
@@ -263,19 +276,19 @@ const PROBLEM_COLUMNS: Column<Problem>[] = [
     render: p => <span className="block text-muted-ink whitespace-normal [overflow-wrap:anywhere]">{p.error ?? '—'}</span> },
 ];
 
-const AUDIT_COLUMNS: Column<AuditRow>[] = [
+const auditColumns = (names: Record<string, string>): Column<AuditRow>[] => [
   { key: 'when', label: 'When', type: 'datetime', value: r => r.created_at, width: 150,
     render: r => <span className="whitespace-nowrap" title={dateTime(r.created_at)}>{relative(r.created_at)}</span> },
   { key: 'who', label: 'Who', type: 'person', value: r => r.actor_label, width: 170 },
-  { key: 'action', label: 'Action', value: r => words(r.action), width: 200 },
+  { key: 'action', label: 'Action', value: r => said(r, names), width: 200 },
   { key: 'resource', label: 'Resource', value: r => words(r.entity_type), width: 150,
     render: r => <span className="text-muted-ink">{words(r.entity_type)}</span> },
-  { key: 'record', label: 'Record', type: 'ref', value: r => String(r.entity_id), hidden: true, width: 150 },
+  { key: 'record', label: 'Record', value: r => nameOf(r, names) ?? '—', hidden: true, width: 150 },
 ];
 
 /** Phone audit row: who did what to which record, and when. Danger actions (delete, fail, payout, password) in red. */
 const RISKY = /delete|remove|fail|payout|password|role|disable/i;
-function AuditCard({ r }: { r: AuditRow }) {
+function AuditCard({ r, names }: { r: AuditRow; names: Record<string, string> }) {
   const who = r.actor_label || 'System';
   const ini = who.split(/\s+/).map(p => p[0]).join('').slice(0, 2).toUpperCase();
   const risky = RISKY.test(r.action);
@@ -283,8 +296,8 @@ function AuditCard({ r }: { r: AuditRow }) {
     <span className="flex items-start gap-3">
       <span className={cx('w-9 h-9 flex-none rounded-full grid place-items-center text-meta font-semibold', who === 'System' ? 'bg-muted text-muted-ink' : 'bg-black text-gold')}>{ini || 'S'}</span>
       <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-        <span className="text-copy"><b className="font-semibold">{who}</b> <span className={risky ? 'text-danger' : 'text-ink'}>{words(r.action).toLowerCase()}</span></span>
-        <span className="text-meta text-muted-ink truncate">{words(r.entity_type)}{r.entity_id ? ` · ${String(r.entity_id).slice(0, 12)}` : ''}</span>
+        <span className="text-copy"><b className="font-semibold">{who}</b> <span className={risky ? 'text-danger' : 'text-ink'}>{said(r, names)}</span></span>
+        <span className="text-meta text-muted-ink truncate">{words(r.entity_type)}</span>
       </span>
       <span className="flex-none text-meta text-muted-ink whitespace-nowrap" title={dateTime(r.created_at)}>{relative(r.created_at)}</span>
     </span>

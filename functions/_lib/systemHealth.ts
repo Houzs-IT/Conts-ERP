@@ -5,6 +5,7 @@ import { overdueCleans } from './cleanOverdue';
 import { hostplatformConfigured, hostplatformProperties } from './hostplatform';
 import { accountCounts } from '../../src/lib/accountState';
 import { hasColumn } from './auth';
+import { NOT_A_TWIN } from './auditFeed';
 
 /** Audit actions worth a second look: accounts and passwords, settings, money leaving, and anything deleted
  *  or cleared. A SQL condition on audit_log.action, shared by the health counts and the audit feed. */
@@ -134,11 +135,12 @@ export async function measureHealth(env: Env, origin: string) {
     const people = await all<{ role: string; is_active: number; must_change_password: number; last_login_at: string | null; is_locked: boolean }>(env, `
       SELECT role, is_active, must_change_password, last_login_at, COALESCE(locked_until::timestamptz > now(), false) AS is_locked FROM users`).catch(() => null);
     const u = people ? accountCounts(people.map(p => ({ role: p.role, isActive: !!p.is_active, isLocked: !!p.is_locked, mustChangePassword: !!p.must_change_password, lastLoginAt: p.last_login_at }))) : null;
+    // Counted as the History feed lists them (audit-feed.ts), so the tile and the feed give the same number.
     const a = await one<{ d1: number; d7: number; s1: number; last: string | null }>(env, `
-      SELECT count(*) FILTER (WHERE occurred_at >= ?)::int AS d1, count(*)::int AS d7,
-             count(*) FILTER (WHERE occurred_at >= ? AND ${SENSITIVE_SQL})::int AS s1,
+      SELECT count(*) FILTER (WHERE a.occurred_at >= ?)::int AS d1, count(*)::int AS d7,
+             count(*) FILTER (WHERE a.occurred_at >= ? AND ${SENSITIVE_SQL})::int AS s1,
              (SELECT max(occurred_at) FROM audit_log) AS last
-      FROM audit_log WHERE occurred_at >= ?`, ago(DAY), ago(DAY), ago(7 * DAY)).catch(() => null);
+      FROM audit_log a WHERE a.occurred_at >= ? AND ${NOT_A_TWIN}`, ago(DAY), ago(DAY), ago(7 * DAY)).catch(() => null);
     return {
       users_active: u?.active ?? 0, users_invited: u?.invited ?? 0, users_disabled: u?.switchedOff ?? 0, users_locked: u?.locked ?? 0,
       audit_24h: a?.d1 ?? 0, audit_7d: a?.d7 ?? 0, sensitive_24h: a?.s1 ?? 0, last_event_at: a?.last ?? null,

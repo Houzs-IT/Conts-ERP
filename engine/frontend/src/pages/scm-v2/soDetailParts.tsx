@@ -26,6 +26,7 @@ import { getBrandingCompanyCode } from "../../lib/branding";
 import { customerRefOf } from "../../lib/customer-ref";
 import { cn } from "../../lib/utils";
 import { SO_AUDIT_LABELS } from "./so-audit-labels";
+import { auditActionTitle } from "../../components/audit/audit-labels";
 import { soRowStatus } from "./so-list-status";
 import { simplifiedAmendmentPill } from "../../vendor/scm/lib/status-pill";
 
@@ -786,7 +787,7 @@ export function SoRecentActivityCard({ header, auditEntries, lineCount }: {
             auditEntries.slice(0, 4).map((e, i, shown) => (
               <ActivityRow
                 key={e.id}
-                title={SO_AUDIT_LABELS.actions[e.action] ?? e.action.replace(/_/g, " ")}
+                title={auditActionTitle(e.action, SO_AUDIT_LABELS)}
                 meta={`${fmtDateTime(e.created_at)}${
                   e.actor_name_snapshot ? ` · ${e.actor_name_snapshot}` : ""
                 }`}

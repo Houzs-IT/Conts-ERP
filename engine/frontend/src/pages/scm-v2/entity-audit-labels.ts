@@ -16,13 +16,19 @@ import type { AuditLabelDictionary } from '../../components/audit/audit-labels';
 
 /* ── Payment Voucher — routes/payment-vouchers.ts ─────────────────────────── */
 
+/* Each action reads as the rest of a sentence after the person's name (components/audit/audit-labels.ts). */
 const PV_ACTIONS: Record<string, string> = {
-  CREATE:  'Created voucher',
-  UPDATE:  'Updated details',
-  POST:    'Posted to GL',
-  CANCEL:  'Cancelled voucher',
-  REVERSE: 'Reversed GL entry',
-  DELETE:  'Deleted voucher',
+  CREATE:  'created this voucher',
+  UPDATE:  'changed the details',
+  POST:    'posted this voucher to the books',
+  CANCEL:  'cancelled this voucher',
+  REVERSE: 'reversed its entry in the books',
+  DELETE:  'deleted this voucher',
+  SUBMIT_FOR_APPROVAL: 'sent this voucher for approval',
+  WITHDRAW_FROM_APPROVAL: 'took this voucher back from approval',
+  CHECK:   'checked this voucher',
+  APPROVE: 'approved this voucher',
+  REJECT:  'rejected this voucher',
 };
 
 const PV_FIELDS: Record<string, string> = {
@@ -56,12 +62,12 @@ export const PAYMENT_VOUCHER_AUDIT_LABELS: AuditLabelDictionary = {
    so a receipt's history starts at the moment it was posted. The other verbs are
    labelled anyway so a later write-side addition reads correctly on day one. */
 const GRN_ACTIONS: Record<string, string> = {
-  CREATE:  'Created GRN',
-  UPDATE:  'Updated details',
-  POST:    'Posted receipt',
-  CANCEL:  'Cancelled GRN',
-  REVERSE: 'Reversed receipt',
-  DELETE:  'Deleted GRN',
+  CREATE:  'created this goods receipt',
+  UPDATE:  'changed the details',
+  POST:    'posted this goods receipt',
+  CANCEL:  'cancelled this goods receipt',
+  REVERSE: 'reversed this goods receipt',
+  DELETE:  'deleted this goods receipt',
 };
 
 const GRN_FIELDS: Record<string, string> = {
@@ -78,12 +84,12 @@ export const GRN_AUDIT_LABELS: AuditLabelDictionary = {
 /* ── Stock Take — routes/stock-takes.ts ───────────────────────────────────── */
 
 const STOCK_TAKE_ACTIONS: Record<string, string> = {
-  CREATE:  'Created stock take',
-  UPDATE:  'Updated counts',
-  POST:    'Posted stock take',
-  CANCEL:  'Cancelled stock take',
-  REVERSE: 'Reversed posting',
-  DELETE:  'Deleted stock take',
+  CREATE:  'created this stock take',
+  UPDATE:  'changed the counts',
+  POST:    'confirmed this stock take',
+  CANCEL:  'cancelled this stock take',
+  REVERSE: 'undid its stock changes',
+  DELETE:  'deleted this stock take',
 };
 
 const STOCK_TAKE_FIELDS: Record<string, string> = {
@@ -110,12 +116,12 @@ export const STOCK_TAKE_AUDIT_LABELS: AuditLabelDictionary = {
 /* ── Stock Transfer — routes/stock-transfers.ts ───────────────────────────── */
 
 const STOCK_TRANSFER_ACTIONS: Record<string, string> = {
-  CREATE:  'Created transfer',
-  UPDATE:  'Updated details',
-  POST:    'Posted transfer',
-  CANCEL:  'Cancelled transfer',
-  REVERSE: 'Reversed transfer',
-  DELETE:  'Deleted transfer',
+  CREATE:  'created this transfer',
+  UPDATE:  'changed the details',
+  POST:    'moved the stock',
+  CANCEL:  'cancelled this transfer',
+  REVERSE: 'moved the stock back',
+  DELETE:  'deleted this transfer',
 };
 
 const STOCK_TRANSFER_FIELDS: Record<string, string> = {
@@ -134,8 +140,8 @@ export const STOCK_TRANSFER_AUDIT_LABELS: AuditLabelDictionary = {
 /* ── Stock Adjustment — routes/inventory-adjustments.ts ───────────────────── */
 
 const STOCK_ADJUSTMENT_ACTIONS: Record<string, string> = {
-  CREATE: 'Created adjustment',
-  UPDATE: 'Edited adjustment',
+  CREATE: 'created this adjustment',
+  UPDATE: 'changed this adjustment',
 };
 
 /* The single-line keys (itemCode, qtyDelta ...) are what adjustments recorded
@@ -154,6 +160,6 @@ export const STOCK_ADJUSTMENT_AUDIT_LABELS: AuditLabelDictionary = {
 };
 
 export const SKU_AUDIT_LABELS: AuditLabelDictionary = {
-  actions: { CREATE: 'Created SKU', UPDATE: 'Changed status' },
+  actions: { CREATE: 'created this SKU', UPDATE: 'changed its status' },
   fields: { status: 'Status' },
 };
