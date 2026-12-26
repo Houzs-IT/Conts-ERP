@@ -16,7 +16,7 @@ const AMENDMENT_STATUS: Readonly<Record<string, [string, VoBucket]>> = {
   REJECTED: ["Rejected", "closed"],
 };
 
-export function amendmentStatus(status: string, resolution: string | null): [string, VoBucket] {
+export function amendmentStatus(status: string | null | undefined, resolution: string | null): [string, VoBucket] {
   const s = String(status ?? "").toUpperCase();
   if (s === "REJECTED" && /withdr/i.test(String(resolution ?? ""))) return ["Withdrawn", "closed"];
   return AMENDMENT_STATUS[s] ?? [s ? s.charAt(0) + s.slice(1).toLowerCase() : "Requested", "pending"];
@@ -29,7 +29,7 @@ const RENO_STATUS: Readonly<Record<string, [string, VoBucket]>> = {
   CANCELLED: ["Cancelled", "closed"],
 };
 
-export function renoVoStatus(status: string): [string, VoBucket] {
+export function renoVoStatus(status: string | null | undefined): [string, VoBucket] {
   return RENO_STATUS[String(status ?? "").toUpperCase()] ?? ["Draft", "pending"];
 }
 
