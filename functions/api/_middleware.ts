@@ -36,6 +36,8 @@ const OWNER_ALLOWED: [string, RegExp][] = [
   // Their own notices (a repair quote waiting for their approval); the handlers only ever read the signed-in person's rows.
   ['GET', /^\/api\/notifications(\/count)?$/],
   ['PATCH', /^\/api\/notifications$/],
+  // A fault seen on their own screen (src/lib/errorReporter.ts).
+  ['POST', /^\/api\/client-errors$/],
   // A file staff marked visible to the owner (their contract); the handler checks it is theirs.
   ['GET', /^\/api\/documents\/[^/]+\/download$/],
 ];
@@ -50,13 +52,13 @@ const OWNER_ALLOWED: [string, RegExp][] = [
  *  request below runs through runDemo(), which reads real plus demo rows and writes only into the demo store. Written
  *  here, never chosen by a screen:
  *  DEMO_LIVE     always real, read and written live even with Demo mode on: sign-in and their own account, the owner
- *                portal API, the Demo switch and Clear demo, their own table layouts, and the exports that leave the
+ *                portal API, fault reports, the Demo switch and Clear demo, their own table layouts, and the exports that leave the
  *                system.
  *  DEMO_REFUSED  real-only actions, refused while Demo mode is on and read live: finalising and sending owner
  *                statements, payouts, accounting and the supply chain (the engine), channel and HostPlatform
  *                connections and imports, receipts and claims (the engine), IT support and meeting rooms (the IT Hub), system health,
  *                and user accounts and permissions. */
-const DEMO_LIVE = /^\/api\/(auth|account|owner|table-layouts|ai-connector)(\/|$)|^\/api\/demo$|^\/api\/(reservations|units|payouts|operations\/service-prices)\/export$/;
+const DEMO_LIVE = /^\/api\/(auth|account|owner|table-layouts|ai-connector|client-errors)(\/|$)|^\/api\/demo$|^\/api\/(reservations|units|payouts|operations\/service-prices)\/export$/;
 const DEMO_REFUSED = /^\/api\/(statements\/(finalise|send|unlock-final|owner-ledger)|payouts|integrations|import|claims|supply-chain|it-support|meetings|public\/meetings|system|users|accounting|units\/[^/]+\/channex-setup)(\/|$)/;
 
 /** Renovation staff (migration 0316): their own sign-in, account and notices, and their own clock, leave, pay and receipts. */
@@ -68,6 +70,8 @@ const RENOVATION_ALLOWED: [string, RegExp][] = [
   ['POST', /^\/api\/account\/[a-z0-9/-]+$/],
   ['GET', /^\/api\/notifications(\/count)?$/],
   ['PATCH', /^\/api\/notifications$/],
+  // A fault seen on their own screen (src/lib/errorReporter.ts).
+  ['POST', /^\/api\/client-errors$/],
   // Their own clock-in and clock-out (HR phase 2); the handler finds their employee record from the login.
   ['GET', /^\/api\/field\/clock$/],
   ['POST', /^\/api\/field\/clock$/],

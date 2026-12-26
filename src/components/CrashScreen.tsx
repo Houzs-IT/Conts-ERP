@@ -16,7 +16,11 @@ export class CrashScreen extends Component<Props, State> {
 
   static getDerivedStateFromError(error: unknown): State { return { error }; }
 
-  componentDidCatch(error: unknown) { console.error(error); }
+  componentDidCatch(error: unknown) {
+    console.error(error);
+    // A stale build is not a fault: it is what a tab left open over a deploy does.
+    if (!isStaleBuildError(error)) import('../lib/errorReporter').then(m => m.report({ kind: 'crash', error })).catch(() => {});
+  }
 
   render() {
     if (!this.state.error) return this.props.children;

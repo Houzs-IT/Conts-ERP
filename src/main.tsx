@@ -14,6 +14,8 @@ import { indexedDbBackend, setSnapshotBackend } from './lib/snapshots';
 import { installActionGuard } from './lib/snapshotView';
 import { signInToEngineAtLoad } from './lib/engineSignIn';
 
+// Faults on this screen reach IT (lib/errorReporter.ts), loaded beside the app to keep the first download small.
+import('./lib/errorReporter').then(m => m.installErrorReporting()).catch(() => {});
 signInToEngineAtLoad(window.location.pathname);
 initTheme();
 installNumberWheelGuard();

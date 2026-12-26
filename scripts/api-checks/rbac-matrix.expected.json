@@ -394,6 +394,7 @@
  "POST /api/blocks": "AAAFFFFU",
  "POST /api/categories": "AFFFFFFU",
  "POST /api/claims/[[path]]": "AAAAFFFU",
+ "POST /api/client-errors": "AAAAAAAU",
  "POST /api/connect/verify-login": "UUUUUUUU",
  "POST /api/contract-types": "AAFFFFFU",
  "POST /api/contract-types/order": "AAFFFFFU",
