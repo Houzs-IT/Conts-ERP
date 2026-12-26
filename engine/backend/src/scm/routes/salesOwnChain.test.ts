@@ -1,6 +1,9 @@
 /* Decision 2, option A (owner, 26 Dec 2026): a salesperson sees their own whole chain. Quotations, VOs (with their
  * amounts, which are selling prices) and the delivery orders of their own orders; a manager sees their reports' as
  * well; nothing of anyone else's, and no cost. Management, finance and the other view-all callers see what they saw.
+ * Two later rulings the same day: a quotation with no salesperson belongs to the person who opened it, not to every
+ * salesperson; and everyone with Sales access sees the selling amounts of the VOs they can see, finance and purchasing
+ * included.
  *
  * Each person reads through the real routes on the fake PostgREST. The people are Conts accounts: Property OS signs
  * them on with no engine manager, so the reporting line (Jin reports to Meng Keat) lives only in Property OS's
@@ -26,7 +29,9 @@ const MICHELL: Person = { id: 13, email: 'michell@conts.test', name: 'Michell', 
 /* Finance as the Permissions chart makes it: Invoices at Full gives "See every salesperson's orders" (scm.so.view_all),
    Project finances below Full gives no finance view of project money. */
 const FINANCE: Person = { id: 14, email: 'finance@conts.test', name: 'Finance', perms: ['scm.access', 'scm.so.view_all', 'scm.renovation.bill'], staffId: uuid(914), posId: 'pos-fin', reportsTo: null, side: 'both' };
-const PEOPLE = [MANAGEMENT, JIN, MENG_KEAT, MICHELL, FINANCE];
+/* Purchasing without "See every salesperson's orders" and without Project finances: sells nothing of their own. */
+const PURCHASING: Person = { id: 15, email: 'purchasing@conts.test', name: 'Purchasing', perms: ['scm.access'], staffId: uuid(915), posId: 'pos-purchasing', reportsTo: null, side: 'both' };
+const PEOPLE = [MANAGEMENT, JIN, MENG_KEAT, MICHELL, FINANCE, PURCHASING];
 
 /* ── Fake D1 (env.DB): the reporting lines and each person's company side ─────────────────────────────────────── */
 function fakeDb() {
@@ -69,10 +74,23 @@ const so = (docNo: string, salesperson: string | null, access: string[]): Row =>
   revision: 1, ref: null, customer_so_no: null, project_id: null,
 });
 
-const Q = { JIN: uuid(1), MICHELL: uuid(2), MK: uuid(3), BY_PROJECT: uuid(4), NOBODY: uuid(5), BECAME_SHARED: uuid(6), REVISED_AWAY: uuid(7) };
-const quote = (id: string, quoteNo: string, more: Partial<Row> = {}): Row => ({
-  id, quote_no: quoteNo, company_id: 1, current_rev: 1, project_id: null, converted_so_doc_no: null, created_at: `2026-12-${quoteNo.slice(-2)}`, ...more,
+const Q = {
+  JIN: uuid(1), MICHELL: uuid(2), MK: uuid(3), BY_PROJECT: uuid(4), OPENED_BY_JIN: uuid(5), BECAME_SHARED: uuid(6), REVISED_AWAY: uuid(7),
+  OPENED_BY_MICHELL: uuid(8), SHARED_NAME: uuid(9), RENAMED: uuid(10), OPENED_AND_CONVERTED: uuid(11),
+};
+/* created_by is the name of the person who opened it, as routes/renovation.ts actorOf stamps it. */
+const quote = (id: string, quoteNo: string, openedBy: string | null, more: Partial<Row> = {}): Row => ({
+  id, quote_no: quoteNo, company_id: 1, current_rev: 1, project_id: null, converted_so_doc_no: null, created_by: openedBy,
+  created_at: `2026-12-${quoteNo.slice(-2)}`, ...more,
 });
+/* Staff rows that are no one's own: two accounts both called Lee, Michell's second staff row (one account, two rows),
+   and an imported salesperson with Jin's name but no account. */
+const MORE_STAFF: Row[] = [
+  { id: uuid(921), user_id: 21, name: 'Lee' },
+  { id: uuid(922), user_id: 22, name: 'Lee' },
+  { id: uuid(931), user_id: MICHELL.id, name: 'Michell' },
+  { id: uuid(941), user_id: null, name: 'Jin' },
+];
 const revision = (quotationId: string, revNo: number, salesperson: string | null): Row => ({
   id: `${quotationId}-r${revNo}`, quotation_id: quotationId, rev_no: revNo, salesperson_id: salesperson, company_id: 1,
 });
@@ -99,7 +117,7 @@ const product = (id: string, code: string, name: string, side: string | null): R
 
 function book(): Record<string, Row[]> {
   return {
-    staff: PEOPLE.map((p) => ({ id: p.staffId, user_id: p.id, name: p.name })),
+    staff: [...PEOPLE.map((p) => ({ id: p.staffId, user_id: p.id, name: p.name })), ...MORE_STAFF],
     mfg_sales_orders: [
       so('SO-JIN', JIN.staffId, [JIN.staffId]),
       so('SO-MK', MENG_KEAT.staffId, [MENG_KEAT.staffId]),
@@ -112,23 +130,38 @@ function book(): Record<string, Row[]> {
       so('SO-NOBODY', null, []),
     ],
     reno_quotations: [
-      quote(Q.JIN, 'QT-2612-001'),
-      quote(Q.MICHELL, 'QT-2612-002'),
-      quote(Q.MK, 'QT-2612-003'),
-      quote(Q.BY_PROJECT, 'QT-2612-004', { project_id: 70 }),
-      quote(Q.NOBODY, 'QT-2612-005'),
-      quote(Q.BECAME_SHARED, 'QT-2612-006', { converted_so_doc_no: 'SO-SHARED' }),
-      quote(Q.REVISED_AWAY, 'QT-2612-007', { current_rev: 2 }),
+      quote(Q.JIN, 'QT-2612-001', 'Jin'),
+      quote(Q.MICHELL, 'QT-2612-002', 'Michell'),
+      quote(Q.MK, 'QT-2612-003', 'Meng Keat'),
+      // Opened by Michell for Jin's project, naming no salesperson: the project's salesperson comes first.
+      quote(Q.BY_PROJECT, 'QT-2612-004', 'Michell', { project_id: 70 }),
+      // No salesperson and no project: the person who opened it.
+      quote(Q.OPENED_BY_JIN, 'QT-2612-005', 'Jin'),
+      quote(Q.BECAME_SHARED, 'QT-2612-006', 'Michell', { converted_so_doc_no: 'SO-SHARED' }),
+      // Opened by Jin, its current revision names Michell: a named salesperson comes before the opener.
+      quote(Q.REVISED_AWAY, 'QT-2612-007', 'Jin', { current_rev: 2 }),
+      // The name as typed differently (spaces, capitals) still finds Michell.
+      quote(Q.OPENED_BY_MICHELL, 'QT-2612-008', '  michell '),
+      // Two accounts carry the name: it names no one.
+      quote(Q.SHARED_NAME, 'QT-2612-009', 'Lee'),
+      // No account carries the name now (renamed since): it names no one.
+      quote(Q.RENAMED, 'QT-2612-010', 'Jin Before Rename'),
+      // Names no one, but became an order sold by no one, which everyone may see.
+      quote(Q.OPENED_AND_CONVERTED, 'QT-2612-011', 'Lee', { converted_so_doc_no: 'SO-NOBODY' }),
     ],
     reno_quotation_revisions: [
       revision(Q.JIN, 1, JIN.staffId),
       revision(Q.MICHELL, 1, MICHELL.staffId),
       revision(Q.MK, 1, MENG_KEAT.staffId),
       revision(Q.BY_PROJECT, 1, null),
-      revision(Q.NOBODY, 1, null),
+      revision(Q.OPENED_BY_JIN, 1, null),
       revision(Q.BECAME_SHARED, 1, MICHELL.staffId),
       revision(Q.REVISED_AWAY, 1, JIN.staffId),
       revision(Q.REVISED_AWAY, 2, MICHELL.staffId),
+      revision(Q.OPENED_BY_MICHELL, 1, null),
+      revision(Q.SHARED_NAME, 1, null),
+      revision(Q.RENAMED, 1, null),
+      revision(Q.OPENED_AND_CONVERTED, 1, null),
     ],
     projects: [{ id: 70, company_id: 1, salesperson_staff_id: JIN.staffId }],
     so_amendments: [
@@ -137,7 +170,12 @@ function book(): Record<string, Row[]> {
       amendment('amd-nobody', 'SO-NOBODY', '2026-12-22T00:00:00Z'),
     ],
     reno_variation_orders: [vo(VO.JIN, 'amd-jin', 'SO-JIN', 50000), vo(VO.MICHELL, 'amd-michell', 'SO-MICHELL', 30000), vo(VO.NOBODY, 'amd-nobody', 'SO-NOBODY', 10000)],
-    so_amendment_lines: [],
+    so_amendment_lines: [{
+      id: 'amd-nobody-l1', amendment_id: 'amd-nobody', sales_order_item_id: null, change_type: 'ADD', new_item_code: 'RN-FLOORING',
+      new_qty: 2, new_unit_price_sen: 5000, new_discount_sen: 0, old_snapshot: null,
+    }],
+    // The contract before the VO, as so_revisions keeps it (the read aliases snapshot->header->local_total_sen to `before`).
+    so_revisions: [{ amendment_id: 'amd-nobody', before: 200000 }],
     delivery_orders: [
       deliveryOrder(DO.JIN, 'DO-JIN', 'SO-JIN', JIN.staffId),
       deliveryOrder(DO.HANDED, 'DO-HANDED', 'SO-HANDED', MICHELL.staffId),
@@ -270,25 +308,43 @@ beforeEach(() => {
 const quoteNos = async (person: Person) =>
   (await body<{ quotations: Array<{ quoteNo: string }> }>(await as(person).get('/renovation/quotations'))).quotations.map((q) => q.quoteNo).sort();
 
+const EVERY_QUOTATION = [
+  'QT-2612-001', 'QT-2612-002', 'QT-2612-003', 'QT-2612-004', 'QT-2612-005', 'QT-2612-006', 'QT-2612-007', 'QT-2612-008', 'QT-2612-009',
+  'QT-2612-010', 'QT-2612-011',
+];
+
 describe('quotations: each person sees the quotations of their own chain', () => {
   it('management sees every quotation', async () => {
-    expect(await quoteNos(MANAGEMENT)).toEqual(['QT-2612-001', 'QT-2612-002', 'QT-2612-003', 'QT-2612-004', 'QT-2612-005', 'QT-2612-006', 'QT-2612-007']);
+    expect(await quoteNos(MANAGEMENT)).toEqual(EVERY_QUOTATION);
   });
 
-  it('a salesperson: their own, their project\'s, one that became an order shared with them, and one no one sells', async () => {
-    expect(await quoteNos(JIN)).toEqual(['QT-2612-001', 'QT-2612-004', 'QT-2612-005', 'QT-2612-006']);
+  it('a salesperson: their own, their project\'s, the one they opened with no salesperson, and those that became orders they may see', async () => {
+    expect(await quoteNos(JIN)).toEqual(['QT-2612-001', 'QT-2612-004', 'QT-2612-005', 'QT-2612-006', 'QT-2612-011']);
   });
 
-  it('their manager: their own and everything of the people who report to them', async () => {
-    expect(await quoteNos(MENG_KEAT)).toEqual(['QT-2612-001', 'QT-2612-003', 'QT-2612-004', 'QT-2612-005', 'QT-2612-006']);
+  it('their manager: their own and everything of the people who report to them, the quotation Jin opened included', async () => {
+    expect(await quoteNos(MENG_KEAT)).toEqual(['QT-2612-001', 'QT-2612-003', 'QT-2612-004', 'QT-2612-005', 'QT-2612-006', 'QT-2612-011']);
   });
 
-  it('another salesperson: their own, including one revised over to them, and none of Jin\'s', async () => {
-    expect(await quoteNos(MICHELL)).toEqual(['QT-2612-002', 'QT-2612-005', 'QT-2612-006', 'QT-2612-007']);
+  it('another salesperson: their own and the one they opened; neither the one Jin opened nor the one they opened for Jin\'s project', async () => {
+    expect(await quoteNos(MICHELL)).toEqual(['QT-2612-002', 'QT-2612-006', 'QT-2612-007', 'QT-2612-008', 'QT-2612-011']);
+  });
+
+  it('a quotation with no salesperson is no longer open to every salesperson: someone who sells nothing sees only an order everyone may see', async () => {
+    expect(await quoteNos(PURCHASING)).toEqual(['QT-2612-011']);
+  });
+
+  it('an opener\'s name that two accounts share, or that no account carries now, names no one: only view-all callers see it', async () => {
+    for (const person of [JIN, MENG_KEAT, MICHELL, PURCHASING]) {
+      expect(await quoteNos(person)).not.toContain('QT-2612-009');
+      expect(await quoteNos(person)).not.toContain('QT-2612-010');
+    }
+    await body(await as(MANAGEMENT).get(`/renovation/quotations/${Q.SHARED_NAME}`));
+    await body(await as(FINANCE).get(`/renovation/quotations/${Q.RENAMED}`));
   });
 
   it('finance with "see every salesperson\'s orders" sees every quotation, as before', async () => {
-    expect(await quoteNos(FINANCE)).toEqual(['QT-2612-001', 'QT-2612-002', 'QT-2612-003', 'QT-2612-004', 'QT-2612-005', 'QT-2612-006', 'QT-2612-007']);
+    expect(await quoteNos(FINANCE)).toEqual(EVERY_QUOTATION);
   });
 
   it('a quotation outside the scope answers 404 by address, by id or by number, and to a write', async () => {
@@ -296,6 +352,15 @@ describe('quotations: each person sees the quotations of their own chain', () =>
     await body(await as(JIN).get('/renovation/quotations/QT-2612-007'), 404);
     await body(await as(MICHELL).get(`/renovation/quotations/${Q.JIN}`), 404);
     const write = await as(JIN).post(`/renovation/quotations/${Q.MICHELL}/status`, { status: 'SENT', version: 1 });
+    expect(await body(write, 404)).toMatchObject({ error: 'quotation_not_found' });
+  });
+
+  it('the quotation Jin opened with no salesperson: Jin and his manager open it, Michell gets 404 by id, by number and to a write', async () => {
+    await body(await as(JIN).get(`/renovation/quotations/${Q.OPENED_BY_JIN}`));
+    await body(await as(MENG_KEAT).get('/renovation/quotations/QT-2612-005'));
+    await body(await as(MICHELL).get(`/renovation/quotations/${Q.OPENED_BY_JIN}`), 404);
+    await body(await as(MICHELL).get('/renovation/quotations/QT-2612-005'), 404);
+    const write = await as(MICHELL).post(`/renovation/quotations/${Q.OPENED_BY_JIN}/status`, { status: 'SENT', version: 1 });
     expect(await body(write, 404)).toMatchObject({ error: 'quotation_not_found' });
   });
 
@@ -307,29 +372,44 @@ describe('quotations: each person sees the quotations of their own chain', () =>
   });
 });
 
-interface VoRow { id: string; vo: { netSen: number | null } | null }
-const vos = async (person: Person) =>
-  Object.fromEntries((await body<{ amendments: VoRow[] }>(await as(person).get('/so-amendments'))).amendments.map((a) => [a.id, a.vo?.netSen ?? null]));
+interface VoLineRow { after: { qty: number | null; unitPriceSen: number | null } | null; amountSen: number | null }
+interface VoRow { id: string; vo: { netSen: number | null; beforeSen: number | null; afterSen: number | null; lines: VoLineRow[] } | null }
+const voRows = async (person: Person) => (await body<{ amendments: VoRow[] }>(await as(person).get('/so-amendments'))).amendments;
+const vos = async (person: Person) => Object.fromEntries((await voRows(person)).map((a) => [a.id, a.vo?.netSen ?? null]));
 
-describe('VOs: the VOs of their own orders, with the amounts', () => {
+describe('VOs: the VOs they may see, each with its selling amounts', () => {
   it('management sees every VO with its amount', async () => {
     expect(await vos(MANAGEMENT)).toEqual({ 'amd-jin': 50000, 'amd-michell': 30000, 'amd-nobody': 10000 });
   });
 
-  it('a salesperson sees the amounts on their own orders; an order sold by no one lists without them', async () => {
-    expect(await vos(JIN)).toEqual({ 'amd-jin': 50000, 'amd-nobody': null });
+  it('a salesperson sees the amounts on their own orders and on an order sold by no one', async () => {
+    expect(await vos(JIN)).toEqual({ 'amd-jin': 50000, 'amd-nobody': 10000 });
   });
 
   it('their manager sees the amounts on their reports\' orders', async () => {
-    expect(await vos(MENG_KEAT)).toEqual({ 'amd-jin': 50000, 'amd-nobody': null });
+    expect(await vos(MENG_KEAT)).toEqual({ 'amd-jin': 50000, 'amd-nobody': 10000 });
   });
 
-  it('another salesperson sees only their own', async () => {
-    expect(await vos(MICHELL)).toEqual({ 'amd-michell': 30000, 'amd-nobody': null });
+  it('another salesperson sees only their own and the one sold by no one', async () => {
+    expect(await vos(MICHELL)).toEqual({ 'amd-michell': 30000, 'amd-nobody': 10000 });
   });
 
-  it('finance sees every VO and, without Project finances at Full, no amounts: as before', async () => {
-    expect(await vos(FINANCE)).toEqual({ 'amd-jin': null, 'amd-michell': null, 'amd-nobody': null });
+  it('finance sees every VO with its amounts, without Project finances at Full', async () => {
+    expect(await vos(FINANCE)).toEqual({ 'amd-jin': 50000, 'amd-michell': 30000, 'amd-nobody': 10000 });
+  });
+
+  it('purchasing sees the amounts on the VOs it may see, without Project finances at Full', async () => {
+    expect(await vos(PURCHASING)).toEqual({ 'amd-nobody': 10000 });
+  });
+
+  it('the contract before and after and the line selling prices show too, and no cost field is in the list', async () => {
+    for (const person of [JIN, FINANCE, PURCHASING]) {
+      const rows = await voRows(person);
+      const nobody = rows.find((r) => r.id === 'amd-nobody')?.vo;
+      expect(nobody).toMatchObject({ netSen: 10000, beforeSen: 200000, afterSen: 210000 });
+      expect(nobody?.lines[0]).toMatchObject({ after: { qty: 2, unitPriceSen: 5000 }, amountSen: 10000 });
+      expect(JSON.stringify(rows)).not.toMatch(/cost/i);
+    }
   });
 
   it('a VO opens by address only on an order the caller may see', async () => {
