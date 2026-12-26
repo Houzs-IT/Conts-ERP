@@ -92,6 +92,17 @@ describe('the OR book', () => {
     perms.finance = true;
   });
 
+  /* W5-36: "Draft" here against "Received" on Money received, for the same payment. */
+  test('each receipt says "Received - waiting for finance to confirm" or "Confirmed", never Draft or Formal', async () => {
+    draw();
+    await waitFor(() => expect(screen.getByText('HCDraftOR-2609-002')).toBeTruthy());
+    expect(screen.getByText('HCDraftOR-2609-002').closest('tr')!.textContent).toContain('Received - waiting for finance to confirm');
+    expect(screen.getByText('HCCOR-2609-001').closest('tr')!.textContent).toContain('Confirmed');
+    for (const row of [screen.getByText('HCDraftOR-2609-002'), screen.getByText('HCCOR-2609-001')]) {
+      expect(row.closest('tr')!.textContent).not.toMatch(/\bDraft\b|\bFormal\b/);
+    }
+  });
+
   test('Waiting for confirmation lists the drafts', async () => {
     fetchMock.mockClear();
     draw();

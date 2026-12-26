@@ -78,6 +78,7 @@ async function agingHandler(c: Ctx, side: AgingSide): Promise<Response> {
     outside: loaded.outside,
     notInLedger: loaded.notInLedger ?? { count: 0, sen: 0 },
     opening: loaded.opening,
+    unconfirmedReceived: loaded.unconfirmedReceived ?? { count: 0, sen: 0 },
   });
 }
 

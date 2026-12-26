@@ -36,6 +36,7 @@ import { DocAttachments } from '../../components/doc-attachments/DocAttachments'
 import { useAuth } from '../../auth/AuthContext';
 import { useChooseBank } from '../../conts/ClaimsParts';
 import { useChoice } from '../../vendor/scm/components/ChoiceDialog';
+import { receiptStatusWords } from '../../conts/customerMoneyWords';
 
 type ReceiptRow = ReceiptPdfData & {
   id: number;
@@ -185,8 +186,9 @@ export const OfficialReceipts = () => {
     { key: 'or', label: 'OR No', render: (r) => <b>{r.or_number}</b>, getValue: (r) => r.or_number },
     {
       key: 'status', label: 'Status',
-      render: (r) => <span style={{ color: r.status === 'FORMAL' ? 'var(--c-good, #2f5d4f)' : undefined }}>{r.status === 'FORMAL' ? 'Formal' : 'Draft'}</span>,
-      getValue: (r) => (r.status === 'FORMAL' ? 'Formal' : 'Draft'),
+      /* The words Money received uses for the same payment (conts/customerMoneyWords.ts). */
+      render: (r) => <span style={{ color: r.status === 'FORMAL' ? 'var(--c-good, #2f5d4f)' : undefined }}>{receiptStatusWords(r.status)}</span>,
+      getValue: (r) => receiptStatusWords(r.status),
     },
     { key: 'paid', label: 'Paid', render: (r) => fmtDateOrDash(r.paid_at), getValue: (r) => r.paid_at, exportFormat: 'date' },
     { key: 'document', label: 'Document', render: (r) => r.doc_no ?? '—', getValue: (r) => r.doc_no ?? '' },
@@ -312,7 +314,7 @@ export const OfficialReceipts = () => {
       {shown.length > 0 && (
         <div data-testid="receipts-total"
           style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 10px', borderTop: '2px solid var(--c-ink, #221f20)', fontWeight: 700, fontSize: 'var(--fs-13)' }}>
-          <span>{shown.length} receipt{shown.length === 1 ? '' : 's'}{month ? ` in ${monthWord(month)}` : ''}{status ? ` (${status === 'FORMAL' ? 'formal' : 'draft'})` : ''}</span>
+          <span>{shown.length} receipt{shown.length === 1 ? '' : 's'}{month ? ` in ${monthWord(month)}` : ''}{status ? ` (${status === 'FORMAL' ? 'confirmed' : 'waiting for finance to confirm'})` : ''}</span>
           <span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtSen(totalSen)}</span>
         </div>
       )}

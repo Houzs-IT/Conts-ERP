@@ -87,6 +87,12 @@ const KIND_LABEL: Record<ReceiptRow['kind'], string> = {
   GENERAL: 'Receipt', DEBTOR: 'Other Debtor', CUSTOMER: 'Customer',
 };
 
+/* A customer row is an official receipt and says what Official receipts says of it ("Received - waiting for finance
+   to confirm" / "Confirmed"); it opens the order the money is for, or the invoice when it names no order. */
+const statusWords = (r: ReceiptRow): string => r.statusLabel ?? humaniseStatusKey(r.status);
+export const customerRowLink = (r: ReceiptRow): string | null =>
+  (r.soDocNo ? `/scm/sales-orders/${r.soDocNo}` : r.invoiceId ? `/scm/sales-invoices/${r.invoiceId}` : null);
+
 const RECEIPTS_STORAGE_KEY = 'receipts-list.layout.v1';
 /* Newest first, the voucher list's order. Module-level on purpose: the grid
    re-derives its visible rows whenever a prop like this changes identity and
@@ -117,13 +123,13 @@ const buildReceiptColumns = (h: {
       <span className={cancelledDocNoClass(r.status)} style={{ fontFamily: 'var(--font-mono)' }}>
         {r.kind === 'DEBTOR'
           ? <Link to="/scm/other-debtors" style={{ color: 'inherit' }}>{r.number}</Link>
-          : r.kind === 'CUSTOMER'
-            ? <Link to={`/scm/sales-orders/${r.number}`} style={{ color: 'inherit' }}>{r.number}</Link>
+          : r.kind === 'CUSTOMER' && customerRowLink(r)
+            ? <Link to={customerRowLink(r)!} title={r.docNo ? `Opens ${r.docNo}` : undefined} style={{ color: 'inherit' }}>{r.number}</Link>
             : r.number}
       </span>
     ),
     /* A customer receipt is also found by its order's reference. */
-    searchValue: (r) => `${r.number} ${soRefOfCamelStamp(r)}`,
+    searchValue: (r) => `${r.number} ${r.docNo ?? ''} ${soRefOfCamelStamp(r)}`,
     filterValue: (r) => r.number,
     exportValue: (r) => r.number,
     filterType: 'numbering',
@@ -161,11 +167,11 @@ const buildReceiptColumns = (h: {
   },
   {
     key: 'status', label: 'Status', width: 120, sortable: true, groupable: true,
-    accessor: (r) => <span style={{ fontSize: 'var(--fs-11)' }}>{humaniseStatusKey(r.status)}</span>,
-    searchValue: (r) => r.status,
-    filterValue: (r) => r.status,
-    groupValue: (r) => r.status,
-    sortFn: (a, b) => a.status.localeCompare(b.status),
+    accessor: (r) => <span style={{ fontSize: 'var(--fs-11)' }}>{statusWords(r)}</span>,
+    searchValue: (r) => statusWords(r),
+    filterValue: (r) => statusWords(r),
+    groupValue: (r) => statusWords(r),
+    sortFn: (a, b) => statusWords(a).localeCompare(statusWords(b)),
   },
   {
     key: 'actions', label: '', exportLabel: 'Actions', width: 100, align: 'right',
