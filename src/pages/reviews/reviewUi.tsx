@@ -74,11 +74,14 @@ export function CategoryRow({ k, score, max, reviews, flagKey }: { k: string; sc
   );
 }
 
-/** Six categories in two columns on a wide screen, one on a phone, Airbnb's order. */
+/** Six categories in two columns where the box is wide enough for every name, one otherwise, Airbnb's order. The box,
+ *  not the screen, decides: beside the overall spread at a half-width pane, two columns cut "Communication" short. */
 export function CategoryGrid({ keys, scores, max, flag }: { keys: readonly string[]; scores: Record<string, { average: number; reviews: number } | undefined>; max: 5 | 10; flag?: boolean }) {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8">
-      {keys.map(k => <CategoryRow key={k} k={k} score={scores[k]?.average ?? null} reviews={scores[k]?.reviews} max={max} flagKey={flag} />)}
+    <div className="@container">
+      <div className="grid grid-cols-1 @min-[28rem]:grid-cols-2 gap-x-8">
+        {keys.map(k => <CategoryRow key={k} k={k} score={scores[k]?.average ?? null} reviews={scores[k]?.reviews} max={max} flagKey={flag} />)}
+      </div>
     </div>
   );
 }
