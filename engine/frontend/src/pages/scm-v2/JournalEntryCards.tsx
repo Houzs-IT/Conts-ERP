@@ -31,16 +31,19 @@ import { fmtSen, fmtDateOrDash } from '../../vendor/shared/format';
 import { byText } from '../../vendor/scm/lib/sort-options';
 import { DateField } from '../../vendor/scm/components/DateField';
 import { SearchCombo } from '../../vendor/scm/components/SearchCombo';
+import { SaveBlockedIndicator } from '../../vendor/scm/components/SaveBlockedIndicator';
+import type { SaveProblem } from '../../vendor/scm/lib/authed-fetch';
 import { LineTableHead, useLineColumns, type LineColumn } from '../../vendor/scm/components/ResizableColumns';
 
 /* The journal's lines as one table with one heading row (chew, 25 Nov 2026), each person's column order and widths kept
-   on their account. */
+   on their account. Department, which every line needs before Save, sits before the line note so it is on screen in a
+   laptop-wide frame (experience walk W6-13: it was off to the right and Save did nothing). */
 const JE_LINE_COLS: readonly LineColumn[] = [
   { key: 'account', label: 'Account', width: 260 },
   { key: 'debit', label: 'Debit (RM)', width: 110, align: 'right' },
   { key: 'credit', label: 'Credit (RM)', width: 110, align: 'right' },
-  { key: 'note', label: 'Line note', width: 220 },
   { key: 'department', label: 'Department', width: 170 },
+  { key: 'note', label: 'Line note', width: 200 },
   { key: 'project', label: 'Project', width: 180 },
   { key: 'unit', label: 'Unit', width: 150 },
 ];
@@ -122,6 +125,23 @@ const subOf = (l: JournalEntryLine): { subDepartmentId?: string } => {
   return s ? { subDepartmentId: s } : {};
 };
 
+const lineList = (ns: number[]): string =>
+  ns.length === 1 ? `line ${ns[0]}` : `lines ${ns.slice(0, -1).join(', ')} and ${ns[ns.length - 1]}`;
+
+/** Every reason the draft cannot be saved yet, as the sentences shown beside Save. Empty = Save may be pressed. */
+export function journalSaveProblems(lines: readonly DraftLine[], totals: { dr: number; cr: number; bad: boolean }): SaveProblem[] {
+  const numbers = (pred: (l: DraftLine) => boolean) => lines.flatMap((l, i) => (pred(l) ? [i + 1] : []));
+  const out: SaveProblem[] = [];
+  const noAccount = numbers((l) => !l.accountCode && (!!l.debit || !!l.credit));
+  if (noAccount.length > 0) out.push({ code: 'account_required', message: `Pick an account on ${lineList(noAccount)}.` });
+  const noDepartment = numbers((l) => !!l.accountCode && !l.department);
+  if (noDepartment.length > 0) out.push({ code: 'department_required', message: `Pick a department on ${lineList(noDepartment)}.` });
+  if (totals.bad) out.push({ code: 'bad_amount', message: 'An amount is not a number, or a line has both a debit and a credit. Give each line one amount.' });
+  else if (totals.dr === 0 && totals.cr === 0) out.push({ code: 'no_amount', message: 'Enter the debit and credit amounts.' });
+  else if (totals.dr !== totals.cr) out.push({ code: 'not_balanced', message: `Debits (${fmt(totals.dr)}) and credits (${fmt(totals.cr)}) must be equal.` });
+  return out;
+}
+
 export const seedFromEntry = (je: JournalEntry, lines: JournalEntryLine[]): DraftSeed => ({
   narration: je.narration ?? '',
   lines: lines.map((l) => ({ accountCode: l.account_code, debit: senToRm(l.debit_sen), credit: senToRm(l.credit_sen), notes: l.notes ?? '', department: departmentOf(l.department), ...subOf(l), ...tagsOf(l) })),
@@ -189,9 +209,9 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
     return { dr, cr, bad };
   }, [lines]);
 
-  const canSave = !totals.bad && totals.dr === totals.cr && totals.dr > 0
-    && lines.every((l) => l.accountCode || (!l.debit && !l.credit))
-    && lines.every((l) => !l.accountCode || !!l.department);
+  const problems = useMemo(() => journalSaveProblems(lines, totals), [lines, totals]);
+  const canSave = problems.length === 0;
+  const [showWhy, setShowWhy] = useState(false);
 
   const jeCols = useLineColumns('conts:journal-lines', JE_LINE_COLS);
   const setLine = (i: number, patch: Partial<DraftLine>) =>
@@ -262,7 +282,7 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
                 value={l.credit} onChange={(e) => setLine(i, { credit: e.target.value, debit: e.target.value ? '' : l.debit })} />,
               note: <input style={{ ...fieldStyle, width: '100%' }} placeholder="Line note" aria-label={`Line ${i + 1} note`}
                 value={l.notes} onChange={(e) => setLine(i, { notes: e.target.value })} />,
-              department: <SubDepartmentSelect style={{ ...fieldStyle, width: '100%' }} label={`Line ${i + 1} department`} blank="Department…"
+              department: <SubDepartmentSelect style={{ ...fieldStyle, width: '100%', ...(l.accountCode && !l.department ? { borderColor: 'var(--c-festive-b, #B8331F)' } : {}) }} label={`Line ${i + 1} department`} blank="Department…"
                 value={{ department: l.department, subDepartmentId: l.subDepartmentId ?? null }} onChange={(v) => setLine(i, { ...v, unitId: v.department === 'rental' ? l.unitId ?? null : null })} />,
               project: <ProjectPicker value={l.projectId ?? null} onChange={(id) => setLine(i, { projectId: id })} placeholder="No project" ariaLabel={`Line ${i + 1} project`} inputClass="" />,
               /* A unit only on a Rental line. */
@@ -296,10 +316,16 @@ export const NewJournalForm = ({ onDone, initial, editing }: { onDone: () => voi
             ? <b style={{ color: 'var(--c-secondary-a, #2F5D4F)' }}>balanced</b>
             : <b style={{ color: 'var(--c-festive-b, #B8331F)' }}>{totals.bad ? 'invalid amounts' : 'not balanced'}</b>}
         </span>
-        <button type="button" style={btnStyle(true)} disabled={!canSave || pending} onClick={submit}>
+        <button type="button" style={{ ...btnStyle(true), ...(!canSave || pending ? { opacity: 0.45, cursor: 'not-allowed' } : {}) }} disabled={!canSave || pending} onClick={submit}>
           {pending ? 'Saving…' : editing?.posted ? 'Save & post' : 'Save draft'}
         </button>
+        <SaveBlockedIndicator problems={problems} onOpen={() => setShowWhy((v) => !v)} />
       </div>
+      {showWhy && problems.length > 0 && (
+        <ul role="alert" style={{ margin: 0, paddingLeft: 18, fontSize: 'var(--fs-13)', lineHeight: 1.5, color: 'var(--c-festive-b, #B8331F)' }}>
+          {problems.map((p) => <li key={p.code}>{p.message}</li>)}
+        </ul>
+      )}
     </div>
   );
 };

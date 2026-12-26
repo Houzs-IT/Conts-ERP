@@ -54,7 +54,7 @@ vi.mock('./accounting-phase1-queries', () => ({
   useEditJournalEntry: () => ({ mutate: editMutate, isPending: false }),
 }));
 
-import { JeDetailCard, NewJournalForm, seedFromEntry, editSeedFromEntry, senToRm, type DraftSeed, type EditSeed } from './JournalEntryCards';
+import { JeDetailCard, NewJournalForm, journalSaveProblems, seedFromEntry, editSeedFromEntry, senToRm, type DraftLine, type DraftSeed, type EditSeed } from './JournalEntryCards';
 
 describe('an entry opened', () => {
   test('every line names its account: the code on one line, the name on the next; the date once', () => {
@@ -215,5 +215,47 @@ describe('departments on a manual journal', () => {
     fireEvent.click(screen.getByText('Save draft'));
     const body = createMutate.mock.calls[0]![0] as { lines: Array<{ department: string }> };
     expect(body.lines.map((l) => l.department)).toEqual(['rental', 'shared']);
+  });
+});
+
+/* Experience walk W6-13: a balanced journal whose lines had no department did nothing on "Save draft" — no word why,
+   and Department sat off-screen to the right. Save now says why beside itself, and Department comes before the note. */
+describe('Save draft says why it cannot be pressed', () => {
+  const noDepartment = { narration: 'Rent', lines: [
+    { accountCode: '900-S100', debit: '10.00', credit: '', notes: '', department: '' as const },
+    { accountCode: '410-0010', debit: '', credit: '10.00', notes: '', department: '' as const },
+  ] };
+
+  test('balanced lines with no department: Save is off and the sentence beside it names the lines', () => {
+    render(<NewJournalForm onDone={() => {}} initial={noDepartment} />);
+    expect(screen.getByText('balanced')).toBeTruthy();
+    expect((screen.getByText('Save draft') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText('Pick a department on lines 1 and 2.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Can't save — 1 thing to fix/ }));
+    expect(screen.getByRole('alert').textContent).toBe('Pick a department on lines 1 and 2.');
+    fireEvent.change(screen.getByLabelText('Line 1 department'), { target: { value: 's-gen' } });
+    expect(screen.getByRole('alert').textContent).toBe('Pick a department on line 2.');
+    fireEvent.change(screen.getByLabelText('Line 2 department'), { target: { value: 's-co' } });
+    expect(screen.queryByRole('button', { name: /Can't save/ })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect((screen.getByText('Save draft') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  test('Department is the column after Credit, before the line note', () => {
+    render(<NewJournalForm onDone={() => {}} initial={noDepartment} />);
+    const heads = screen.getAllByRole('columnheader').map((th) => th.textContent).filter(Boolean);
+    expect(heads.slice(0, 5)).toEqual(['Account', 'Debit (RM)', 'Credit (RM)', 'Department', 'Line note']);
+  });
+
+  test('each reason in words: no account, no department, two amounts on a line, no amounts, not balanced', () => {
+    const line = (o: Partial<DraftLine>): DraftLine => ({ accountCode: '', debit: '', credit: '', notes: '', department: '', ...o });
+    expect(journalSaveProblems([line({ debit: '5' }), line({ accountCode: 'A', credit: '5', department: 'shared' })], { dr: 500, cr: 500, bad: false })
+      .map((p) => p.message)).toEqual(['Pick an account on line 1.']);
+    expect(journalSaveProblems([line({ accountCode: 'A', debit: '5', credit: '5', department: 'shared' })], { dr: 0, cr: 0, bad: true })
+      .map((p) => p.message)).toEqual(['An amount is not a number, or a line has both a debit and a credit. Give each line one amount.']);
+    expect(journalSaveProblems([line({}), line({})], { dr: 0, cr: 0, bad: false }).map((p) => p.message)).toEqual(['Enter the debit and credit amounts.']);
+    expect(journalSaveProblems([line({ accountCode: 'A', debit: '10', department: 'shared' }), line({ accountCode: 'B', credit: '5', department: 'shared' })], { dr: 1000, cr: 500, bad: false })
+      .map((p) => p.message)).toEqual(['Debits (RM 10.00) and credits (RM 5.00) must be equal.']);
+    expect(journalSaveProblems([line({ accountCode: 'A', debit: '10', department: 'shared' }), line({ accountCode: 'B', credit: '10', department: 'rental' })], { dr: 1000, cr: 1000, bad: false })).toEqual([]);
   });
 });
