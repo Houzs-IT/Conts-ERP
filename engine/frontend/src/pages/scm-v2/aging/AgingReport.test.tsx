@@ -116,6 +116,22 @@ describe('AR / AP aging', () => {
     expect(within(screen.getByRole('list', { name: 'Aging notes' })).queryByText(/Bills not in the ledger yet/)).toBeNull();
   });
 
+  /* W5-39: money received but not yet confirmed is still owed in the ledger; the debtor side says how much. */
+  test('the debtor side says how much of the total is received and waiting for finance; the creditor side never does', () => {
+    data = { ...data, unconfirmedReceived: { count: 2, sen: 86_400 } };
+    const ar = draw('ar');
+    expect(within(screen.getByRole('list', { name: 'Aging notes' })).getByText(/of which RM 864\.00 received, waiting for finance to confirm \(2 payments\)/)).toBeTruthy();
+    ar.unmount();
+    draw('ap');
+    expect(within(screen.getByRole('list', { name: 'Aging notes' })).queryByText(/waiting for finance to confirm/)).toBeNull();
+  });
+
+  test('nothing waiting, no such line', () => {
+    data = { ...data, unconfirmedReceived: { count: 0, sen: 0 } };
+    draw('ar');
+    expect(within(screen.getByRole('list', { name: 'Aging notes' })).queryByText(/waiting for finance to confirm/)).toBeNull();
+  });
+
   test('a failed read says so', () => {
     state.fail = true;
     draw('ap');

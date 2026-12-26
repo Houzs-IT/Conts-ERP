@@ -11,6 +11,7 @@ import { useSuppliers } from "../vendor/scm/lib/suppliers-queries";
 import { useDebtors } from "./debtorQueries";
 import { usePartyLedger, type PartyKind, type PartyLedgerLine } from "./partyLedgerQueries";
 import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import { unconfirmedReceivedLine } from "./customerMoneyWords";
 
 const myt = (): string => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 const money = (sen: number): string => (sen === 0 ? "—" : fmtSenPlain(sen));
@@ -116,7 +117,8 @@ export function PartyLedger() {
             <Figure label="Debits in the period" sen={d.debitSen} />
             <Figure label="Credits in the period" sen={d.creditSen} />
             <Figure label={`${owes} at ${to}`} sen={d.closingSen} tone={d.closingSen < 0 ? "bad" : undefined}
-              hint={d.closingSen < 0 ? (kind === "debtor" ? "In credit: paid more than owed" : "Paid ahead: they owe us") : undefined} />
+              hint={d.closingSen < 0 ? (kind === "debtor" ? "In credit: paid more than owed" : "Paid ahead: they owe us")
+                : (kind === "debtor" ? unconfirmedReceivedLine(d.unconfirmedReceived, fmtSenPlain) : null) ?? undefined} />
           </div>
         </>
       )}

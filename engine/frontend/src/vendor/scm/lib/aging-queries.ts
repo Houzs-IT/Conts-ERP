@@ -52,6 +52,8 @@ export type AgingReportData = {
   notInLedger?: { count: number; sen: number };
   /** The OPENING journal on these controls: explained by the opening documents, and left as one unsplit line. */
   opening: { splitSen: number; unsplitSen: number };
+  /** Debtor side: customer money received up to the day that finance has not confirmed, still inside the balances. */
+  unconfirmedReceived?: { count: number; sen: number };
 };
 
 /** The five columns' names. */

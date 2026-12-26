@@ -75,7 +75,7 @@ export const monthRange = (month: string): { from: string; to: string } | null =
 };
 
 /** The month's payments that ought to carry a receipt: money that arrived. */
-async function loadPayments(sb: Db, companyId: number, r: { from: string; to: string }): Promise<{ ok: true; rows: CheckPayment[] } | { ok: false; reason: string }> {
+export async function loadPayments(sb: Db, companyId: number, r: { from: string; to: string }): Promise<{ ok: true; rows: CheckPayment[] } | { ok: false; reason: string }> {
   const so = await paginateAll<Row>((from, to) => sb.from('mfg_sales_order_payments')
     .select('id, so_doc_no, paid_at, method, amount_sen')
     .eq('company_id', companyId).gte('paid_at', r.from).lte('paid_at', r.to)

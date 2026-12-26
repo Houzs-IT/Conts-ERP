@@ -38,6 +38,7 @@
 // ----------------------------------------------------------------------------
 
 import { chunkIn, paginateAll } from '../scm/lib/paginate-all';
+import { unconfirmedCustomerMoney } from './customer-money';
 import { toMyrSen } from '../scm/lib/fx';
 import { billsNotInLedger } from './bills-not-in-ledger';
 import { loadKeptCodes, MERGE_SOURCE } from '../acc/debtor-merge';
@@ -71,6 +72,9 @@ export type AgingLoad =
       /** The OPENING journal's lines on these controls: how much the opening documents explain, and how much stays
           one unsplit line. */
       opening: { splitSen: number; unsplitSen: number };
+      /** Debtor side only: customer money received up to the day that finance has not confirmed (customer-money.ts).
+          It is in no journal yet, so the balances here still include it. */
+      unconfirmedReceived?: { count: number; sen: number };
     }
   | Fail;
 
@@ -463,9 +467,12 @@ export async function loadArAging(sb: Db, companyId: number, codes: readonly str
 
   const outside = await outsideTheBooks(sb, companyId, 'sales_invoices', false);
   if (!outside.ok) return outside;
+  const waiting = await unconfirmedCustomerMoney(sb, companyId, asOf);
+  if (!waiting.ok) return waiting;
   return {
     ok: true, entries, controls: controlsOf(lines, codes, (l) => l.debit_sen - l.credit_sen), outside: outside.outside,
     opening: { splitSen: opening.splitSen, unsplitSen: opening.unsplitSen },
+    unconfirmedReceived: waiting.unconfirmed,
   };
 }
 

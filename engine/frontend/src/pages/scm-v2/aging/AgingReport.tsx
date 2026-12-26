@@ -21,6 +21,7 @@ import { todayMyt } from '../../../vendor/scm/lib/dates';
 import { fmtDate, fmtDateOrDash, fmtSenPlain } from '../../../vendor/shared/format';
 import { DataTable, type Column } from '../../../components/DataTable';
 import { DepartmentSelect, type Department } from '../../../conts/department';
+import { unconfirmedReceivedLine } from '../../../conts/customerMoneyWords';
 import styles from '../Suppliers.module.css';
 import {
   OVERDUE_BUCKET, UNAPPLIED_LABEL, agingInvoiceLines, agingPartyCounts, bucketLabel, linesIn, partiesIn, soOfGroup,
@@ -154,6 +155,9 @@ export function agingNotes(side: AgingSide, d: AgingReportData): string[] {
   const notes = [
     `In the books (${d.controls.map((k) => k.code).join(' + ') || 'no control'}) as at ${fmtDateOrDash(d.asOf)}: ${fmtSenPlain(books)} · difference ${fmtSenPlain(d.differenceSen)}.`,
   ];
+  /* The ledger only moves when finance confirms a payment, so money already received can still read as owed here. */
+  const waiting = side === 'ar' ? unconfirmedReceivedLine(d.unconfirmedReceived, fmtSenPlain) : null;
+  if (waiting) notes.push(`Total owed ${fmtSenPlain(d.totals.balanceSen)}, ${waiting}. It stays in this aging until finance confirms it on Official receipts.`);
   if (d.opening.unsplitSen !== 0) {
     notes.push(`${fmtSenPlain(d.opening.unsplitSen)} of the opening balance is not explained by the opening ${side === 'ar' ? 'invoices and credits' : 'bills and advances'}: it is one line, “Opening balance not split”.`);
   }

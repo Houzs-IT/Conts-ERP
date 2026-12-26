@@ -7,6 +7,7 @@ import { canReadBooks } from '../scm/lib/houzs-perms';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { paginateAll } from '../scm/lib/paginate-all';
 import { isReversalPair } from '../acc/reversal-pairs';
+import { unconfirmedCustomerMoney } from './customer-money';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
 type Ctx = any;
@@ -50,7 +51,15 @@ export const partyLedgerHandler = async (c: Ctx): Promise<Response> => {
     .eq('company_id', co.companyId).eq('special_type', kind === 'debtor' ? 'SDC' : 'SCC');
   if (cErr) return c.json({ error: 'load_failed', reason: cErr.message }, 500);
   const controls = ((ctl ?? []) as Array<{ account_code: string }>).map((a) => a.account_code);
-  if (controls.length === 0) return c.json({ party, openingSen: 0, lines: [], debitSen: 0, creditSen: 0, closingSen: 0 });
+  /* A customer's money that finance has not confirmed is in no journal, so the balance below still counts it as owed:
+     it is given beside the balance (W5-39). */
+  let unconfirmedReceived = { count: 0, sen: 0 };
+  if (kind === 'debtor') {
+    const waiting = await unconfirmedCustomerMoney(sb, co.companyId, to, partyCodes);
+    if (!waiting.ok) return c.json({ error: 'load_failed', reason: waiting.reason }, 500);
+    unconfirmedReceived = waiting.unconfirmed;
+  }
+  if (controls.length === 0) return c.json({ party, openingSen: 0, lines: [], debitSen: 0, creditSen: 0, closingSen: 0, unconfirmedReceived });
 
   const read = await paginateAll<Line>((f, t) => sb.from('v_gl_entries')
     .select('line_id, je_no, entry_date, source_type, source_doc_no, line_no, account_code, debit_sen, credit_sen, notes, reversed, reversed_by_je')
@@ -86,5 +95,5 @@ export const partyLedgerHandler = async (c: Ctx): Promise<Response> => {
       debitSen: Number(l.debit_sen), creditSen: Number(l.credit_sen), balanceSen: balance,
     };
   });
-  return c.json({ party, from, to, openingSen, lines: out, debitSen: dr, creditSen: cr, closingSen: balance });
+  return c.json({ party, from, to, openingSen, lines: out, debitSen: dr, creditSen: cr, closingSen: balance, unconfirmedReceived });
 };
