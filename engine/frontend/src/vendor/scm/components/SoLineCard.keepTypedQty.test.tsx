@@ -52,7 +52,7 @@ function Harness({ keep }: { keep: boolean }) {
   const [draft, setDraft] = useState(pouf);
   return (
     <SoLineCard index={0} draft={draft} onChange={(patch) => setDraft((d) => { const next = { ...d, ...patch }; seen.push(next); return next; })}
-      onRemove={() => {}} canRemove isEditing keepTypedQty={keep} />
+      onRemove={() => {}} canRemove isEditing variantsRequired={false} seedSofaLegDefault={false} keepTypedQty={keep} />
   );
 }
 
