@@ -8,7 +8,7 @@ export const RENOVATION_ACCESS_API = '/employees/renovators';
 const APP_NOTE: Record<Dept, string> = {
   cleaning: 'In the field app they see only their own cleaning jobs.',
   maintenance: 'In the field app they see only their own repair jobs.',
-  renovation: 'Their app has nothing built in it yet: it says so and offers Settings and Log out.',
+  renovation: 'Their app has nothing built in it yet: it says so and offers Settings and Sign out.',
 };
 
 type RosterPlaces = Pick<Employee, 'cleanerId' | 'technicianId' | 'renovatorId' | 'cleanerActive' | 'technicianActive'>;

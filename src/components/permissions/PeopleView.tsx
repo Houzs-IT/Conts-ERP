@@ -25,7 +25,7 @@ interface PersonRowProps {
 
 type SideFilter = 'all' | UserSide;
 
-const SIDE_SHORT_LABEL: Record<UserSide, string> = { conts: 'Conts', dream_crafter: 'DC', both: 'Both' };
+const SIDE_SHORT_LABEL: Record<UserSide, string> = { conts: 'The Conts', dream_crafter: 'Dream Crafter', both: 'Both' };
 
 const sideFilterOptions = (people: PermissionPerson[]): SegmentOption<SideFilter>[] => [
   { key: 'all', label: 'All', count: people.length },

@@ -138,6 +138,18 @@ export const RULES = [
     { re: /\bmy tasks\b/, to: 'My jobs' },
   ] },
 
+  // One name per thing (experience lift, card W-B, 26 Dec 2026; docs/vocabulary/rename-map.csv).
+  { concept: 'Leave the app on this device', term: 'Sign out', source: 'Plain (the sign-in page says Sign in)', side: 'all', bad: [
+    { re: /\blog out\b/, to: 'sign out' },
+  ] },
+  { concept: 'What a person does in the company', term: 'Position', source: 'Users and roles (walk W8-21)', side: 'all', bad: [
+    { re: /\bextra roles?\b/, to: 'extra positions' },
+    { re: /^edit roles$/, to: 'Edit user', exact: true },
+  ] },
+  { concept: 'A change to a sales order after it is confirmed', term: 'Variation order (VO)', source: 'Experience lift W-B (walk W1-12)', side: 'all', bad: [
+    { re: /^VOs$/, to: 'Variation orders', exact: true },
+  ] },
+
   // Jargon, everywhere.
   { concept: 'Words for engineers', term: '(say what happens)', source: 'Plain', side: 'all', how: 'reword', bad: [
     { re: /\bwebhooks?\b/, to: 'live updates' },
@@ -430,6 +442,8 @@ export const def = {
       { path: 'src/pages/V.tsx', text: "<p>Waiting for the webhook.</p>" },
       { path: 'src/pages/U.tsx', text: "// vocab-ok: short\n<p>New booking</p>" },
       { path: 'src/pages/AnalyticsPage.tsx', text: "<TotalsRow items={[{ label: 'Guest total', value: v }]} />" },
+      { path: 'src/pages/T.tsx', text: "<Button onClick={logout}>Log out</Button>" },
+      { path: 'src/components/S.tsx', text: "<legend>Extra roles</legend>" },
     ],
     good: [
       { path: 'src/pages/X.tsx', text: "export const A = () => <h1>New reservation</h1>;" },

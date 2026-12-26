@@ -27,7 +27,7 @@ export function ExtraRolesField({ departments, mainPositionId, value, onChange, 
 
   return (
     <fieldset className="flex flex-col gap-2 m-0 p-0 border-0 min-w-0">
-      <legend className="text-meta font-medium text-ink mb-1.5">Extra roles</legend>
+      <legend className="text-meta font-medium text-ink mb-1.5">Extra positions</legend>
       <span className="text-meta text-muted-ink leading-[1.5]">
         Tick any other desk positions this person also works as. Their access is the highest level any of their roles gives; their own settings on Permissions &gt; People still decide first.
       </span>

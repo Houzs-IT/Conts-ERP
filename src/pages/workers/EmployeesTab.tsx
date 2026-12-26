@@ -160,7 +160,7 @@ export default function EmployeesTab({ onPinReset }: { onPinReset?: () => void }
         defaultSort="empNo:asc" filtered={!!needle} onClearFilters={() => setQuery('')}
         inlineFiltersTarget={columnFiltersSlot}
         toolbar={<ListToolbar bare className="w-full" after={<span ref={setColumnFiltersSlot} className="contents" />}
-          search={{ value: query, onChange: setQuery, placeholder: 'Name or employee no', label: 'Search employees' }} />}
+          search={{ value: query, onChange: setQuery, placeholder: 'Name or employee ID', label: 'Search employees' }} />}
         rowKey={e => e.cleanerId ?? e.technicianId ?? e.renovatorId ?? e.name} pageSize={0} noun={['employee', 'employees']} exportName="employee-master"
         rowTone={e => (e.status !== 'active' || !e.isActive ? 'muted' : null)}
         onRowClick={mayEdit ? e => setForm({ person: e }) : undefined}
@@ -362,7 +362,7 @@ function EmployeeForm({ person, onClose, onSaved }: {
       </>}>
       <div className="flex flex-col gap-[18px]">
         <Section title="Details">
-          <Field label="Employee No" value={person?.employeeId ?? ''} readOnly placeholder={creating ? 'Given with app access' : 'No app access yet'}
+          <Field label="Employee ID" value={person?.employeeId ?? ''} readOnly placeholder={creating ? 'Given with app access' : 'No app access yet'}
             help={creating ? undefined : 'Given with app access: use Give app access on the list.'} />
           <Field label="Name" value={name} onChange={e => setName(e.target.value)} placeholder="Nurul Huda" error={errors.name} />
           <PhoneInput label="Phone" value={phone} onChange={setPhone} error={errors.phone} />

@@ -993,7 +993,7 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
 
       {windowOpen && <WindowModal issue={i} onClose={() => setWindowOpen(false)} onDone={(n) => { setWindowOpen(false); toast({ tone: n ? 'warning' : 'success', title: 'Repair window added.', body: n ? `It overlaps ${n} ${n === 1 ? 'reservation' : 'reservations'}. Make sure the guest agreed.` : 'No guest is in the unit then.' }); refresh(); }} />}
       {blockOpen && <BlockModal issue={i} onClose={() => setBlockOpen(false)} onDone={() => { setBlockOpen(false); toast({ tone: 'success', title: 'Unit blocked.', body: 'The nights are blocked on the calendar until the repair is done.' }); refresh(); }} />}
-      {completeOpen && <CompleteModal issue={i} billing={billing} onClose={() => setCompleteOpen(false)} onDone={() => { setCompleteOpen(false); toast({ tone: 'success', title: 'Job done.', body: 'The cost is on the unit as an expense.' }); refresh(); }} />}
+      {completeOpen && <CompleteModal issue={i} billing={billing} onClose={() => setCompleteOpen(false)} onDone={(costSen) => { setCompleteOpen(false); toast({ tone: 'success', title: 'Job done.', body: costSen > 0 ? 'The cost is on the unit as an expense.' : 'No cost recorded.' }); refresh(); }} />}
       {exchange && <ExchangeModal jobLabel={`${jobLabel(i)} · ${i.title}`} skus={skus.filter(s => s.active)} onClose={() => setExchange(false)}
         onExchange={(s, qty) => { setExchange(false); void act('exchange', () => api.post(`/maintenance/issues/${i.id}/exchange`, { skuId: s.id, qty }), 'Drawn from stock.', `${qty} x ${s.name}.`); }} />}
     </div>
@@ -1172,7 +1172,7 @@ function BlockModal({ issue, onClose, onDone }: { issue: Issue; onClose: () => v
   );
 }
 
-function CompleteModal({ issue, billing, onClose, onDone }: { issue: Issue; billing: boolean; onClose: () => void; onDone: () => void }) {
+function CompleteModal({ issue, billing, onClose, onDone }: { issue: Issue; billing: boolean; onClose: () => void; onDone: (costSen: number) => void }) {
   const [amountSen, setAmountSen] = useState<number | null>(issue.quotedAmount);
   const [payer, setPayer] = useState<ChargeTo>(issue.chargeTo);
   const [billingDate, setBillingDate] = useState(issue.billingDate ?? mytDay(0));
@@ -1183,7 +1183,7 @@ function CompleteModal({ issue, billing, onClose, onDone }: { issue: Issue; bill
     if (amountSen == null || amountSen < 0) { setError('Enter the final cost. Type 0 if the job cost nothing.'); return; }
     const sen = amountSen;
     setBusy(true); setError(null);
-    try { await api.post(`/maintenance/issues/${issue.id}/complete`, { finalAmount: sen, chargeTo: payer, ...(billing && billingDate ? { billingDate } : {}) }); onDone(); }
+    try { await api.post(`/maintenance/issues/${issue.id}/complete`, { finalAmount: sen, chargeTo: payer, ...(billing && billingDate ? { billingDate } : {}) }); onDone(sen); }
     catch (e) { setError(errText(e)); setBusy(false); }
   }
   return (

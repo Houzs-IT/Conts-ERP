@@ -70,7 +70,7 @@ export interface LineSubDepartment { id: string; department: LineDepartment; nam
   /** A Renovation sub-department's brand (its projects'); a Rental one whose lines may name a maintenance job. */
   renoKind?: 'RENOVATION' | 'INHOUSE_RENOVATION' | null; maintenance?: boolean }
 
-export const DEPARTMENT: Record<LineDepartment, string> = { rental: 'Rental', supply: 'Renovation', shared: 'Shared' };
+export const DEPARTMENT: Record<LineDepartment, string> = { rental: 'Rental', supply: 'Renovation', shared: 'Whole company' };
 export const RECEIPT_STATUS: Record<ReceiptStatus, string> = {
   HANDED_IN: 'Waiting for a check', CHECKED: 'Checked', TOPPED_UP: 'Paid back', PAID_BACK: 'Paid back',
   REJECTED: 'Rejected', REPAID: 'Repaid', WRITTEN_OFF: 'Written off', REPLACED: 'Replaced', RENO_REVIEW: 'With renovation review',
@@ -82,7 +82,7 @@ export function describeClaimLine(line: ClaimLine): string {
   if (line.maintenanceIssueId) return `Maintenance job: ${line.targetLabel ?? 'not found'}`;
   if (line.unitId) return `Unit ${buildingName(line.targetLabel)}`.trim();
   if (line.projectId != null) return `Project ${line.targetLabel ?? ''}`.trim();
-  return `${DEPARTMENT[line.department]} department`;
+  return line.department === 'shared' ? DEPARTMENT.shared : `${DEPARTMENT[line.department]} department`;
 }
 export const RECEIPT_TONE: Record<ReceiptStatus, StatusTone> = {
   HANDED_IN: 'warning', CHECKED: 'info', TOPPED_UP: 'success', PAID_BACK: 'success',

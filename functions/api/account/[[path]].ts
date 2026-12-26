@@ -107,7 +107,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params, 
 
   const ending = /^sessions\/([0-9a-f-]{36})\/end$/.exec(path);
   if (ending) {
-    if (ending[1] === session.sid) return fail('VALIDATION', 'That is this browser. Use Log out instead.', 422);
+    if (ending[1] === session.sid) return fail('VALIDATION', 'That is this browser. Use Sign out instead.', 422);
     if (!(await sessionTable(env))) return fail('NOT_MIGRATED', 'Signing out one device needs a system update from IT.', 503);
     await endSession(env, ending[1], session.userId);
     // Supply chain cannot tell devices apart, so its sessions all end; this browser signs on again by itself.
