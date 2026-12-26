@@ -51,16 +51,23 @@ async function grantFieldLogin(env: Env, session: Session, list: WorkerList, id:
   const nextId = async (): Promise<string> => employeeIdFor(Number((await one<{ n: string }>(env, "SELECT nextval('employee_id_seq')::text AS n"))?.n));
   let userId = w.user_id;
   let employeeId: string;
+  let restoredFrom: string | null = null;
   if (userId) {
-    const u = await one<{ role: string; employee_id: string | null }>(env, 'SELECT role, employee_id FROM users WHERE id = ?', userId);
+    const u = await one<{ role: string; employee_id: string | null; email: string | null }>(env, 'SELECT role, employee_id, email FROM users WHERE id = ?', userId);
     if (!u) return fail('NOT_FOUND', `The login linked to this ${noun} no longer exists.`, 404);
     // A list entry may link an office login (an operations person who also fixes things); phone sign-in is never
     // put on one, so this button cannot reach an office account's password. A field login switched off with its
     // entry (followWorker) is reopened here: the entry is in-house and on, checked above.
-    if (!PIN_ROLES.includes(u.role)) return fail('FORBIDDEN', 'The linked login is an office account. It signs in with email; management manages it under Users and roles.', 403);
+    // An office role on a login with no real email can sign in nowhere: the office door needs an email, the phone door
+    // a field role. That is this entry's own phone login that a department save or move turned into an office one
+    // (EMP-026, Dec 2026), so a new PIN gives it back its field role.
+    if (!PIN_ROLES.includes(u.role)) {
+      if (hasRealEmail(u.email)) return fail('FORBIDDEN', 'The linked login is an office account. It signs in with email; management manages it under Users and roles.', 403);
+      restoredFrom = u.role;
+    }
     employeeId = u.employee_id ?? await nextId();
-    await run(env, 'UPDATE users SET employee_id = ?, password_hash = ?, must_change_password = 1, failed_attempts = 0, locked_until = NULL, is_active = 1, updated_at = ? WHERE id = ?',
-      employeeId, hash, now, userId);
+    await run(env, `UPDATE users SET ${restoredFrom ? 'role = ?, ' : ''}employee_id = ?, password_hash = ?, must_change_password = 1, failed_attempts = 0, locked_until = NULL, is_active = 1, updated_at = ? WHERE id = ?`,
+      ...(restoredFrom ? [role] : []), employeeId, hash, now, userId);
     await startTempPassword(env, userId);
     await cancelResetLinks(env, userId);
     await revokeSessions(env, userId);
@@ -105,7 +112,7 @@ async function grantFieldLogin(env: Env, session: Session, list: WorkerList, id:
 
   await audit(env, {
     actorId: session.userId, actorLabel: session.fullName, action: w.user_id ? `${action}_new_pin` : `${action}_app_access`,
-    entityTable: list, entityId: id, after: { userId, employeeId },
+    entityTable: list, entityId: id, after: { userId, employeeId, ...(restoredFrom ? { role, roleWas: restoredFrom } : {}) },
   });
   return { userId, employeeId, pin };
 }
