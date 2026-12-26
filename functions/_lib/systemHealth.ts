@@ -4,6 +4,7 @@ import { CLEAN_KINDS_SQL } from './cleaning';
 import { overdueCleans } from './cleanOverdue';
 import { hostplatformConfigured, hostplatformProperties } from './hostplatform';
 import { accountCounts } from '../../src/lib/accountState';
+import { hasColumn } from './auth';
 
 /** Audit actions worth a second look: accounts and passwords, settings, money leaving, and anything deleted
  *  or cleared. A SQL condition on audit_log.action, shared by the health counts and the audit feed. */
@@ -44,6 +45,26 @@ const WATCHED: [name: string, label: string][] = [['API', 'Channex'], ['Booking.
 export type KeyAnswer = 'accepted' | 'refused' | 'unknown';
 export const keyAnswer = (status: number): KeyAnswer =>
   status >= 200 && status < 300 ? 'accepted' : status >= 400 && status < 500 && status !== 429 ? 'refused' : 'unknown';
+
+/** Screens that could not be drawn in the last 24 hours, as the browsers reported them (migration 0544). One person
+ *  reloading a broken screen is a warning; five people, or twenty times, is an outage of that screen. */
+export async function screenCrashes(env: Env): Promise<Check> {
+  const card = (c: Omit<Check, 'key' | 'label'>): Check => ({ key: 'screens', label: 'Screen crashes (24 h)', ...c });
+  if (!(await hasColumn(env, 'client_errors', 'id'))) return card({ value: '—', status: 'off', summary: 'Not recorded yet' });
+  const s = await one<{ crashes: number; pages: number; people: number; other: number }>(env, `
+    SELECT COALESCE(sum(count) FILTER (WHERE kind = 'crash'), 0)::int AS crashes,
+           count(DISTINCT page) FILTER (WHERE kind = 'crash')::int AS pages,
+           count(DISTINCT user_label) FILTER (WHERE kind = 'crash')::int AS people,
+           COALESCE(sum(count) FILTER (WHERE kind <> 'crash'), 0)::int AS other
+    FROM client_errors WHERE happened_at >= ?`, ago(DAY));
+  const crashes = s?.crashes ?? 0;
+  const detail = (s?.other ?? 0) > 0 ? `${plural(s!.other, 'other fault')} on screens (errors, failed or slow requests) also recorded.` : undefined;
+  if (!crashes) return card({ value: '0', status: 'ok', summary: 'No screen failed to show', detail });
+  return card({
+    value: String(crashes), status: s!.people >= 5 || crashes >= 20 ? 'critical' : 'warning',
+    summary: `${plural(crashes, 'crash', 'crashes')} on ${plural(s!.pages, 'screen')} for ${plural(s!.people, 'person', 'people')}`, detail,
+  });
+}
 
 /** Asks a provider for something harmless with the key; never throws. */
 async function askWithKey(url: string, headers: Record<string, string>): Promise<{ answer: KeyAnswer; status: number; name?: string }> {
@@ -232,7 +253,7 @@ export async function measureHealth(env: Env, origin: string) {
   const lastDay = problems.filter(p => p.at >= ago(DAY)).length;
   const errors: Check = { key: 'problems', label: 'Problems 24h', value: String(lastDay), status: lastDay > 0 ? 'warning' : 'ok', summary: `${problems.length} in 7 days` };
 
-  const checks = [...await Promise.all([email, channex, bookings, queue, whatsapp, hostplatform, jobs, channelStatus(env)]), errors];
+  const checks = [...await Promise.all([email, channex, bookings, queue, whatsapp, hostplatform, jobs, channelStatus(env), guarded('screens', 'Screen crashes (24 h)', () => screenCrashes(env))]), errors];
   const ok = db.ok && !(r2.bound && !r2.ok) && !checks.some(c => c.status === 'critical');
   return { ok, time: nowIso(), db, r2, counts, checks, problems };
 }

@@ -38,576 +38,577 @@ import * as r32 from '../api/blocks';
 import * as r33 from '../api/categories/[id]';
 import * as r34 from '../api/categories/index';
 import * as r35 from '../api/claims/[[path]]';
-import * as r36 from '../api/connect/users';
-import * as r37 from '../api/connect/verify-login';
-import * as r38 from '../api/contract-types/[code]';
-import * as r39 from '../api/contract-types/index';
-import * as r40 from '../api/contract-types/order';
-import * as r41 from '../api/contracts/[id]';
-import * as r42 from '../api/contracts/index';
-import * as r43 from '../api/coverage-fleet/index';
-import * as r44 from '../api/customers/[id]';
-import * as r45 from '../api/customers/index';
-import * as r46 from '../api/dashboard/channels';
-import * as r47 from '../api/dashboard/exceptions';
-import * as r48 from '../api/dashboard/kpis';
-import * as r49 from '../api/dashboard/today';
-import * as r50 from '../api/dashboard/trend';
-import * as r51 from '../api/delivery-zones/[id]';
-import * as r52 from '../api/delivery-zones/index';
-import * as r53 from '../api/demo/index';
-import * as r54 from '../api/demo/owners/[id]';
-import * as r55 from '../api/demo/owners/index';
-import * as r56 from '../api/demo/portal/documents';
-import * as r57 from '../api/demo/portal/property-health';
-import * as r58 from '../api/demo/portal/statements/[id]/index';
-import * as r59 from '../api/demo/portal/statements/[id]/pdf';
-import * as r60 from '../api/demo/portal/summary';
-import * as r61 from '../api/demo/portal/trend';
-import * as r62 from '../api/demo/reservations/[id]';
-import * as r63 from '../api/demo/reservations/index';
-import * as r64 from '../api/demo/reviews/[id]';
-import * as r65 from '../api/demo/reviews/index';
-import * as r66 from '../api/departments/[id]';
-import * as r67 from '../api/departments/[id]/category-access';
-import * as r68 from '../api/departments/[id]/positions';
-import * as r69 from '../api/departments/category-access';
-import * as r70 from '../api/departments/index';
-import * as r71 from '../api/departments/positions/[id]';
-import * as r72 from '../api/documents/[id]/download';
-import * as r73 from '../api/documents/index';
-import * as r74 from '../api/driver-leave/[id]';
-import * as r75 from '../api/driver-leave/index';
-import * as r76 from '../api/drivers/[id]';
-import * as r77 from '../api/drivers/index';
-import * as r78 from '../api/employees/index';
-import * as r79 from '../api/employees/job-times';
-import * as r80 from '../api/employees/master';
-import * as r81 from '../api/employees/performance';
-import * as r82 from '../api/employees/pin-requests';
-import * as r83 from '../api/employees/renovation-brands';
-import * as r84 from '../api/employees/renovators/[id]';
-import * as r85 from '../api/employees/renovators/[id]/access';
-import * as r86 from '../api/expenses/[id]';
-import * as r87 from '../api/expenses/breakdown';
-import * as r88 from '../api/expenses/clean-charges';
-import * as r89 from '../api/expenses/index';
-import * as r90 from '../api/expenses/report';
-import * as r91 from '../api/expenses/utilities';
-import * as r92 from '../api/expenses/utilities/bills/[id]';
-import * as r93 from '../api/expenses/utilities/bills/[id]/split';
-import * as r94 from '../api/expenses/utilities/bills/[id]/unit';
-import * as r95 from '../api/expenses/utilities/payment-requests';
-import * as r96 from '../api/expenses/utilities/payment-requests/[id]/index';
-import * as r97 from '../api/expenses/utilities/payment-requests/[id]/resend';
-import * as r98 from '../api/expenses/utilities/payment-requests/[id]/split';
-import * as r99 from '../api/expenses/utilities/scan';
-import * as r100 from '../api/expenses/utilities/scan/payment-requests';
-import * as r101 from '../api/expenses/utilities/scan/record';
-import * as r102 from '../api/expenses/utility-accounts';
-import * as r103 from '../api/expenses/utility-listing';
-import * as r104 from '../api/fabrics/[id]';
-import * as r105 from '../api/fabrics/index';
-import * as r106 from '../api/field/clock';
-import * as r107 from '../api/field/leave';
-import * as r108 from '../api/field/leave/[id]/cancel';
-import * as r109 from '../api/field/pay';
-import * as r110 from '../api/field/repair-options';
-import * as r111 from '../api/field/repairs';
-import * as r112 from '../api/field/repairs/[id]';
-import * as r113 from '../api/field/repairs/[id]/drop';
-import * as r114 from '../api/field/repairs/[id]/note';
-import * as r115 from '../api/field/repairs/[id]/pick';
-import * as r116 from '../api/field/tasks';
-import * as r117 from '../api/field/tasks/[id]/kind';
-import * as r118 from '../api/field/tasks/[id]/pick';
-import * as r119 from '../api/field/units';
-import * as r120 from '../api/finance/deductions';
-import * as r121 from '../api/finance/expenses';
-import * as r122 from '../api/finance/filters';
-import * as r123 from '../api/finance/payables';
-import * as r124 from '../api/finance/unit-pnl';
-import * as r125 from '../api/finance/unit-pnl-limits';
-import * as r126 from '../api/finance/yearly-report';
-import * as r127 from '../api/finance/ygrr-report';
-import * as r128 from '../api/fleet-health/[id]';
-import * as r129 from '../api/fleet-health/index';
-import * as r130 from '../api/guest-documents/[id]/pdf';
-import * as r131 from '../api/guest-documents/[id]/void';
-import * as r132 from '../api/guest-documents/index';
-import * as r133 from '../api/guests/[id]';
-import * as r134 from '../api/guests/[id]/merge';
-import * as r135 from '../api/guests/[id]/reveal';
-import * as r136 from '../api/guests/index';
-import * as r137 from '../api/holidays/[id]';
-import * as r138 from '../api/holidays/index';
-import * as r139 from '../api/holidays/load';
-import * as r140 from '../api/housekeeping/assign-building';
-import * as r141 from '../api/housekeeping/board';
-import * as r142 from '../api/housekeeping/cancel';
-import * as r143 from '../api/housekeeping/clean-prices';
-import * as r144 from '../api/housekeeping/cleaners';
-import * as r145 from '../api/housekeeping/cleaners/[id]';
-import * as r146 from '../api/housekeeping/cleaners/[id]/access';
-import * as r147 from '../api/housekeeping/cleaning-invoices/[id]/index';
-import * as r148 from '../api/housekeeping/cleaning-invoices/[id]/jobs';
-import * as r149 from '../api/housekeeping/cleaning-invoices/[id]/payments';
-import * as r150 from '../api/housekeeping/cleaning-invoices/[id]/payments/[paymentId]/slip';
-import * as r151 from '../api/housekeeping/cleaning-invoices/[id]/print';
-import * as r152 from '../api/housekeeping/cleaning-invoices/[id]/total';
-import * as r153 from '../api/housekeeping/cleaning-invoices/index';
-import * as r154 from '../api/housekeeping/crew';
-import * as r155 from '../api/housekeeping/guest-left';
-import * as r156 from '../api/housekeeping/overdue';
-import * as r157 from '../api/housekeeping/pay';
-import * as r158 from '../api/housekeeping/plan';
-import * as r159 from '../api/housekeeping/price-raise';
-import * as r160 from '../api/housekeeping/prices';
-import * as r161 from '../api/housekeeping/rules';
-import * as r162 from '../api/housekeeping/tasks';
-import * as r163 from '../api/housekeeping/tasks/[id]';
-import * as r164 from '../api/housekeeping/tasks/[id]/assign';
-import * as r165 from '../api/housekeeping/tasks/[id]/checklist';
-import * as r166 from '../api/housekeeping/tasks/[id]/photos';
-import * as r167 from '../api/housekeeping/tasks/[id]/start';
-import * as r168 from '../api/housekeeping/unit-prices';
-import * as r169 from '../api/import/hostplatform';
-import * as r170 from '../api/import/hostplatform-api';
-import * as r171 from '../api/integrations/[provider]/connect';
-import * as r172 from '../api/integrations/[provider]/sync';
-import * as r173 from '../api/integrations/channex-webhook';
-import * as r174 from '../api/integrations/channex-webhook-setup';
-import * as r175 from '../api/integrations/channex/full-sync';
-import * as r176 from '../api/integrations/channex/status';
-import * as r177 from '../api/integrations/hostplatform-webhook';
-import * as r178 from '../api/integrations/index';
-import * as r179 from '../api/integrations/sync';
-import * as r180 from '../api/inventory/index';
-import * as r181 from '../api/it-support/attachments/[id]';
-import * as r182 from '../api/it-support/tickets/[code]/confirm';
-import * as r183 from '../api/it-support/tickets/[code]/index';
-import * as r184 from '../api/it-support/tickets/[code]/replies';
-import * as r185 from '../api/it-support/tickets/index';
-import * as r186 from '../api/it-support/unread-count';
-import * as r187 from '../api/labor-cost/index';
-import * as r188 from '../api/leaves/[id]/decide';
-import * as r189 from '../api/leaves/holidays';
-import * as r190 from '../api/leaves/index';
-import * as r191 from '../api/lettings/[id]';
-import * as r192 from '../api/lettings/index';
-import * as r193 from '../api/maintenance/approval-rules';
-import * as r194 from '../api/maintenance/issues';
-import * as r195 from '../api/maintenance/issues/[id]';
-import * as r196 from '../api/maintenance/issues/[id]/approve';
-import * as r197 from '../api/maintenance/issues/[id]/complete';
-import * as r198 from '../api/maintenance/issues/[id]/documents';
-import * as r199 from '../api/maintenance/issues/[id]/documents/[docId]';
-import * as r200 from '../api/maintenance/issues/[id]/end';
-import * as r201 from '../api/maintenance/issues/[id]/exchange';
-import * as r202 from '../api/maintenance/issues/[id]/items';
-import * as r203 from '../api/maintenance/issues/[id]/kind';
-import * as r204 from '../api/maintenance/issues/[id]/need-outsource';
-import * as r205 from '../api/maintenance/issues/[id]/no-job';
-import * as r206 from '../api/maintenance/issues/[id]/pass-key-done';
-import * as r207 from '../api/maintenance/issues/[id]/photos';
-import * as r208 from '../api/maintenance/issues/[id]/photos/[docId]';
-import * as r209 from '../api/maintenance/issues/[id]/request-approval';
-import * as r210 from '../api/maintenance/issues/[id]/start';
-import * as r211 from '../api/maintenance/issues/[id]/support';
-import * as r212 from '../api/maintenance/issues/[id]/windows';
-import * as r213 from '../api/maintenance/issues/[id]/windows/[wid]';
-import * as r214 from '../api/maintenance/skus';
-import * as r215 from '../api/maintenance/skus/[id]';
-import * as r216 from '../api/maintenance/task-types';
-import * as r217 from '../api/maintenance/task-types/[id]';
-import * as r218 from '../api/maintenance/task-types/[id]/prices';
-import * as r219 from '../api/maintenance/technician-pay';
-import * as r220 from '../api/maintenance/technicians';
-import * as r221 from '../api/maintenance/technicians/[id]';
-import * as r222 from '../api/maintenance/technicians/[id]/access';
-import * as r223 from '../api/meetings/[[path]]';
-import * as r224 from '../api/messages/[id]/index';
-import * as r225 from '../api/messages/[id]/retry';
-import * as r226 from '../api/messages/index';
-import * as r227 from '../api/messages/saved-replies/[id]';
-import * as r228 from '../api/messages/saved-replies/index';
-import * as r229 from '../api/messages/threads';
-import * as r230 from '../api/messages/threads/[id]';
-import * as r231 from '../api/messages/threads/[id]/draft';
-import * as r232 from '../api/nav/badges';
-import * as r233 from '../api/notifications/count';
-import * as r234 from '../api/notifications/index';
-import * as r235 from '../api/operations/day';
-import * as r236 from '../api/operations/job-invoices/[id]';
-import * as r237 from '../api/operations/job-invoices/index';
-import * as r238 from '../api/operations/job-money';
-import * as r239 from '../api/operations/job-profit';
-import * as r240 from '../api/operations/service-prices/[id]';
-import * as r241 from '../api/operations/service-prices/[id]/prices';
-import * as r242 from '../api/operations/service-prices/export';
-import * as r243 from '../api/operations/service-prices/import';
-import * as r244 from '../api/operations/service-prices/index';
-import * as r245 from '../api/operations/today';
-import * as r246 from '../api/owner-close/lock';
-import * as r247 from '../api/owner-close/summary';
-import * as r248 from '../api/owner-close/unlock';
-import * as r249 from '../api/owner/documents';
-import * as r250 from '../api/owner/property-health';
-import * as r251 from '../api/owner/reviews';
-import * as r252 from '../api/owner/statements/[id]/index';
-import * as r253 from '../api/owner/statements/[id]/pdf';
-import * as r254 from '../api/owner/summary';
-import * as r255 from '../api/owner/trend';
-import * as r256 from '../api/owners/[id]';
-import * as r257 from '../api/owners/[id]/accounts/[accountId]';
-import * as r258 from '../api/owners/[id]/accounts/[accountId]/reveal';
-import * as r259 from '../api/owners/[id]/accounts/index';
-import * as r260 from '../api/owners/[id]/adjustments/[adjId]';
-import * as r261 from '../api/owners/[id]/adjustments/index';
-import * as r262 from '../api/owners/[id]/invite';
-import * as r263 from '../api/owners/[id]/notify';
-import * as r264 from '../api/owners/[id]/pnl';
-import * as r265 from '../api/owners/[id]/resend-invite';
-import * as r266 from '../api/owners/[id]/reset-email';
-import * as r267 from '../api/owners/[id]/reveal';
-import * as r268 from '../api/owners/[id]/statements';
-import * as r269 from '../api/owners/index';
-import * as r270 from '../api/payment-vouchers/[id]';
-import * as r271 from '../api/payment-vouchers/index';
-import * as r272 from '../api/payouts/export';
-import * as r273 from '../api/payouts/index';
-import * as r274 from '../api/payouts/run';
-import * as r275 from '../api/payroll/[id]/status';
-import * as r276 from '../api/payroll/advances';
-import * as r277 from '../api/payroll/advances/[id]';
-import * as r278 from '../api/payroll/generate';
-import * as r279 from '../api/payroll/index';
-import * as r280 from '../api/payroll/rules';
-import * as r281 from '../api/penalties/[id]';
-import * as r282 from '../api/penalties/[id]/[action]';
-import * as r283 from '../api/penalties/index';
-import * as r284 from '../api/penalties/jobs';
-import * as r285 from '../api/portfolio/bank-details';
-import * as r286 from '../api/portfolio/owner-report';
-import * as r287 from '../api/portfolio/performance';
-import * as r288 from '../api/pricing/batch';
-import * as r289 from '../api/pricing/rules';
-import * as r290 from '../api/product-models/[id]';
-import * as r291 from '../api/product-models/index';
-import * as r292 from '../api/properties/[id]';
-import * as r293 from '../api/properties/[id]/channels/index';
-import * as r294 from '../api/properties/[id]/channels/lookup';
-import * as r295 from '../api/properties/index';
-import * as r296 from '../api/public/meetings/[[path]]';
-import * as r297 from '../api/punch-sites/[id]';
-import * as r298 from '../api/punch-sites/index';
-import * as r299 from '../api/purchase-invoices/[id]';
-import * as r300 from '../api/purchase-invoices/index';
-import * as r301 from '../api/purchase-orders/index';
-import * as r302 from '../api/rate-cards/[id]';
-import * as r303 from '../api/rate-cards/compute';
-import * as r304 from '../api/rate-cards/index';
-import * as r305 from '../api/rates/bulk';
-import * as r306 from '../api/rates/index';
-import * as r307 from '../api/reservations/[id]';
-import * as r308 from '../api/reservations/[id]/amount';
-import * as r309 from '../api/reservations/[id]/cancel';
-import * as r310 from '../api/reservations/[id]/dates';
-import * as r311 from '../api/reservations/[id]/details';
-import * as r312 from '../api/reservations/[id]/duplicate';
-import * as r313 from '../api/reservations/[id]/late-checkout/index';
-import * as r314 from '../api/reservations/[id]/late-checkout/paid';
-import * as r315 from '../api/reservations/[id]/payments';
-import * as r316 from '../api/reservations/[id]/payments/[paymentId]';
-import * as r317 from '../api/reservations/[id]/prepare';
-import * as r318 from '../api/reservations/[id]/unit-move';
-import * as r319 from '../api/reservations/calendar';
-import * as r320 from '../api/reservations/export';
-import * as r321 from '../api/reservations/import';
-import * as r322 from '../api/reservations/index';
-import * as r323 from '../api/reservations/mark-paid-out';
-import * as r324 from '../api/residence-rules/[id]';
-import * as r325 from '../api/residence-rules/index';
-import * as r326 from '../api/reviews/[id]/draft';
-import * as r327 from '../api/reviews/[id]/reply';
-import * as r328 from '../api/reviews/cleaners';
-import * as r329 from '../api/reviews/guest-reviews/[id]/[action]';
-import * as r330 from '../api/reviews/guest-reviews/bad-guest';
-import * as r331 from '../api/reviews/guest-reviews/index';
-import * as r332 from '../api/reviews/guest-reviews/run';
-import * as r333 from '../api/reviews/guest-rules/[id]';
-import * as r334 from '../api/reviews/guest-rules/index';
-import * as r335 from '../api/reviews/guest-templates/[id]';
-import * as r336 from '../api/reviews/guest-templates/index';
-import * as r337 from '../api/reviews/health';
-import * as r338 from '../api/reviews/index';
-import * as r339 from '../api/reviews/settings';
-import * as r340 from '../api/reviews/units';
-import * as r341 from '../api/reviews/unreviewed';
-import * as r342 from '../api/sales-invoices/index';
-import * as r343 from '../api/sales-orders/index';
-import * as r344 from '../api/search/index';
-import * as r345 from '../api/settings/agreement-template';
-import * as r346 from '../api/settings/index';
-import * as r347 from '../api/settings/public';
-import * as r348 from '../api/showcase/calendar';
-import * as r349 from '../api/showcase/index';
-import * as r350 from '../api/showcase/insights';
-import * as r351 from '../api/statements/[id]/adjust';
-import * as r352 from '../api/statements/[id]/index';
-import * as r353 from '../api/statements/[id]/pdf';
-import * as r354 from '../api/statements/[id]/report';
-import * as r355 from '../api/statements/finalise';
-import * as r356 from '../api/statements/generate';
-import * as r357 from '../api/statements/index';
-import * as r358 from '../api/statements/owner-ledger';
-import * as r359 from '../api/statements/owner-payments';
-import * as r360 from '../api/statements/pdf';
-import * as r361 from '../api/statements/send';
-import * as r362 from '../api/statements/unlock-final';
-import * as r363 from '../api/suppliers/[id]';
-import * as r364 from '../api/suppliers/index';
-import * as r365 from '../api/supply-chain/engine';
-import * as r366 from '../api/supply-chain/engine-session';
-import * as r367 from '../api/supply-chain/mail-waiting';
-import * as r368 from '../api/supply-chain/mcp-consent';
-import * as r369 from '../api/supply-chain/mcp-recheck';
-import * as r370 from '../api/supply-chain/pnl-rental-split';
-import * as r371 from '../api/system/health/audit-feed';
-import * as r372 from '../api/system/health/hub-report';
-import * as r373 from '../api/system/health/index';
-import * as r374 from '../api/table-layouts/[id]';
-import * as r375 from '../api/table-layouts/columns';
-import * as r376 from '../api/table-layouts/index';
-import * as r377 from '../api/tasks/[id]/complete';
-import * as r378 from '../api/tasks/[id]/photos';
-import * as r379 from '../api/tasks/[id]/photos/[docId]';
-import * as r380 from '../api/tasks/bulk-assign';
-import * as r381 from '../api/tasks/facets';
-import * as r382 from '../api/tasks/index';
-import * as r383 from '../api/threepl-companies/[id]';
-import * as r384 from '../api/threepl-companies/index';
-import * as r385 from '../api/unbilled-deliveries/index';
-import * as r386 from '../api/unit-bed-sizes/[key]';
-import * as r387 from '../api/unit-bed-sizes/index';
-import * as r388 from '../api/unit-layout-types/[key]';
-import * as r389 from '../api/unit-layout-types/index';
-import * as r390 from '../api/units/[id]';
-import * as r391 from '../api/units/[id]/agreement';
-import * as r392 from '../api/units/[id]/bank-account';
-import * as r393 from '../api/units/[id]/channels/[rowId]';
-import * as r394 from '../api/units/[id]/channels/airbnb-link';
-import * as r395 from '../api/units/[id]/channels/airbnb-listings';
-import * as r396 from '../api/units/[id]/channels/airbnb-map';
-import * as r397 from '../api/units/[id]/channels/index';
-import * as r398 from '../api/units/[id]/channels/lookup';
-import * as r399 from '../api/units/[id]/channex-mapping';
-import * as r400 from '../api/units/[id]/channex-setup';
-import * as r401 from '../api/units/[id]/contract';
-import * as r402 from '../api/units/[id]/contract-extend';
-import * as r403 from '../api/units/[id]/readiness';
-import * as r404 from '../api/units/detail';
-import * as r405 from '../api/units/export';
-import * as r406 from '../api/units/financials';
-import * as r407 from '../api/units/index';
-import * as r408 from '../api/units/jobs';
-import * as r409 from '../api/units/scheduled-changes';
-import * as r410 from '../api/units/stays';
-import * as r411 from '../api/users/[id]';
-import * as r412 from '../api/users/[id]/access';
-import * as r413 from '../api/users/[id]/category-access';
-import * as r414 from '../api/users/[id]/resend-invite';
-import * as r415 from '../api/users/[id]/reset-link';
-import * as r416 from '../api/users/[id]/security';
-import * as r417 from '../api/users/access';
-import * as r418 from '../api/users/category-access';
-import * as r419 from '../api/users/index';
-import * as r420 from '../api/users/org-chart';
-import * as r421 from '../api/users/sign-ins';
-import * as r422 from '../api/vehicles/[id]';
-import * as r423 from '../api/vehicles/index';
-import * as r424 from '../api/working-hours/index';
+import * as r36 from '../api/client-errors';
+import * as r37 from '../api/connect/users';
+import * as r38 from '../api/connect/verify-login';
+import * as r39 from '../api/contract-types/[code]';
+import * as r40 from '../api/contract-types/index';
+import * as r41 from '../api/contract-types/order';
+import * as r42 from '../api/contracts/[id]';
+import * as r43 from '../api/contracts/index';
+import * as r44 from '../api/coverage-fleet/index';
+import * as r45 from '../api/customers/[id]';
+import * as r46 from '../api/customers/index';
+import * as r47 from '../api/dashboard/channels';
+import * as r48 from '../api/dashboard/exceptions';
+import * as r49 from '../api/dashboard/kpis';
+import * as r50 from '../api/dashboard/today';
+import * as r51 from '../api/dashboard/trend';
+import * as r52 from '../api/delivery-zones/[id]';
+import * as r53 from '../api/delivery-zones/index';
+import * as r54 from '../api/demo/index';
+import * as r55 from '../api/demo/owners/[id]';
+import * as r56 from '../api/demo/owners/index';
+import * as r57 from '../api/demo/portal/documents';
+import * as r58 from '../api/demo/portal/property-health';
+import * as r59 from '../api/demo/portal/statements/[id]/index';
+import * as r60 from '../api/demo/portal/statements/[id]/pdf';
+import * as r61 from '../api/demo/portal/summary';
+import * as r62 from '../api/demo/portal/trend';
+import * as r63 from '../api/demo/reservations/[id]';
+import * as r64 from '../api/demo/reservations/index';
+import * as r65 from '../api/demo/reviews/[id]';
+import * as r66 from '../api/demo/reviews/index';
+import * as r67 from '../api/departments/[id]';
+import * as r68 from '../api/departments/[id]/category-access';
+import * as r69 from '../api/departments/[id]/positions';
+import * as r70 from '../api/departments/category-access';
+import * as r71 from '../api/departments/index';
+import * as r72 from '../api/departments/positions/[id]';
+import * as r73 from '../api/documents/[id]/download';
+import * as r74 from '../api/documents/index';
+import * as r75 from '../api/driver-leave/[id]';
+import * as r76 from '../api/driver-leave/index';
+import * as r77 from '../api/drivers/[id]';
+import * as r78 from '../api/drivers/index';
+import * as r79 from '../api/employees/index';
+import * as r80 from '../api/employees/job-times';
+import * as r81 from '../api/employees/master';
+import * as r82 from '../api/employees/performance';
+import * as r83 from '../api/employees/pin-requests';
+import * as r84 from '../api/employees/renovation-brands';
+import * as r85 from '../api/employees/renovators/[id]';
+import * as r86 from '../api/employees/renovators/[id]/access';
+import * as r87 from '../api/expenses/[id]';
+import * as r88 from '../api/expenses/breakdown';
+import * as r89 from '../api/expenses/clean-charges';
+import * as r90 from '../api/expenses/index';
+import * as r91 from '../api/expenses/report';
+import * as r92 from '../api/expenses/utilities';
+import * as r93 from '../api/expenses/utilities/bills/[id]';
+import * as r94 from '../api/expenses/utilities/bills/[id]/split';
+import * as r95 from '../api/expenses/utilities/bills/[id]/unit';
+import * as r96 from '../api/expenses/utilities/payment-requests';
+import * as r97 from '../api/expenses/utilities/payment-requests/[id]/index';
+import * as r98 from '../api/expenses/utilities/payment-requests/[id]/resend';
+import * as r99 from '../api/expenses/utilities/payment-requests/[id]/split';
+import * as r100 from '../api/expenses/utilities/scan';
+import * as r101 from '../api/expenses/utilities/scan/payment-requests';
+import * as r102 from '../api/expenses/utilities/scan/record';
+import * as r103 from '../api/expenses/utility-accounts';
+import * as r104 from '../api/expenses/utility-listing';
+import * as r105 from '../api/fabrics/[id]';
+import * as r106 from '../api/fabrics/index';
+import * as r107 from '../api/field/clock';
+import * as r108 from '../api/field/leave';
+import * as r109 from '../api/field/leave/[id]/cancel';
+import * as r110 from '../api/field/pay';
+import * as r111 from '../api/field/repair-options';
+import * as r112 from '../api/field/repairs';
+import * as r113 from '../api/field/repairs/[id]';
+import * as r114 from '../api/field/repairs/[id]/drop';
+import * as r115 from '../api/field/repairs/[id]/note';
+import * as r116 from '../api/field/repairs/[id]/pick';
+import * as r117 from '../api/field/tasks';
+import * as r118 from '../api/field/tasks/[id]/kind';
+import * as r119 from '../api/field/tasks/[id]/pick';
+import * as r120 from '../api/field/units';
+import * as r121 from '../api/finance/deductions';
+import * as r122 from '../api/finance/expenses';
+import * as r123 from '../api/finance/filters';
+import * as r124 from '../api/finance/payables';
+import * as r125 from '../api/finance/unit-pnl';
+import * as r126 from '../api/finance/unit-pnl-limits';
+import * as r127 from '../api/finance/yearly-report';
+import * as r128 from '../api/finance/ygrr-report';
+import * as r129 from '../api/fleet-health/[id]';
+import * as r130 from '../api/fleet-health/index';
+import * as r131 from '../api/guest-documents/[id]/pdf';
+import * as r132 from '../api/guest-documents/[id]/void';
+import * as r133 from '../api/guest-documents/index';
+import * as r134 from '../api/guests/[id]';
+import * as r135 from '../api/guests/[id]/merge';
+import * as r136 from '../api/guests/[id]/reveal';
+import * as r137 from '../api/guests/index';
+import * as r138 from '../api/holidays/[id]';
+import * as r139 from '../api/holidays/index';
+import * as r140 from '../api/holidays/load';
+import * as r141 from '../api/housekeeping/assign-building';
+import * as r142 from '../api/housekeeping/board';
+import * as r143 from '../api/housekeeping/cancel';
+import * as r144 from '../api/housekeeping/clean-prices';
+import * as r145 from '../api/housekeeping/cleaners';
+import * as r146 from '../api/housekeeping/cleaners/[id]';
+import * as r147 from '../api/housekeeping/cleaners/[id]/access';
+import * as r148 from '../api/housekeeping/cleaning-invoices/[id]/index';
+import * as r149 from '../api/housekeeping/cleaning-invoices/[id]/jobs';
+import * as r150 from '../api/housekeeping/cleaning-invoices/[id]/payments';
+import * as r151 from '../api/housekeeping/cleaning-invoices/[id]/payments/[paymentId]/slip';
+import * as r152 from '../api/housekeeping/cleaning-invoices/[id]/print';
+import * as r153 from '../api/housekeeping/cleaning-invoices/[id]/total';
+import * as r154 from '../api/housekeeping/cleaning-invoices/index';
+import * as r155 from '../api/housekeeping/crew';
+import * as r156 from '../api/housekeeping/guest-left';
+import * as r157 from '../api/housekeeping/overdue';
+import * as r158 from '../api/housekeeping/pay';
+import * as r159 from '../api/housekeeping/plan';
+import * as r160 from '../api/housekeeping/price-raise';
+import * as r161 from '../api/housekeeping/prices';
+import * as r162 from '../api/housekeeping/rules';
+import * as r163 from '../api/housekeeping/tasks';
+import * as r164 from '../api/housekeeping/tasks/[id]';
+import * as r165 from '../api/housekeeping/tasks/[id]/assign';
+import * as r166 from '../api/housekeeping/tasks/[id]/checklist';
+import * as r167 from '../api/housekeeping/tasks/[id]/photos';
+import * as r168 from '../api/housekeeping/tasks/[id]/start';
+import * as r169 from '../api/housekeeping/unit-prices';
+import * as r170 from '../api/import/hostplatform';
+import * as r171 from '../api/import/hostplatform-api';
+import * as r172 from '../api/integrations/[provider]/connect';
+import * as r173 from '../api/integrations/[provider]/sync';
+import * as r174 from '../api/integrations/channex-webhook';
+import * as r175 from '../api/integrations/channex-webhook-setup';
+import * as r176 from '../api/integrations/channex/full-sync';
+import * as r177 from '../api/integrations/channex/status';
+import * as r178 from '../api/integrations/hostplatform-webhook';
+import * as r179 from '../api/integrations/index';
+import * as r180 from '../api/integrations/sync';
+import * as r181 from '../api/inventory/index';
+import * as r182 from '../api/it-support/attachments/[id]';
+import * as r183 from '../api/it-support/tickets/[code]/confirm';
+import * as r184 from '../api/it-support/tickets/[code]/index';
+import * as r185 from '../api/it-support/tickets/[code]/replies';
+import * as r186 from '../api/it-support/tickets/index';
+import * as r187 from '../api/it-support/unread-count';
+import * as r188 from '../api/labor-cost/index';
+import * as r189 from '../api/leaves/[id]/decide';
+import * as r190 from '../api/leaves/holidays';
+import * as r191 from '../api/leaves/index';
+import * as r192 from '../api/lettings/[id]';
+import * as r193 from '../api/lettings/index';
+import * as r194 from '../api/maintenance/approval-rules';
+import * as r195 from '../api/maintenance/issues';
+import * as r196 from '../api/maintenance/issues/[id]';
+import * as r197 from '../api/maintenance/issues/[id]/approve';
+import * as r198 from '../api/maintenance/issues/[id]/complete';
+import * as r199 from '../api/maintenance/issues/[id]/documents';
+import * as r200 from '../api/maintenance/issues/[id]/documents/[docId]';
+import * as r201 from '../api/maintenance/issues/[id]/end';
+import * as r202 from '../api/maintenance/issues/[id]/exchange';
+import * as r203 from '../api/maintenance/issues/[id]/items';
+import * as r204 from '../api/maintenance/issues/[id]/kind';
+import * as r205 from '../api/maintenance/issues/[id]/need-outsource';
+import * as r206 from '../api/maintenance/issues/[id]/no-job';
+import * as r207 from '../api/maintenance/issues/[id]/pass-key-done';
+import * as r208 from '../api/maintenance/issues/[id]/photos';
+import * as r209 from '../api/maintenance/issues/[id]/photos/[docId]';
+import * as r210 from '../api/maintenance/issues/[id]/request-approval';
+import * as r211 from '../api/maintenance/issues/[id]/start';
+import * as r212 from '../api/maintenance/issues/[id]/support';
+import * as r213 from '../api/maintenance/issues/[id]/windows';
+import * as r214 from '../api/maintenance/issues/[id]/windows/[wid]';
+import * as r215 from '../api/maintenance/skus';
+import * as r216 from '../api/maintenance/skus/[id]';
+import * as r217 from '../api/maintenance/task-types';
+import * as r218 from '../api/maintenance/task-types/[id]';
+import * as r219 from '../api/maintenance/task-types/[id]/prices';
+import * as r220 from '../api/maintenance/technician-pay';
+import * as r221 from '../api/maintenance/technicians';
+import * as r222 from '../api/maintenance/technicians/[id]';
+import * as r223 from '../api/maintenance/technicians/[id]/access';
+import * as r224 from '../api/meetings/[[path]]';
+import * as r225 from '../api/messages/[id]/index';
+import * as r226 from '../api/messages/[id]/retry';
+import * as r227 from '../api/messages/index';
+import * as r228 from '../api/messages/saved-replies/[id]';
+import * as r229 from '../api/messages/saved-replies/index';
+import * as r230 from '../api/messages/threads';
+import * as r231 from '../api/messages/threads/[id]';
+import * as r232 from '../api/messages/threads/[id]/draft';
+import * as r233 from '../api/nav/badges';
+import * as r234 from '../api/notifications/count';
+import * as r235 from '../api/notifications/index';
+import * as r236 from '../api/operations/day';
+import * as r237 from '../api/operations/job-invoices/[id]';
+import * as r238 from '../api/operations/job-invoices/index';
+import * as r239 from '../api/operations/job-money';
+import * as r240 from '../api/operations/job-profit';
+import * as r241 from '../api/operations/service-prices/[id]';
+import * as r242 from '../api/operations/service-prices/[id]/prices';
+import * as r243 from '../api/operations/service-prices/export';
+import * as r244 from '../api/operations/service-prices/import';
+import * as r245 from '../api/operations/service-prices/index';
+import * as r246 from '../api/operations/today';
+import * as r247 from '../api/owner-close/lock';
+import * as r248 from '../api/owner-close/summary';
+import * as r249 from '../api/owner-close/unlock';
+import * as r250 from '../api/owner/documents';
+import * as r251 from '../api/owner/property-health';
+import * as r252 from '../api/owner/reviews';
+import * as r253 from '../api/owner/statements/[id]/index';
+import * as r254 from '../api/owner/statements/[id]/pdf';
+import * as r255 from '../api/owner/summary';
+import * as r256 from '../api/owner/trend';
+import * as r257 from '../api/owners/[id]';
+import * as r258 from '../api/owners/[id]/accounts/[accountId]';
+import * as r259 from '../api/owners/[id]/accounts/[accountId]/reveal';
+import * as r260 from '../api/owners/[id]/accounts/index';
+import * as r261 from '../api/owners/[id]/adjustments/[adjId]';
+import * as r262 from '../api/owners/[id]/adjustments/index';
+import * as r263 from '../api/owners/[id]/invite';
+import * as r264 from '../api/owners/[id]/notify';
+import * as r265 from '../api/owners/[id]/pnl';
+import * as r266 from '../api/owners/[id]/resend-invite';
+import * as r267 from '../api/owners/[id]/reset-email';
+import * as r268 from '../api/owners/[id]/reveal';
+import * as r269 from '../api/owners/[id]/statements';
+import * as r270 from '../api/owners/index';
+import * as r271 from '../api/payment-vouchers/[id]';
+import * as r272 from '../api/payment-vouchers/index';
+import * as r273 from '../api/payouts/export';
+import * as r274 from '../api/payouts/index';
+import * as r275 from '../api/payouts/run';
+import * as r276 from '../api/payroll/[id]/status';
+import * as r277 from '../api/payroll/advances';
+import * as r278 from '../api/payroll/advances/[id]';
+import * as r279 from '../api/payroll/generate';
+import * as r280 from '../api/payroll/index';
+import * as r281 from '../api/payroll/rules';
+import * as r282 from '../api/penalties/[id]';
+import * as r283 from '../api/penalties/[id]/[action]';
+import * as r284 from '../api/penalties/index';
+import * as r285 from '../api/penalties/jobs';
+import * as r286 from '../api/portfolio/bank-details';
+import * as r287 from '../api/portfolio/owner-report';
+import * as r288 from '../api/portfolio/performance';
+import * as r289 from '../api/pricing/batch';
+import * as r290 from '../api/pricing/rules';
+import * as r291 from '../api/product-models/[id]';
+import * as r292 from '../api/product-models/index';
+import * as r293 from '../api/properties/[id]';
+import * as r294 from '../api/properties/[id]/channels/index';
+import * as r295 from '../api/properties/[id]/channels/lookup';
+import * as r296 from '../api/properties/index';
+import * as r297 from '../api/public/meetings/[[path]]';
+import * as r298 from '../api/punch-sites/[id]';
+import * as r299 from '../api/punch-sites/index';
+import * as r300 from '../api/purchase-invoices/[id]';
+import * as r301 from '../api/purchase-invoices/index';
+import * as r302 from '../api/purchase-orders/index';
+import * as r303 from '../api/rate-cards/[id]';
+import * as r304 from '../api/rate-cards/compute';
+import * as r305 from '../api/rate-cards/index';
+import * as r306 from '../api/rates/bulk';
+import * as r307 from '../api/rates/index';
+import * as r308 from '../api/reservations/[id]';
+import * as r309 from '../api/reservations/[id]/amount';
+import * as r310 from '../api/reservations/[id]/cancel';
+import * as r311 from '../api/reservations/[id]/dates';
+import * as r312 from '../api/reservations/[id]/details';
+import * as r313 from '../api/reservations/[id]/duplicate';
+import * as r314 from '../api/reservations/[id]/late-checkout/index';
+import * as r315 from '../api/reservations/[id]/late-checkout/paid';
+import * as r316 from '../api/reservations/[id]/payments';
+import * as r317 from '../api/reservations/[id]/payments/[paymentId]';
+import * as r318 from '../api/reservations/[id]/prepare';
+import * as r319 from '../api/reservations/[id]/unit-move';
+import * as r320 from '../api/reservations/calendar';
+import * as r321 from '../api/reservations/export';
+import * as r322 from '../api/reservations/import';
+import * as r323 from '../api/reservations/index';
+import * as r324 from '../api/reservations/mark-paid-out';
+import * as r325 from '../api/residence-rules/[id]';
+import * as r326 from '../api/residence-rules/index';
+import * as r327 from '../api/reviews/[id]/draft';
+import * as r328 from '../api/reviews/[id]/reply';
+import * as r329 from '../api/reviews/cleaners';
+import * as r330 from '../api/reviews/guest-reviews/[id]/[action]';
+import * as r331 from '../api/reviews/guest-reviews/bad-guest';
+import * as r332 from '../api/reviews/guest-reviews/index';
+import * as r333 from '../api/reviews/guest-reviews/run';
+import * as r334 from '../api/reviews/guest-rules/[id]';
+import * as r335 from '../api/reviews/guest-rules/index';
+import * as r336 from '../api/reviews/guest-templates/[id]';
+import * as r337 from '../api/reviews/guest-templates/index';
+import * as r338 from '../api/reviews/health';
+import * as r339 from '../api/reviews/index';
+import * as r340 from '../api/reviews/settings';
+import * as r341 from '../api/reviews/units';
+import * as r342 from '../api/reviews/unreviewed';
+import * as r343 from '../api/sales-invoices/index';
+import * as r344 from '../api/sales-orders/index';
+import * as r345 from '../api/search/index';
+import * as r346 from '../api/settings/agreement-template';
+import * as r347 from '../api/settings/index';
+import * as r348 from '../api/settings/public';
+import * as r349 from '../api/showcase/calendar';
+import * as r350 from '../api/showcase/index';
+import * as r351 from '../api/showcase/insights';
+import * as r352 from '../api/statements/[id]/adjust';
+import * as r353 from '../api/statements/[id]/index';
+import * as r354 from '../api/statements/[id]/pdf';
+import * as r355 from '../api/statements/[id]/report';
+import * as r356 from '../api/statements/finalise';
+import * as r357 from '../api/statements/generate';
+import * as r358 from '../api/statements/index';
+import * as r359 from '../api/statements/owner-ledger';
+import * as r360 from '../api/statements/owner-payments';
+import * as r361 from '../api/statements/pdf';
+import * as r362 from '../api/statements/send';
+import * as r363 from '../api/statements/unlock-final';
+import * as r364 from '../api/suppliers/[id]';
+import * as r365 from '../api/suppliers/index';
+import * as r366 from '../api/supply-chain/engine';
+import * as r367 from '../api/supply-chain/engine-session';
+import * as r368 from '../api/supply-chain/mail-waiting';
+import * as r369 from '../api/supply-chain/mcp-consent';
+import * as r370 from '../api/supply-chain/mcp-recheck';
+import * as r371 from '../api/supply-chain/pnl-rental-split';
+import * as r372 from '../api/system/health/audit-feed';
+import * as r373 from '../api/system/health/hub-report';
+import * as r374 from '../api/system/health/index';
+import * as r375 from '../api/table-layouts/[id]';
+import * as r376 from '../api/table-layouts/columns';
+import * as r377 from '../api/table-layouts/index';
+import * as r378 from '../api/tasks/[id]/complete';
+import * as r379 from '../api/tasks/[id]/photos';
+import * as r380 from '../api/tasks/[id]/photos/[docId]';
+import * as r381 from '../api/tasks/bulk-assign';
+import * as r382 from '../api/tasks/facets';
+import * as r383 from '../api/tasks/index';
+import * as r384 from '../api/threepl-companies/[id]';
+import * as r385 from '../api/threepl-companies/index';
+import * as r386 from '../api/unbilled-deliveries/index';
+import * as r387 from '../api/unit-bed-sizes/[key]';
+import * as r388 from '../api/unit-bed-sizes/index';
+import * as r389 from '../api/unit-layout-types/[key]';
+import * as r390 from '../api/unit-layout-types/index';
+import * as r391 from '../api/units/[id]';
+import * as r392 from '../api/units/[id]/agreement';
+import * as r393 from '../api/units/[id]/bank-account';
+import * as r394 from '../api/units/[id]/channels/[rowId]';
+import * as r395 from '../api/units/[id]/channels/airbnb-link';
+import * as r396 from '../api/units/[id]/channels/airbnb-listings';
+import * as r397 from '../api/units/[id]/channels/airbnb-map';
+import * as r398 from '../api/units/[id]/channels/index';
+import * as r399 from '../api/units/[id]/channels/lookup';
+import * as r400 from '../api/units/[id]/channex-mapping';
+import * as r401 from '../api/units/[id]/channex-setup';
+import * as r402 from '../api/units/[id]/contract';
+import * as r403 from '../api/units/[id]/contract-extend';
+import * as r404 from '../api/units/[id]/readiness';
+import * as r405 from '../api/units/detail';
+import * as r406 from '../api/units/export';
+import * as r407 from '../api/units/financials';
+import * as r408 from '../api/units/index';
+import * as r409 from '../api/units/jobs';
+import * as r410 from '../api/units/scheduled-changes';
+import * as r411 from '../api/units/stays';
+import * as r412 from '../api/users/[id]';
+import * as r413 from '../api/users/[id]/access';
+import * as r414 from '../api/users/[id]/category-access';
+import * as r415 from '../api/users/[id]/resend-invite';
+import * as r416 from '../api/users/[id]/reset-link';
+import * as r417 from '../api/users/[id]/security';
+import * as r418 from '../api/users/access';
+import * as r419 from '../api/users/category-access';
+import * as r420 from '../api/users/index';
+import * as r421 from '../api/users/org-chart';
+import * as r422 from '../api/users/sign-ins';
+import * as r423 from '../api/vehicles/[id]';
+import * as r424 from '../api/vehicles/index';
+import * as r425 from '../api/working-hours/index';
 
 // Built on first use, not at load: a handler module that is still loading is never read.
 let routes: ApiRoute[] | undefined;
 export function apiRoutes(): ApiRoute[] {
   return routes ??= [
-    { path: '/api/housekeeping/cleaning-invoices/:id/payments/:paymentId/slip', method: 'GET', handler: r150.onRequestGet },
-    { path: '/api/demo/portal/statements/:id/pdf', method: 'GET', handler: r59.onRequestGet },
-    { path: '/api/owners/:id/accounts/:accountId/reveal', method: 'GET', handler: r258.onRequestGet },
-    { path: '/api/demo/portal/statements/:id', method: 'GET', handler: r58.onRequestGet },
-    { path: '/api/expenses/utilities/payment-requests/:id', method: 'GET', handler: r96.onRequestGet },
-    { path: '/api/housekeeping/cleaning-invoices/:id/print', method: 'GET', handler: r151.onRequestGet },
-    { path: '/api/housekeeping/tasks/:id/checklist', method: 'GET', handler: r165.onRequestGet },
-    { path: '/api/housekeeping/tasks/:id/photos', method: 'GET', handler: r166.onRequestGet },
-    { path: '/api/maintenance/issues/:id/documents', method: 'GET', handler: r198.onRequestGet },
-    { path: '/api/owner/statements/:id/pdf', method: 'GET', handler: r253.onRequestGet },
-    { path: '/api/units/:id/channels/airbnb-listings', method: 'GET', handler: r395.onRequestGet },
+    { path: '/api/housekeeping/cleaning-invoices/:id/payments/:paymentId/slip', method: 'GET', handler: r151.onRequestGet },
+    { path: '/api/demo/portal/statements/:id/pdf', method: 'GET', handler: r60.onRequestGet },
+    { path: '/api/owners/:id/accounts/:accountId/reveal', method: 'GET', handler: r259.onRequestGet },
+    { path: '/api/demo/portal/statements/:id', method: 'GET', handler: r59.onRequestGet },
+    { path: '/api/expenses/utilities/payment-requests/:id', method: 'GET', handler: r97.onRequestGet },
+    { path: '/api/housekeeping/cleaning-invoices/:id/print', method: 'GET', handler: r152.onRequestGet },
+    { path: '/api/housekeeping/tasks/:id/checklist', method: 'GET', handler: r166.onRequestGet },
+    { path: '/api/housekeeping/tasks/:id/photos', method: 'GET', handler: r167.onRequestGet },
+    { path: '/api/maintenance/issues/:id/documents', method: 'GET', handler: r199.onRequestGet },
+    { path: '/api/owner/statements/:id/pdf', method: 'GET', handler: r254.onRequestGet },
+    { path: '/api/units/:id/channels/airbnb-listings', method: 'GET', handler: r396.onRequestGet },
     { path: '/api/attendance/:id/photo/:side', method: 'GET', handler: r16.onRequestGet },
-    { path: '/api/demo/portal/documents', method: 'GET', handler: r56.onRequestGet },
-    { path: '/api/demo/portal/property-health', method: 'GET', handler: r57.onRequestGet },
-    { path: '/api/demo/portal/summary', method: 'GET', handler: r60.onRequestGet },
-    { path: '/api/demo/portal/trend', method: 'GET', handler: r61.onRequestGet },
-    { path: '/api/expenses/utilities/scan', method: 'GET', handler: r99.onRequestGet },
-    { path: '/api/integrations/channex/status', method: 'GET', handler: r176.onRequestGet },
-    { path: '/api/operations/service-prices/export', method: 'GET', handler: r242.onRequestGet },
-    { path: '/api/system/health/audit-feed', method: 'GET', handler: r371.onRequestGet },
-    { path: '/api/field/repairs/:id', method: 'GET', handler: r112.onRequestGet },
-    { path: '/api/housekeeping/cleaning-invoices/:id', method: 'GET', handler: r147.onRequestGet },
-    { path: '/api/housekeeping/tasks/:id', method: 'GET', handler: r163.onRequestGet },
-    { path: '/api/it-support/attachments/:id', method: 'GET', handler: r181.onRequestGet },
-    { path: '/api/it-support/tickets/:code', method: 'GET', handler: r183.onRequestGet },
-    { path: '/api/messages/threads/:id', method: 'GET', handler: r230.onRequestGet },
-    { path: '/api/operations/service-prices/:id', method: 'GET', handler: r240.onRequestGet },
-    { path: '/api/owner/statements/:id', method: 'GET', handler: r252.onRequestGet },
-    { path: '/api/payroll/advances/:id', method: 'GET', handler: r277.onRequestGet },
-    { path: '/api/public/meetings/:path*', method: '', handler: r296.onRequest },
-    { path: '/api/departments/:id/category-access', method: 'GET', handler: r67.onRequestGet },
-    { path: '/api/documents/:id/download', method: 'GET', handler: r72.onRequestGet },
-    { path: '/api/guest-documents/:id/pdf', method: 'GET', handler: r130.onRequestGet },
-    { path: '/api/owners/:id/accounts', method: 'GET', handler: r259.onRequestGet },
-    { path: '/api/owners/:id/adjustments', method: 'GET', handler: r261.onRequestGet },
-    { path: '/api/owners/:id/pnl', method: 'GET', handler: r264.onRequestGet },
-    { path: '/api/owners/:id/reveal', method: 'GET', handler: r267.onRequestGet },
-    { path: '/api/owners/:id/statements', method: 'GET', handler: r268.onRequestGet },
-    { path: '/api/properties/:id/channels', method: 'GET', handler: r293.onRequestGet },
-    { path: '/api/reservations/:id/late-checkout', method: 'GET', handler: r313.onRequestGet },
-    { path: '/api/reservations/:id/payments', method: 'GET', handler: r315.onRequestGet },
-    { path: '/api/reservations/:id/unit-move', method: 'GET', handler: r318.onRequestGet },
-    { path: '/api/statements/:id/pdf', method: 'GET', handler: r353.onRequestGet },
-    { path: '/api/statements/:id/report', method: 'GET', handler: r354.onRequestGet },
-    { path: '/api/units/:id/agreement', method: 'GET', handler: r391.onRequestGet },
-    { path: '/api/units/:id/channels', method: 'GET', handler: r397.onRequestGet },
-    { path: '/api/units/:id/contract', method: 'GET', handler: r401.onRequestGet },
-    { path: '/api/users/:id/access', method: 'GET', handler: r412.onRequestGet },
-    { path: '/api/users/:id/category-access', method: 'GET', handler: r413.onRequestGet },
+    { path: '/api/demo/portal/documents', method: 'GET', handler: r57.onRequestGet },
+    { path: '/api/demo/portal/property-health', method: 'GET', handler: r58.onRequestGet },
+    { path: '/api/demo/portal/summary', method: 'GET', handler: r61.onRequestGet },
+    { path: '/api/demo/portal/trend', method: 'GET', handler: r62.onRequestGet },
+    { path: '/api/expenses/utilities/scan', method: 'GET', handler: r100.onRequestGet },
+    { path: '/api/integrations/channex/status', method: 'GET', handler: r177.onRequestGet },
+    { path: '/api/operations/service-prices/export', method: 'GET', handler: r243.onRequestGet },
+    { path: '/api/system/health/audit-feed', method: 'GET', handler: r372.onRequestGet },
+    { path: '/api/field/repairs/:id', method: 'GET', handler: r113.onRequestGet },
+    { path: '/api/housekeeping/cleaning-invoices/:id', method: 'GET', handler: r148.onRequestGet },
+    { path: '/api/housekeeping/tasks/:id', method: 'GET', handler: r164.onRequestGet },
+    { path: '/api/it-support/attachments/:id', method: 'GET', handler: r182.onRequestGet },
+    { path: '/api/it-support/tickets/:code', method: 'GET', handler: r184.onRequestGet },
+    { path: '/api/messages/threads/:id', method: 'GET', handler: r231.onRequestGet },
+    { path: '/api/operations/service-prices/:id', method: 'GET', handler: r241.onRequestGet },
+    { path: '/api/owner/statements/:id', method: 'GET', handler: r253.onRequestGet },
+    { path: '/api/payroll/advances/:id', method: 'GET', handler: r278.onRequestGet },
+    { path: '/api/public/meetings/:path*', method: '', handler: r297.onRequest },
+    { path: '/api/departments/:id/category-access', method: 'GET', handler: r68.onRequestGet },
+    { path: '/api/documents/:id/download', method: 'GET', handler: r73.onRequestGet },
+    { path: '/api/guest-documents/:id/pdf', method: 'GET', handler: r131.onRequestGet },
+    { path: '/api/owners/:id/accounts', method: 'GET', handler: r260.onRequestGet },
+    { path: '/api/owners/:id/adjustments', method: 'GET', handler: r262.onRequestGet },
+    { path: '/api/owners/:id/pnl', method: 'GET', handler: r265.onRequestGet },
+    { path: '/api/owners/:id/reveal', method: 'GET', handler: r268.onRequestGet },
+    { path: '/api/owners/:id/statements', method: 'GET', handler: r269.onRequestGet },
+    { path: '/api/properties/:id/channels', method: 'GET', handler: r294.onRequestGet },
+    { path: '/api/reservations/:id/late-checkout', method: 'GET', handler: r314.onRequestGet },
+    { path: '/api/reservations/:id/payments', method: 'GET', handler: r316.onRequestGet },
+    { path: '/api/reservations/:id/unit-move', method: 'GET', handler: r319.onRequestGet },
+    { path: '/api/statements/:id/pdf', method: 'GET', handler: r354.onRequestGet },
+    { path: '/api/statements/:id/report', method: 'GET', handler: r355.onRequestGet },
+    { path: '/api/units/:id/agreement', method: 'GET', handler: r392.onRequestGet },
+    { path: '/api/units/:id/channels', method: 'GET', handler: r398.onRequestGet },
+    { path: '/api/units/:id/contract', method: 'GET', handler: r402.onRequestGet },
+    { path: '/api/users/:id/access', method: 'GET', handler: r413.onRequestGet },
+    { path: '/api/users/:id/category-access', method: 'GET', handler: r414.onRequestGet },
     { path: '/api/airbnb-recon/income-types', method: 'GET', handler: r6.onRequestGet },
     { path: '/api/airbnb-recon/journal', method: 'GET', handler: r8.onRequestGet },
     { path: '/api/airbnb-recon/journal-accounts', method: 'GET', handler: r9.onRequestGet },
     { path: '/api/auth/reset-password', method: 'GET', handler: r26.onRequestGet },
     { path: '/api/auth/session', method: 'GET', handler: r27.onRequestGet },
     { path: '/api/auth/view-as', method: 'GET', handler: r28.onRequestGet },
-    { path: '/api/connect/users', method: 'GET', handler: r36.onRequestGet },
-    { path: '/api/dashboard/channels', method: 'GET', handler: r46.onRequestGet },
-    { path: '/api/dashboard/exceptions', method: 'GET', handler: r47.onRequestGet },
-    { path: '/api/dashboard/kpis', method: 'GET', handler: r48.onRequestGet },
-    { path: '/api/dashboard/today', method: 'GET', handler: r49.onRequestGet },
-    { path: '/api/dashboard/trend', method: 'GET', handler: r50.onRequestGet },
-    { path: '/api/demo/owners', method: 'GET', handler: r55.onRequestGet },
-    { path: '/api/departments/category-access', method: 'GET', handler: r69.onRequestGet },
-    { path: '/api/employees/job-times', method: 'GET', handler: r79.onRequestGet },
-    { path: '/api/employees/master', method: 'GET', handler: r80.onRequestGet },
-    { path: '/api/employees/performance', method: 'GET', handler: r81.onRequestGet },
-    { path: '/api/employees/pin-requests', method: 'GET', handler: r82.onRequestGet },
-    { path: '/api/employees/renovation-brands', method: 'GET', handler: r83.onRequestGet },
-    { path: '/api/expenses/breakdown', method: 'GET', handler: r87.onRequestGet },
-    { path: '/api/expenses/report', method: 'GET', handler: r90.onRequestGet },
-    { path: '/api/expenses/utilities', method: 'GET', handler: r91.onRequestGet },
-    { path: '/api/expenses/utility-listing', method: 'GET', handler: r103.onRequestGet },
-    { path: '/api/field/clock', method: 'GET', handler: r106.onRequestGet },
-    { path: '/api/field/leave', method: 'GET', handler: r107.onRequestGet },
-    { path: '/api/field/pay', method: 'GET', handler: r109.onRequestGet },
-    { path: '/api/field/repair-options', method: 'GET', handler: r110.onRequestGet },
-    { path: '/api/field/repairs', method: 'GET', handler: r111.onRequestGet },
-    { path: '/api/field/tasks', method: 'GET', handler: r116.onRequestGet },
-    { path: '/api/field/units', method: 'GET', handler: r119.onRequestGet },
-    { path: '/api/finance/deductions', method: 'GET', handler: r120.onRequestGet },
-    { path: '/api/finance/expenses', method: 'GET', handler: r121.onRequestGet },
-    { path: '/api/finance/filters', method: 'GET', handler: r122.onRequestGet },
-    { path: '/api/finance/payables', method: 'GET', handler: r123.onRequestGet },
-    { path: '/api/finance/unit-pnl', method: 'GET', handler: r124.onRequestGet },
-    { path: '/api/finance/yearly-report', method: 'GET', handler: r126.onRequestGet },
-    { path: '/api/finance/ygrr-report', method: 'GET', handler: r127.onRequestGet },
-    { path: '/api/housekeeping/board', method: 'GET', handler: r141.onRequestGet },
-    { path: '/api/housekeeping/clean-prices', method: 'GET', handler: r143.onRequestGet },
-    { path: '/api/housekeeping/cleaners', method: 'GET', handler: r144.onRequestGet },
-    { path: '/api/housekeeping/cleaning-invoices', method: 'GET', handler: r153.onRequestGet },
-    { path: '/api/housekeeping/crew', method: 'GET', handler: r154.onRequestGet },
-    { path: '/api/housekeeping/pay', method: 'GET', handler: r157.onRequestGet },
-    { path: '/api/housekeeping/prices', method: 'GET', handler: r160.onRequestGet },
-    { path: '/api/housekeeping/rules', method: 'GET', handler: r161.onRequestGet },
-    { path: '/api/housekeeping/tasks', method: 'GET', handler: r162.onRequestGet },
-    { path: '/api/housekeeping/unit-prices', method: 'GET', handler: r168.onRequestGet },
-    { path: '/api/import/hostplatform', method: 'GET', handler: r169.onRequestGet },
-    { path: '/api/import/hostplatform-api', method: 'GET', handler: r170.onRequestGet },
-    { path: '/api/integrations/channex-webhook-setup', method: 'GET', handler: r174.onRequestGet },
-    { path: '/api/it-support/tickets', method: 'GET', handler: r185.onRequestGet },
-    { path: '/api/it-support/unread-count', method: 'GET', handler: r186.onRequestGet },
-    { path: '/api/maintenance/approval-rules', method: 'GET', handler: r193.onRequestGet },
-    { path: '/api/maintenance/issues', method: 'GET', handler: r194.onRequestGet },
-    { path: '/api/maintenance/skus', method: 'GET', handler: r214.onRequestGet },
-    { path: '/api/maintenance/task-types', method: 'GET', handler: r216.onRequestGet },
-    { path: '/api/maintenance/technician-pay', method: 'GET', handler: r219.onRequestGet },
-    { path: '/api/maintenance/technicians', method: 'GET', handler: r220.onRequestGet },
-    { path: '/api/messages/saved-replies', method: 'GET', handler: r228.onRequestGet },
-    { path: '/api/messages/threads', method: 'GET', handler: r229.onRequestGet },
-    { path: '/api/nav/badges', method: 'GET', handler: r232.onRequestGet },
-    { path: '/api/notifications/count', method: 'GET', handler: r233.onRequestGet },
-    { path: '/api/operations/day', method: 'GET', handler: r235.onRequestGet },
-    { path: '/api/operations/job-money', method: 'GET', handler: r238.onRequestGet },
-    { path: '/api/operations/job-profit', method: 'GET', handler: r239.onRequestGet },
-    { path: '/api/operations/service-prices', method: 'GET', handler: r244.onRequestGet },
-    { path: '/api/operations/today', method: 'GET', handler: r245.onRequestGet },
-    { path: '/api/owner-close/summary', method: 'GET', handler: r247.onRequestGet },
-    { path: '/api/owner/documents', method: 'GET', handler: r249.onRequestGet },
-    { path: '/api/owner/property-health', method: 'GET', handler: r250.onRequestGet },
-    { path: '/api/owner/reviews', method: 'GET', handler: r251.onRequestGet },
-    { path: '/api/owner/summary', method: 'GET', handler: r254.onRequestGet },
-    { path: '/api/owner/trend', method: 'GET', handler: r255.onRequestGet },
-    { path: '/api/payouts/export', method: 'GET', handler: r272.onRequestGet },
-    { path: '/api/penalties/jobs', method: 'GET', handler: r284.onRequestGet },
-    { path: '/api/portfolio/bank-details', method: 'GET', handler: r285.onRequestGet },
-    { path: '/api/portfolio/owner-report', method: 'GET', handler: r286.onRequestGet },
-    { path: '/api/portfolio/performance', method: 'GET', handler: r287.onRequestGet },
-    { path: '/api/pricing/rules', method: 'GET', handler: r289.onRequestGet },
-    { path: '/api/reservations/calendar', method: 'GET', handler: r319.onRequestGet },
-    { path: '/api/reservations/export', method: 'GET', handler: r320.onRequestGet },
-    { path: '/api/reviews/cleaners', method: 'GET', handler: r328.onRequestGet },
-    { path: '/api/reviews/guest-reviews', method: 'GET', handler: r331.onRequestGet },
-    { path: '/api/reviews/guest-rules', method: 'GET', handler: r334.onRequestGet },
-    { path: '/api/reviews/guest-templates', method: 'GET', handler: r336.onRequestGet },
-    { path: '/api/reviews/health', method: 'GET', handler: r337.onRequestGet },
-    { path: '/api/reviews/settings', method: 'GET', handler: r339.onRequestGet },
-    { path: '/api/reviews/units', method: 'GET', handler: r340.onRequestGet },
-    { path: '/api/reviews/unreviewed', method: 'GET', handler: r341.onRequestGet },
-    { path: '/api/settings/agreement-template', method: 'GET', handler: r345.onRequestGet },
-    { path: '/api/settings/public', method: 'GET', handler: r347.onRequestGet },
-    { path: '/api/showcase/calendar', method: 'GET', handler: r348.onRequestGet },
-    { path: '/api/showcase/insights', method: 'GET', handler: r350.onRequestGet },
-    { path: '/api/statements/owner-ledger', method: 'GET', handler: r358.onRequestGet },
-    { path: '/api/statements/pdf', method: 'GET', handler: r360.onRequestGet },
-    { path: '/api/supply-chain/engine', method: 'GET', handler: r365.onRequestGet },
-    { path: '/api/supply-chain/mail-waiting', method: 'GET', handler: r367.onRequestGet },
-    { path: '/api/system/health', method: 'GET', handler: r373.onRequestGet },
-    { path: '/api/tasks/facets', method: 'GET', handler: r381.onRequestGet },
-    { path: '/api/units/detail', method: 'GET', handler: r404.onRequestGet },
-    { path: '/api/units/export', method: 'GET', handler: r405.onRequestGet },
-    { path: '/api/units/financials', method: 'GET', handler: r406.onRequestGet },
-    { path: '/api/units/jobs', method: 'GET', handler: r408.onRequestGet },
-    { path: '/api/units/scheduled-changes', method: 'GET', handler: r409.onRequestGet },
-    { path: '/api/units/stays', method: 'GET', handler: r410.onRequestGet },
-    { path: '/api/users/access', method: 'GET', handler: r417.onRequestGet },
-    { path: '/api/users/category-access', method: 'GET', handler: r418.onRequestGet },
-    { path: '/api/users/sign-ins', method: 'GET', handler: r421.onRequestGet },
+    { path: '/api/connect/users', method: 'GET', handler: r37.onRequestGet },
+    { path: '/api/dashboard/channels', method: 'GET', handler: r47.onRequestGet },
+    { path: '/api/dashboard/exceptions', method: 'GET', handler: r48.onRequestGet },
+    { path: '/api/dashboard/kpis', method: 'GET', handler: r49.onRequestGet },
+    { path: '/api/dashboard/today', method: 'GET', handler: r50.onRequestGet },
+    { path: '/api/dashboard/trend', method: 'GET', handler: r51.onRequestGet },
+    { path: '/api/demo/owners', method: 'GET', handler: r56.onRequestGet },
+    { path: '/api/departments/category-access', method: 'GET', handler: r70.onRequestGet },
+    { path: '/api/employees/job-times', method: 'GET', handler: r80.onRequestGet },
+    { path: '/api/employees/master', method: 'GET', handler: r81.onRequestGet },
+    { path: '/api/employees/performance', method: 'GET', handler: r82.onRequestGet },
+    { path: '/api/employees/pin-requests', method: 'GET', handler: r83.onRequestGet },
+    { path: '/api/employees/renovation-brands', method: 'GET', handler: r84.onRequestGet },
+    { path: '/api/expenses/breakdown', method: 'GET', handler: r88.onRequestGet },
+    { path: '/api/expenses/report', method: 'GET', handler: r91.onRequestGet },
+    { path: '/api/expenses/utilities', method: 'GET', handler: r92.onRequestGet },
+    { path: '/api/expenses/utility-listing', method: 'GET', handler: r104.onRequestGet },
+    { path: '/api/field/clock', method: 'GET', handler: r107.onRequestGet },
+    { path: '/api/field/leave', method: 'GET', handler: r108.onRequestGet },
+    { path: '/api/field/pay', method: 'GET', handler: r110.onRequestGet },
+    { path: '/api/field/repair-options', method: 'GET', handler: r111.onRequestGet },
+    { path: '/api/field/repairs', method: 'GET', handler: r112.onRequestGet },
+    { path: '/api/field/tasks', method: 'GET', handler: r117.onRequestGet },
+    { path: '/api/field/units', method: 'GET', handler: r120.onRequestGet },
+    { path: '/api/finance/deductions', method: 'GET', handler: r121.onRequestGet },
+    { path: '/api/finance/expenses', method: 'GET', handler: r122.onRequestGet },
+    { path: '/api/finance/filters', method: 'GET', handler: r123.onRequestGet },
+    { path: '/api/finance/payables', method: 'GET', handler: r124.onRequestGet },
+    { path: '/api/finance/unit-pnl', method: 'GET', handler: r125.onRequestGet },
+    { path: '/api/finance/yearly-report', method: 'GET', handler: r127.onRequestGet },
+    { path: '/api/finance/ygrr-report', method: 'GET', handler: r128.onRequestGet },
+    { path: '/api/housekeeping/board', method: 'GET', handler: r142.onRequestGet },
+    { path: '/api/housekeeping/clean-prices', method: 'GET', handler: r144.onRequestGet },
+    { path: '/api/housekeeping/cleaners', method: 'GET', handler: r145.onRequestGet },
+    { path: '/api/housekeeping/cleaning-invoices', method: 'GET', handler: r154.onRequestGet },
+    { path: '/api/housekeeping/crew', method: 'GET', handler: r155.onRequestGet },
+    { path: '/api/housekeeping/pay', method: 'GET', handler: r158.onRequestGet },
+    { path: '/api/housekeeping/prices', method: 'GET', handler: r161.onRequestGet },
+    { path: '/api/housekeeping/rules', method: 'GET', handler: r162.onRequestGet },
+    { path: '/api/housekeeping/tasks', method: 'GET', handler: r163.onRequestGet },
+    { path: '/api/housekeeping/unit-prices', method: 'GET', handler: r169.onRequestGet },
+    { path: '/api/import/hostplatform', method: 'GET', handler: r170.onRequestGet },
+    { path: '/api/import/hostplatform-api', method: 'GET', handler: r171.onRequestGet },
+    { path: '/api/integrations/channex-webhook-setup', method: 'GET', handler: r175.onRequestGet },
+    { path: '/api/it-support/tickets', method: 'GET', handler: r186.onRequestGet },
+    { path: '/api/it-support/unread-count', method: 'GET', handler: r187.onRequestGet },
+    { path: '/api/maintenance/approval-rules', method: 'GET', handler: r194.onRequestGet },
+    { path: '/api/maintenance/issues', method: 'GET', handler: r195.onRequestGet },
+    { path: '/api/maintenance/skus', method: 'GET', handler: r215.onRequestGet },
+    { path: '/api/maintenance/task-types', method: 'GET', handler: r217.onRequestGet },
+    { path: '/api/maintenance/technician-pay', method: 'GET', handler: r220.onRequestGet },
+    { path: '/api/maintenance/technicians', method: 'GET', handler: r221.onRequestGet },
+    { path: '/api/messages/saved-replies', method: 'GET', handler: r229.onRequestGet },
+    { path: '/api/messages/threads', method: 'GET', handler: r230.onRequestGet },
+    { path: '/api/nav/badges', method: 'GET', handler: r233.onRequestGet },
+    { path: '/api/notifications/count', method: 'GET', handler: r234.onRequestGet },
+    { path: '/api/operations/day', method: 'GET', handler: r236.onRequestGet },
+    { path: '/api/operations/job-money', method: 'GET', handler: r239.onRequestGet },
+    { path: '/api/operations/job-profit', method: 'GET', handler: r240.onRequestGet },
+    { path: '/api/operations/service-prices', method: 'GET', handler: r245.onRequestGet },
+    { path: '/api/operations/today', method: 'GET', handler: r246.onRequestGet },
+    { path: '/api/owner-close/summary', method: 'GET', handler: r248.onRequestGet },
+    { path: '/api/owner/documents', method: 'GET', handler: r250.onRequestGet },
+    { path: '/api/owner/property-health', method: 'GET', handler: r251.onRequestGet },
+    { path: '/api/owner/reviews', method: 'GET', handler: r252.onRequestGet },
+    { path: '/api/owner/summary', method: 'GET', handler: r255.onRequestGet },
+    { path: '/api/owner/trend', method: 'GET', handler: r256.onRequestGet },
+    { path: '/api/payouts/export', method: 'GET', handler: r273.onRequestGet },
+    { path: '/api/penalties/jobs', method: 'GET', handler: r285.onRequestGet },
+    { path: '/api/portfolio/bank-details', method: 'GET', handler: r286.onRequestGet },
+    { path: '/api/portfolio/owner-report', method: 'GET', handler: r287.onRequestGet },
+    { path: '/api/portfolio/performance', method: 'GET', handler: r288.onRequestGet },
+    { path: '/api/pricing/rules', method: 'GET', handler: r290.onRequestGet },
+    { path: '/api/reservations/calendar', method: 'GET', handler: r320.onRequestGet },
+    { path: '/api/reservations/export', method: 'GET', handler: r321.onRequestGet },
+    { path: '/api/reviews/cleaners', method: 'GET', handler: r329.onRequestGet },
+    { path: '/api/reviews/guest-reviews', method: 'GET', handler: r332.onRequestGet },
+    { path: '/api/reviews/guest-rules', method: 'GET', handler: r335.onRequestGet },
+    { path: '/api/reviews/guest-templates', method: 'GET', handler: r337.onRequestGet },
+    { path: '/api/reviews/health', method: 'GET', handler: r338.onRequestGet },
+    { path: '/api/reviews/settings', method: 'GET', handler: r340.onRequestGet },
+    { path: '/api/reviews/units', method: 'GET', handler: r341.onRequestGet },
+    { path: '/api/reviews/unreviewed', method: 'GET', handler: r342.onRequestGet },
+    { path: '/api/settings/agreement-template', method: 'GET', handler: r346.onRequestGet },
+    { path: '/api/settings/public', method: 'GET', handler: r348.onRequestGet },
+    { path: '/api/showcase/calendar', method: 'GET', handler: r349.onRequestGet },
+    { path: '/api/showcase/insights', method: 'GET', handler: r351.onRequestGet },
+    { path: '/api/statements/owner-ledger', method: 'GET', handler: r359.onRequestGet },
+    { path: '/api/statements/pdf', method: 'GET', handler: r361.onRequestGet },
+    { path: '/api/supply-chain/engine', method: 'GET', handler: r366.onRequestGet },
+    { path: '/api/supply-chain/mail-waiting', method: 'GET', handler: r368.onRequestGet },
+    { path: '/api/system/health', method: 'GET', handler: r374.onRequestGet },
+    { path: '/api/tasks/facets', method: 'GET', handler: r382.onRequestGet },
+    { path: '/api/units/detail', method: 'GET', handler: r405.onRequestGet },
+    { path: '/api/units/export', method: 'GET', handler: r406.onRequestGet },
+    { path: '/api/units/financials', method: 'GET', handler: r407.onRequestGet },
+    { path: '/api/units/jobs', method: 'GET', handler: r409.onRequestGet },
+    { path: '/api/units/scheduled-changes', method: 'GET', handler: r410.onRequestGet },
+    { path: '/api/units/stays', method: 'GET', handler: r411.onRequestGet },
+    { path: '/api/users/access', method: 'GET', handler: r418.onRequestGet },
+    { path: '/api/users/category-access', method: 'GET', handler: r419.onRequestGet },
+    { path: '/api/users/sign-ins', method: 'GET', handler: r422.onRequestGet },
     { path: '/api/access-credentials/:id', method: 'GET', handler: r1.onRequestGet },
     { path: '/api/approvals/:id', method: 'GET', handler: r13.onRequestGet },
     { path: '/api/attendance/:id', method: 'GET', handler: r15.onRequestGet },
-    { path: '/api/customers/:id', method: 'GET', handler: r44.onRequestGet },
-    { path: '/api/expenses/:id', method: 'GET', handler: r86.onRequestGet },
-    { path: '/api/guests/:id', method: 'GET', handler: r133.onRequestGet },
-    { path: '/api/messages/:id', method: 'GET', handler: r224.onRequestGet },
-    { path: '/api/payment-vouchers/:id', method: 'GET', handler: r270.onRequestGet },
-    { path: '/api/product-models/:id', method: 'GET', handler: r290.onRequestGet },
-    { path: '/api/purchase-invoices/:id', method: 'GET', handler: r299.onRequestGet },
-    { path: '/api/rate-cards/:id', method: 'GET', handler: r302.onRequestGet },
-    { path: '/api/reservations/:id', method: 'GET', handler: r307.onRequestGet },
-    { path: '/api/residence-rules/:id', method: 'GET', handler: r324.onRequestGet },
-    { path: '/api/statements/:id', method: 'GET', handler: r352.onRequestGet },
-    { path: '/api/suppliers/:id', method: 'GET', handler: r363.onRequestGet },
-    { path: '/api/threepl-companies/:id', method: 'GET', handler: r383.onRequestGet },
+    { path: '/api/customers/:id', method: 'GET', handler: r45.onRequestGet },
+    { path: '/api/expenses/:id', method: 'GET', handler: r87.onRequestGet },
+    { path: '/api/guests/:id', method: 'GET', handler: r134.onRequestGet },
+    { path: '/api/messages/:id', method: 'GET', handler: r225.onRequestGet },
+    { path: '/api/payment-vouchers/:id', method: 'GET', handler: r271.onRequestGet },
+    { path: '/api/product-models/:id', method: 'GET', handler: r291.onRequestGet },
+    { path: '/api/purchase-invoices/:id', method: 'GET', handler: r300.onRequestGet },
+    { path: '/api/rate-cards/:id', method: 'GET', handler: r303.onRequestGet },
+    { path: '/api/reservations/:id', method: 'GET', handler: r308.onRequestGet },
+    { path: '/api/residence-rules/:id', method: 'GET', handler: r325.onRequestGet },
+    { path: '/api/statements/:id', method: 'GET', handler: r353.onRequestGet },
+    { path: '/api/suppliers/:id', method: 'GET', handler: r364.onRequestGet },
+    { path: '/api/threepl-companies/:id', method: 'GET', handler: r384.onRequestGet },
     { path: '/api/account/:path*', method: 'GET', handler: r3.onRequestGet },
     { path: '/api/claims/:path*', method: 'GET', handler: r35.onRequestGet },
-    { path: '/api/meetings/:path*', method: '', handler: r223.onRequest },
+    { path: '/api/meetings/:path*', method: '', handler: r224.onRequest },
     { path: '/api/access-credentials', method: 'GET', handler: r2.onRequestGet },
     { path: '/api/accounting', method: 'GET', handler: r4.onRequestGet },
     { path: '/api/airbnb-recon', method: 'GET', handler: r7.onRequestGet },
@@ -618,58 +619,58 @@ export function apiRoutes(): ApiRoute[] {
     { path: '/api/automations', method: 'GET', handler: r29.onRequestGet },
     { path: '/api/banks', method: 'GET', handler: r31.onRequestGet },
     { path: '/api/categories', method: 'GET', handler: r34.onRequestGet },
-    { path: '/api/contract-types', method: 'GET', handler: r39.onRequestGet },
-    { path: '/api/contracts', method: 'GET', handler: r42.onRequestGet },
-    { path: '/api/coverage-fleet', method: 'GET', handler: r43.onRequestGet },
-    { path: '/api/customers', method: 'GET', handler: r45.onRequestGet },
-    { path: '/api/delivery-zones', method: 'GET', handler: r52.onRequestGet },
-    { path: '/api/demo', method: 'GET', handler: r53.onRequestGet },
-    { path: '/api/departments', method: 'GET', handler: r70.onRequestGet },
-    { path: '/api/driver-leave', method: 'GET', handler: r75.onRequestGet },
-    { path: '/api/drivers', method: 'GET', handler: r77.onRequestGet },
-    { path: '/api/employees', method: 'GET', handler: r78.onRequestGet },
-    { path: '/api/fabrics', method: 'GET', handler: r105.onRequestGet },
-    { path: '/api/fleet-health', method: 'GET', handler: r129.onRequestGet },
-    { path: '/api/guest-documents', method: 'GET', handler: r132.onRequestGet },
-    { path: '/api/guests', method: 'GET', handler: r136.onRequestGet },
-    { path: '/api/holidays', method: 'GET', handler: r138.onRequestGet },
-    { path: '/api/integrations', method: 'GET', handler: r178.onRequestGet },
-    { path: '/api/inventory', method: 'GET', handler: r180.onRequestGet },
-    { path: '/api/labor-cost', method: 'GET', handler: r187.onRequestGet },
-    { path: '/api/leaves', method: 'GET', handler: r190.onRequestGet },
-    { path: '/api/lettings', method: 'GET', handler: r192.onRequestGet },
-    { path: '/api/notifications', method: 'GET', handler: r234.onRequestGet },
-    { path: '/api/owners', method: 'GET', handler: r269.onRequestGet },
-    { path: '/api/payment-vouchers', method: 'GET', handler: r271.onRequestGet },
-    { path: '/api/payouts', method: 'GET', handler: r273.onRequestGet },
-    { path: '/api/payroll', method: 'GET', handler: r279.onRequestGet },
-    { path: '/api/penalties', method: 'GET', handler: r283.onRequestGet },
-    { path: '/api/product-models', method: 'GET', handler: r291.onRequestGet },
-    { path: '/api/properties', method: 'GET', handler: r295.onRequestGet },
-    { path: '/api/punch-sites', method: 'GET', handler: r298.onRequestGet },
-    { path: '/api/purchase-invoices', method: 'GET', handler: r300.onRequestGet },
-    { path: '/api/purchase-orders', method: 'GET', handler: r301.onRequestGet },
-    { path: '/api/rate-cards', method: 'GET', handler: r304.onRequestGet },
-    { path: '/api/reservations', method: 'GET', handler: r322.onRequestGet },
-    { path: '/api/residence-rules', method: 'GET', handler: r325.onRequestGet },
-    { path: '/api/reviews', method: 'GET', handler: r338.onRequestGet },
-    { path: '/api/sales-invoices', method: 'GET', handler: r342.onRequestGet },
-    { path: '/api/sales-orders', method: 'GET', handler: r343.onRequestGet },
-    { path: '/api/search', method: 'GET', handler: r344.onRequestGet },
-    { path: '/api/settings', method: 'GET', handler: r346.onRequestGet },
-    { path: '/api/showcase', method: 'GET', handler: r349.onRequestGet },
-    { path: '/api/statements', method: 'GET', handler: r357.onRequestGet },
-    { path: '/api/suppliers', method: 'GET', handler: r364.onRequestGet },
-    { path: '/api/table-layouts', method: 'GET', handler: r376.onRequestGet },
-    { path: '/api/tasks', method: 'GET', handler: r382.onRequestGet },
-    { path: '/api/threepl-companies', method: 'GET', handler: r384.onRequestGet },
-    { path: '/api/unbilled-deliveries', method: 'GET', handler: r385.onRequestGet },
-    { path: '/api/unit-bed-sizes', method: 'GET', handler: r387.onRequestGet },
-    { path: '/api/unit-layout-types', method: 'GET', handler: r389.onRequestGet },
-    { path: '/api/units', method: 'GET', handler: r407.onRequestGet },
-    { path: '/api/users', method: 'GET', handler: r419.onRequestGet },
-    { path: '/api/vehicles', method: 'GET', handler: r423.onRequestGet },
-    { path: '/api/working-hours', method: 'GET', handler: r424.onRequestGet },
+    { path: '/api/contract-types', method: 'GET', handler: r40.onRequestGet },
+    { path: '/api/contracts', method: 'GET', handler: r43.onRequestGet },
+    { path: '/api/coverage-fleet', method: 'GET', handler: r44.onRequestGet },
+    { path: '/api/customers', method: 'GET', handler: r46.onRequestGet },
+    { path: '/api/delivery-zones', method: 'GET', handler: r53.onRequestGet },
+    { path: '/api/demo', method: 'GET', handler: r54.onRequestGet },
+    { path: '/api/departments', method: 'GET', handler: r71.onRequestGet },
+    { path: '/api/driver-leave', method: 'GET', handler: r76.onRequestGet },
+    { path: '/api/drivers', method: 'GET', handler: r78.onRequestGet },
+    { path: '/api/employees', method: 'GET', handler: r79.onRequestGet },
+    { path: '/api/fabrics', method: 'GET', handler: r106.onRequestGet },
+    { path: '/api/fleet-health', method: 'GET', handler: r130.onRequestGet },
+    { path: '/api/guest-documents', method: 'GET', handler: r133.onRequestGet },
+    { path: '/api/guests', method: 'GET', handler: r137.onRequestGet },
+    { path: '/api/holidays', method: 'GET', handler: r139.onRequestGet },
+    { path: '/api/integrations', method: 'GET', handler: r179.onRequestGet },
+    { path: '/api/inventory', method: 'GET', handler: r181.onRequestGet },
+    { path: '/api/labor-cost', method: 'GET', handler: r188.onRequestGet },
+    { path: '/api/leaves', method: 'GET', handler: r191.onRequestGet },
+    { path: '/api/lettings', method: 'GET', handler: r193.onRequestGet },
+    { path: '/api/notifications', method: 'GET', handler: r235.onRequestGet },
+    { path: '/api/owners', method: 'GET', handler: r270.onRequestGet },
+    { path: '/api/payment-vouchers', method: 'GET', handler: r272.onRequestGet },
+    { path: '/api/payouts', method: 'GET', handler: r274.onRequestGet },
+    { path: '/api/payroll', method: 'GET', handler: r280.onRequestGet },
+    { path: '/api/penalties', method: 'GET', handler: r284.onRequestGet },
+    { path: '/api/product-models', method: 'GET', handler: r292.onRequestGet },
+    { path: '/api/properties', method: 'GET', handler: r296.onRequestGet },
+    { path: '/api/punch-sites', method: 'GET', handler: r299.onRequestGet },
+    { path: '/api/purchase-invoices', method: 'GET', handler: r301.onRequestGet },
+    { path: '/api/purchase-orders', method: 'GET', handler: r302.onRequestGet },
+    { path: '/api/rate-cards', method: 'GET', handler: r305.onRequestGet },
+    { path: '/api/reservations', method: 'GET', handler: r323.onRequestGet },
+    { path: '/api/residence-rules', method: 'GET', handler: r326.onRequestGet },
+    { path: '/api/reviews', method: 'GET', handler: r339.onRequestGet },
+    { path: '/api/sales-invoices', method: 'GET', handler: r343.onRequestGet },
+    { path: '/api/sales-orders', method: 'GET', handler: r344.onRequestGet },
+    { path: '/api/search', method: 'GET', handler: r345.onRequestGet },
+    { path: '/api/settings', method: 'GET', handler: r347.onRequestGet },
+    { path: '/api/showcase', method: 'GET', handler: r350.onRequestGet },
+    { path: '/api/statements', method: 'GET', handler: r358.onRequestGet },
+    { path: '/api/suppliers', method: 'GET', handler: r365.onRequestGet },
+    { path: '/api/table-layouts', method: 'GET', handler: r377.onRequestGet },
+    { path: '/api/tasks', method: 'GET', handler: r383.onRequestGet },
+    { path: '/api/threepl-companies', method: 'GET', handler: r385.onRequestGet },
+    { path: '/api/unbilled-deliveries', method: 'GET', handler: r386.onRequestGet },
+    { path: '/api/unit-bed-sizes', method: 'GET', handler: r388.onRequestGet },
+    { path: '/api/unit-layout-types', method: 'GET', handler: r390.onRequestGet },
+    { path: '/api/units', method: 'GET', handler: r408.onRequestGet },
+    { path: '/api/users', method: 'GET', handler: r420.onRequestGet },
+    { path: '/api/vehicles', method: 'GET', handler: r424.onRequestGet },
+    { path: '/api/working-hours', method: 'GET', handler: r425.onRequestGet },
     { path: '/api/:path*', method: '', handler: r0.onRequest },
   ];
 }
@@ -677,149 +678,149 @@ export function apiRoutes(): ApiRoute[] {
 let writes: ApiRoute[] | undefined;
 export function apiWriteRoutes(): ApiRoute[] {
   return writes ??= [
-    { path: '/api/expenses/utilities/bills/:id/split', method: 'POST', handler: r93.onRequestPost },
-    { path: '/api/expenses/utilities/bills/:id/split', method: 'DELETE', handler: r93.onRequestDelete },
-    { path: '/api/expenses/utilities/bills/:id/unit', method: 'POST', handler: r94.onRequestPost },
-    { path: '/api/expenses/utilities/payment-requests/:id/resend', method: 'POST', handler: r97.onRequestPost },
-    { path: '/api/expenses/utilities/payment-requests/:id/split', method: 'POST', handler: r98.onRequestPost },
-    { path: '/api/maintenance/issues/:id/documents/:docId', method: 'DELETE', handler: r199.onRequestDelete },
-    { path: '/api/maintenance/issues/:id/photos/:docId', method: 'DELETE', handler: r208.onRequestDelete },
-    { path: '/api/maintenance/issues/:id/windows/:wid', method: 'DELETE', handler: r213.onRequestDelete },
-    { path: '/api/expenses/utilities/scan/payment-requests', method: 'POST', handler: r100.onRequestPost },
-    { path: '/api/expenses/utilities/scan/record', method: 'POST', handler: r101.onRequestPost },
-    { path: '/api/expenses/utilities/bills/:id', method: 'PATCH', handler: r92.onRequestPatch },
-    { path: '/api/employees/renovators/:id/access', method: 'POST', handler: r85.onRequestPost },
-    { path: '/api/field/leave/:id/cancel', method: 'POST', handler: r108.onRequestPost },
-    { path: '/api/field/repairs/:id/drop', method: 'POST', handler: r113.onRequestPost },
-    { path: '/api/field/repairs/:id/note', method: 'POST', handler: r114.onRequestPost },
-    { path: '/api/field/repairs/:id/pick', method: 'POST', handler: r115.onRequestPost },
-    { path: '/api/field/tasks/:id/kind', method: 'PATCH', handler: r117.onRequestPatch },
-    { path: '/api/field/tasks/:id/pick', method: 'POST', handler: r118.onRequestPost },
-    { path: '/api/housekeeping/cleaners/:id/access', method: 'POST', handler: r146.onRequestPost },
-    { path: '/api/housekeeping/cleaning-invoices/:id/jobs', method: 'POST', handler: r148.onRequestPost },
-    { path: '/api/housekeeping/cleaning-invoices/:id/payments', method: 'POST', handler: r149.onRequestPost },
-    { path: '/api/housekeeping/cleaning-invoices/:id/total', method: 'POST', handler: r152.onRequestPost },
-    { path: '/api/housekeeping/tasks/:id/assign', method: 'POST', handler: r164.onRequestPost },
-    { path: '/api/housekeeping/tasks/:id/checklist', method: 'POST', handler: r165.onRequestPost },
-    { path: '/api/housekeeping/tasks/:id/start', method: 'POST', handler: r167.onRequestPost },
-    { path: '/api/it-support/tickets/:code/confirm', method: 'POST', handler: r182.onRequestPost },
-    { path: '/api/it-support/tickets/:code/replies', method: 'POST', handler: r184.onRequestPost },
-    { path: '/api/maintenance/issues/:id/approve', method: 'POST', handler: r196.onRequestPost },
-    { path: '/api/maintenance/issues/:id/complete', method: 'POST', handler: r197.onRequestPost },
-    { path: '/api/maintenance/issues/:id/documents', method: 'POST', handler: r198.onRequestPost },
-    { path: '/api/maintenance/issues/:id/end', method: 'POST', handler: r200.onRequestPost },
-    { path: '/api/maintenance/issues/:id/exchange', method: 'POST', handler: r201.onRequestPost },
-    { path: '/api/maintenance/issues/:id/items', method: 'PUT', handler: r202.onRequestPut },
-    { path: '/api/maintenance/issues/:id/kind', method: 'PUT', handler: r203.onRequestPut },
-    { path: '/api/maintenance/issues/:id/need-outsource', method: 'POST', handler: r204.onRequestPost },
-    { path: '/api/maintenance/issues/:id/no-job', method: 'POST', handler: r205.onRequestPost },
-    { path: '/api/maintenance/issues/:id/pass-key-done', method: 'POST', handler: r206.onRequestPost },
-    { path: '/api/maintenance/issues/:id/photos', method: 'POST', handler: r207.onRequestPost },
-    { path: '/api/maintenance/issues/:id/request-approval', method: 'POST', handler: r209.onRequestPost },
-    { path: '/api/maintenance/issues/:id/start', method: 'POST', handler: r210.onRequestPost },
-    { path: '/api/maintenance/issues/:id/support', method: 'POST', handler: r211.onRequestPost },
-    { path: '/api/maintenance/issues/:id/support', method: 'DELETE', handler: r211.onRequestDelete },
-    { path: '/api/maintenance/issues/:id/windows', method: 'POST', handler: r212.onRequestPost },
-    { path: '/api/maintenance/task-types/:id/prices', method: 'PUT', handler: r218.onRequestPut },
-    { path: '/api/maintenance/task-types/:id/prices', method: 'DELETE', handler: r218.onRequestDelete },
-    { path: '/api/maintenance/technicians/:id/access', method: 'POST', handler: r222.onRequestPost },
-    { path: '/api/messages/threads/:id/draft', method: 'POST', handler: r231.onRequestPost },
-    { path: '/api/operations/service-prices/:id/prices', method: 'POST', handler: r241.onRequestPost },
-    { path: '/api/reviews/guest-reviews/:id/:action', method: 'POST', handler: r329.onRequestPost },
-    { path: '/api/properties/:id/channels/lookup', method: 'POST', handler: r294.onRequestPost },
-    { path: '/api/reservations/:id/late-checkout/paid', method: 'POST', handler: r314.onRequestPost },
-    { path: '/api/units/:id/channels/airbnb-link', method: 'POST', handler: r394.onRequestPost },
-    { path: '/api/units/:id/channels/airbnb-map', method: 'POST', handler: r396.onRequestPost },
-    { path: '/api/units/:id/channels/lookup', method: 'POST', handler: r398.onRequestPost },
-    { path: '/api/owners/:id/accounts/:accountId', method: 'PATCH', handler: r257.onRequestPatch },
-    { path: '/api/owners/:id/accounts/:accountId', method: 'DELETE', handler: r257.onRequestDelete },
-    { path: '/api/owners/:id/adjustments/:adjId', method: 'PATCH', handler: r260.onRequestPatch },
-    { path: '/api/owners/:id/adjustments/:adjId', method: 'DELETE', handler: r260.onRequestDelete },
-    { path: '/api/reservations/:id/payments/:paymentId', method: 'DELETE', handler: r316.onRequestDelete },
-    { path: '/api/tasks/:id/photos/:docId', method: 'DELETE', handler: r379.onRequestDelete },
-    { path: '/api/units/:id/channels/:rowId', method: 'DELETE', handler: r393.onRequestDelete },
-    { path: '/api/expenses/utilities/payment-requests', method: 'POST', handler: r95.onRequestPost },
-    { path: '/api/expenses/utilities/scan', method: 'POST', handler: r99.onRequestPost },
-    { path: '/api/integrations/channex/full-sync', method: 'POST', handler: r175.onRequestPost },
-    { path: '/api/operations/service-prices/import', method: 'POST', handler: r243.onRequestPost },
-    { path: '/api/reviews/guest-reviews/bad-guest', method: 'POST', handler: r330.onRequestPost },
-    { path: '/api/reviews/guest-reviews/run', method: 'POST', handler: r332.onRequestPost },
-    { path: '/api/system/health/hub-report', method: 'POST', handler: r372.onRequestPost },
-    { path: '/api/demo/owners/:id', method: 'DELETE', handler: r54.onRequestDelete },
-    { path: '/api/demo/reservations/:id', method: 'PATCH', handler: r62.onRequestPatch },
-    { path: '/api/demo/reservations/:id', method: 'DELETE', handler: r62.onRequestDelete },
-    { path: '/api/demo/reviews/:id', method: 'PATCH', handler: r64.onRequestPatch },
-    { path: '/api/demo/reviews/:id', method: 'DELETE', handler: r64.onRequestDelete },
-    { path: '/api/departments/positions/:id', method: 'PATCH', handler: r71.onRequestPatch },
-    { path: '/api/departments/positions/:id', method: 'DELETE', handler: r71.onRequestDelete },
-    { path: '/api/employees/renovators/:id', method: 'PATCH', handler: r84.onRequestPatch },
-    { path: '/api/housekeeping/cleaners/:id', method: 'PATCH', handler: r145.onRequestPatch },
-    { path: '/api/housekeeping/tasks/:id', method: 'PATCH', handler: r163.onRequestPatch },
-    { path: '/api/it-support/tickets/:code', method: 'PATCH', handler: r183.onRequestPatch },
-    { path: '/api/maintenance/issues/:id', method: 'PATCH', handler: r195.onRequestPatch },
-    { path: '/api/maintenance/issues/:id', method: 'DELETE', handler: r195.onRequestDelete },
-    { path: '/api/maintenance/skus/:id', method: 'PATCH', handler: r215.onRequestPatch },
-    { path: '/api/maintenance/task-types/:id', method: 'PATCH', handler: r217.onRequestPatch },
-    { path: '/api/maintenance/technicians/:id', method: 'PATCH', handler: r221.onRequestPatch },
-    { path: '/api/messages/saved-replies/:id', method: 'PATCH', handler: r227.onRequestPatch },
-    { path: '/api/messages/saved-replies/:id', method: 'DELETE', handler: r227.onRequestDelete },
-    { path: '/api/messages/threads/:id', method: 'PATCH', handler: r230.onRequestPatch },
-    { path: '/api/operations/job-invoices/:id', method: 'DELETE', handler: r236.onRequestDelete },
-    { path: '/api/operations/service-prices/:id', method: 'PATCH', handler: r240.onRequestPatch },
-    { path: '/api/payroll/advances/:id', method: 'PUT', handler: r277.onRequestPut },
-    { path: '/api/payroll/advances/:id', method: 'DELETE', handler: r277.onRequestDelete },
-    { path: '/api/reviews/guest-rules/:id', method: 'PATCH', handler: r333.onRequestPatch },
-    { path: '/api/reviews/guest-rules/:id', method: 'DELETE', handler: r333.onRequestDelete },
-    { path: '/api/reviews/guest-templates/:id', method: 'PATCH', handler: r335.onRequestPatch },
-    { path: '/api/reviews/guest-templates/:id', method: 'DELETE', handler: r335.onRequestDelete },
-    { path: '/api/public/meetings/:path*', method: '', handler: r296.onRequest },
-    { path: '/api/departments/:id/category-access', method: 'PUT', handler: r67.onRequestPut },
-    { path: '/api/departments/:id/positions', method: 'POST', handler: r68.onRequestPost },
-    { path: '/api/guest-documents/:id/void', method: 'POST', handler: r131.onRequestPost },
-    { path: '/api/guests/:id/merge', method: 'POST', handler: r134.onRequestPost },
-    { path: '/api/guests/:id/reveal', method: 'POST', handler: r135.onRequestPost },
-    { path: '/api/integrations/:provider/connect', method: 'POST', handler: r171.onRequestPost },
-    { path: '/api/integrations/:provider/sync', method: 'POST', handler: r172.onRequestPost },
-    { path: '/api/leaves/:id/decide', method: 'POST', handler: r188.onRequestPost },
-    { path: '/api/messages/:id/retry', method: 'POST', handler: r225.onRequestPost },
-    { path: '/api/owners/:id/accounts', method: 'POST', handler: r259.onRequestPost },
-    { path: '/api/owners/:id/adjustments', method: 'POST', handler: r261.onRequestPost },
-    { path: '/api/owners/:id/invite', method: 'POST', handler: r262.onRequestPost },
-    { path: '/api/owners/:id/notify', method: 'POST', handler: r263.onRequestPost },
-    { path: '/api/owners/:id/resend-invite', method: 'POST', handler: r265.onRequestPost },
-    { path: '/api/owners/:id/reset-email', method: 'POST', handler: r266.onRequestPost },
-    { path: '/api/payroll/:id/status', method: 'POST', handler: r275.onRequestPost },
-    { path: '/api/properties/:id/channels', method: 'POST', handler: r293.onRequestPost },
-    { path: '/api/reservations/:id/amount', method: 'PATCH', handler: r308.onRequestPatch },
-    { path: '/api/reservations/:id/cancel', method: 'POST', handler: r309.onRequestPost },
-    { path: '/api/reservations/:id/dates', method: 'PATCH', handler: r310.onRequestPatch },
-    { path: '/api/reservations/:id/details', method: 'PATCH', handler: r311.onRequestPatch },
-    { path: '/api/reservations/:id/duplicate', method: 'POST', handler: r312.onRequestPost },
-    { path: '/api/reservations/:id/late-checkout', method: 'POST', handler: r313.onRequestPost },
-    { path: '/api/reservations/:id/late-checkout', method: 'DELETE', handler: r313.onRequestDelete },
-    { path: '/api/reservations/:id/payments', method: 'POST', handler: r315.onRequestPost },
-    { path: '/api/reservations/:id/prepare', method: 'POST', handler: r317.onRequestPost },
-    { path: '/api/reservations/:id/unit-move', method: 'POST', handler: r318.onRequestPost },
-    { path: '/api/reservations/:id/unit-move', method: 'DELETE', handler: r318.onRequestDelete },
-    { path: '/api/reviews/:id/draft', method: 'POST', handler: r326.onRequestPost },
-    { path: '/api/reviews/:id/reply', method: 'POST', handler: r327.onRequestPost },
-    { path: '/api/statements/:id/adjust', method: 'POST', handler: r351.onRequestPost },
-    { path: '/api/tasks/:id/complete', method: 'POST', handler: r377.onRequestPost },
-    { path: '/api/tasks/:id/photos', method: 'POST', handler: r378.onRequestPost },
-    { path: '/api/units/:id/bank-account', method: 'PATCH', handler: r392.onRequestPatch },
-    { path: '/api/units/:id/channels', method: 'POST', handler: r397.onRequestPost },
-    { path: '/api/units/:id/channex-mapping', method: 'PATCH', handler: r399.onRequestPatch },
-    { path: '/api/units/:id/channex-setup', method: 'POST', handler: r400.onRequestPost },
-    { path: '/api/units/:id/contract', method: 'POST', handler: r401.onRequestPost },
-    { path: '/api/units/:id/contract', method: 'PUT', handler: r401.onRequestPut },
-    { path: '/api/units/:id/contract-extend', method: 'POST', handler: r402.onRequestPost },
-    { path: '/api/units/:id/readiness', method: 'PATCH', handler: r403.onRequestPatch },
-    { path: '/api/users/:id/access', method: 'PUT', handler: r412.onRequestPut },
-    { path: '/api/users/:id/category-access', method: 'PUT', handler: r413.onRequestPut },
-    { path: '/api/users/:id/resend-invite', method: 'POST', handler: r414.onRequestPost },
-    { path: '/api/users/:id/reset-link', method: 'POST', handler: r415.onRequestPost },
-    { path: '/api/users/:id/security', method: 'POST', handler: r416.onRequestPost },
-    { path: '/api/penalties/:id/:action', method: 'POST', handler: r282.onRequestPost },
+    { path: '/api/expenses/utilities/bills/:id/split', method: 'POST', handler: r94.onRequestPost },
+    { path: '/api/expenses/utilities/bills/:id/split', method: 'DELETE', handler: r94.onRequestDelete },
+    { path: '/api/expenses/utilities/bills/:id/unit', method: 'POST', handler: r95.onRequestPost },
+    { path: '/api/expenses/utilities/payment-requests/:id/resend', method: 'POST', handler: r98.onRequestPost },
+    { path: '/api/expenses/utilities/payment-requests/:id/split', method: 'POST', handler: r99.onRequestPost },
+    { path: '/api/maintenance/issues/:id/documents/:docId', method: 'DELETE', handler: r200.onRequestDelete },
+    { path: '/api/maintenance/issues/:id/photos/:docId', method: 'DELETE', handler: r209.onRequestDelete },
+    { path: '/api/maintenance/issues/:id/windows/:wid', method: 'DELETE', handler: r214.onRequestDelete },
+    { path: '/api/expenses/utilities/scan/payment-requests', method: 'POST', handler: r101.onRequestPost },
+    { path: '/api/expenses/utilities/scan/record', method: 'POST', handler: r102.onRequestPost },
+    { path: '/api/expenses/utilities/bills/:id', method: 'PATCH', handler: r93.onRequestPatch },
+    { path: '/api/employees/renovators/:id/access', method: 'POST', handler: r86.onRequestPost },
+    { path: '/api/field/leave/:id/cancel', method: 'POST', handler: r109.onRequestPost },
+    { path: '/api/field/repairs/:id/drop', method: 'POST', handler: r114.onRequestPost },
+    { path: '/api/field/repairs/:id/note', method: 'POST', handler: r115.onRequestPost },
+    { path: '/api/field/repairs/:id/pick', method: 'POST', handler: r116.onRequestPost },
+    { path: '/api/field/tasks/:id/kind', method: 'PATCH', handler: r118.onRequestPatch },
+    { path: '/api/field/tasks/:id/pick', method: 'POST', handler: r119.onRequestPost },
+    { path: '/api/housekeeping/cleaners/:id/access', method: 'POST', handler: r147.onRequestPost },
+    { path: '/api/housekeeping/cleaning-invoices/:id/jobs', method: 'POST', handler: r149.onRequestPost },
+    { path: '/api/housekeeping/cleaning-invoices/:id/payments', method: 'POST', handler: r150.onRequestPost },
+    { path: '/api/housekeeping/cleaning-invoices/:id/total', method: 'POST', handler: r153.onRequestPost },
+    { path: '/api/housekeeping/tasks/:id/assign', method: 'POST', handler: r165.onRequestPost },
+    { path: '/api/housekeeping/tasks/:id/checklist', method: 'POST', handler: r166.onRequestPost },
+    { path: '/api/housekeeping/tasks/:id/start', method: 'POST', handler: r168.onRequestPost },
+    { path: '/api/it-support/tickets/:code/confirm', method: 'POST', handler: r183.onRequestPost },
+    { path: '/api/it-support/tickets/:code/replies', method: 'POST', handler: r185.onRequestPost },
+    { path: '/api/maintenance/issues/:id/approve', method: 'POST', handler: r197.onRequestPost },
+    { path: '/api/maintenance/issues/:id/complete', method: 'POST', handler: r198.onRequestPost },
+    { path: '/api/maintenance/issues/:id/documents', method: 'POST', handler: r199.onRequestPost },
+    { path: '/api/maintenance/issues/:id/end', method: 'POST', handler: r201.onRequestPost },
+    { path: '/api/maintenance/issues/:id/exchange', method: 'POST', handler: r202.onRequestPost },
+    { path: '/api/maintenance/issues/:id/items', method: 'PUT', handler: r203.onRequestPut },
+    { path: '/api/maintenance/issues/:id/kind', method: 'PUT', handler: r204.onRequestPut },
+    { path: '/api/maintenance/issues/:id/need-outsource', method: 'POST', handler: r205.onRequestPost },
+    { path: '/api/maintenance/issues/:id/no-job', method: 'POST', handler: r206.onRequestPost },
+    { path: '/api/maintenance/issues/:id/pass-key-done', method: 'POST', handler: r207.onRequestPost },
+    { path: '/api/maintenance/issues/:id/photos', method: 'POST', handler: r208.onRequestPost },
+    { path: '/api/maintenance/issues/:id/request-approval', method: 'POST', handler: r210.onRequestPost },
+    { path: '/api/maintenance/issues/:id/start', method: 'POST', handler: r211.onRequestPost },
+    { path: '/api/maintenance/issues/:id/support', method: 'POST', handler: r212.onRequestPost },
+    { path: '/api/maintenance/issues/:id/support', method: 'DELETE', handler: r212.onRequestDelete },
+    { path: '/api/maintenance/issues/:id/windows', method: 'POST', handler: r213.onRequestPost },
+    { path: '/api/maintenance/task-types/:id/prices', method: 'PUT', handler: r219.onRequestPut },
+    { path: '/api/maintenance/task-types/:id/prices', method: 'DELETE', handler: r219.onRequestDelete },
+    { path: '/api/maintenance/technicians/:id/access', method: 'POST', handler: r223.onRequestPost },
+    { path: '/api/messages/threads/:id/draft', method: 'POST', handler: r232.onRequestPost },
+    { path: '/api/operations/service-prices/:id/prices', method: 'POST', handler: r242.onRequestPost },
+    { path: '/api/reviews/guest-reviews/:id/:action', method: 'POST', handler: r330.onRequestPost },
+    { path: '/api/properties/:id/channels/lookup', method: 'POST', handler: r295.onRequestPost },
+    { path: '/api/reservations/:id/late-checkout/paid', method: 'POST', handler: r315.onRequestPost },
+    { path: '/api/units/:id/channels/airbnb-link', method: 'POST', handler: r395.onRequestPost },
+    { path: '/api/units/:id/channels/airbnb-map', method: 'POST', handler: r397.onRequestPost },
+    { path: '/api/units/:id/channels/lookup', method: 'POST', handler: r399.onRequestPost },
+    { path: '/api/owners/:id/accounts/:accountId', method: 'PATCH', handler: r258.onRequestPatch },
+    { path: '/api/owners/:id/accounts/:accountId', method: 'DELETE', handler: r258.onRequestDelete },
+    { path: '/api/owners/:id/adjustments/:adjId', method: 'PATCH', handler: r261.onRequestPatch },
+    { path: '/api/owners/:id/adjustments/:adjId', method: 'DELETE', handler: r261.onRequestDelete },
+    { path: '/api/reservations/:id/payments/:paymentId', method: 'DELETE', handler: r317.onRequestDelete },
+    { path: '/api/tasks/:id/photos/:docId', method: 'DELETE', handler: r380.onRequestDelete },
+    { path: '/api/units/:id/channels/:rowId', method: 'DELETE', handler: r394.onRequestDelete },
+    { path: '/api/expenses/utilities/payment-requests', method: 'POST', handler: r96.onRequestPost },
+    { path: '/api/expenses/utilities/scan', method: 'POST', handler: r100.onRequestPost },
+    { path: '/api/integrations/channex/full-sync', method: 'POST', handler: r176.onRequestPost },
+    { path: '/api/operations/service-prices/import', method: 'POST', handler: r244.onRequestPost },
+    { path: '/api/reviews/guest-reviews/bad-guest', method: 'POST', handler: r331.onRequestPost },
+    { path: '/api/reviews/guest-reviews/run', method: 'POST', handler: r333.onRequestPost },
+    { path: '/api/system/health/hub-report', method: 'POST', handler: r373.onRequestPost },
+    { path: '/api/demo/owners/:id', method: 'DELETE', handler: r55.onRequestDelete },
+    { path: '/api/demo/reservations/:id', method: 'PATCH', handler: r63.onRequestPatch },
+    { path: '/api/demo/reservations/:id', method: 'DELETE', handler: r63.onRequestDelete },
+    { path: '/api/demo/reviews/:id', method: 'PATCH', handler: r65.onRequestPatch },
+    { path: '/api/demo/reviews/:id', method: 'DELETE', handler: r65.onRequestDelete },
+    { path: '/api/departments/positions/:id', method: 'PATCH', handler: r72.onRequestPatch },
+    { path: '/api/departments/positions/:id', method: 'DELETE', handler: r72.onRequestDelete },
+    { path: '/api/employees/renovators/:id', method: 'PATCH', handler: r85.onRequestPatch },
+    { path: '/api/housekeeping/cleaners/:id', method: 'PATCH', handler: r146.onRequestPatch },
+    { path: '/api/housekeeping/tasks/:id', method: 'PATCH', handler: r164.onRequestPatch },
+    { path: '/api/it-support/tickets/:code', method: 'PATCH', handler: r184.onRequestPatch },
+    { path: '/api/maintenance/issues/:id', method: 'PATCH', handler: r196.onRequestPatch },
+    { path: '/api/maintenance/issues/:id', method: 'DELETE', handler: r196.onRequestDelete },
+    { path: '/api/maintenance/skus/:id', method: 'PATCH', handler: r216.onRequestPatch },
+    { path: '/api/maintenance/task-types/:id', method: 'PATCH', handler: r218.onRequestPatch },
+    { path: '/api/maintenance/technicians/:id', method: 'PATCH', handler: r222.onRequestPatch },
+    { path: '/api/messages/saved-replies/:id', method: 'PATCH', handler: r228.onRequestPatch },
+    { path: '/api/messages/saved-replies/:id', method: 'DELETE', handler: r228.onRequestDelete },
+    { path: '/api/messages/threads/:id', method: 'PATCH', handler: r231.onRequestPatch },
+    { path: '/api/operations/job-invoices/:id', method: 'DELETE', handler: r237.onRequestDelete },
+    { path: '/api/operations/service-prices/:id', method: 'PATCH', handler: r241.onRequestPatch },
+    { path: '/api/payroll/advances/:id', method: 'PUT', handler: r278.onRequestPut },
+    { path: '/api/payroll/advances/:id', method: 'DELETE', handler: r278.onRequestDelete },
+    { path: '/api/reviews/guest-rules/:id', method: 'PATCH', handler: r334.onRequestPatch },
+    { path: '/api/reviews/guest-rules/:id', method: 'DELETE', handler: r334.onRequestDelete },
+    { path: '/api/reviews/guest-templates/:id', method: 'PATCH', handler: r336.onRequestPatch },
+    { path: '/api/reviews/guest-templates/:id', method: 'DELETE', handler: r336.onRequestDelete },
+    { path: '/api/public/meetings/:path*', method: '', handler: r297.onRequest },
+    { path: '/api/departments/:id/category-access', method: 'PUT', handler: r68.onRequestPut },
+    { path: '/api/departments/:id/positions', method: 'POST', handler: r69.onRequestPost },
+    { path: '/api/guest-documents/:id/void', method: 'POST', handler: r132.onRequestPost },
+    { path: '/api/guests/:id/merge', method: 'POST', handler: r135.onRequestPost },
+    { path: '/api/guests/:id/reveal', method: 'POST', handler: r136.onRequestPost },
+    { path: '/api/integrations/:provider/connect', method: 'POST', handler: r172.onRequestPost },
+    { path: '/api/integrations/:provider/sync', method: 'POST', handler: r173.onRequestPost },
+    { path: '/api/leaves/:id/decide', method: 'POST', handler: r189.onRequestPost },
+    { path: '/api/messages/:id/retry', method: 'POST', handler: r226.onRequestPost },
+    { path: '/api/owners/:id/accounts', method: 'POST', handler: r260.onRequestPost },
+    { path: '/api/owners/:id/adjustments', method: 'POST', handler: r262.onRequestPost },
+    { path: '/api/owners/:id/invite', method: 'POST', handler: r263.onRequestPost },
+    { path: '/api/owners/:id/notify', method: 'POST', handler: r264.onRequestPost },
+    { path: '/api/owners/:id/resend-invite', method: 'POST', handler: r266.onRequestPost },
+    { path: '/api/owners/:id/reset-email', method: 'POST', handler: r267.onRequestPost },
+    { path: '/api/payroll/:id/status', method: 'POST', handler: r276.onRequestPost },
+    { path: '/api/properties/:id/channels', method: 'POST', handler: r294.onRequestPost },
+    { path: '/api/reservations/:id/amount', method: 'PATCH', handler: r309.onRequestPatch },
+    { path: '/api/reservations/:id/cancel', method: 'POST', handler: r310.onRequestPost },
+    { path: '/api/reservations/:id/dates', method: 'PATCH', handler: r311.onRequestPatch },
+    { path: '/api/reservations/:id/details', method: 'PATCH', handler: r312.onRequestPatch },
+    { path: '/api/reservations/:id/duplicate', method: 'POST', handler: r313.onRequestPost },
+    { path: '/api/reservations/:id/late-checkout', method: 'POST', handler: r314.onRequestPost },
+    { path: '/api/reservations/:id/late-checkout', method: 'DELETE', handler: r314.onRequestDelete },
+    { path: '/api/reservations/:id/payments', method: 'POST', handler: r316.onRequestPost },
+    { path: '/api/reservations/:id/prepare', method: 'POST', handler: r318.onRequestPost },
+    { path: '/api/reservations/:id/unit-move', method: 'POST', handler: r319.onRequestPost },
+    { path: '/api/reservations/:id/unit-move', method: 'DELETE', handler: r319.onRequestDelete },
+    { path: '/api/reviews/:id/draft', method: 'POST', handler: r327.onRequestPost },
+    { path: '/api/reviews/:id/reply', method: 'POST', handler: r328.onRequestPost },
+    { path: '/api/statements/:id/adjust', method: 'POST', handler: r352.onRequestPost },
+    { path: '/api/tasks/:id/complete', method: 'POST', handler: r378.onRequestPost },
+    { path: '/api/tasks/:id/photos', method: 'POST', handler: r379.onRequestPost },
+    { path: '/api/units/:id/bank-account', method: 'PATCH', handler: r393.onRequestPatch },
+    { path: '/api/units/:id/channels', method: 'POST', handler: r398.onRequestPost },
+    { path: '/api/units/:id/channex-mapping', method: 'PATCH', handler: r400.onRequestPatch },
+    { path: '/api/units/:id/channex-setup', method: 'POST', handler: r401.onRequestPost },
+    { path: '/api/units/:id/contract', method: 'POST', handler: r402.onRequestPost },
+    { path: '/api/units/:id/contract', method: 'PUT', handler: r402.onRequestPut },
+    { path: '/api/units/:id/contract-extend', method: 'POST', handler: r403.onRequestPost },
+    { path: '/api/units/:id/readiness', method: 'PATCH', handler: r404.onRequestPatch },
+    { path: '/api/users/:id/access', method: 'PUT', handler: r413.onRequestPut },
+    { path: '/api/users/:id/category-access', method: 'PUT', handler: r414.onRequestPut },
+    { path: '/api/users/:id/resend-invite', method: 'POST', handler: r415.onRequestPost },
+    { path: '/api/users/:id/reset-link', method: 'POST', handler: r416.onRequestPost },
+    { path: '/api/users/:id/security', method: 'POST', handler: r417.onRequestPost },
+    { path: '/api/penalties/:id/:action', method: 'POST', handler: r283.onRequestPost },
     { path: '/api/airbnb-recon/decisions', method: 'POST', handler: r5.onRequestPost },
     { path: '/api/airbnb-recon/income-types', method: 'POST', handler: r6.onRequestPost },
     { path: '/api/airbnb-recon/journal', method: 'POST', handler: r8.onRequestPost },
@@ -835,80 +836,80 @@ export function apiWriteRoutes(): ApiRoute[] {
     { path: '/api/auth/logout', method: 'POST', handler: r25.onRequestPost },
     { path: '/api/auth/reset-password', method: 'POST', handler: r26.onRequestPost },
     { path: '/api/auth/view-as', method: 'POST', handler: r28.onRequestPost },
-    { path: '/api/connect/verify-login', method: 'POST', handler: r37.onRequestPost },
-    { path: '/api/contract-types/order', method: 'POST', handler: r40.onRequestPost },
-    { path: '/api/demo/owners', method: 'POST', handler: r55.onRequestPost },
-    { path: '/api/demo/reservations', method: 'POST', handler: r63.onRequestPost },
-    { path: '/api/demo/reviews', method: 'POST', handler: r65.onRequestPost },
-    { path: '/api/employees/job-times', method: 'PUT', handler: r79.onRequestPut },
-    { path: '/api/expenses/clean-charges', method: 'POST', handler: r88.onRequestPost },
-    { path: '/api/expenses/utilities', method: 'POST', handler: r91.onRequestPost },
-    { path: '/api/expenses/utility-accounts', method: 'POST', handler: r102.onRequestPost },
-    { path: '/api/field/clock', method: 'POST', handler: r106.onRequestPost },
-    { path: '/api/field/leave', method: 'POST', handler: r107.onRequestPost },
-    { path: '/api/finance/payables', method: 'POST', handler: r123.onRequestPost },
-    { path: '/api/finance/unit-pnl-limits', method: 'PUT', handler: r125.onRequestPut },
-    { path: '/api/holidays/load', method: 'POST', handler: r139.onRequestPost },
-    { path: '/api/housekeeping/assign-building', method: 'POST', handler: r140.onRequestPost },
-    { path: '/api/housekeeping/cancel', method: 'POST', handler: r142.onRequestPost },
-    { path: '/api/housekeeping/clean-prices', method: 'POST', handler: r143.onRequestPost },
-    { path: '/api/housekeeping/cleaners', method: 'POST', handler: r144.onRequestPost },
-    { path: '/api/housekeeping/cleaning-invoices', method: 'POST', handler: r153.onRequestPost },
-    { path: '/api/housekeeping/guest-left', method: 'POST', handler: r155.onRequestPost },
-    { path: '/api/housekeeping/overdue', method: 'POST', handler: r156.onRequestPost },
-    { path: '/api/housekeeping/plan', method: 'POST', handler: r158.onRequestPost },
-    { path: '/api/housekeeping/price-raise', method: 'POST', handler: r159.onRequestPost },
-    { path: '/api/housekeeping/prices', method: 'PUT', handler: r160.onRequestPut },
-    { path: '/api/housekeeping/rules', method: 'PUT', handler: r161.onRequestPut },
-    { path: '/api/housekeeping/tasks', method: 'POST', handler: r162.onRequestPost },
-    { path: '/api/housekeeping/unit-prices', method: 'PUT', handler: r168.onRequestPut },
-    { path: '/api/housekeeping/unit-prices', method: 'DELETE', handler: r168.onRequestDelete },
-    { path: '/api/import/hostplatform', method: 'POST', handler: r169.onRequestPost },
-    { path: '/api/import/hostplatform-api', method: 'POST', handler: r170.onRequestPost },
-    { path: '/api/integrations/channex-webhook', method: 'POST', handler: r173.onRequestPost },
-    { path: '/api/integrations/channex-webhook-setup', method: 'POST', handler: r174.onRequestPost },
-    { path: '/api/integrations/hostplatform-webhook', method: 'POST', handler: r177.onRequestPost },
-    { path: '/api/integrations/sync', method: 'POST', handler: r179.onRequestPost },
-    { path: '/api/it-support/tickets', method: 'POST', handler: r185.onRequestPost },
-    { path: '/api/leaves/holidays', method: 'PUT', handler: r189.onRequestPut },
-    { path: '/api/maintenance/approval-rules', method: 'PUT', handler: r193.onRequestPut },
-    { path: '/api/maintenance/issues', method: 'POST', handler: r194.onRequestPost },
-    { path: '/api/maintenance/skus', method: 'POST', handler: r214.onRequestPost },
-    { path: '/api/maintenance/task-types', method: 'POST', handler: r216.onRequestPost },
-    { path: '/api/maintenance/technicians', method: 'POST', handler: r220.onRequestPost },
-    { path: '/api/messages/saved-replies', method: 'POST', handler: r228.onRequestPost },
-    { path: '/api/operations/job-invoices', method: 'POST', handler: r237.onRequestPost },
-    { path: '/api/operations/service-prices', method: 'POST', handler: r244.onRequestPost },
-    { path: '/api/owner-close/lock', method: 'POST', handler: r246.onRequestPost },
-    { path: '/api/owner-close/unlock', method: 'POST', handler: r248.onRequestPost },
-    { path: '/api/payouts/run', method: 'POST', handler: r274.onRequestPost },
-    { path: '/api/payroll/advances', method: 'POST', handler: r276.onRequestPost },
-    { path: '/api/payroll/generate', method: 'POST', handler: r278.onRequestPost },
-    { path: '/api/payroll/rules', method: 'PUT', handler: r280.onRequestPut },
-    { path: '/api/pricing/batch', method: 'POST', handler: r288.onRequestPost },
-    { path: '/api/rate-cards/compute', method: 'POST', handler: r303.onRequestPost },
-    { path: '/api/rates/bulk', method: 'POST', handler: r305.onRequestPost },
-    { path: '/api/reservations/import', method: 'POST', handler: r321.onRequestPost },
-    { path: '/api/reservations/mark-paid-out', method: 'POST', handler: r323.onRequestPost },
-    { path: '/api/reviews/guest-reviews', method: 'POST', handler: r331.onRequestPost },
-    { path: '/api/reviews/guest-rules', method: 'POST', handler: r334.onRequestPost },
-    { path: '/api/reviews/guest-templates', method: 'POST', handler: r336.onRequestPost },
-    { path: '/api/reviews/settings', method: 'PUT', handler: r339.onRequestPut },
-    { path: '/api/settings/agreement-template', method: 'POST', handler: r345.onRequestPost },
-    { path: '/api/statements/finalise', method: 'POST', handler: r355.onRequestPost },
-    { path: '/api/statements/generate', method: 'POST', handler: r356.onRequestPost },
-    { path: '/api/statements/owner-ledger', method: 'POST', handler: r358.onRequestPost },
-    { path: '/api/statements/owner-payments', method: 'POST', handler: r359.onRequestPost },
-    { path: '/api/statements/send', method: 'POST', handler: r361.onRequestPost },
-    { path: '/api/statements/unlock-final', method: 'POST', handler: r362.onRequestPost },
-    { path: '/api/supply-chain/engine-session', method: 'POST', handler: r366.onRequestPost },
-    { path: '/api/supply-chain/mcp-consent', method: 'POST', handler: r368.onRequestPost },
-    { path: '/api/supply-chain/mcp-recheck', method: 'POST', handler: r369.onRequestPost },
-    { path: '/api/supply-chain/pnl-rental-split', method: 'POST', handler: r370.onRequestPost },
-    { path: '/api/table-layouts/columns', method: 'PUT', handler: r375.onRequestPut },
-    { path: '/api/tasks/bulk-assign', method: 'POST', handler: r380.onRequestPost },
-    { path: '/api/users/access', method: 'PUT', handler: r417.onRequestPut },
-    { path: '/api/users/org-chart', method: 'PUT', handler: r420.onRequestPut },
+    { path: '/api/connect/verify-login', method: 'POST', handler: r38.onRequestPost },
+    { path: '/api/contract-types/order', method: 'POST', handler: r41.onRequestPost },
+    { path: '/api/demo/owners', method: 'POST', handler: r56.onRequestPost },
+    { path: '/api/demo/reservations', method: 'POST', handler: r64.onRequestPost },
+    { path: '/api/demo/reviews', method: 'POST', handler: r66.onRequestPost },
+    { path: '/api/employees/job-times', method: 'PUT', handler: r80.onRequestPut },
+    { path: '/api/expenses/clean-charges', method: 'POST', handler: r89.onRequestPost },
+    { path: '/api/expenses/utilities', method: 'POST', handler: r92.onRequestPost },
+    { path: '/api/expenses/utility-accounts', method: 'POST', handler: r103.onRequestPost },
+    { path: '/api/field/clock', method: 'POST', handler: r107.onRequestPost },
+    { path: '/api/field/leave', method: 'POST', handler: r108.onRequestPost },
+    { path: '/api/finance/payables', method: 'POST', handler: r124.onRequestPost },
+    { path: '/api/finance/unit-pnl-limits', method: 'PUT', handler: r126.onRequestPut },
+    { path: '/api/holidays/load', method: 'POST', handler: r140.onRequestPost },
+    { path: '/api/housekeeping/assign-building', method: 'POST', handler: r141.onRequestPost },
+    { path: '/api/housekeeping/cancel', method: 'POST', handler: r143.onRequestPost },
+    { path: '/api/housekeeping/clean-prices', method: 'POST', handler: r144.onRequestPost },
+    { path: '/api/housekeeping/cleaners', method: 'POST', handler: r145.onRequestPost },
+    { path: '/api/housekeeping/cleaning-invoices', method: 'POST', handler: r154.onRequestPost },
+    { path: '/api/housekeeping/guest-left', method: 'POST', handler: r156.onRequestPost },
+    { path: '/api/housekeeping/overdue', method: 'POST', handler: r157.onRequestPost },
+    { path: '/api/housekeeping/plan', method: 'POST', handler: r159.onRequestPost },
+    { path: '/api/housekeeping/price-raise', method: 'POST', handler: r160.onRequestPost },
+    { path: '/api/housekeeping/prices', method: 'PUT', handler: r161.onRequestPut },
+    { path: '/api/housekeeping/rules', method: 'PUT', handler: r162.onRequestPut },
+    { path: '/api/housekeeping/tasks', method: 'POST', handler: r163.onRequestPost },
+    { path: '/api/housekeeping/unit-prices', method: 'PUT', handler: r169.onRequestPut },
+    { path: '/api/housekeeping/unit-prices', method: 'DELETE', handler: r169.onRequestDelete },
+    { path: '/api/import/hostplatform', method: 'POST', handler: r170.onRequestPost },
+    { path: '/api/import/hostplatform-api', method: 'POST', handler: r171.onRequestPost },
+    { path: '/api/integrations/channex-webhook', method: 'POST', handler: r174.onRequestPost },
+    { path: '/api/integrations/channex-webhook-setup', method: 'POST', handler: r175.onRequestPost },
+    { path: '/api/integrations/hostplatform-webhook', method: 'POST', handler: r178.onRequestPost },
+    { path: '/api/integrations/sync', method: 'POST', handler: r180.onRequestPost },
+    { path: '/api/it-support/tickets', method: 'POST', handler: r186.onRequestPost },
+    { path: '/api/leaves/holidays', method: 'PUT', handler: r190.onRequestPut },
+    { path: '/api/maintenance/approval-rules', method: 'PUT', handler: r194.onRequestPut },
+    { path: '/api/maintenance/issues', method: 'POST', handler: r195.onRequestPost },
+    { path: '/api/maintenance/skus', method: 'POST', handler: r215.onRequestPost },
+    { path: '/api/maintenance/task-types', method: 'POST', handler: r217.onRequestPost },
+    { path: '/api/maintenance/technicians', method: 'POST', handler: r221.onRequestPost },
+    { path: '/api/messages/saved-replies', method: 'POST', handler: r229.onRequestPost },
+    { path: '/api/operations/job-invoices', method: 'POST', handler: r238.onRequestPost },
+    { path: '/api/operations/service-prices', method: 'POST', handler: r245.onRequestPost },
+    { path: '/api/owner-close/lock', method: 'POST', handler: r247.onRequestPost },
+    { path: '/api/owner-close/unlock', method: 'POST', handler: r249.onRequestPost },
+    { path: '/api/payouts/run', method: 'POST', handler: r275.onRequestPost },
+    { path: '/api/payroll/advances', method: 'POST', handler: r277.onRequestPost },
+    { path: '/api/payroll/generate', method: 'POST', handler: r279.onRequestPost },
+    { path: '/api/payroll/rules', method: 'PUT', handler: r281.onRequestPut },
+    { path: '/api/pricing/batch', method: 'POST', handler: r289.onRequestPost },
+    { path: '/api/rate-cards/compute', method: 'POST', handler: r304.onRequestPost },
+    { path: '/api/rates/bulk', method: 'POST', handler: r306.onRequestPost },
+    { path: '/api/reservations/import', method: 'POST', handler: r322.onRequestPost },
+    { path: '/api/reservations/mark-paid-out', method: 'POST', handler: r324.onRequestPost },
+    { path: '/api/reviews/guest-reviews', method: 'POST', handler: r332.onRequestPost },
+    { path: '/api/reviews/guest-rules', method: 'POST', handler: r335.onRequestPost },
+    { path: '/api/reviews/guest-templates', method: 'POST', handler: r337.onRequestPost },
+    { path: '/api/reviews/settings', method: 'PUT', handler: r340.onRequestPut },
+    { path: '/api/settings/agreement-template', method: 'POST', handler: r346.onRequestPost },
+    { path: '/api/statements/finalise', method: 'POST', handler: r356.onRequestPost },
+    { path: '/api/statements/generate', method: 'POST', handler: r357.onRequestPost },
+    { path: '/api/statements/owner-ledger', method: 'POST', handler: r359.onRequestPost },
+    { path: '/api/statements/owner-payments', method: 'POST', handler: r360.onRequestPost },
+    { path: '/api/statements/send', method: 'POST', handler: r362.onRequestPost },
+    { path: '/api/statements/unlock-final', method: 'POST', handler: r363.onRequestPost },
+    { path: '/api/supply-chain/engine-session', method: 'POST', handler: r367.onRequestPost },
+    { path: '/api/supply-chain/mcp-consent', method: 'POST', handler: r369.onRequestPost },
+    { path: '/api/supply-chain/mcp-recheck', method: 'POST', handler: r370.onRequestPost },
+    { path: '/api/supply-chain/pnl-rental-split', method: 'POST', handler: r371.onRequestPost },
+    { path: '/api/table-layouts/columns', method: 'PUT', handler: r376.onRequestPut },
+    { path: '/api/tasks/bulk-assign', method: 'POST', handler: r381.onRequestPost },
+    { path: '/api/users/access', method: 'PUT', handler: r418.onRequestPut },
+    { path: '/api/users/org-chart', method: 'PUT', handler: r421.onRequestPut },
     { path: '/api/access-credentials/:id', method: 'PATCH', handler: r1.onRequestPatch },
     { path: '/api/access-credentials/:id', method: 'DELETE', handler: r1.onRequestDelete },
     { path: '/api/approvals/:id', method: 'POST', handler: r13.onRequestPost },
@@ -917,113 +918,114 @@ export function apiWriteRoutes(): ApiRoute[] {
     { path: '/api/banks/:code', method: 'PATCH', handler: r30.onRequestPatch },
     { path: '/api/categories/:id', method: 'PATCH', handler: r33.onRequestPatch },
     { path: '/api/categories/:id', method: 'DELETE', handler: r33.onRequestDelete },
-    { path: '/api/contract-types/:code', method: 'PATCH', handler: r38.onRequestPatch },
-    { path: '/api/contracts/:id', method: 'PATCH', handler: r41.onRequestPatch },
-    { path: '/api/customers/:id', method: 'PATCH', handler: r44.onRequestPatch },
-    { path: '/api/customers/:id', method: 'DELETE', handler: r44.onRequestDelete },
-    { path: '/api/delivery-zones/:id', method: 'PATCH', handler: r51.onRequestPatch },
-    { path: '/api/delivery-zones/:id', method: 'DELETE', handler: r51.onRequestDelete },
-    { path: '/api/departments/:id', method: 'PATCH', handler: r66.onRequestPatch },
-    { path: '/api/departments/:id', method: 'DELETE', handler: r66.onRequestDelete },
-    { path: '/api/driver-leave/:id', method: 'DELETE', handler: r74.onRequestDelete },
-    { path: '/api/drivers/:id', method: 'PATCH', handler: r76.onRequestPatch },
-    { path: '/api/drivers/:id', method: 'DELETE', handler: r76.onRequestDelete },
-    { path: '/api/expenses/:id', method: 'PATCH', handler: r86.onRequestPatch },
-    { path: '/api/expenses/:id', method: 'DELETE', handler: r86.onRequestDelete },
-    { path: '/api/fabrics/:id', method: 'PATCH', handler: r104.onRequestPatch },
-    { path: '/api/fabrics/:id', method: 'DELETE', handler: r104.onRequestDelete },
-    { path: '/api/fleet-health/:id', method: 'PATCH', handler: r128.onRequestPatch },
-    { path: '/api/fleet-health/:id', method: 'DELETE', handler: r128.onRequestDelete },
-    { path: '/api/guests/:id', method: 'PATCH', handler: r133.onRequestPatch },
-    { path: '/api/holidays/:id', method: 'PUT', handler: r137.onRequestPut },
-    { path: '/api/holidays/:id', method: 'DELETE', handler: r137.onRequestDelete },
-    { path: '/api/lettings/:id', method: 'PATCH', handler: r191.onRequestPatch },
-    { path: '/api/owners/:id', method: 'PATCH', handler: r256.onRequestPatch },
-    { path: '/api/owners/:id', method: 'DELETE', handler: r256.onRequestDelete },
-    { path: '/api/payment-vouchers/:id', method: 'PATCH', handler: r270.onRequestPatch },
-    { path: '/api/penalties/:id', method: 'PUT', handler: r281.onRequestPut },
-    { path: '/api/penalties/:id', method: 'DELETE', handler: r281.onRequestDelete },
-    { path: '/api/product-models/:id', method: 'PATCH', handler: r290.onRequestPatch },
-    { path: '/api/product-models/:id', method: 'DELETE', handler: r290.onRequestDelete },
-    { path: '/api/properties/:id', method: 'PATCH', handler: r292.onRequestPatch },
-    { path: '/api/properties/:id', method: 'DELETE', handler: r292.onRequestDelete },
-    { path: '/api/punch-sites/:id', method: 'PATCH', handler: r297.onRequestPatch },
-    { path: '/api/purchase-invoices/:id', method: 'PATCH', handler: r299.onRequestPatch },
-    { path: '/api/rate-cards/:id', method: 'PATCH', handler: r302.onRequestPatch },
-    { path: '/api/rate-cards/:id', method: 'DELETE', handler: r302.onRequestDelete },
-    { path: '/api/reservations/:id', method: 'PATCH', handler: r307.onRequestPatch },
-    { path: '/api/residence-rules/:id', method: 'PATCH', handler: r324.onRequestPatch },
-    { path: '/api/residence-rules/:id', method: 'DELETE', handler: r324.onRequestDelete },
-    { path: '/api/suppliers/:id', method: 'PATCH', handler: r363.onRequestPatch },
-    { path: '/api/suppliers/:id', method: 'DELETE', handler: r363.onRequestDelete },
-    { path: '/api/table-layouts/:id', method: 'PATCH', handler: r374.onRequestPatch },
-    { path: '/api/table-layouts/:id', method: 'DELETE', handler: r374.onRequestDelete },
-    { path: '/api/threepl-companies/:id', method: 'PATCH', handler: r383.onRequestPatch },
-    { path: '/api/threepl-companies/:id', method: 'DELETE', handler: r383.onRequestDelete },
-    { path: '/api/unit-bed-sizes/:key', method: 'PATCH', handler: r386.onRequestPatch },
-    { path: '/api/unit-layout-types/:key', method: 'PATCH', handler: r388.onRequestPatch },
-    { path: '/api/units/:id', method: 'PATCH', handler: r390.onRequestPatch },
-    { path: '/api/units/:id', method: 'DELETE', handler: r390.onRequestDelete },
-    { path: '/api/users/:id', method: 'PATCH', handler: r411.onRequestPatch },
-    { path: '/api/users/:id', method: 'DELETE', handler: r411.onRequestDelete },
-    { path: '/api/vehicles/:id', method: 'PATCH', handler: r422.onRequestPatch },
-    { path: '/api/vehicles/:id', method: 'DELETE', handler: r422.onRequestDelete },
+    { path: '/api/contract-types/:code', method: 'PATCH', handler: r39.onRequestPatch },
+    { path: '/api/contracts/:id', method: 'PATCH', handler: r42.onRequestPatch },
+    { path: '/api/customers/:id', method: 'PATCH', handler: r45.onRequestPatch },
+    { path: '/api/customers/:id', method: 'DELETE', handler: r45.onRequestDelete },
+    { path: '/api/delivery-zones/:id', method: 'PATCH', handler: r52.onRequestPatch },
+    { path: '/api/delivery-zones/:id', method: 'DELETE', handler: r52.onRequestDelete },
+    { path: '/api/departments/:id', method: 'PATCH', handler: r67.onRequestPatch },
+    { path: '/api/departments/:id', method: 'DELETE', handler: r67.onRequestDelete },
+    { path: '/api/driver-leave/:id', method: 'DELETE', handler: r75.onRequestDelete },
+    { path: '/api/drivers/:id', method: 'PATCH', handler: r77.onRequestPatch },
+    { path: '/api/drivers/:id', method: 'DELETE', handler: r77.onRequestDelete },
+    { path: '/api/expenses/:id', method: 'PATCH', handler: r87.onRequestPatch },
+    { path: '/api/expenses/:id', method: 'DELETE', handler: r87.onRequestDelete },
+    { path: '/api/fabrics/:id', method: 'PATCH', handler: r105.onRequestPatch },
+    { path: '/api/fabrics/:id', method: 'DELETE', handler: r105.onRequestDelete },
+    { path: '/api/fleet-health/:id', method: 'PATCH', handler: r129.onRequestPatch },
+    { path: '/api/fleet-health/:id', method: 'DELETE', handler: r129.onRequestDelete },
+    { path: '/api/guests/:id', method: 'PATCH', handler: r134.onRequestPatch },
+    { path: '/api/holidays/:id', method: 'PUT', handler: r138.onRequestPut },
+    { path: '/api/holidays/:id', method: 'DELETE', handler: r138.onRequestDelete },
+    { path: '/api/lettings/:id', method: 'PATCH', handler: r192.onRequestPatch },
+    { path: '/api/owners/:id', method: 'PATCH', handler: r257.onRequestPatch },
+    { path: '/api/owners/:id', method: 'DELETE', handler: r257.onRequestDelete },
+    { path: '/api/payment-vouchers/:id', method: 'PATCH', handler: r271.onRequestPatch },
+    { path: '/api/penalties/:id', method: 'PUT', handler: r282.onRequestPut },
+    { path: '/api/penalties/:id', method: 'DELETE', handler: r282.onRequestDelete },
+    { path: '/api/product-models/:id', method: 'PATCH', handler: r291.onRequestPatch },
+    { path: '/api/product-models/:id', method: 'DELETE', handler: r291.onRequestDelete },
+    { path: '/api/properties/:id', method: 'PATCH', handler: r293.onRequestPatch },
+    { path: '/api/properties/:id', method: 'DELETE', handler: r293.onRequestDelete },
+    { path: '/api/punch-sites/:id', method: 'PATCH', handler: r298.onRequestPatch },
+    { path: '/api/purchase-invoices/:id', method: 'PATCH', handler: r300.onRequestPatch },
+    { path: '/api/rate-cards/:id', method: 'PATCH', handler: r303.onRequestPatch },
+    { path: '/api/rate-cards/:id', method: 'DELETE', handler: r303.onRequestDelete },
+    { path: '/api/reservations/:id', method: 'PATCH', handler: r308.onRequestPatch },
+    { path: '/api/residence-rules/:id', method: 'PATCH', handler: r325.onRequestPatch },
+    { path: '/api/residence-rules/:id', method: 'DELETE', handler: r325.onRequestDelete },
+    { path: '/api/suppliers/:id', method: 'PATCH', handler: r364.onRequestPatch },
+    { path: '/api/suppliers/:id', method: 'DELETE', handler: r364.onRequestDelete },
+    { path: '/api/table-layouts/:id', method: 'PATCH', handler: r375.onRequestPatch },
+    { path: '/api/table-layouts/:id', method: 'DELETE', handler: r375.onRequestDelete },
+    { path: '/api/threepl-companies/:id', method: 'PATCH', handler: r384.onRequestPatch },
+    { path: '/api/threepl-companies/:id', method: 'DELETE', handler: r384.onRequestDelete },
+    { path: '/api/unit-bed-sizes/:key', method: 'PATCH', handler: r387.onRequestPatch },
+    { path: '/api/unit-layout-types/:key', method: 'PATCH', handler: r389.onRequestPatch },
+    { path: '/api/units/:id', method: 'PATCH', handler: r391.onRequestPatch },
+    { path: '/api/units/:id', method: 'DELETE', handler: r391.onRequestDelete },
+    { path: '/api/users/:id', method: 'PATCH', handler: r412.onRequestPatch },
+    { path: '/api/users/:id', method: 'DELETE', handler: r412.onRequestDelete },
+    { path: '/api/vehicles/:id', method: 'PATCH', handler: r423.onRequestPatch },
+    { path: '/api/vehicles/:id', method: 'DELETE', handler: r423.onRequestDelete },
     { path: '/api/account/:path*', method: 'POST', handler: r3.onRequestPost },
     { path: '/api/claims/:path*', method: 'POST', handler: r35.onRequestPost },
-    { path: '/api/meetings/:path*', method: '', handler: r223.onRequest },
+    { path: '/api/meetings/:path*', method: '', handler: r224.onRequest },
     { path: '/api/access-credentials', method: 'POST', handler: r2.onRequestPost },
     { path: '/api/attendance', method: 'POST', handler: r17.onRequestPost },
     { path: '/api/automations', method: 'PATCH', handler: r29.onRequestPatch },
     { path: '/api/banks', method: 'POST', handler: r31.onRequestPost },
     { path: '/api/blocks', method: 'POST', handler: r32.onRequestPost },
     { path: '/api/categories', method: 'POST', handler: r34.onRequestPost },
-    { path: '/api/contract-types', method: 'POST', handler: r39.onRequestPost },
-    { path: '/api/contracts', method: 'POST', handler: r42.onRequestPost },
-    { path: '/api/customers', method: 'POST', handler: r45.onRequestPost },
-    { path: '/api/delivery-zones', method: 'POST', handler: r52.onRequestPost },
-    { path: '/api/demo', method: 'POST', handler: r53.onRequestPost },
-    { path: '/api/demo', method: 'DELETE', handler: r53.onRequestDelete },
-    { path: '/api/departments', method: 'POST', handler: r70.onRequestPost },
-    { path: '/api/documents', method: 'POST', handler: r73.onRequestPost },
-    { path: '/api/driver-leave', method: 'POST', handler: r75.onRequestPost },
-    { path: '/api/drivers', method: 'POST', handler: r77.onRequestPost },
-    { path: '/api/employees', method: 'PUT', handler: r78.onRequestPut },
-    { path: '/api/employees', method: 'DELETE', handler: r78.onRequestDelete },
-    { path: '/api/expenses', method: 'POST', handler: r89.onRequestPost },
-    { path: '/api/fabrics', method: 'POST', handler: r105.onRequestPost },
-    { path: '/api/fleet-health', method: 'POST', handler: r129.onRequestPost },
-    { path: '/api/guest-documents', method: 'POST', handler: r132.onRequestPost },
-    { path: '/api/guests', method: 'POST', handler: r136.onRequestPost },
-    { path: '/api/holidays', method: 'POST', handler: r138.onRequestPost },
-    { path: '/api/integrations', method: 'PATCH', handler: r178.onRequestPatch },
-    { path: '/api/inventory', method: 'POST', handler: r180.onRequestPost },
-    { path: '/api/inventory', method: 'PATCH', handler: r180.onRequestPatch },
-    { path: '/api/lettings', method: 'POST', handler: r192.onRequestPost },
-    { path: '/api/messages', method: 'POST', handler: r226.onRequestPost },
-    { path: '/api/notifications', method: 'PATCH', handler: r234.onRequestPatch },
-    { path: '/api/owners', method: 'POST', handler: r269.onRequestPost },
-    { path: '/api/payment-vouchers', method: 'POST', handler: r271.onRequestPost },
-    { path: '/api/payouts', method: 'POST', handler: r273.onRequestPost },
-    { path: '/api/payouts', method: 'PATCH', handler: r273.onRequestPatch },
-    { path: '/api/penalties', method: 'POST', handler: r283.onRequestPost },
-    { path: '/api/product-models', method: 'POST', handler: r291.onRequestPost },
-    { path: '/api/properties', method: 'POST', handler: r295.onRequestPost },
-    { path: '/api/punch-sites', method: 'PUT', handler: r298.onRequestPut },
-    { path: '/api/purchase-invoices', method: 'POST', handler: r300.onRequestPost },
-    { path: '/api/rate-cards', method: 'POST', handler: r304.onRequestPost },
-    { path: '/api/rates', method: 'PUT', handler: r306.onRequestPut },
-    { path: '/api/reservations', method: 'POST', handler: r322.onRequestPost },
-    { path: '/api/residence-rules', method: 'POST', handler: r325.onRequestPost },
-    { path: '/api/settings', method: 'PUT', handler: r346.onRequestPut },
-    { path: '/api/suppliers', method: 'POST', handler: r364.onRequestPost },
-    { path: '/api/table-layouts', method: 'POST', handler: r376.onRequestPost },
-    { path: '/api/threepl-companies', method: 'POST', handler: r384.onRequestPost },
-    { path: '/api/unit-bed-sizes', method: 'POST', handler: r387.onRequestPost },
-    { path: '/api/unit-layout-types', method: 'POST', handler: r389.onRequestPost },
-    { path: '/api/units', method: 'POST', handler: r407.onRequestPost },
-    { path: '/api/users', method: 'POST', handler: r419.onRequestPost },
-    { path: '/api/vehicles', method: 'POST', handler: r423.onRequestPost },
-    { path: '/api/working-hours', method: 'PUT', handler: r424.onRequestPut },
+    { path: '/api/client-errors', method: 'POST', handler: r36.onRequestPost },
+    { path: '/api/contract-types', method: 'POST', handler: r40.onRequestPost },
+    { path: '/api/contracts', method: 'POST', handler: r43.onRequestPost },
+    { path: '/api/customers', method: 'POST', handler: r46.onRequestPost },
+    { path: '/api/delivery-zones', method: 'POST', handler: r53.onRequestPost },
+    { path: '/api/demo', method: 'POST', handler: r54.onRequestPost },
+    { path: '/api/demo', method: 'DELETE', handler: r54.onRequestDelete },
+    { path: '/api/departments', method: 'POST', handler: r71.onRequestPost },
+    { path: '/api/documents', method: 'POST', handler: r74.onRequestPost },
+    { path: '/api/driver-leave', method: 'POST', handler: r76.onRequestPost },
+    { path: '/api/drivers', method: 'POST', handler: r78.onRequestPost },
+    { path: '/api/employees', method: 'PUT', handler: r79.onRequestPut },
+    { path: '/api/employees', method: 'DELETE', handler: r79.onRequestDelete },
+    { path: '/api/expenses', method: 'POST', handler: r90.onRequestPost },
+    { path: '/api/fabrics', method: 'POST', handler: r106.onRequestPost },
+    { path: '/api/fleet-health', method: 'POST', handler: r130.onRequestPost },
+    { path: '/api/guest-documents', method: 'POST', handler: r133.onRequestPost },
+    { path: '/api/guests', method: 'POST', handler: r137.onRequestPost },
+    { path: '/api/holidays', method: 'POST', handler: r139.onRequestPost },
+    { path: '/api/integrations', method: 'PATCH', handler: r179.onRequestPatch },
+    { path: '/api/inventory', method: 'POST', handler: r181.onRequestPost },
+    { path: '/api/inventory', method: 'PATCH', handler: r181.onRequestPatch },
+    { path: '/api/lettings', method: 'POST', handler: r193.onRequestPost },
+    { path: '/api/messages', method: 'POST', handler: r227.onRequestPost },
+    { path: '/api/notifications', method: 'PATCH', handler: r235.onRequestPatch },
+    { path: '/api/owners', method: 'POST', handler: r270.onRequestPost },
+    { path: '/api/payment-vouchers', method: 'POST', handler: r272.onRequestPost },
+    { path: '/api/payouts', method: 'POST', handler: r274.onRequestPost },
+    { path: '/api/payouts', method: 'PATCH', handler: r274.onRequestPatch },
+    { path: '/api/penalties', method: 'POST', handler: r284.onRequestPost },
+    { path: '/api/product-models', method: 'POST', handler: r292.onRequestPost },
+    { path: '/api/properties', method: 'POST', handler: r296.onRequestPost },
+    { path: '/api/punch-sites', method: 'PUT', handler: r299.onRequestPut },
+    { path: '/api/purchase-invoices', method: 'POST', handler: r301.onRequestPost },
+    { path: '/api/rate-cards', method: 'POST', handler: r305.onRequestPost },
+    { path: '/api/rates', method: 'PUT', handler: r307.onRequestPut },
+    { path: '/api/reservations', method: 'POST', handler: r323.onRequestPost },
+    { path: '/api/residence-rules', method: 'POST', handler: r326.onRequestPost },
+    { path: '/api/settings', method: 'PUT', handler: r347.onRequestPut },
+    { path: '/api/suppliers', method: 'POST', handler: r365.onRequestPost },
+    { path: '/api/table-layouts', method: 'POST', handler: r377.onRequestPost },
+    { path: '/api/threepl-companies', method: 'POST', handler: r385.onRequestPost },
+    { path: '/api/unit-bed-sizes', method: 'POST', handler: r388.onRequestPost },
+    { path: '/api/unit-layout-types', method: 'POST', handler: r390.onRequestPost },
+    { path: '/api/units', method: 'POST', handler: r408.onRequestPost },
+    { path: '/api/users', method: 'POST', handler: r420.onRequestPost },
+    { path: '/api/vehicles', method: 'POST', handler: r424.onRequestPost },
+    { path: '/api/working-hours', method: 'PUT', handler: r425.onRequestPut },
     { path: '/api/:path*', method: '', handler: r0.onRequest },
   ];
 }

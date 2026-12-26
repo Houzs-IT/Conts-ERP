@@ -164,6 +164,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
  *  on after the gateway gave up. "Try again" would invite a second copy, so it says to check first. */
 const MAYBE_SAVED = 'No answer came back from the server in time, so this change may still have been saved. Refresh the page and check before trying again.';
 
+/** For lib/errorReporter.ts: a 5xx, a request never answered in time, or a slow one. A quick failure with no answer
+ *  is the person's own connection, and a file upload is slow by nature. */
+function requestProblem(path: string, status: number | undefined, ms: number, upload: boolean) {
+  const kind = status === 408 || status === 504 || status === 524 || (!status && ms >= 30_000) ? 'timeout'
+    : status && status >= 500 ? '5xx' : status && ms >= 5_000 && !upload ? 'slow' : null;
+  if (kind && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('conts:request-problem', { detail: { kind, api: path, status } }));
+}
+
 async function requestOnce<T>(path: string, init: RequestInit | undefined, isRead: boolean): Promise<T> {
   const content = !isRead && init?.method !== 'DELETE' && ONCE.test(path.split('?')[0]) ? contentOf(init?.body) : null;
   const intent = content !== null ? `${init?.method} ${path} ${content}` : null;
@@ -181,6 +189,7 @@ async function requestOnce<T>(path: string, init: RequestInit | undefined, isRea
   // Writes are never retried, not even after a 503: the first attempt may have been applied. (One carrying an
   // Idempotency-Key could be, since the server would hand back the first answer; nothing replays them yet.)
   let res: Response | undefined;
+  const sentAt = Date.now();
   for (let attempt = 0; attempt < (isRead ? 2 : 1); attempt++) {
     if (attempt > 0) await new Promise((r) => setTimeout(r, 300));
     try {
@@ -199,6 +208,7 @@ async function requestOnce<T>(path: string, init: RequestInit | undefined, isRea
     if (answered) writeKeys.delete(intent);
     else setTimeout(() => { if (writeKeys.get(intent) === key) writeKeys.delete(intent); }, KEEP_UNANSWERED_MS);
   }
+  requestProblem(path, res?.status, Date.now() - sentAt, init?.body instanceof FormData);
   if (!res) throw new ApiFailure(0, 'NETWORK', isRead ? CODE_MESSAGE.NETWORK : MAYBE_SAVED);
 
   if (isRead) {
