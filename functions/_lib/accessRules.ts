@@ -174,7 +174,7 @@ export async function managersIn(env: Env, departmentId: string): Promise<number
   return Number(r?.n ?? 0);
 }
 
-/** A management account's department, position and role are changed only by the person themselves (owner, 26 Dec 2026). */
+/** A management account's department, position and role are changed only by the person themselves. */
 export const THEIR_OWN_PLACE = 'Only they can change their own department and position. You can still switch their account off.';
 
 /** Active management accounts, other than `userId`, in this department or position. */
