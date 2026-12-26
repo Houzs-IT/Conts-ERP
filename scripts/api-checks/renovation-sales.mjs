@@ -160,6 +160,50 @@ const tqv = await M.getQuotation(db, tq.id, 1);
 check('quotation from package template carries its lines and discount', tqv.revision.totals.finalSen === RM(10300), `${tqv.revision.totals.finalSen}`);
 await refusal('template names are unique', 'name_taken', () => tx((d) => M.createTemplate(d, actor, { name: 'test skyline type a' })));
 
+/* ---------- cancel (owner, 26 Dec 2026: quotations are never deleted; a draft or sent one is cancelled) ---------- */
+const [projC] = await db.q(`insert into public.projects (name, stage) values ('TEST cancel', 'design') returning id`);
+const oneLine = () => N([{ heading: 'X', lines: [{ kind: 'ITEM', itemCode: 'RN-SERVICE', unitPriceSen: 100 }] }]);
+/* Read outside a transaction: this check's pool has one connection, which an open transaction holds. */
+const versionOf = async (id) => (await M.getQuotation(db, id, 1)).quotation.version;
+const cx = await tx((d) => M.createQuotation(d, actor, { projectId: projC.id, sections: oneLine(), header: { customerName: 'CANCEL CHECK' } }));
+const cxStart = await versionOf(cx.id);
+const cxs = await tx((d) => M.setQuotationStatus(d, actor, cx.id, 'CANCELLED', cxStart, 'Customer went with another contractor'));
+const cxv = await M.getQuotation(db, cx.id, 1);
+check('a draft quotation cancels, keeps its number and is no longer editable',
+  cxs.status === 'CANCELLED' && cxv.quotation.status === 'CANCELLED' && cxv.quotation.quoteNo === cx.quoteNo && cxv.editable === false);
+const [cxAudit] = await db.q(`select note, field_changes::text as changes from scm.entity_audit_log
+  where entity_type = 'reno_quotation' and entity_id = $1 and action = 'STATUS'`, [cx.id]);
+check('the cancel is audited as a status change, with its reason', cxAudit?.note === 'Customer went with another contractor'
+  && cxAudit.changes.includes('"to": "CANCELLED"') && cxAudit.changes.includes('"from": "DRAFT"'), JSON.stringify(cxAudit));
+const underCancelled = await M.listQuotations(db, 1, { status: 'CANCELLED' });
+check('the list finds it under Cancelled', underCancelled.length === 1 && underCancelled[0].id === cx.id);
+check('it is out of the open (draft or sent) quotations',
+  !(await M.listQuotations(db, 1, { projectId: projC.id })).some((r) => r.id === cx.id && (r.status === 'DRAFT' || r.status === 'SENT')));
+await refusal('a cancelled quotation cannot be revised', 'quotation_cancelled', () => tx((d) => M.newRevision(d, actor, cx.id, cxv.quotation.version)));
+await refusal('a cancelled quotation cannot be sent again', 'bad_transition', () => tx((d) => M.setQuotationStatus(d, actor, cx.id, 'SENT', cxv.quotation.version)));
+await refusal('a cancelled quotation cannot be edited', 'not_editable', () => tx((d) => M.saveRevision(d, actor, cx.id, { version: cxv.quotation.version, header: { preparedBy: 'X' } })));
+const cy = await tx((d) => M.createQuotation(d, actor, { projectId: projC.id, sections: oneLine() }));
+const cyStart = await versionOf(cy.id);
+const cySent = await tx((d) => M.setQuotationStatus(d, actor, cy.id, 'SENT', cyStart));
+check('a sent quotation cancels', (await tx((d) => M.setQuotationStatus(d, actor, cy.id, 'CANCELLED', cySent.version))).status === 'CANCELLED');
+const cz = await tx((d) => M.createQuotation(d, actor, { projectId: projC.id, sections: oneLine() }));
+const czStart = await versionOf(cz.id);
+let czs = await tx((d) => M.setQuotationStatus(d, actor, cz.id, 'SENT', czStart));
+czs = await tx((d) => M.setQuotationStatus(d, actor, cz.id, 'ACCEPTED', czs.version));
+await refusal('an accepted quotation cannot be cancelled', 'not_cancellable', () => tx((d) => M.setQuotationStatus(d, actor, cz.id, 'CANCELLED', czs.version)));
+/* Code that reaches a database before 0545: the old status list refuses the word, answered in plain words. */
+await db.q(`alter table scm.reno_quotations drop constraint reno_quotations_status_check`);
+await db.q(`alter table scm.reno_quotations add constraint reno_quotations_status_check
+  check (status in ('DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED')) not valid`);
+const cw = await tx((d) => M.createQuotation(d, actor, { projectId: projC.id, sections: oneLine() }));
+const cwStart = await versionOf(cw.id);
+await refusal('before 0545 a cancel is refused in words, nothing changed', 'cancel_not_ready',
+  () => tx((d) => M.setQuotationStatus(d, actor, cw.id, 'CANCELLED', cwStart)));
+await db.q(`alter table scm.reno_quotations drop constraint reno_quotations_status_check`);
+await db.q(`alter table scm.reno_quotations add constraint reno_quotations_status_check
+  check (status in ('DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED', 'CANCELLED'))`);
+check('and the quotation stays a draft', (await M.getQuotation(db, cw.id, 1)).quotation.status === 'DRAFT');
+
 /* ---------- convert ---------- */
 await refusal('draft quotation cannot convert', 'not_accepted', () => tx((d) => M.convertQuotationToSo(d, actor, tq.id, { version: tqv.quotation.version })));
 const conv = await tx((d) => M.convertQuotationToSo(d, actor, qa.id, { version: st.version }));

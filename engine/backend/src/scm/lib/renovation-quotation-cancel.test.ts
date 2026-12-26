@@ -1,0 +1,103 @@
+/* Quotations are never deleted (owner, 26 Dec 2026): they are rejected, revised, or cancelled. Cancel takes a draft or a
+ * sent quotation only, never an accepted one or one made into a sales order; it keeps the number, is audited like
+ * every status change (with the reason as its note), and nothing moves a cancelled quotation again. On a scripted
+ * database; scripts/api-checks/renovation-sales.mjs runs the same flow on Postgres with every migration. */
+import { describe, expect, it } from 'vitest';
+import { newRevision, quotationTransitionAllowed, setQuotationStatus, type QuotationStatus, type RenoActor } from './renovation-quotation';
+import { RenoError, type RenoDb } from './renovation-db';
+
+const actor: RenoActor = { name: 'Jin', staffId: '00000000-0000-4000-8000-000000000001', userId: 11, companyId: 1, docPrefix: 'TC-' };
+
+class ScriptedDb implements RenoDb {
+  readonly calls: Array<{ text: string; params: readonly unknown[] }> = [];
+  constructor(private readonly head: { status: QuotationStatus; lockedAt?: string | null; convertedSoDocNo?: string | null }, private readonly updateError?: unknown) {}
+  async q<T>(text: string, params: readonly unknown[] = []): Promise<T[]> {
+    this.calls.push({ text, params });
+    if (text.includes('from scm.reno_quotations q where q.id = $1 and q.company_id = $2 for update')) {
+      return [{
+        id: 'q-1', quote_no: 'QT-2612-005', project_id: null, brand_id: null, status: this.head.status, current_rev: 1,
+        accepted_rev: this.head.status === 'ACCEPTED' ? 1 : null, converted_so_doc_no: this.head.convertedSoDocNo ?? null,
+        locked_at: this.head.lockedAt ?? null, template_id: null, version: 3, created_at: '2026-12-20',
+      }] as T[];
+    }
+    if (text.includes('update scm.reno_quotations set status')) {
+      if (this.updateError) throw this.updateError;
+      return [{ version: 4 }] as T[];
+    }
+    return [];
+  }
+  call(fragment: string) {
+    return this.calls.find((c) => c.text.includes(fragment));
+  }
+}
+
+const refusalOf = async (p: Promise<unknown>): Promise<RenoError> => {
+  try { await p; } catch (e) { if (e instanceof RenoError) return e; throw e; }
+  throw new Error('expected a refusal');
+};
+
+describe('which quotations can be cancelled', () => {
+  it('a draft and a sent quotation; nothing moves a cancelled one again', () => {
+    expect(quotationTransitionAllowed('DRAFT', 'CANCELLED')).toBe(true);
+    expect(quotationTransitionAllowed('SENT', 'CANCELLED')).toBe(true);
+    for (const from of ['ACCEPTED', 'REJECTED', 'EXPIRED', 'CANCELLED'] as const) expect(quotationTransitionAllowed(from, 'CANCELLED')).toBe(false);
+    for (const to of ['DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED'] as const) expect(quotationTransitionAllowed('CANCELLED', to)).toBe(false);
+  });
+});
+
+describe('cancelling a quotation', () => {
+  it('a draft becomes cancelled, keeps its number, and is audited as a status change with the reason as its note', async () => {
+    const db = new ScriptedDb({ status: 'DRAFT' });
+    await expect(setQuotationStatus(db, actor, 'q-1', 'CANCELLED', 3, 'Customer went with another contractor')).resolves.toEqual({ status: 'CANCELLED', version: 4 });
+    expect(db.call('update scm.reno_quotations set status')?.params).toEqual(['q-1', 'CANCELLED']);
+    const audit = db.call('insert into scm.entity_audit_log');
+    expect(audit?.params).toEqual([
+      1, 'reno_quotation', 'q-1', 'QT-2612-005', 'STATUS', 'Jin', JSON.stringify([{ field: 'status', from: 'DRAFT', to: 'CANCELLED' }]),
+      'Customer went with another contractor',
+    ]);
+  });
+
+  it('a sent quotation too; with no reason the note stays empty', async () => {
+    const db = new ScriptedDb({ status: 'SENT' });
+    await setQuotationStatus(db, actor, 'q-1', 'CANCELLED', 3);
+    expect(db.call('insert into scm.entity_audit_log')?.params[7]).toBeNull();
+  });
+
+  it('an accepted, rejected, expired or already cancelled quotation is refused in words, and nothing is written', async () => {
+    for (const status of ['ACCEPTED', 'REJECTED', 'EXPIRED', 'CANCELLED'] as const) {
+      const db = new ScriptedDb({ status });
+      const refused = await refusalOf(setQuotationStatus(db, actor, 'q-1', 'CANCELLED', 3));
+      expect([refused.status, refused.code, refused.message]).toEqual([409, 'not_cancellable', 'Only a draft or sent quotation can be cancelled.']);
+      expect(db.call('update scm.reno_quotations')).toBeUndefined();
+    }
+  });
+
+  it('one made into a sales order is refused as locked', async () => {
+    const db = new ScriptedDb({ status: 'SENT', lockedAt: '2026-12-21', convertedSoDocNo: 'TC-SO-2612-001' });
+    expect((await refusalOf(setQuotationStatus(db, actor, 'q-1', 'CANCELLED', 3))).code).toBe('quotation_locked');
+    expect(db.call('update scm.reno_quotations')).toBeUndefined();
+  });
+
+  it('someone else saving first is refused as before', async () => {
+    const db = new ScriptedDb({ status: 'DRAFT' });
+    expect((await refusalOf(setQuotationStatus(db, actor, 'q-1', 'CANCELLED', 2))).code).toBe('stale_version');
+  });
+
+  it('before migration 0545 the database refuses the word: answered in plain words, not as a failure', async () => {
+    const oldList = Object.assign(new Error('new row violates check constraint "reno_quotations_status_check"'), {
+      code: '23514', constraint_name: 'reno_quotations_status_check',
+    });
+    const refused = await refusalOf(setQuotationStatus(new ScriptedDb({ status: 'DRAFT' }, oldList), actor, 'q-1', 'CANCELLED', 3));
+    expect([refused.status, refused.code]).toEqual([409, 'cancel_not_ready']);
+    expect(refused.message).toBe('Cancelling a quotation needs a database update that is not in yet. Nothing was changed.');
+    const other = Object.assign(new Error('connection reset'), { code: '08006' });
+    await expect(setQuotationStatus(new ScriptedDb({ status: 'DRAFT' }, other), actor, 'q-1', 'CANCELLED', 3)).rejects.toBe(other);
+  });
+
+  it('a cancelled quotation cannot be revised', async () => {
+    const db = new ScriptedDb({ status: 'CANCELLED' });
+    const refused = await refusalOf(newRevision(db, actor, 'q-1', 3));
+    expect([refused.status, refused.code]).toEqual([409, 'quotation_cancelled']);
+    expect(db.call('insert into scm.reno_quotation_revisions')).toBeUndefined();
+  });
+});

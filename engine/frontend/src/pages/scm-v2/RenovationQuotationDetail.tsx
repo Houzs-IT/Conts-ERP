@@ -42,6 +42,7 @@ const STATUS = withStatusLabels('renovation', {
   ACCEPTED: { tone: 'success', blurb: 'Accepted by the customer' },
   REJECTED: { tone: 'error', blurb: 'Rejected' },
   EXPIRED: { tone: 'error', blurb: 'Expired' },
+  CANCELLED: { tone: 'error', blurb: 'Cancelled' },
 } satisfies Record<string, { tone: 'success' | 'warning' | 'error' | 'neutral'; blurb: string }>);
 const LINE_COLUMNS = ['item', 'qty', 'unit', 'disc', 'total', 'photos'];
 const AREA_COLUMNS = ['item', 'qty', 'unit', 'disc', 'total'];

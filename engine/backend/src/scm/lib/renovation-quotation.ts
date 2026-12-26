@@ -2,7 +2,7 @@
    (R2, R3 ... older revisions frozen), status, list, and package templates.
    Conversion to the sales order lives in renovation-so.ts. */
 
-import { auditEntity, mintDocNo, refuse, todayKl, yymmOf, type RenoDb } from './renovation-db';
+import { auditEntity, mintDocNo, refuse, todayKl, yymmOf, type RenoDb, type RenoError } from './renovation-db';
 import { UUID_RE } from './doc-ref';
 import {
   cloneSections, deleteStructure, insertInstalments, insertSections, readInstalments, readSections, readSectionsMany, totalsOf, type DocSectionOut,
@@ -23,14 +23,17 @@ export interface RenoActor {
   docPrefix: string;
 }
 
-export type QuotationStatus = 'DRAFT' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED';
+export type QuotationStatus = 'DRAFT' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED' | 'CANCELLED';
 
+/* Quotations are never deleted (owner, 26 Dec 2026): rejected, revised, or cancelled while draft or sent. Cancelled is
+   the end: no status, revision or edit after it; Copy as new starts again from its lines. */
 const NEXT_STATUS: Record<QuotationStatus, QuotationStatus[]> = {
-  DRAFT: ['SENT', 'REJECTED', 'EXPIRED'],
-  SENT: ['ACCEPTED', 'REJECTED', 'EXPIRED', 'DRAFT'],
+  DRAFT: ['SENT', 'REJECTED', 'EXPIRED', 'CANCELLED'],
+  SENT: ['ACCEPTED', 'REJECTED', 'EXPIRED', 'DRAFT', 'CANCELLED'],
   ACCEPTED: ['SENT'],
   REJECTED: [],
   EXPIRED: [],
+  CANCELLED: [],
 };
 
 export function quotationTransitionAllowed(from: QuotationStatus, to: QuotationStatus): boolean {
@@ -310,6 +313,7 @@ export async function newRevision(db: RenoDb, actor: RenoActor, id: string, vers
   if (q.version !== version) throw refuse(409, 'stale_version', 'Someone else saved this quotation first. Reload to see their changes.', { version: q.version });
   if (q.lockedAt || q.convertedSoDocNo) throw refuse(409, 'quotation_locked', 'This quotation has been converted to a sales order and is locked.');
   if (q.status === 'ACCEPTED') throw refuse(409, 'quotation_accepted', 'An accepted quotation cannot be revised. Set it back to Sent first.');
+  if (q.status === 'CANCELLED') throw refuse(409, 'quotation_cancelled', 'A cancelled quotation cannot be revised. Copy it as a new quotation instead.');
   const cur = await readRevision(db, await revisionId(db, id, q.currentRev));
   const revNo = q.currentRev + 1;
   const docNo = revisionDocNo(q.quoteNo, revNo);
@@ -329,17 +333,35 @@ export async function newRevision(db: RenoDb, actor: RenoActor, id: string, vers
   return { revNo, docNo, version: Number(v.version) };
 }
 
-export async function setQuotationStatus(db: RenoDb, actor: RenoActor, id: string, to: QuotationStatus, version: number): Promise<{ status: QuotationStatus; version: number }> {
+/** The database before migration 0545 holds the old status list, which refuses CANCELLED: said in words, not as a
+ *  failure. */
+function cancelNotReadyOf(err: unknown): RenoError | null {
+  const e = err as { code?: unknown; constraint_name?: unknown } | null;
+  return e?.code === '23514' && e.constraint_name === 'reno_quotations_status_check'
+    ? refuse(409, 'cancel_not_ready', 'Cancelling a quotation needs a database update that is not in yet. Nothing was changed.')
+    : null;
+}
+
+/** `reason`: why it was cancelled (or any other move), kept as the note on its audit row. */
+export async function setQuotationStatus(
+  db: RenoDb, actor: RenoActor, id: string, to: QuotationStatus, version: number, reason: string | null = null,
+): Promise<{ status: QuotationStatus; version: number }> {
   const q = await lockQuotation(db, id, actor.companyId);
   if (q.version !== version) throw refuse(409, 'stale_version', 'Someone else saved this quotation first. Reload to see their changes.', { version: q.version });
   if (q.lockedAt) throw refuse(409, 'quotation_locked', 'This quotation has been converted to a sales order and is locked.');
+  if (to === 'CANCELLED' && !quotationTransitionAllowed(q.status, to)) {
+    throw refuse(409, 'not_cancellable', 'Only a draft or sent quotation can be cancelled.');
+  }
   if (!quotationTransitionAllowed(q.status, to)) throw refuse(409, 'bad_transition', `A ${q.status.toLowerCase()} quotation cannot become ${to.toLowerCase()}.`);
   const [v] = await db.q<{ version: number }>(
     `update scm.reno_quotations set status = $2, accepted_rev = case when $2 = 'ACCEPTED' then current_rev else null end,
         version = version + 1, updated_at = now() where id = $1 returning version`,
     [id, to],
-  );
-  await auditEntity(db, { companyId: actor.companyId, entityType: 'reno_quotation', entityId: id, docNo: q.quoteNo, action: 'STATUS', actorName: actor.name, changes: [{ field: 'status', from: q.status, to }] });
+  ).catch((err: unknown) => { throw cancelNotReadyOf(err) ?? err; });
+  await auditEntity(db, {
+    companyId: actor.companyId, entityType: 'reno_quotation', entityId: id, docNo: q.quoteNo, action: 'STATUS', actorName: actor.name,
+    changes: [{ field: 'status', from: q.status, to }], note: reason ?? undefined,
+  });
   return { status: to, version: Number(v.version) };
 }
 
