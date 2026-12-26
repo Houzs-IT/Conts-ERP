@@ -134,9 +134,9 @@ describe('each report as lines', () => {
     expect(lines.find((l) => l.id === 'row:retained')).toMatchObject({ label: 'Retained earnings', amountSen: 30_000, pct: 29.7 });
     expect(lines.find((l) => l.id === 'tot:liabilities')).toMatchObject({ amountSen: 60_000, pct: 59.4 });
     expect(lines.find((l) => l.id === 'row:earnings')).toMatchObject({ label: 'Profit this year', amountSen: 11_000, pct: 10.9 });
-    expect(lines.find((l) => l.id === 'net:check')).toMatchObject({ label: 'BALANCED', amountSen: 101_000, pct: 100 });
+    expect(lines.find((l) => l.id === 'net:check')).toMatchObject({ label: 'Total liabilities and equity (balanced)', amountSen: 101_000, pct: 100 });
     const out = balanceSheetLines({ ...r, totals: { ...r.totals, checkSen: 500 } }).find((l) => l.id === 'net:check')!;
-    expect(out).toMatchObject({ label: 'OUT OF BALANCE', amountSen: 500, pct: null });
+    expect(out).toMatchObject({ label: 'Out of balance by', amountSen: 500, pct: null });
   });
 
   test('the Performance P&L: sales, cost and gross profit per group with their totals, then the summary lines by their ids', () => {

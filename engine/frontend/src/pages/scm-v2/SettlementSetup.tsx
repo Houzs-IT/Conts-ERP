@@ -79,7 +79,7 @@ export const SettlementSetup = () => {
       <section className={css.card}>
         <div className={css.cardHead}>
           <span className={css.cardTitle}>This company&rsquo;s defaults</span>
-          <span className={css.hint}>The bank every voucher starts from, and the letter each bank&rsquo;s vouchers carry. Per company — switch companies in the top bar for the other one.</span>
+          <span className={css.hint}>The bank every voucher starts from, and the letter each bank&rsquo;s vouchers carry.</span>
         </div>
         <DefaultBankRow />
         <NumberingRow />
@@ -151,7 +151,7 @@ export const BankStatementsCard = () => {
   const head = (
     <div className={css.cardHead}>
       <span className={css.cardTitle}>Bank statements</span>
-      <span className={css.hint}>Which of this company's accounts take a statement file, and how each file reads. Headings, never positions — name every caption the bank has used, comma-separated.</span>
+      <span className={css.hint}>Which of this company's accounts take a statement file, and how each file reads. Name each column by its heading in the bank's file, not by where it sits; list every heading the bank has used, separated by commas.</span>
     </div>
   );
   /* Saving replaces an account's whole setup, so nothing is offered until what is already there has been read. */
@@ -302,7 +302,7 @@ const BankRulesCard = () => {
           </colgroup>
           <thead>
             <tr>
-              <th className={css.head}>Acquirer</th>
+              <th className={css.head}>Card company</th>
               <th className={css.head}>Text pattern (for IT; capital letters do not matter)</th>
               <th className={css.head}>Looks in</th>
               <th className={css.head}>Order</th>
@@ -437,7 +437,7 @@ const NumberingRow = () => {
       <div className={css.defLabel}>Voucher numbering</div>
       <div className="space-y-2" style={{ minWidth: 0 }}>
         <div className={css.defRow}>
-          <span style={softText}>One letter per bank (Maybank M → 2990-MPV-2609-001); you choose the digits</span>
+          <span style={softText}>One letter per bank (for example Maybank M: TC-MPV-2612-001); you choose the digits</span>
           <span style={{ flex: 1 }} />
           <span style={softText}>Digits</span>
           <select aria-label="Voucher number digits" value={shownDigits}

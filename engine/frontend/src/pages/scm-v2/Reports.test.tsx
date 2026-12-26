@@ -5,7 +5,7 @@
 // sales on every row, L1..Ln buttons — and offers the layout editor.
 
 import { describe, expect, test, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 
 const acc = (code: string, name: string, amountSen: number, pct: number | null) =>
   ({ kind: 'account' as const, id: `acc:${code}`, label: `${code} — ${name}`, code, amountSen, pct, children: [] });
@@ -153,13 +153,13 @@ describe('the standard statements', () => {
   test('P&L: L1 folds the tree to its categories, All opens every account; the Layout button opens the editor', () => {
     render(<PnLTab />);
     const levels = screen.getByRole('group', { name: 'Levels' });
-    expect(levels.textContent).toContain('L3');
-    fireEvent.click(screen.getByRole('button', { name: 'L1' }));
+    expect(within(levels).getByRole('button', { name: 'Level 3' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Level 1' }));
     expect(screen.queryByText(/900-A001/)).toBeNull();
     expect(screen.queryByText('ADVERTISEMENT')).toBeNull();
     /* The subtotal stands while the rows are folded. */
     expect(screen.getByText('Operating Expense').closest('tr')!.textContent).toContain('105.00');
-    fireEvent.click(screen.getByRole('button', { name: 'L2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Level 2' }));
     expect(screen.getByText(/900-A001/)).toBeTruthy();
     expect(screen.queryByText(/900-A014/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'All' }));
@@ -188,15 +188,15 @@ describe('the standard statements', () => {
     render(<BalanceSheetTab />);
     fireEvent.click(screen.getByRole('button', { name: 'By month' }));
     expect(screen.getByRole('region', { name: 'Monthly · Balance sheet (as at month end)' }).textContent).toBe('no 累计');
-    expect(screen.queryByText('BALANCED')).toBeNull();
+    expect(screen.queryByText('Total liabilities and equity (balanced)')).toBeNull();
   });
 
-  test('Balance sheet: earnings inside equity and BALANCED at zero check', () => {
+  test('Balance sheet: earnings inside equity and balanced at zero check', () => {
     render(<BalanceSheetTab />);
     /* Earnings split at the fiscal year (spec 3.7): retained before it, this year's from it. */
     expect(screen.getByText('Retained earnings').closest('tr')!.textContent).toContain('300.00');
     expect(screen.getByText('Profit this year').closest('tr')!.textContent).toContain('130.00');
-    const check = screen.getByText('BALANCED').closest('tr')!;
+    const check = screen.getByText('Total liabilities and equity (balanced)').closest('tr')!;
     expect(check.textContent).toContain('1,030.00');
     /* A credit-side balance on the wrong side prints in parentheses, never a minus. */
     expect(screen.getByText(/410-0010/).closest('tr')!.textContent).toContain('(20.00)');
@@ -219,8 +219,8 @@ describe('the standard statements', () => {
     expect(screen.getByText('Total liabilities').closest('tr')!.textContent).toContain('58.3%');
     expect(screen.getByText('Retained earnings').closest('tr')!.textContent).toContain('29.1%');
     expect(screen.getByText('Profit this year').closest('tr')!.textContent).toContain('12.6%');
-    expect(screen.getByText('BALANCED').closest('tr')!.textContent).toContain('100.0%');
-    fireEvent.click(screen.getByRole('button', { name: 'L1' }));
+    expect(screen.getByText('Total liabilities and equity (balanced)').closest('tr')!.textContent).toContain('100.0%');
+    fireEvent.click(screen.getByRole('button', { name: 'Level 1' }));
     expect(screen.queryByText(/330-0000/)).toBeNull();
     expect(screen.getByText('CURRENT ASSETS').closest('tr')!.textContent).toContain('1,030.00');
     fireEvent.click(screen.getByRole('button', { name: 'All' }));
@@ -234,7 +234,7 @@ describe('the standard statements', () => {
   test('Excel and PDF carry the statement as shown — the lines at the level chosen', () => {
     type Sheet = { title: string; subtitle: string; tables: Array<{ columns: Array<{ label: string }>; rows: Array<{ label: string; kind: string; depth: number; cells: unknown[] }> }> };
     render(<PnLTab />);
-    fireEvent.click(screen.getByRole('button', { name: 'L1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Level 1' }));
     fireEvent.click(screen.getByRole('button', { name: 'Excel' }));
     expect(xlsx).toHaveBeenCalledTimes(1);
     const [sheet, name] = xlsx.mock.calls[0]! as [Sheet, string];
@@ -256,7 +256,7 @@ describe('the standard statements', () => {
     const [bs, bsName] = xlsx.mock.calls[0]! as [Sheet, string];
     expect(bs.title).toBe('Balance Sheet');
     expect(bsName).toMatch(/^balance-sheet-\d{4}-\d{2}-\d{2}\.xlsx$/);
-    expect(bs.tables[0]!.rows.find((r) => r.label === 'BALANCED')).toMatchObject({ kind: 'net', cells: [103_000, 100] });
+    expect(bs.tables[0]!.rows.find((r) => r.label === 'Total liabilities and equity (balanced)')).toMatchObject({ kind: 'net', cells: [103_000, 100] });
   });
 
 });

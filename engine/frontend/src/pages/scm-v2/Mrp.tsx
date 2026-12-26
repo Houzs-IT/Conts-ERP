@@ -1095,7 +1095,7 @@ export const Mrp = () => {
       {isPhone && <button type="button" className={TOOLBAR_BTN} onClick={() => setTableOnPhone(false)}>Card view</button>}
       <PageHeader
         eyebrow="Planning"
-        title="MRP · stock status report"
+        title="MRP · stock status"
         actions={
           <>
             {/* Group 1 — VIEW SWITCH: segmented toggle, one connected control with

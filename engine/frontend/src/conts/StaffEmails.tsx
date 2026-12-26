@@ -37,7 +37,7 @@ export function StaffEmails() {
     { key: "dept", label: "Department", render: (s) => s.department ?? "—", getValue: (s) => s.department ?? "" },
     { key: "email", label: "Email", render: (s) => (s.email ? <a href={`mailto:${s.email}`} className="underline">{s.email}</a> : <span className="text-err">No email</span>), getValue: (s) => s.email ?? "" },
     { key: "source", label: "From", render: (s) => (s.source ? SOURCE[s.source] : "—"), getValue: (s) => (s.source ? SOURCE[s.source] : "") },
-    { key: "edit", label: "", render: (s) => <Button className="h-8" variant="secondary" onClick={() => open(s)}>{s.source === "finance" ? "Change" : "Add"}</Button>, exportValue: () => null },
+    { key: "edit", label: "", render: (s) => <Button className="h-8" variant="secondary" onClick={() => open(s)}>{s.email ? "Change" : "Add"}</Button>, exportValue: () => null },
   ];
 
   return (

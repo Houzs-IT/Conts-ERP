@@ -52,7 +52,7 @@ export type LaidPick = (node: LaidNode, column: string | null) => void;
 const soft: React.CSSProperties = { fontSize: 'var(--fs-13)', color: 'var(--text-soft, #8a8578)' };
 const right: React.CSSProperties = { padding: '2px 10px', textAlign: 'right', whiteSpace: 'nowrap' };
 
-/** L1 … Ln + All. Nothing to choose when the tree is one level deep. */
+/** Level 1 … n + All. Nothing to choose when the tree is one level deep. */
 export const LevelButtons = ({ depth, level, onLevel }: { depth: number; level: Level; onLevel: (l: Level) => void }) => {
   if (depth < 2) return null;
   const btn = (active: boolean): React.CSSProperties => ({
@@ -64,7 +64,7 @@ export const LevelButtons = ({ depth, level, onLevel }: { depth: number; level: 
     <div role="group" aria-label="Levels" style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
       <span style={soft}>Level</span>
       {Array.from({ length: depth }, (_, i) => i + 1).map((n) => (
-        <button key={n} type="button" aria-pressed={level === n} style={btn(level === n)} onClick={() => onLevel(n)}>L{n}</button>
+        <button key={n} type="button" aria-pressed={level === n} aria-label={`Level ${n}`} style={btn(level === n)} onClick={() => onLevel(n)}>{n}</button>
       ))}
       <button type="button" aria-pressed={level === 'all'} style={btn(level === 'all')} onClick={() => onLevel('all')}>All</button>
     </div>
