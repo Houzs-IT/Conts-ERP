@@ -26,7 +26,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const totp = await twoFactorTables(env);
   const user = employeeId && await hasEmployeeIds(env)
     ? await one<SignInUser & { password_hash: string; failed_attempts: number; locked_until: string | null; is_active: number }>(env,
-      `SELECT id, email, full_name, password_hash, role, must_change_password, failed_attempts, locked_until, is_active${totp ? ', totp_enabled_at' : ''}
+      `SELECT id, email, full_name, password_hash, role, must_change_password, locale, failed_attempts, locked_until, is_active${totp ? ', totp_enabled_at' : ''}
        FROM users WHERE employee_id = ? AND role IN (${PIN_ROLES.map(() => '?').join(', ')}) LIMIT 1`, employeeId, ...PIN_ROLES)
     : null;
 

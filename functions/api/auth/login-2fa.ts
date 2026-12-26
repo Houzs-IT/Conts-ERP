@@ -20,7 +20,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const settings = await securitySettings(env);
   const user = await one<SignInUser & { failed_attempts: number; locked_until: string | null; is_active: number; totp_secret: string | null; totp_last_step: number | null }>(env,
-    `SELECT id, email, full_name, role, must_change_password, failed_attempts, locked_until, is_active, totp_secret, totp_enabled_at, totp_last_step
+    `SELECT id, email, full_name, role, must_change_password, locale, failed_attempts, locked_until, is_active, totp_secret, totp_enabled_at, totp_last_step
      FROM users WHERE id = ?`, userId);
   if (!user || !user.is_active || !user.totp_enabled_at) return fail('CHALLENGE_EXPIRED', 'This sign-in took too long. Enter your email and password again.', 401);
 

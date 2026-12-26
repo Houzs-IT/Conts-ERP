@@ -22,7 +22,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   const totp = await twoFactorTables(env);
   const user = await one<SignInUser & { password_hash: string; failed_attempts: number; locked_until: string | null; is_active: number }>(env,
-    `SELECT id, email, full_name, password_hash, role, must_change_password, failed_attempts, locked_until, is_active${totp ? ', totp_enabled_at' : ''}
+    `SELECT id, email, full_name, password_hash, role, must_change_password, locale, failed_attempts, locked_until, is_active${totp ? ', totp_enabled_at' : ''}
      FROM users WHERE email = ? LIMIT 1`, address);
 
   const held = await takeAddressTry(env, request, ADDRESS_FAILURE_LIMIT);
