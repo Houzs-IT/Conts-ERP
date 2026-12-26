@@ -76,10 +76,11 @@ function VoBody({ p, d }: { p: BetaTabProps; d: VoAnswer }): ReactElement {
           <>
             <WsStat label="Added" value={money(d.totals.addedSen)} tone={WS.green} meta="Recorded and approved VOs" />
             <WsStat label="Deducted" value={money(d.totals.deductedSen)} tone={WS.red} meta="Recorded and approved VOs" />
-            <WsStat label="Net change" value={money(d.totals.netSen)} meta={d.counts.pending ? `Pending VOs: ${money(d.totals.pendingNetSen)}` : "Nothing pending"} />
+            <WsStat label="Net change" value={money(d.totals.netSen)} meta={d.counts.pending ? `Draft VOs: ${money(d.totals.pendingNetSen)}` : "No draft VOs"} />
           </>
         ) : null}
-        <WsStat label="VOs" value={d.vos.length} meta={`${d.counts.approved} in force · ${d.counts.pending} pending${d.counts.closed ? ` · ${d.counts.closed} closed` : ""}`} />
+        {/* Approved and draft, counted as the project list and the Overview count them; closed ones apart (walk W2-14). */}
+        <WsStat label="VOs" value={d.counts.approved + d.counts.pending} meta={`${d.counts.approved} approved · ${d.counts.pending} draft${d.counts.closed ? ` · ${d.counts.closed} closed` : ""}`} />
       </WsStats>
 
       {d.vos.length === 0 ? (
@@ -96,7 +97,7 @@ function VoBody({ p, d }: { p: BetaTabProps; d: VoAnswer }): ReactElement {
             ))}
           </nav>
           {chosen ? <VoCard v={chosen} finance={d.finance} /> : (
-            <WsCard title="All VO lines" sub="Every line of the open and approved VOs. Pick a VO above to see one.">
+            <WsCard title="All VO lines" sub="Every line of the draft and approved VOs. Pick a VO above to see one.">
               <LineTable lines={shown.flatMap((v) => v.lines.map((l) => ({ l, vo: v })))} finance={d.finance} withVo />
             </WsCard>
           )}
