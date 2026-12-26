@@ -65,7 +65,7 @@ function VoBody({ p, d }: { p: BetaTabProps; d: VoAnswer }): ReactElement {
     <>
       <WsNarrowStyle />
       <WsPageHead
-        title="VO"
+        title="Variation orders"
         sub="Changes after the sales order. Each line goes to PO (we buy it), Client PO (the client buys it) or is our own works."
         right={<NewVo p={p} so={d.so} />}
       />

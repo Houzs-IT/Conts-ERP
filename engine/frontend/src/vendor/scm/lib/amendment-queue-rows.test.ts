@@ -138,7 +138,7 @@ describe('buildAmendmentQueueRows', () => {
     expect(c!.statusLabel).toBe('Waiting for approval (0 of 0)');
     expect(a).toMatchObject({
       kind: 'AMENDMENT',
-      kindLabel: 'Amendment',
+      kindLabel: 'Variation order',
       soDocNo: 'HC-SO-000001',
       numberLabel: '1',
       reference: 'REF-1',

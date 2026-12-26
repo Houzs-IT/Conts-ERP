@@ -1979,7 +1979,7 @@ function AmendmentDiffSheet({ amendmentId, onClose }: { amendmentId: string; onC
                       <div style={{ fontSize: 12.5, color: "var(--mut)" }}>{d.from}</div>
                     </div>
                     <div style={{ flex: 1, minWidth: 0, padding: "9px 11px" }}>
-                      <div className="fld-l" style={{ marginBottom: 3 }}>Requesting</div>
+                      <div className="fld-l" style={{ marginBottom: 3 }}>New</div>
                       <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--ink)" }}>{d.to}</div>
                     </div>
                   </div>
@@ -2028,7 +2028,7 @@ function AmendmentDiffSheet({ amendmentId, onClose }: { amendmentId: string; onC
                       </div>
                       {/* After */}
                       <div style={{ flex: 1, minWidth: 0, padding: "9px 11px" }}>
-                        <div className="fld-l" style={{ marginBottom: 3 }}>Requesting</div>
+                        <div className="fld-l" style={{ marginBottom: 3 }}>New</div>
                         {l.change_type === "REMOVE" ? (
                           <div style={{ fontSize: 11.5, color: "#b23a3a", fontWeight: 600 }}>Removed</div>
                         ) : (

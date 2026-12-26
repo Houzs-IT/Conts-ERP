@@ -111,7 +111,7 @@ export const soAmendmentDeskLabelOf = (a: AmendmentRow): string =>
 export const amendmentQueueRowOf = (a: AmendmentRow, reference: string): AmendmentQueueRow => ({
   key: `amendment:${a.id}`,
   kind: 'AMENDMENT',
-  kindLabel: 'Amendment',
+  kindLabel: 'Variation order',
   soDocNo: a.so_doc_no,
   reference,
   project: a.so_project ?? '',
