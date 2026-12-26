@@ -68,6 +68,11 @@ export const RULES = [
     { re: /\bbooking value\b/, to: 'guest total' },
     { re: /\bGBV\b/, to: 'guest total' },
   ] },
+  // Performance adds up host payouts, the Dashboard's Reservation Income. It called that "Guest total" while the
+  // Reservations list showed the real guest total, RM 1,478 higher for the same reservations.
+  { concept: 'Host payouts added up on Performance', term: 'Reservation Income', source: 'Owner, 19 Nov 2026', side: 'rental', only: ['src/pages/AnalyticsPage.tsx'], bad: [
+    { re: /\bguest totals?\b/, to: 'Reservation Income', exact: true },
+  ] },
   { concept: 'What the channel keeps', term: 'Service fee', source: 'Airbnb', side: 'rental', bad: [
     { re: /\bsite fees?\b/, to: 'service fee' },
     { re: /\bplatform fees?\b/, to: 'service fee' },
@@ -379,6 +384,7 @@ export function findBanned(s, rel) {
   for (const k of KEEP) masked = masked.replace(new RegExp(k.source, 'g' + (k.flags.includes('i') ? 'i' : '')), m => '\u0000'.repeat(m.length));
   for (const rule of RULES) {
     if (rule.side === 'rental' && (isSupply(rel) || isShared(rel))) continue;
+    if (rule.only && !rule.only.includes(rel)) continue;
     for (const b of rule.bad) {
       const re = new RegExp(b.re.source, 'gi');
       for (const m of masked.matchAll(re)) {
@@ -423,9 +429,11 @@ export const def = {
       { path: 'src/pages/W.tsx', text: "const s = `Sent to the OTA at ${t}`; toast({ title: s });" },
       { path: 'src/pages/V.tsx', text: "<p>Waiting for the webhook.</p>" },
       { path: 'src/pages/U.tsx', text: "// vocab-ok: short\n<p>New booking</p>" },
+      { path: 'src/pages/AnalyticsPage.tsx', text: "<TotalsRow items={[{ label: 'Guest total', value: v }]} />" },
     ],
     good: [
       { path: 'src/pages/X.tsx', text: "export const A = () => <h1>New reservation</h1>;" },
+      { path: 'src/pages/ReservationsPage.tsx', text: "<Field label=\"Guest total\" />" },
       { path: 'src/pages/Y.tsx', text: "if (r.state === 'checked_out' || r.channel === 'booking_com') toast({ title: 'Checkout moved.' });" },
       { path: 'src/pages/Z.tsx', text: "<p>Linked to Booking.com. Owner stay blocked 3 nights. Your price stays the same.</p>" },
       { path: 'functions/api/x.ts', text: "await run(env, 'UPDATE reservations SET state = ? WHERE id = ?', s, id);" },

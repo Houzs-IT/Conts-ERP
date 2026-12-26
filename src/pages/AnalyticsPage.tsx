@@ -45,7 +45,10 @@ interface UnitRow {
   occupancy: number; adr: number; revpar: number; revenue: number; rating: number | null;
 }
 interface ChannelShare { channel: BookingChannel; revenue: number; share: number } // share is percent
-interface Totals { grossBookingValue: number; collectedRevenue: number; managementFees: number; netOwnerPayout: number }
+/** grossBookingValue is the Reservation Income (host payouts), the Dashboard's figure; otherUnitsIncome is what the units it leaves out brought in. */
+interface Totals { grossBookingValue: number; collectedRevenue: number; managementFees: number; netOwnerPayout: number; otherUnitsIncome?: number;
+  /** The statement engine's own income and owner costs for the range, and that the split is an estimate (functions/_lib/ownerEstimate.ts). */
+  statementIncome?: number; ownerCosts?: number; estimate?: boolean }
 
 interface AnalyticsPayload {
   generatedAt: string; currency: string; range: Range;
@@ -168,7 +171,7 @@ const METRICS: Record<Metric, {
   full: (v: number) => string;   // headline / row value
   bar: (v: number) => string;    // compact label above a bar
 }> = {
-  revenue:   { label: 'Earnings',   pick: p => p.revenue,   full: v => rm(v), bar: compactMoney },
+  revenue:   { label: 'Reservation Income',   pick: p => p.revenue,   full: v => rm(v), bar: compactMoney },
   occupancy: { label: 'Occupancy', pick: p => p.occupancy, full: v => `${v.toFixed(1)}%`,      bar: v => `${v.toFixed(0)}%` },
   adr:       { label: 'Avg nightly price',       pick: p => p.adr,       full: v => rm(v), bar: compactMoney },
   revpar:    { label: 'Earnings per night (all nights)',    pick: p => p.revpar,    full: v => rm(v), bar: compactMoney },
@@ -229,7 +232,7 @@ export default function AnalyticsPage() {
     <>
       <PageHeader
         title="Performance"
-        sub={`${RANGE_SUB[range]} · guest totals, each reservation split by night into the months it covers`}
+        sub={`${RANGE_SUB[range]} · Reservation Income, each reservation split by night into the months it covers`}
       />
 
       {q.error && <StaleBanner message={`Showing the last figures we have. ${q.error}`} onRetry={q.reload} />}
@@ -275,13 +278,20 @@ export default function AnalyticsPage() {
 
           {/* The four totals are distinct definitions and are never merged. */}
           <TotalsRow items={[
-            { label: 'Guest total', value: money(d.totals.grossBookingValue) },
-            { label: 'Earnings', value: money(d.totals.collectedRevenue) },
-            { label: 'Operator share', value: money(d.totals.managementFees) },
-            { label: 'Net Payout to Owner', value: money(d.totals.netOwnerPayout) },
+            { label: 'Reservation Income', value: money(d.totals.grossBookingValue) },
+            { label: 'Recorded as paid', value: money(d.totals.collectedRevenue) },
+            { label: d.totals.estimate ? 'Operator share (estimate)' : 'Operator share', value: money(d.totals.managementFees) },
+            { label: d.totals.estimate ? 'Net Payout to Owner (estimate)' : 'Net Payout to Owner', value: money(d.totals.netOwnerPayout) },
           ]} />
           <span className="text-meta text-muted-ink -mt-2 [text-wrap:pretty]">
-            Operator share and Net Payout to Owner come from the owner statements for these months. A month with no statements adds nothing yet.
+            Reservation Income is each reservation's host payout (from October 2026; earlier months, the payout recorded), the same figure as the
+            Dashboard, not what the guest paid; Recorded as paid is what has been recorded as received so far.
+            {!blank && (d.totals.otherUnitsIncome ?? 0) > 0 && ` Reservations in rent to rent and non-rental units brought in ${rm(d.totals.otherUnitsIncome ?? 0)} more; it is left out here, as on the Dashboard.`}
+          </span>
+          <span className="text-meta text-muted-ink -mt-2 [text-wrap:pretty]">
+            Operator share and Net Payout to Owner are worked out like the owner statements, the Owners page and the Dashboard, for every month of the range
+            {!blank && d.totals.statementIncome != null ? `: gross income ${rm(d.totals.statementIncome)} less owner costs ${rm(d.totals.ownerCosts ?? 0)} is the operator share plus the owners' share; the net payout also adds minimum top-ups, fixed rents and Owner Adjustments` : ''}.
+            They are estimates until each month's statement is final, and are not a sum of the statements already saved.
           </span>
         </div>
       </Card>
@@ -326,7 +336,7 @@ export default function AnalyticsPage() {
 
       {/* Channel mix ------------------------------------------------------- */}
       <Card>
-        <CardHeader title="Where earnings came from" right={<span className="text-meta text-muted-ink">share of guest total</span>} />
+        <CardHeader title="Where earnings came from" right={<span className="text-meta text-muted-ink">share of Reservation Income</span>} />
         <div className="flex flex-col gap-0">
           {loading ? <TableSkeleton rows={4} cols={2} /> : (d.channelMix ?? []).map(c => (
             <div key={c.channel} className="flex items-center gap-[14px] px-5 py-[13px] [border-top:1px_solid_var(--color-line-soft)]">
