@@ -71,7 +71,8 @@ interface Payload {
   data: Row[]; total: number; page: number; pageSize: number; generatedAt: string; today: string; view: ViewKey; todo: TodoKey | null;
   counts: Record<ViewKey, number>;
   todos: Record<TodoKey, { count: number; outstanding: number }>;
-  totals: { bookings: number; nights: number; gross: number; fees: number; payout?: number; outstanding: number };
+  /** `cancelled`: rows listed but left out of these totals (cancelled and no-show, on tabs that list them with others). */
+  totals: { bookings: number; nights: number; gross: number; fees: number; payout?: number; outstanding: number; cancelled?: number };
   buildings: { id: string; name: string }[];
   paymentsReady: boolean;
   /** Each filter's choices with how many reservations each would show under everything else on screen. */
@@ -466,6 +467,7 @@ export default function BookingsPage() {
             {todoMeta?.money && <Total label={todo === 'unpaid' ? 'Owed by guests' : 'Owed by channels'} value={rm(totals.outstanding)}
               title={todo === 'unpaid' ? 'Guest total less what has been received, for these direct reservations.' : 'The host payout expected less what has arrived, for these past reservations.'} />}
             {todo === 'payout' && canMoney && <span className="text-muted-ink">Tick the reservations the channel has paid out, then mark them received.</span>}
+            {!!totals.cancelled && <span className="text-muted-ink">{plural(totals.cancelled, 'cancelled reservation')} listed, not counted in these totals.</span>}
           </dl>
         )}
         renderCard={b => {

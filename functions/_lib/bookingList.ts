@@ -34,7 +34,7 @@ const SORTS: Record<string, string> = {
 };
 
 export const BLOCK = `r.channel IN ('maintenance_block','owner_stay')`;
-const DEAD = `r.state IN ('cancelled','no_show')`;
+export const DEAD = `r.state IN ('cancelled','no_show')`;
 const OTA = `r.channel IN ('airbnb','booking_com','agoda')`;
 
 const CHANNEL_LABEL = `CASE r.channel WHEN 'airbnb' THEN 'Airbnb' WHEN 'booking_com' THEN 'Booking.com' WHEN 'agoda' THEN 'Agoda'

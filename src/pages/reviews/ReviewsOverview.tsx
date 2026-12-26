@@ -8,6 +8,7 @@ import { rating as fmtRating, date as fmtDate, count, plural, buildingName } fro
 import { cx, TONE } from '../../lib/design-tokens';
 import { useUrlState } from '../finance/listKit';
 import { BAD_REVIEW_MAX, AIRBNB_CATEGORIES, CATEGORY_FLAG_BELOW, categoryLabel, categoryFlagged } from '../../lib/reviewRules';
+import { channelName, otherReviewChannels, reviewSourcesText, type ChannelReviews } from '../../lib/reviewSources';
 import { CategoryGrid, Distribution, StarMark, TenBox } from './reviewUi';
 import type { CategoryAverages } from './ReviewHealth';
 const Tile = StatTile;
@@ -16,7 +17,9 @@ interface Summary {
   average: number | null; stars: Record<string, number>; channexConnected: boolean;
   summary: { total: number; replied: number; notPosted: number; unmatched: number; bad: number; hidden: number };
   byChannel: { airbnb: { reviews: number; average: number | null }; booking_com: { reviews: number; average: number | null } };
+  channels?: ChannelReviews[];
 }
+const CARD = 'flex flex-col items-start gap-1 rounded-card border border-solid border-line bg-card px-4 py-3 cursor-pointer [font-family:inherit] text-left min-w-0 sm:min-w-[150px]';
 export interface PlaceRow {
   id: string; unitId: string | null; unitNumber: string | null; propertyId: string | null; propertyName: string | null; units: number;
   reviews: number; average: number | null; lastReviewAt: string | null; bad: number; needsReply: number;
@@ -41,11 +44,14 @@ export function ReviewsOverview() {
   const replyRate = total ? Math.round(((s?.replied ?? 0) / total) * 100) : 0;
   const open = (patch: Record<string, string | null>) => url.set({ by: null, ...patch });
   const air = sum.data?.byChannel.airbnb, bdc = sum.data?.byChannel.booking_com;
+  // The headline counts every review, so every channel it counts is named and has a card.
+  const others = otherReviewChannels(sum.data?.channels ?? []);
+  const sources = reviewSourcesText(sum.data?.channels ?? []);
   const g = guests.data?.counts;
 
   const catCols: Column<PlaceRow>[] = AIRBNB_CATEGORIES.map(k => ({
     key: `cat_${k}`, label: categoryLabel(k), type: 'number' as const, align: 'right' as const, width: 96,
-    title: `${categoryLabel(k)}, out of 5, Airbnb and Booking.com together${CATEGORY_FLAG_BELOW[k] ? `. Flagged under ${CATEGORY_FLAG_BELOW[k]}` : ''}`,
+    title: `${categoryLabel(k)}, out of 5, ${sources} together${CATEGORY_FLAG_BELOW[k] ? `. Flagged under ${CATEGORY_FLAG_BELOW[k]}` : ''}`,
     value: (r: PlaceRow) => r.categories[k]?.average ?? null,
     render: (r: PlaceRow) => {
       const c = r.categories[k];
@@ -60,7 +66,7 @@ export function ReviewsOverview() {
       ? { key: 'place', label: 'Building', value: r => buildingName(r.propertyName) || 'No building', sub: r => plural(r.units, 'unit'), hideable: false, phone: 'title', width: 180 }
       : { key: 'place', label: 'Unit', value: r => `${r.propertyName ?? ''} ${r.unitNumber ?? ''}`.trim(), render: r => <span className="font-medium">{r.unitNumber}</span>, sub: r => buildingName(r.propertyName ?? ''), hideable: false, phone: 'title', width: 180 },
     { key: 'reviews', label: 'Reviews', type: 'number', value: r => r.reviews, align: 'right', width: 80 },
-    { key: 'average', label: 'Average', type: 'number', value: r => r.average, align: 'right', width: 90, phone: 'right', title: 'Out of 5, Airbnb and Booking.com together',
+    { key: 'average', label: 'Average', type: 'number', value: r => r.average, align: 'right', width: 90, phone: 'right', title: `Out of 5, ${sources} together`,
       render: r => r.average == null ? <span className="text-muted-ink">No reviews</span> : <span className="inline-flex items-center gap-1.5 tabular-nums"><StarMark className="text-ink" />{fmtRating(r.average)}</span> },
     ...catCols,
     { key: 'flags', label: 'Flags', sortable: false, width: 140, phone: 'meta',
@@ -92,21 +98,27 @@ export function ReviewsOverview() {
                 <span aria-hidden className="text-title inline-flex"><StarMark /></span>{sum.data?.average != null ? fmtRating(sum.data.average) : '–'}
               </span>
               <span className="text-copy text-muted-ink">{!sum.data ? 'Loading…' : total ? `${plural(total, 'review')} · ${replyRate}% replied` : 'No reviews yet'}</span>
-              <span className="text-caption text-muted-ink">Out of 5, Airbnb and Booking.com together</span>
+              <span className="text-caption text-muted-ink">Out of 5, {sources} together</span>
             </div>
-            <div className="grid grid-cols-2 sm:flex gap-3 w-full sm:w-auto">
-              <button type="button" onClick={() => open({ tab: 'all', channel: 'airbnb' })}
-                className="flex flex-col items-start gap-1 rounded-card border border-solid border-line bg-card px-4 py-3 cursor-pointer [font-family:inherit] text-left min-w-0 sm:min-w-[150px]">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-3 w-full sm:w-auto">
+              <button type="button" onClick={() => open({ tab: 'all', channel: 'airbnb' })} className={CARD}>
                 <span className="text-caption font-semibold uppercase tracking-[0.08em] text-muted-ink">Airbnb</span>
                 <span className="text-heading font-semibold tabular-nums inline-flex items-center gap-1"><StarMark /> {air?.average != null ? air.average.toFixed(2) : '–'} <span className="text-meta font-normal text-muted-ink">/ 5</span></span>
                 <span className="text-caption text-muted-ink">{plural(air?.reviews ?? 0, 'review')}</span>
               </button>
-              <button type="button" onClick={() => open({ tab: 'all', channel: 'booking_com' })}
-                className="flex flex-col items-start gap-1 rounded-card border border-solid border-line bg-card px-4 py-3 cursor-pointer [font-family:inherit] text-left min-w-0 sm:min-w-[150px]">
+              <button type="button" onClick={() => open({ tab: 'all', channel: 'booking_com' })} className={CARD}>
                 <span className="text-caption font-semibold uppercase tracking-[0.08em] text-muted-ink">Booking.com</span>
                 <span className="flex items-center gap-2">{bdc?.average != null ? <TenBox value={Math.round(bdc.average * 10) / 10} /> : <span className="text-heading">–</span>}<span className="text-meta text-muted-ink">/ 10</span></span>
                 <span className="text-caption text-muted-ink">{plural(bdc?.reviews ?? 0, 'review')}</span>
               </button>
+              {/* Any other channel the headline counts (Agoda, Direct), out of 5 as its reviews show it. */}
+              {others.map(c => (
+                <button key={c.channel} type="button" onClick={() => open({ tab: 'all', channel: c.channel })} className={CARD}>
+                  <span className="text-caption font-semibold uppercase tracking-[0.08em] text-muted-ink">{channelName(c.channel)}</span>
+                  <span className="text-heading font-semibold tabular-nums inline-flex items-center gap-1"><StarMark /> {c.average != null ? c.average.toFixed(2) : '–'} <span className="text-meta font-normal text-muted-ink">/ 5</span></span>
+                  <span className="text-caption text-muted-ink">{plural(c.reviews, 'review')}</span>
+                </button>
+              ))}
             </div>
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-6 lg:gap-10">
@@ -115,7 +127,7 @@ export function ReviewsOverview() {
               <Distribution stars={sum.data?.stars ?? {}} total={total} onPick={n => open({ tab: 'all', rating: String(n) })} />
             </div>
             <div className="flex flex-col gap-1">
-              <span className="text-copy font-semibold">By category <span className="font-normal text-meta text-muted-ink">· out of 5, both channels</span></span>
+              <span className="text-copy font-semibold">By category <span className="font-normal text-meta text-muted-ink">· out of 5, {sources} together</span></span>
               <CategoryGrid keys={AIRBNB_CATEGORIES} scores={health.data?.categories ?? {}} max={5} flag />
             </div>
           </div>
