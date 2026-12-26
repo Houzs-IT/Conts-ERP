@@ -1144,7 +1144,8 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
 
       <div className="flex flex-col gap-2">
         {data ? <CleanProof taskId={row.id} unitLabel={unitLabel} media={data.media} done={done} onUploaded={refresh} openAddRef={openAdd}
-            hint={!done && files === 0 ? 'At least 1 After photo or video to complete'
+            addAfterElsewhere={row.state === 'in_progress' && files === 0}
+            hint={!done && files === 0 ? undefined
               : <PhotosPdfButton items={[...data.media].sort((a, b) => Number(stageOf(a) === 'after') - Number(stageOf(b) === 'after'))} title={unitLabel}
                 sub={`Cleaning (${KIND_LABEL[row.kind] ?? row.kind}) for ${dayLabel(row.day)}`} fileStem={unitLabel} label={m => (stageOf(m) === 'before' ? 'Before' : 'After')} />}
             words={{ title: 'Proof of work', beforeOrAfter: 'Before or after the clean', before: 'Before', after: 'After', addBefore: 'Add Before photos', addAfter: 'Add After photos',
@@ -1158,7 +1159,8 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
       {/* Phones: the main action is pinned to the bottom of the sheet (the last item, stuck there), since the sheet
           runs well past one screen. */}
       {!done && (
-        <div className="grid grid-flow-col auto-cols-fr gap-3 max-md:order-last max-md:sticky max-md:bottom-0 max-md:z-[2] max-md:-mx-5 max-md:-mb-5 max-md:px-5 max-md:pt-3 max-md:pb-[calc(12px+env(safe-area-inset-bottom))] max-md:bg-card max-md:[border-top:1px_solid_var(--color-line)]">
+        <div className="flex flex-col gap-2 max-md:order-last max-md:sticky max-md:bottom-0 max-md:z-[2] max-md:-mx-5 max-md:-mb-5 max-md:px-5 max-md:pt-3 max-md:pb-[calc(12px+env(safe-area-inset-bottom))] max-md:bg-card max-md:[border-top:1px_solid_var(--color-line)]">
+        <div className="grid grid-flow-col auto-cols-fr gap-3">
           {row.state !== 'in_progress' && (
             // One black button, the next step: Start until the clean is under way, then a photo, then Mark complete.
             <Button variant="primary" icon={<Icon name="Play" size="sm" />} loading={busy === 'start'}
@@ -1174,6 +1176,9 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
             }, 'Cleaning job complete.', `${unitLabel} is ready.`)}>
             Mark complete
           </Button>
+        </div>
+        {/* Why Mark complete is grey, under it, not as small print beside the photos (walk W7-29). */}
+        {files === 0 && <span className="text-meta text-muted-ink">Mark complete needs at least 1 After photo or video.</span>}
         </div>
       )}
       {data?.cost && <CleanAmount taskId={row.id} cost={data.cost} external={!!row.external} done={done} kindName={kindName} onSaved={refresh} />}
