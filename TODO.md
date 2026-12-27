@@ -2,19 +2,14 @@
 
 ## Open after 26 Dec 2026 (experience walk batch 2 shipped; waiting on the owner)
 - Owner action: Users and roles > Permissions > Roles > Sales Executive > Supply chain > Sales orders actions > untick "See every salesperson's orders" > Save role. Decision 2 (a salesperson sees their own chain, #2058, #2072) only takes effect after this. Change it on the screen, not by migration, so pushEngineRights runs. The Sales department also has it at Full; that needs no change: the untick saves an explicit No access on the position, and a position's setting wins over its department's (functions/_lib/access.ts resolveRole). Read on 27 Dec: still ticked; all 9 active salespeople hold Sales Executive and none has a personal setting for it.
-- Owner or FONG action: HR > Employees > CK 1 (EMP-026) > Reset PIN. #2053 is live; a department save had turned his phone login into an office login. Read on 27 Dec: not reset yet (his audit trail ends 18 Nov).
-- Owner questions (recommendation in brackets):
-  - Sales Executive has "Invoices and payments" at Full since a 4 Dec "Bulk role update". Close it? (yes, unless he opened it on purpose)
-  - A package made by mistake: delete it or switch it off? (switch off)
-  - New staff are counted in payroll before they join. Fix it? (yes, the calculation only)
-  - Names for the two supplier bill kinds (Expense bills / Stock bills).
-  - Dashboard money word (Reservation Income).
-  - Unit report, Unit P&L and statements: same three words, plus one line explaining O1/O2/GRR? (yes)
-  - Rental bills "Accounts payable" -> "Unit expenses"? (yes)
-  - A new quotation on a project that has a salesperson: is it the project's salesperson's or the typer's? (the project's)
-  - Can a cancelled quotation be undone? (no; use Copy as new)
-  - A quotation whose opener's name is shared or has changed is seen only by management until its salesperson is set. OK? (yes)
-  - W1-14: payment instalment line "Includes RM X from VO-..." needs a small server change. Do it? (yes)
+- DONE 27 Dec: CK 1 (EMP-026) is back. FONG pressed Reset PIN at 17:11 MYT; the audit row shows role `operations_staff` -> `renovator`, which is #2053 restoring it. He signed in with the PIN at 17:12, chose his own at 17:13, signed out at 17:14. He had been using the system all along (79 audit rows; claims up to 17 Dec), so the break was after 17 Dec.
+  - Still unexplained: nothing audited ever changed his user row between 18 Nov and 27 Dec, so whatever turned him into an office account wrote `users.role` without an audit row. Worth finding before it happens to another worker.
+- Owner answers, 27 Dec 2026 (these replace the 26 Dec recommendations; latest answer wins):
+  - No change wanted (he said "不需要动"): Sales Executive "Invoices and payments" stays Full; a package made by mistake needs no new delete/switch-off work; new staff counted in payroll before they join is left as it is; the two supplier bill kinds keep their names; the dashboard money word stays; Unit report / Unit P&L / statements keep their own words and get no O1/O2/GRR line; Rental bills keeps "Accounts payable".
+  - A cancelled quotation CAN be restored. This reverses the 26 Dec ruling that cancel is the end (#2077). Being built: feat/quotation-restore.
+  - A new quotation on a project that has a salesperson is that salesperson's. Already how it works (`openerAsSalesperson` in engine/backend/src/scm/lib/renovation-quotation.ts returns '' when the project has one), so no change.
+  - A quotation whose opener's name is shared or has changed is seen only by management until its salesperson is set: OK as built.
+  - W1-14: build the instalment line "Includes RM X from VO-...".
 - Accountant (one-page sheet sent 26 Dec):
   - late confirmation into a closed month (W6-18);
   - units with no contract (W6-19, W7-20, W7-21; 8 owners with units but no contract, 137 units under a contract in Dec 2026, read-only count);
