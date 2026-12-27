@@ -1,7 +1,8 @@
 import type { MiddlewareHandler } from "hono";
 import type { Env } from "../types";
 import { getUserBySession, timingSafeEqualStr, type AuthUser, mintSessionPass } from "../services/auth";
-import { tryPassAuth } from "../services/session-pass";
+import { verifyPass } from "../services/session-pass";
+import { KV_SLOW, replyWaitUntil, within } from "../services/kv-patience";
 // Conts: the Dream Crafter AI Connector's read-only door (src/conts/mcp).
 import { MCP_TOKEN_PREFIX } from "../conts/mcp/store";
 import { classifyPath } from "../conts/mcp/access";
@@ -203,13 +204,50 @@ export const auth: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
   }
 
   // STAGE 3 — a valid, current signed pass authorizes with NO database read.
-  // tryPassAuth returns null on ANY doubt (feature off / no pass / bad or
-  // expired signature / revoked), and every one of those falls straight through
-  // to the authoritative getUserBySession path below. So a pass NEVER grants
-  // access on its own — it only ever SKIPS the DB when it is genuinely valid and
-  // has not been revoked. When SESSION_SIGNING_KEY is unset this is a no-op and
-  // every request takes the DB path exactly as before.
-  const passUser = await tryPassAuth(c.env, c.req.header("X-Session-Pass") || "", token, Date.now());
+  // verifyPass returns null on ANY doubt (feature off / no pass / bad or
+  // expired signature), and a pass the revocation board lists is never
+  // honoured: every one of those falls straight through to the authoritative
+  // getUserBySession path below. So a pass NEVER grants access on its own — it
+  // only ever SKIPS the DB when it is genuinely valid and has not been revoked.
+  // When SESSION_SIGNING_KEY is unset this is a no-op and every request takes
+  // the DB path exactly as before.
+  //
+  // THE BOARD IS NOT WAITED FOR LONG (services/kv-patience.ts). Its two keys are
+  // normally absent, and the first read of one after a quiet minute goes to the
+  // store's central copy. After KV_PATIENCE_MS the database is asked as well
+  // and the first valid answer counts:
+  //   - the board answers "not revoked"  -> the pass, as it always was;
+  //   - the board answers "revoked"      -> the database decides, as it always did;
+  //   - the database answers first       -> it decides. It is the authority the
+  //     board only stands in for, so this can refuse more than before, never less.
+  // There is no branch where time running out honours a pass.
+  const waitUntil = replyWaitUntil(c);
+  const verified = await verifyPass(c.env, c.req.header("X-Session-Pass") || "", token, Date.now());
+  let passUser: AuthUser | null = null;
+  let asked: Promise<AuthUser | null> | null = null;
+  // False only while a pass that verified has not been refused by the board.
+  let passRefused = !verified;
+  if (verified) {
+    // No waitUntil (no runtime to hold work left behind): wait it out, as before.
+    const early = waitUntil ? await within(verified.revoked) : await verified.revoked;
+    if (early === false) {
+      passUser = verified.user;
+    } else if (early === true) {
+      passRefused = true;
+    } else {
+      asked = getUserBySession(c.env, token, waitUntil);
+      passUser = await Promise.any([
+        verified.revoked.then((revoked) => {
+          if (!revoked) return verified.user;
+          passRefused = true;
+          throw new Error("pass revoked");
+        }),
+        asked.then(() => null),
+      ]).catch(() => null); // revoked AND the database failed: `await asked` below rethrows
+      // The pass won: the database read still finishes, behind the answer.
+      if (passUser) waitUntil?.(asked.catch(() => null));
+    }
+  }
   if (passUser) {
     c.set("authPath", "pass");
     c.set("user", passUser);
@@ -220,7 +258,7 @@ export const auth: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
   }
 
   // Otherwise it's a session token.
-  const user = await getUserBySession(c.env, token);
+  const user = await (asked ?? getUserBySession(c.env, token, waitUntil));
   if (!user) {
     return c.json({ error: "Your session has expired. Please sign in again." }, 401);
   }
@@ -242,7 +280,13 @@ export const auth: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
      Costs one authoritative read per 8 hours per session instead of one per
      request, and stays a no-op while SESSION_SIGNING_KEY is unset —
      mintSessionPass returns null without it. */
-  const reissued = await mintSessionPass(c.env, token, Date.now());
+  // Not when the database answered before a slow board did: the pass in hand
+  // verified and nothing has refused it, so a second authoritative read for a
+  // new one would only make this request slower than waiting for the board. If
+  // the board does list it, the request that learns so is re-issued here.
+  const reissued = passRefused
+    ? await mintSessionPass(c.env, token, Date.now(), undefined, waitUntil)
+    : null;
   if (reissued) c.header("X-Session-Pass", reissued);
 
   c.set("authPath", "session-db");

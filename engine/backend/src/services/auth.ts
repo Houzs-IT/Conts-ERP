@@ -20,6 +20,7 @@ import { applySalesJdOverride } from "./salesJdAccess";
 import { issueSessionPass, sessionSigningSecret } from "./session-pass";
 import { sidFor, revokeSession } from "./session-revocation";
 import { lookupKeys, storedTokenKey } from "./token-hash";
+import { KV_SLOW, within, type WaitUntil } from "./kv-patience";
 import { resolvePositionPolicy, positionGrantsWildcard } from "./positionPolicy";
 import { policyRowFromDb, type PositionPolicyRow } from "./positionPolicyRows";
 import { contsRoleAccess } from "../conts/access";
@@ -362,11 +363,13 @@ export async function mintSessionPass(
   token: string,
   nowMs: number,
   sessionOwnerId?: number,
+  /** Handed on to getUserBySession — see there. */
+  waitUntil?: WaitUntil,
 ): Promise<string | null> {
   const secret = sessionSigningSecret(env);
   if (!secret) return null;
   const user = sessionOwnerId === undefined
-    ? await getUserBySession(env, token)
+    ? await getUserBySession(env, token, waitUntil)
     : await getUserById(env, sessionOwnerId);
   if (!user) return null;
   const sid = await sidFor(token);
@@ -662,7 +665,20 @@ async function hydrateAuthUser(env: Env, row: any): Promise<AuthUser> {
   };
 }
 
-export async function getUserBySession(env: Env, token: string): Promise<AuthUser | null> {
+/**
+ * `waitUntil` (the request's, from middleware/auth.ts) lets this stop waiting
+ * for the key-value store (services/kv-patience.ts): the cached envelope gets
+ * KV_PATIENCE_MS and is then treated as a miss, and a fresh envelope is stored
+ * after the answer has left. Neither can let a revoked session through: the
+ * envelope is only an efficiency copy, and the two database reads below decide
+ * validity and authorization on every call, with or without it. Without
+ * `waitUntil` every key-value call is awaited exactly as before.
+ */
+export async function getUserBySession(
+  env: Env,
+  token: string,
+  waitUntil?: WaitUntil,
+): Promise<AuthUser | null> {
   // The bounded DB-outage liveness fallback is OFF unless SESSION_FALLBACK_ENABLED
   // is "true" (see sessionCache.ts). Resolved ONCE here and used as the guard on
   // every fallback site below, so with the switch off neither
@@ -695,8 +711,12 @@ export async function getUserBySession(env: Env, token: string): Promise<AuthUse
   // is what "Failed to pop isolated storage stack frame" reports). Settling all
   // three keeps the same parallelism and the same max(KV, DB) latency while
   // guaranteeing no storage promise outlives this call.
+  // With a `waitUntil` the cached envelope is waited for only KV_PATIENCE_MS
+  // (kv-patience.ts has the measurements). Counting it as a miss costs nothing
+  // but the hydration a miss always cost.
+  const cacheRead = getCachedUser(env, storedKey);
   const settled = Promise.allSettled([
-    getCachedUser(env, storedKey),
+    waitUntil ? within(cacheRead) : cacheRead,
     env.DB.prepare(
       `SELECT s.token AS stored_token, s.user_id, s.expires_at, s.origin, s.renew_seconds,
               u.email, u.email_alias, u.name,
@@ -761,8 +781,11 @@ export async function getUserBySession(env: Env, token: string): Promise<AuthUse
 
   // getCachedUser swallows its own errors and resolves null, so a rejection here
   // is not expected; treat one as a cache miss rather than a session failure.
-  const cached: AuthUser | null =
-    cachedResult.status === "fulfilled" ? cachedResult.value : null;
+  const cacheAnswer = cachedResult.status === "fulfilled" ? cachedResult.value : null;
+  // Too slow: a miss. The read is still running, so the runtime holds it; no
+  // storage promise is left behind with nobody waiting for it.
+  if (cacheAnswer === KV_SLOW) waitUntil?.(cacheRead);
+  const cached: AuthUser | null = cacheAnswer === KV_SLOW ? null : cacheAnswer;
 
   if (authorityResult.status === "rejected" || componentResult.status === "rejected") {
     if (fallbackEnabled) {
@@ -871,7 +894,12 @@ export async function getUserBySession(env: Env, token: string): Promise<AuthUse
 
   const user = await hydrateAuthUser(env, row);
   user.authz_fingerprint = authzFingerprint;
-  await setCachedUser(env, storedKey, user);
+  // A write to the store is the slowest thing on this path and the answer does
+  // not depend on it. A copy that lands late, even after somebody else busted
+  // it, is harmless: the next request checks it against the database
+  // (cachedIdentityMatches) before using it.
+  if (waitUntil) waitUntil(setCachedUser(env, storedKey, user));
+  else await setCachedUser(env, storedKey, user);
   // Authoritatively hydrated + confirmed active — record for the bounded blip
   // fallback, but only when the switch is on.
   if (fallbackEnabled) rememberSessionLiveness(token, user);

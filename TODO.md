@@ -743,3 +743,9 @@ Suggested order. Items 1-3 together are about 2 days and close the biggest gaps.
 - Reads still capped by `.limit(2000/3000/5000)` on small tables (payments, projects, PO items, suppliers, units...) stop quietly at 1,000 rows; none is close today (see PR #1119).
 - `computeSoLifecycle` / `soCurrentDocNo` put every SO on the list into one URL: fine at 148 orders, likely breaks past ~250-400.
 - Chart of accounts (571 rows) read unpaged in several places; `accounting-chart.ts` reads every company's chart.
+
+## Engine sign-in checks and the key-value store (27 Dec 2026)
+- Sign-in checks no longer wait for the key-value store (ported from Hookka PR #2065): the speed gain is UNTESTED on a live system. Compare the `[req] ... ms` log line on staging for GET /api/auth/me and one list call, first click after a quiet minute, before and after.
+- With signed passes on, a request on the database path reads the session twice (the middleware re-issues the pass through `mintSessionPass`, which calls `getUserBySession` again); issue it from the user already loaded.
+- Sign-out and role changes still wait for their revocation writes (`deleteSession`, `bustUserSessions`): left waiting on purpose, moving them behind the reply needs a decision.
+- The banner and branding cache versions are still read from the key-value store on every such request (`configCacheVersion`); Hookka moved theirs to a database table, which needs a migration.
