@@ -13,6 +13,8 @@ on:
       - 'functions/_lib/**'
       - 'engine/frontend/src/vendor/shared/format.ts'
       - 'engine/frontend/src/conts/page-speed.ts'
+      - 'engine/frontend/src/lib/columnResize.ts'
+      - 'engine/frontend/src/lib/dragX.ts'
       - 'wrangler.cron.toml'
       - 'scripts/cron-deploy.mjs'
       - 'package-lock.json'
