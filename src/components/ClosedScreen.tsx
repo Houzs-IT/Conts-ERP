@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { findNav, homeFor } from '../lib/navigation';
 import { useSession } from '../lib/session';
 
@@ -18,7 +19,7 @@ function NoAccess({ path }: { path: string }) {
     <div className="p-10 text-center">
       <h1 className="m-0 text-[18px] font-semibold">{name ? `You cannot open ${name}` : 'You cannot open this screen'}</h1>
       <p className="mt-2 text-[13px] text-muted-ink">Ask your manager for access. Management sets who can open what, under Users and roles.</p>
-      <a href={`#${user ? homeFor(user) : '/'}`} className="inline-block mt-3 text-[13px] underline">Go to my home screen</a>
+      <Link to={user ? homeFor(user) : '/'} className="inline-block mt-3 text-[13px] underline">Go to my home screen</Link>
     </div>
   );
 }

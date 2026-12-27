@@ -355,7 +355,7 @@ function OneRequest({ code }: { code: string }) {
               {s.attachments.length > 0 && (
                 <div className="flex gap-2 flex-wrap">
                   {s.attachments.map(a => (
-                    <a key={a.id} href={`/api/it-support/attachments/${a.id}`} target="_blank" rel="noreferrer"
+                    <a key={a.id} href={`/api/it-support/attachments/${a.id}`} download={window.Capacitor ? '' : undefined} target="_blank" rel="noreferrer"
                       className="inline-flex items-center gap-1.5 text-meta text-ink border border-solid border-line rounded-control px-2 py-1 no-underline hover:bg-muted">
                       <Icon name="Paperclip" size="sm" /> {a.filename}
                     </a>

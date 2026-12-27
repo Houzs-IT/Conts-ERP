@@ -17,7 +17,7 @@ import { forgetNavCounts } from './navBadges';
 export interface TwoStep { challenge: string; backupOnly: boolean }
 type SignedIn = { home: string; twoStep?: undefined } | { home?: undefined; twoStep: TwoStep };
 
-export type PinHelp = { outcome: 'emailed'; email: string } | { outcome: 'office'; phoneEnding: string | null };
+export type PinHelp = { outcome: 'sent' };
 
 interface SessionCtx {
   user: SessionUser | null;

@@ -448,7 +448,7 @@ export function MediaViewer({ item, onClose }: { item: MediaItem; onClose: () =>
           </div>
         )}
         <a href={item.url} download={item.fileName} aria-label="Download" className={VIEWER_ICON_BUTTON} style={UNSTYLED_LINK_COLOR}><Icon name="Download" size="sm" /></a>
-        <a href={item.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-control hover:bg-[var(--color-border-on-dark)]" style={GOLD_LINK_COLOR}><Icon name="ExternalLink" size="sm" />Open</a>
+        <a href={item.url} download={window.Capacitor ? '' : undefined} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-control hover:bg-[var(--color-border-on-dark)]" style={GOLD_LINK_COLOR}><Icon name="ExternalLink" size="sm" />Open</a>
         <button type="button" onClick={onClose} aria-label="Close" className={cx(VIEWER_ICON_BUTTON, 'bg-[var(--color-border-on-dark)]')}><Icon name="X" size="sm" /></button>
       </div>
 
@@ -517,12 +517,12 @@ export function FileRow({ file }: { file: FileRowItem }) {
       <span className="w-8 h-8 flex-none grid place-items-center rounded-[6px] bg-muted text-muted-ink"><Icon name={fileIcon(file.name)} size="sm" /></span>
       <span className="flex-1 min-w-0 flex flex-col">
         {file.href
-          ? <a href={file.href} target="_blank" rel="noreferrer" className="text-copy font-medium text-ink truncate hover:underline underline-offset-2" title={file.name}>{file.name}</a>
+          ? <a href={file.href} download={window.Capacitor ? '' : undefined} target="_blank" rel="noreferrer" className="text-copy font-medium text-ink truncate hover:underline underline-offset-2" title={file.name}>{file.name}</a>
           : <span className="text-copy font-medium text-ink truncate" title={file.name}>{file.name}</span>}
         {meta && <span className="text-meta text-muted-ink truncate">{meta}</span>}
       </span>
       {open && (file.href
-        ? <a href={file.href} target="_blank" rel="noreferrer" aria-label={`Open ${file.name}`} className="w-9 h-9 flex-none grid place-items-center rounded-control text-muted-ink hover:bg-muted hover:text-ink"><Icon name="ExternalLink" size="sm" /></a>
+        ? <a href={file.href} download={window.Capacitor ? '' : undefined} target="_blank" rel="noreferrer" aria-label={`Open ${file.name}`} className="w-9 h-9 flex-none grid place-items-center rounded-control text-muted-ink hover:bg-muted hover:text-ink"><Icon name="ExternalLink" size="sm" /></a>
         : <button type="button" onClick={file.onOpen} aria-label={`Open ${file.name}`} className="w-9 h-9 flex-none grid place-items-center rounded-control text-muted-ink cursor-pointer hover:bg-muted hover:text-ink"><Icon name="Download" size="sm" /></button>)}
       {file.onRemove && (
         <button type="button" onClick={file.onRemove} aria-label={file.removeLabel ?? `Remove ${file.name}`}

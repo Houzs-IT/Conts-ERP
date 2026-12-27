@@ -332,8 +332,8 @@ export default function InboxPage() {
                             {m.attachments.length > 0 && (
                               <div className="flex flex-col gap-2 mt-2">
                                 {m.attachments.map(a => IMAGE.test(a.url)
-                                  ? <a key={a.url} href={a.url} target="_blank" rel="noreferrer noopener"><img src={a.url} alt={a.name} loading="lazy" className="block max-w-full max-h-[220px] rounded-control" /></a>
-                                  : <a key={a.url} href={a.url} target="_blank" rel="noreferrer noopener" className={cx('inline-flex items-center gap-1.5 text-meta', out ? 'text-white' : 'text-ink-2')}><Icon name="Paperclip" size="sm" />{a.name}</a>)}
+                                  ? <a key={a.url} href={a.url} download={window.Capacitor ? '' : undefined} target="_blank" rel="noreferrer noopener"><img src={a.url} alt={a.name} loading="lazy" className="block max-w-full max-h-[220px] rounded-control" /></a>
+                                  : <a key={a.url} href={a.url} download={window.Capacitor ? '' : undefined} target="_blank" rel="noreferrer noopener" className={cx('inline-flex items-center gap-1.5 text-meta', out ? 'text-white' : 'text-ink-2')}><Icon name="Paperclip" size="sm" />{a.name}</a>)}
                               </div>
                             )}
                           </div>

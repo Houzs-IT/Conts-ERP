@@ -510,7 +510,7 @@ function StatementBreakdown({ statementId, source }: { statementId: string; sour
                       <span className="text-copy text-muted-ink text-pretty">
                         {l.label}
                         {l.reference && <span className="text-faint"> · {l.reference}</span>}
-                        {l.receipt && <> · <a href={`/api/documents/${encodeURIComponent(l.receipt.id)}/download`} target="_blank" rel="noopener" title={l.receipt.name} className="text-ink underline underline-offset-2">View receipt</a></>}
+                        {l.receipt && <> · <a href={`/api/documents/${encodeURIComponent(l.receipt.id)}/download`} download={window.Capacitor ? '' : undefined} target="_blank" rel="noopener" title={l.receipt.name} className="text-ink underline underline-offset-2">View receipt</a></>}
                       </span>
                       <MoneyText sen={l.amount} mode="exact" className={cx('text-copy', l.type === 'gross' ? 'text-ink font-medium' : 'text-muted-ink')} />
                     </div>

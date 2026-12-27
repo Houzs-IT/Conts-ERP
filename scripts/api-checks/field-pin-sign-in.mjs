@@ -174,9 +174,10 @@ check('back in-house, Give app access reopens the same login and employee ID', r
 const forgot = (body) => call(null, 'POST', '/api/auth/forgot-pin', body);
 const requestsOf = () => db('SELECT requested_at FROM pin_requests WHERE user_id = $1', u.id);
 r = await forgot({ employeeId: 'EMP-99999' });
-check('forgot PIN, unknown ID (404)', r.status === 404 && r.json.error?.code === 'NO_WORKER', r);
+const unknown = r;
+check('forgot PIN, an ID nobody uses gets the plain answer', r.status === 200 && r.json.outcome === 'sent', r);
 r = await forgot({ employeeId });
-check('no email saved: the office is asked, last 3 digits of the phone', r.status === 200 && r.json.outcome === 'office' && r.json.phoneEnding === '789', r);
+check('a real ID gets the same answer, with nothing of the phone', r.status === 200 && JSON.stringify(r.json) === JSON.stringify(unknown.json), r);
 const [asked] = await requestsOf();
 r = await forgot({ employeeId: number });
 const again = await requestsOf();
@@ -196,7 +197,7 @@ r = await call(null, 'POST', '/api/auth/login-pin', { employeeId, pin: resetPin 
 check('signing in clears the request', r.status === 200 && (await requestsOf()).length === 0, r);
 await db('UPDATE users SET email = $1 WHERE id = $2', `pin${stamp}@local.test`, u.id);
 r = await forgot({ employeeId, toOffice: true });
-check('email saved but the office is chosen', r.status === 200 && r.json.outcome === 'office', r);
+check('email saved but the office is chosen', r.status === 200 && r.json.outcome === 'sent' && (await requestsOf()).length === 1, r);
 
 const token = randomUUID();
 await db(`INSERT INTO password_reset_tokens (token_hash, user_id, expires_at, created_at) VALUES ($1, $2, $3, $4)`,
@@ -221,12 +222,13 @@ const PIN_REQUEST_LIMIT = 10;
 const [{ n: requestsSoFar }] = await db(`SELECT count(*)::int AS n FROM login_events WHERE result = 'pin_requested' AND ip IS NOT NULL`);
 check('each valid request is in the sign-in record with its connection', requestsSoFar === 4, { requestsSoFar });
 const statuses = [];
-for (let sent = requestsSoFar; sent <= PIN_REQUEST_LIMIT; sent++) statuses.push((await forgot({ employeeId, toOffice: true })).status);
+// The unused ID above took one of the connection's requests too.
+for (let sent = requestsSoFar + 1; sent <= PIN_REQUEST_LIMIT; sent++) statuses.push((await forgot({ employeeId, toOffice: true })).status);
 check('the eleventh request from one connection is refused (429)', statuses.slice(0, -1).every(status => status === 200) && statuses.at(-1) === 429, statuses);
 r = await call(null, 'POST', '/api/auth/login-pin', { employeeId, pin: '640275' });
 check('signing in still works from that connection', r.status === 200, r);
 r = await call(mgmt, 'GET', '/api/users/sign-ins?result=pin_requested');
-check('management can filter the sign-in record by PIN requests', r.status === 200 && r.json.total === PIN_REQUEST_LIMIT, r);
+check('management can filter the sign-in record by PIN requests', r.status === 200 && r.json.total === PIN_REQUEST_LIMIT - 1, r);
 await db(`DELETE FROM login_events WHERE result = 'pin_requested'`);
 
 console.log(fails ? `${fails} FAILED` : 'all passed');

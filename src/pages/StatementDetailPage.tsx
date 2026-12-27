@@ -261,7 +261,7 @@ function LineList({ id, lines }: { id: string; lines: Line[] }) {
             : l.expenseId ? <Link to="/finance/payables" className="text-ink underline underline-offset-2">{lineText(l)}</Link>
             : lineText(l)}
           {refOf(l) && !l.booking && <span className="text-muted-ink"> · {refOf(l)}</span>}
-          {l.receipt && <> · <a href={`/api/documents/${encodeURIComponent(l.receipt.id)}/download`} target="_blank" rel="noopener" title={l.receipt.name} className="text-ink underline underline-offset-2">Receipt</a></>}
+          {l.receipt && <> · <a href={`/api/documents/${encodeURIComponent(l.receipt.id)}/download`} download={window.Capacitor ? '' : undefined} target="_blank" rel="noopener" title={l.receipt.name} className="text-ink underline underline-offset-2">Receipt</a></>}
         </span>
       ) },
     { key: 'unit', label: 'Unit', value: l => l.unitLabel, hidden: true, width: 160 },

@@ -9,6 +9,8 @@ import { engineSignInOwner, forgetEnginePath, forgetEngineSignIn, isResume, last
 import { forgetEngineRecord, readTabs, writeTabs } from '../lib/pageTabs';
 import { ENGINE_SIGN_IN_MAX_AGE_MS, openEngineSignIn } from '../lib/engineSignIn';
 import { useSession } from '../lib/session';
+import { engineFileProblem, saveEngineFile } from '../lib/engineFile';
+import { useToast } from './Toast';
 import { color } from '../theme';
 
 const b64url = (s: string) => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -19,6 +21,7 @@ const SCREENS_NOT_OPENED = 'The supply chain screens could not be opened.';
  *  menu changes, so moving between supply chain screens does not reload it. */
 export default function SupplyChainEngine({ enginePath, active = true }: { enginePath: string; active?: boolean }) {
   const [src, setSrc] = useState<string | null>(null);
+  const toast = useToast();
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [started, setStarted] = useState(false);
@@ -91,7 +94,7 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
   const tellTheme = () => {
     const theme = document.documentElement.dataset.theme === 'theconts-dark' ? 'dark' : 'light';
     const side = document.documentElement.dataset.side === 'dream-crafter' ? 'dream-crafter' : 'conts';
-    if (site.current && frameLoaded.current) frame.current?.contentWindow?.postMessage({ type: 'conts:theme', theme, side }, site.current);
+    if (site.current && frameLoaded.current) frame.current?.contentWindow?.postMessage({ type: 'conts:theme', theme, side, app: !!window.Capacitor }, site.current);
   };
   useEffect(() => {
     const mo = new MutationObserver(tellTheme);
@@ -120,6 +123,11 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
         tellTheme();
       }
       if (e.data?.type === 'conts:shown') setStarted(true);
+      // In the phone app the frame cannot save or print a file itself (engine conts/phoneFiles.ts).
+      if (e.data?.type === 'conts:file' && window.Capacitor) {
+        if (e.data.problem) toast({ tone: 'warning', ...engineFileProblem(e.data.problem) });
+        else saveEngineFile(e.data.file, e.data.name);
+      }
       if (e.data?.type === 'conts:signed-out') {
         forgetEngineSignIn();
         frameLoaded.current = false;
