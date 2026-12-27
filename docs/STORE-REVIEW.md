@@ -24,6 +24,11 @@ Steps marked (owner) need the owner's hands: they use production credentials or 
    (the pooler host is the one in the existing Hyperdrive connection string).
 4. Publish the app once more (a Pages secret takes effect from the next deployment).
 5. (owner) Sign in at erp.theconts.com with each of the three sign-ins and look around. Sign out.
+   For the steps in the store note:
+   - Payslip: sign in as the cleaner, open Pay, pick last month in the Month box, then Save payslip as PDF. It is an
+     invented, paid slip for Demo Cleaner (the current month shows only an estimate).
+   - Owner statement: sign in as the office account, open Owners, open an owner, press Generate statement (or
+     Statement PDF once it exists). No statement is stored in the copy; it is built from the invented stays and bills.
 6. (owner) Put the three sign-ins in App Store Connect (App Review Information) and Play Console (App access).
 
 The login `pos_review` may hold at most 10 connections at once, so nobody knocking on the reviewer's address can take

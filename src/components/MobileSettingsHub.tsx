@@ -7,6 +7,7 @@ import { useSession } from '../lib/session';
 import { jobTitle } from '../lib/vocabulary';
 import { getThemePref, setThemePref, type ThemePref } from '../lib/theme';
 import Icon from './Icon';
+import PrivacyRow from './PrivacyRow';
 
 const SETTINGS_GROUPS = [...new Set(SETTINGS_SECTIONS.map(s => s.group))].map(label => ({
   label,
@@ -97,6 +98,8 @@ export default function MobileSettingsHub({ navigate }: { navigate: (p: string) 
           </div>
         </section>
       ))}
+
+      <PrivacyRow />
 
       {!confirm ? (
         <button type="button" onClick={() => setConfirm(true)} style={{ height: 52, borderRadius: 14, border: `1px solid ${color.border}`, background: color.card, color: 'var(--color-critical-fg)', fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>
