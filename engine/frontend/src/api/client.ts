@@ -26,7 +26,7 @@ import {
   requestIdFromError,
   requestIdFromResponse,
 } from "../lib/requestCorrelation";
-import { abortableDelay, abortReason, combineAbortSignals } from "../lib/abort";
+import { abortableDelay, retryWaitMs, abortReason, combineAbortSignals } from "../lib/abort";
 
 export { requestIdFromError } from "../lib/requestCorrelation";
 
@@ -515,13 +515,13 @@ async function request<T>(path: string, opts?: RequestInit): Promise<T> {
           continue;
         }
         if (e.status === 503 && method === "GET" && attempt < retries) {
-          await abortableDelay(600 + attempt * 1200, opts?.signal);
+          await abortableDelay(retryWaitMs(attempt), opts?.signal);
           continue;
         }
         // Cold-pool 503 (DB not yet touched) is safe to retry for mutations too,
         // so a save early after idle doesn't dump a raw 503 on the user.
         if (isColdPool503(e) && method !== "GET" && attempt < COLD_POOL_RETRIES) {
-          await abortableDelay(600 + attempt * 1200, opts?.signal);
+          await abortableDelay(retryWaitMs(attempt), opts?.signal);
           continue;
         }
         throw e;
@@ -529,7 +529,7 @@ async function request<T>(path: string, opts?: RequestInit): Promise<T> {
       // Network drop or our abort-timeout: retry idempotent GETs, since a
       // cold Hyperdrive connection has usually warmed by the next attempt.
       if (attempt < retries) {
-        await abortableDelay(600 + attempt * 1200, opts?.signal);
+        await abortableDelay(retryWaitMs(attempt), opts?.signal);
         continue;
       }
       /* The save did not come back. NEVER fail quietly here (owner ruling

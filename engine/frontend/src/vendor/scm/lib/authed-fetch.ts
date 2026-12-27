@@ -42,7 +42,7 @@ import {
   requestIdFromResponse,
 } from '../../../lib/requestCorrelation';
 import { companyHeader } from '../../../lib/activeCompany';
-import { abortableDelay, combineAbortSignals } from '../../../lib/abort';
+import { abortableDelay, retryWaitMs, combineAbortSignals } from '../../../lib/abort';
 import { reportServerFailure, reportAccessDenied } from '../../../lib/errorReporter';
 
 // `||` not `??`: the CI build inlines VITE_API_URL as an EMPTY STRING when the
@@ -355,16 +355,16 @@ export async function authedFetch<T>(path: string, init?: RequestInit): Promise<
       res = await fetchRidingInFlight(() => fetchWithTimeout(`${API_URL}${path}`, { ...init, headers }, path), hasIdemKey, abortSignal);
     } catch (e) {
       if (init?.signal?.aborted) throw e;
-      if (isGet && attempt < 4 && !SLOW_READ_PATH.test(path)) { await abortableDelay(600 + attempt * 1200, init?.signal); continue; }
+      if (isGet && attempt < 4 && !SLOW_READ_PATH.test(path)) { await abortableDelay(retryWaitMs(attempt), init?.signal); continue; }
       /* A timed-out / dropped IDEMPOTENT mutation is safe to replay (the key
          dedupes), so ride out a transient stall instead of failing the save. */
       const transientThrow = typeof e === 'object' && e !== null && (e as { transient?: unknown }).transient === true;
       if (!isGet && hasIdemKey && attempt < 4 && transientThrow) {
-        await abortableDelay(600 + attempt * 1200, abortSignal); continue;
+        await abortableDelay(retryWaitMs(attempt), abortSignal); continue;
       }
       throw e;
     }
-    if (res.status === 503 && isGet && attempt < 4) { await abortableDelay(600 + attempt * 1200, init?.signal); continue; }
+    if (res.status === 503 && isGet && attempt < 4) { await abortableDelay(retryWaitMs(attempt), init?.signal); continue; }
     // Cold Hyperdrive pool answers 503 with a "database briefly unavailable" body
     // BEFORE the handler/DB runs, so a mutation never executed → safe to retry
     // (no double-write). Retry ONLY this specific cold-pool 503 for mutations, so
@@ -372,7 +372,7 @@ export async function authedFetch<T>(path: string, init?: RequestInit): Promise<
     if (res.status === 503 && !isGet && attempt < 4) {
       const warmText = await res.clone().text().catch(() => '');
       if (/briefly unavailable|warming up|try again in a moment/i.test(warmText)) {
-        await abortableDelay(600 + attempt * 1200, init?.signal); continue;
+        await abortableDelay(retryWaitMs(attempt), init?.signal); continue;
       }
     }
     /* A 502/504 is a transient GATEWAY timeout — a busy Worker or a cold Hyperdrive
@@ -380,7 +380,7 @@ export async function authedFetch<T>(path: string, init?: RequestInit): Promise<
        safe to replay; a mutation is safe only with an Idempotency-Key, which makes
        the server return the original outcome, never a second document. */
     if ((res.status === 502 || res.status === 504) && (isGet || hasIdemKey) && attempt < 4) {
-      await abortableDelay(600 + attempt * 1200, abortSignal); continue;
+      await abortableDelay(retryWaitMs(attempt), abortSignal); continue;
     }
     break;
   }
