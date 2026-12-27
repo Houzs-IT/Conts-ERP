@@ -5,6 +5,8 @@ import { doorFor, doorRefusal } from '../../_lib/door';
 import { addressRefusal, takeAddressTry, logLogin, signChallenge, twoFactorAvailable, twoFactorTables } from '../../_lib/twoFactor';
 import { completeSignIn, takeTry, tryFailed, tryReleased, type SignInUser } from '../../_lib/signIn';
 import { PIN_ROLES, employeeIdOf, hasEmployeeIds } from '../../_lib/fieldPin';
+import { isReviewEmployeeId } from '../../_lib/reviewSide';
+import { reviewUnavailable } from '../../_lib/review';
 
 /**
  * POST /api/auth/login-pin { employeeId, pin, remember } — the field app's sign-in for cleaners and technicians given app access
@@ -22,6 +24,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (typeof b?.employeeId !== 'string' || !b.employeeId.trim() || !pin) return fail('VALIDATION', 'Enter your employee ID and PIN.', 422);
   const employeeId = employeeIdOf(b.employeeId);
   const tried = employeeId ?? b.employeeId.trim().slice(0, 20);
+  if (!env.REVIEW && isReviewEmployeeId(employeeId)) return reviewUnavailable();
 
   const totp = await twoFactorTables(env);
   const user = employeeId && await hasEmployeeIds(env)

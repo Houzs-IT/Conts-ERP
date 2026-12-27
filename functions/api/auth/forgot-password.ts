@@ -3,6 +3,8 @@ import { hasReachedResetLinkLimit, sendPasswordReset } from '../../_lib/auth';
 import { takeResetRequest, logLogin } from '../../_lib/twoFactor';
 import { PIN_ROLES, signsInWithPin } from '../../_lib/fieldPin';
 import { accountOrigin } from '../../_lib/door';
+import { isReviewEmail } from '../../_lib/reviewSide';
+import { reviewUnavailable } from '../../_lib/review';
 
 /** Tells the person what happened: no account, account switched off, too many requests, the email could not be
  *  sent, or sent. The owner chose this over a silent "always sent" reply (10 Oct 2026): an internal staff tool
@@ -11,6 +13,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { email } = await request.json<{ email: string }>();
   const address = (email ?? '').toLowerCase().trim();
   if (!address) return fail('VALIDATION', 'Enter the email you sign in with.', 422);
+  if (isReviewEmail(address)) return reviewUnavailable();
   // Shared with a worker's request for a PIN (forgot-pin.ts). Every request is on the sign-in record, so it is counted.
   if (await takeResetRequest(env, request)) return fail('TOO_MANY', 'Too many reset requests from this connection. Wait 15 minutes, or ask a manager.', 429);
   const user = await one<{ id: string; email: string; is_active: number; role: string }>(env, 'SELECT id, email, is_active, role FROM users WHERE lower(email) = ?', address);

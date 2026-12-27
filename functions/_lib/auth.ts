@@ -3,6 +3,7 @@ import { accessFor, canManage, levelsFor, isSide, sideSql, sideWithRolesSql, use
 import { notify } from './notify';
 import { legacyRolesIncludeOwners, parseList } from './twoStepLegacy';
 import { takeCount } from './tries';
+import { sideKey } from './reviewSide';
 
 export interface SecuritySettings { staffTtlHours: number; ownerTtlHours: number; absoluteDays: number; maxAttempts: number; lockoutMinutes: number; require2faRoles: string[];
   /** Department ids that must use two-step sign-in; null until management has saved the new setting, when require2faRoles still answers. */
@@ -45,7 +46,7 @@ function parseSecurity(rows: { key: string; value: string }[]): SecuritySettings
  *  worker; a missing one is looked for again after a minute, so applying the migration takes effect soon. */
 const columnSeen = new Map<string, true | number>();
 export async function hasColumn(env: Env, table: string, column: string): Promise<boolean> {
-  const key = `${table}.${column}`;
+  const key = `${sideKey(env)}:${table}.${column}`;
   const seen = columnSeen.get(key);
   if (seen === true) return true;
   if (typeof seen === 'number' && Date.now() - seen < 60_000) return false;

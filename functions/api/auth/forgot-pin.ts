@@ -6,6 +6,8 @@ import { listEmployees } from '../../_lib/hr';
 import { hasPinRequests, maskedEmail, openPinRequest } from '../../_lib/pinRequests';
 import { accountOrigin } from '../../_lib/door';
 import { parsePhone } from '../../../src/lib/phone';
+import { isReviewEmployeeId } from '../../_lib/reviewSide';
+import { reviewUnavailable } from '../../_lib/review';
 
 interface PinAccount { id: string; email: string; is_active: number }
 
@@ -32,6 +34,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const body = await request.json<{ employeeId?: unknown; toOffice?: unknown }>().catch(() => null);
   const employeeId = employeeIdOf(body?.employeeId);
   if (!employeeId) return fail('VALIDATION', 'Enter your employee ID.', 422);
+  if (isReviewEmployeeId(employeeId)) return reviewUnavailable();
 
   const account = await findPinAccount(env, employeeId);
   if (!account) {

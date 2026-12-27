@@ -4,6 +4,7 @@
 import postgres from 'postgres';
 import { maskSecrets } from './auditMask';
 import { ReadMeter } from './readMeter';
+import { inReview, reviewSql, sideKey } from './reviewSide';
 // @ts-expect-error -- node:async_hooks comes from the nodejs_compat flag (wrangler.toml); the project has no @types/node.
 import { AsyncLocalStorage as ALS } from 'node:async_hooks';
 
@@ -64,6 +65,11 @@ export interface Env {
   /** Set only on the copy of env that transaction() hands its callback: every query through that copy runs on the
    *  transaction's one connection. Never set in wrangler. */
   TX?: postgres.TransactionSql;
+  /** Store-reviewer mode (functions/_lib/review.ts): the connection string of the confined review login, a secret.
+   *  Unset (the normal state), the reserved reviewer sign-ins are refused and nothing else differs. */
+  REVIEW_DATABASE_URL?: string;
+  /** Set only on the env review.ts builds for a reviewer request. Never set in wrangler. */
+  REVIEW?: true;
 }
 
 // count(*) and sum() come back from Postgres as strings (int8 / numeric). The API
@@ -86,9 +92,19 @@ const numbered = (sql: string) => { let i = 0; return sql.replace(/\?/g, () => `
  *  slowest pages waited 0.4-1.7 s on the retry below. */
 const PER_REQUEST = 1;
 
-const open = (env: Env, max: number) =>
-  postgres(env.HYPERDRIVE.connectionString, { max, prepare: false, fetch_types: false, types,
+const open = (env: Env, max: number) => {
+  keepSides(env);
+  const url = env.HYPERDRIVE.connectionString;
+  return postgres(url, { max, prepare: false, fetch_types: false, types,
+    // The review login is reached directly, not through Hyperdrive, so TLS is asked for here.
+    ...(env.REVIEW && !/sslmode=|@(127\.0\.0\.1|localhost)[:/]/.test(url) ? { ssl: 'require' as const } : {}),
     connection: env.DB_SEARCH_PATH ? { options: `-c search_path=${env.DB_SEARCH_PATH}` } : {} });
+};
+
+/** A reviewer's work never runs on the real database, whatever env it was handed (functions/_lib/review.ts). */
+function keepSides(env: Env) {
+  if (inReview() && !env.REVIEW) throw new Error('A review request may not use the real database.');
+}
 
 /** The pooler refuses a connection that would exceed its client limit before any statement is sent, so retrying
  *  that refusal cannot run anything twice. Any other error is thrown as it is. */
@@ -103,7 +119,7 @@ export const poolFull = (e: unknown) => /EMAXCONNSESSION|max clients reached|too
 const CONNECTION_CODES = new Set(['CONNECT_TIMEOUT', 'CONNECTION_CLOSED', 'CONNECTION_ENDED', 'CONNECTION_DESTROYED', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN', '57P01', '57P02', '57P03']);
 const CONNECTION_TEXT = /Network connection lost|connection attempt failed|connection (?:terminated|refused|reset|closed)|failed to connect|could not connect|Hyperdrive|socket hang up|write CONNECTION_CLOSED/i;
 export function transientDb(e: unknown): boolean {
-  if (poolFull(e)) return true;
+  if (poolFull(e) || /too many connections for role/i.test(e instanceof Error ? e.message : String(e))) return true;
   const code = String((e as { code?: unknown } | null)?.code ?? '');
   if (CONNECTION_CODES.has(code) || /^08[0-9A-Z]{3}$/.test(code)) return true;
   return CONNECTION_TEXT.test(e instanceof Error ? e.message : String(e));
@@ -114,7 +130,8 @@ async function retryPoolFull<T>(work: () => Promise<T>): Promise<T> {
     try {
       return await work();
     } catch (e) {
-      if (!poolFull(e) || attempt >= 5) throw e;
+      // The store reviewer's login has a small connection limit (scripts/lib/review-clone.mjs): answer busy at once.
+      if (!poolFull(e) || attempt >= (inReview() ? 1 : 5)) throw e;
       await new Promise(r => setTimeout(r, 100 * 2 ** attempt + Math.random() * 100));
     }
   }
@@ -168,6 +185,8 @@ export function afterResponse(waitUntil: (p: Promise<unknown>) => void, work: ()
  *  transaction of its own that puts demo_pos ahead of pos (SET LOCAL, which a pooled connection allows), so the same
  *  SQL reads real plus demo rows and writes only into the demo store (migration 0203). */
 async function send<T>(env: Env, sql: string, args: unknown[]): Promise<T[]> {
+  keepSides(env);
+  if (env.REVIEW) sql = reviewSql(sql);
   const demo = inDemo();
   if (demo) sql = await demoSql(env, sql);
   if (env.TX) return (await env.TX.unsafe(numbered(sql), args as never[])) as unknown as T[];
@@ -374,11 +393,13 @@ export async function audit(env: Env, e: {
 }
 
 /** Migration 0473's audit_log.on_behalf_of, looked up once per isolate (again after a minute while it is missing). */
-let behalfSeen: boolean | number | undefined;
+const behalfSeen: { real?: boolean | number; review?: boolean | number } = {};
 async function auditBehalfReady(env: Env): Promise<boolean> {
-  if (behalfSeen === true) return true;
-  if (typeof behalfSeen === 'number' && Date.now() - behalfSeen < 60_000) return false;
+  const side = sideKey(env), seen = behalfSeen[side];
+  if (seen === true) return true;
+  if (typeof seen === 'number' && Date.now() - seen < 60_000) return false;
   const row = await one<{ n: number }>(env, `SELECT count(*) AS n FROM information_schema.columns WHERE table_schema = 'pos' AND table_name = 'audit_log' AND column_name = 'on_behalf_of'`);
-  behalfSeen = Number(row?.n ?? 0) > 0 ? true : Date.now();
-  return behalfSeen === true;
+  const found = Number(row?.n ?? 0) > 0;
+  behalfSeen[side] = found ? true : Date.now();
+  return found;
 }

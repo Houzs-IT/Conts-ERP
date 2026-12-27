@@ -261,3 +261,37 @@ jobs:
       - name: Server log
         if: failure()
         run: tail -n 200 wrangler.log
+
+  # Store-reviewer mode (functions/_lib/review.ts) on a database of its own; the check starts its servers itself.
+  store-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ci
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+      CI_DB_URL: postgres://postgres@127.0.0.1:5432/ci
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Database (migrations, demo data, test accounts)
+        run: node scripts/ci-api-db.mjs
+      - name: Build
+        run: npx vite build
+      - name: Reviewer reaches the copy only (store-review)
+        run: node scripts/api-checks/store-review.mjs
