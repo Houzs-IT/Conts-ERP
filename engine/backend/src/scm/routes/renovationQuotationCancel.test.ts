@@ -1,6 +1,7 @@
 /* The status route takes Cancelled and an optional reason (owner, 26 Dec 2026: quotations are never deleted, they are
- * cancelled). The real route runs; what it hands the quotation library is captured, and the library's own rules are
- * pinned in lib/renovation-quotation-cancel.test.ts. */
+ * cancelled), and a restore route brings a cancelled one back (owner, 27 Dec 2026). The real routes run; what they
+ * hand the quotation library is captured, and the library's own rules are pinned in
+ * lib/renovation-quotation-cancel.test.ts. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { User } from '@supabase/supabase-js';
@@ -8,7 +9,7 @@ import type { User } from '@supabase/supabase-js';
 import { fakeSb } from '../lib/fake-postgrest';
 import type { Env, Variables } from '../env';
 
-const h = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+const h = vi.hoisted(() => ({ calls: [] as unknown[][], restores: [] as unknown[][] }));
 
 vi.mock('../../db/supabase', () => ({ getSupabaseService: () => fakeSb({}) }));
 vi.mock('../lib/renovation-db', async (importOriginal) => ({
@@ -22,11 +23,15 @@ vi.mock('../lib/renovation-quotation', async (importOriginal) => ({
     h.calls.push(args.slice(2));
     return Promise.resolve({ status: args[3], version: 4 });
   },
+  restoreQuotation: (...args: unknown[]) => {
+    h.restores.push(args.slice(2));
+    return Promise.resolve({ status: 'SENT', version: 4 });
+  },
 }));
 
 const { renovation } = await import('./renovation');
 
-function as(perms: string[]) {
+function post(perms: string[], path: 'status' | 'restore') {
   const app = new Hono<{ Bindings: Env; Variables: Variables }>();
   app.use('*', async (c, next) => {
     c.set('companyId', 1);
@@ -34,12 +39,15 @@ function as(perms: string[]) {
     await next();
   });
   app.route('/renovation', renovation);
-  return (json: unknown) => app.request('/renovation/quotations/QT-2612-005/status', {
+  return (json: unknown) => app.request(`/renovation/quotations/QT-2612-005/${path}`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(json),
   }, { DB: {} } as unknown as Env);
 }
 
-beforeEach(() => { h.calls.length = 0; });
+const as = (perms: string[]) => post(perms, 'status');
+const restoring = (perms: string[]) => post(perms, 'restore');
+
+beforeEach(() => { h.calls.length = 0; h.restores.length = 0; });
 
 describe('POST /quotations/:id/status with Cancelled', () => {
   it('hands the library the cancel, the version and the reason, trimmed', async () => {
@@ -76,5 +84,27 @@ describe('POST /quotations/:id/status with Cancelled', () => {
     const res = await as(['scm.access'])({ status: 'CANCELLED', version: 3 });
     expect(res.status).toBe(403);
     expect(h.calls).toEqual([]);
+  });
+});
+
+describe('POST /quotations/:id/restore', () => {
+  it('hands the library the quotation and the version; the status it goes back to is the library\'s to decide', async () => {
+    const res = await restoring(['*'])({ version: 3 });
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(await res.json()).toEqual({ status: 'SENT', version: 4 });
+    expect(h.restores).toEqual([['QT-2612-005', 3]]);
+    expect(h.calls).toEqual([]);
+  });
+
+  it('a missing version is refused before anything is written', async () => {
+    const res = await restoring(['*'])({});
+    expect(res.status).toBe(400);
+    expect(h.restores).toEqual([]);
+  });
+
+  it('needs the same quotation permission as the cancel it undoes', async () => {
+    const res = await restoring(['scm.access'])({ version: 3 });
+    expect(res.status).toBe(403);
+    expect(h.restores).toEqual([]);
   });
 });
