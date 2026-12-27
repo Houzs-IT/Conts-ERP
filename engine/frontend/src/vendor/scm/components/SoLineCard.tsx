@@ -1245,7 +1245,7 @@ const SoLineCardInner = ({
             tone: 'info',
           })}
         />
-        <span title="UOM" style={{ flex: 'none', fontSize: 11, fontWeight: 600, color: 'var(--c-ink)', opacity: 0.6 }}>{(draft.uom || skuUomNow || '').toUpperCase()}</span>
+        <span title="UOM" style={{ flex: 'none', maxWidth: 38, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 11, fontWeight: 600, color: 'var(--c-ink)', opacity: 0.6 }}>{(draft.uom || skuUomNow || '').toUpperCase()}</span>
         </span>
         {qtyNotWhole && <span role="alert" style={{ fontSize: 11, lineHeight: 1.3, color: 'var(--c-festive-b)' }}>{wholeQtyWords(draft.uom || skuUomNow)}</span>}
         </span>
