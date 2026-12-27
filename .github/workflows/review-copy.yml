@@ -1,0 +1,61 @@
+# Builds the store review copy (scripts/review-setup.mjs) with the connection strings GitHub already holds, so nobody
+# pastes one. Run by hand from the Actions tab; docs/STORE-REVIEW.md. "plan" (the default) changes nothing and says
+# what is still missing. "apply" runs from main only and needs the word BUILD-REVIEW-COPY: it drops and rebuilds
+# schema `review` only, so it is safe to run again (after a migration, and before a store submission).
+# Secrets: PROD_DB_URL and CLOUDFLARE_API_TOKEN are already there. REVIEW_PASSWORD and REVIEW_PIN are the reviewer's
+# sign-ins, chosen by the owner; once the copy holds them a rebuild keeps them.
+# These logs are public: the script prints no connection string, address or password (--public-log), makes the
+# password of pos_review itself, masks it and hands it to Cloudflare on wrangler's input. Nothing is kept.
+name: Build the store review copy
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: plan changes nothing; apply builds the copy
+        required: true
+        default: plan
+        type: choice
+        options: [plan, apply]
+      confirm:
+        description: type BUILD-REVIEW-COPY, required for apply
+        required: false
+        default: ''
+      app_login:
+        description: auto gives the app a login if it has none; new replaces it (publish the app afterwards)
+        required: true
+        default: auto
+        type: choice
+        options: [auto, new]
+permissions:
+  contents: read
+concurrency: review-copy
+jobs:
+  review-copy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      # Its own step, so package install scripts never see a secret.
+      - run: npm ci --no-audit --no-fund
+      - name: Review copy
+        env:
+          DATABASE_URL: ${{ secrets.PROD_DB_URL }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          REVIEW_PASSWORD: ${{ secrets.REVIEW_PASSWORD }}
+          REVIEW_PIN: ${{ secrets.REVIEW_PIN }}
+          WRANGLER_SEND_METRICS: 'false'
+          MODE: ${{ inputs.mode }}
+          CONFIRM: ${{ inputs.confirm }}
+          APP_LOGIN: ${{ inputs.app_login }}
+        run: |
+          [ -n "$DATABASE_URL" ] || { echo "::error::PROD_DB_URL secret is not set"; exit 1; }
+          case "$DATABASE_URL" in *cweomoenhsjvsxfsmiiw*) ;; *) echo "::error::PROD_DB_URL is not the production project"; exit 1;; esac
+          if [ "$MODE" = "apply" ]; then
+            if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "::error::Apply runs from main only. Merge first."; exit 1; fi
+            node scripts/review-setup.mjs --public-log "--app-login=$APP_LOGIN" --apply "--confirm=$CONFIRM"
+          else
+            node scripts/review-setup.mjs --public-log "--app-login=$APP_LOGIN"
+          fi

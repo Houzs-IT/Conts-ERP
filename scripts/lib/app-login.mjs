@@ -30,7 +30,9 @@ function wrangler(args, options = {}) {
   const bin = process.env.REVIEW_WRANGLER_JS || `${ROOT}/node_modules/wrangler/bin/wrangler.js`;
   if (!existsSync(bin)) return { ok: false, out: '' };
   const id = process.env.CLOUDFLARE_ACCOUNT_ID || accountId();
-  const env = id ? { ...process.env, CLOUDFLARE_ACCOUNT_ID: id } : process.env;
+  const env = id ? { ...process.env, CLOUDFLARE_ACCOUNT_ID: id } : { ...process.env };
+  // Wrangler needs Cloudflare only, not the database or the reviewer's sign-ins.
+  for (const name of ['DATABASE_URL', 'REVIEW_DB_PASSWORD', 'REVIEW_PASSWORD', 'REVIEW_PIN']) delete env[name];
   const r = spawnSync(process.execPath, [bin, ...args], { cwd: ROOT, env, encoding: 'utf8', ...options });
   return { ok: r.status === 0, out: `${r.stdout ?? ''}${r.stderr ?? ''}` };
 }
@@ -46,6 +48,14 @@ export function cloudflareReady(say) {
   say('Cloudflare needs a sign-in. A browser window opens: sign in to the Conts ERP account and press Allow.');
   wrangler(['login'], { stdio: 'inherit' });
   return seesProject();
+}
+
+/** Without signing in (a workflow has no browser): whether wrangler sees the app's project and its secrets (`ok`),
+ *  and whether the app already holds a review login (`has`). Secret names only; Cloudflare returns no values. */
+export function appLoginState() {
+  if (!seesProject()) return { ok: false, has: false };
+  const list = wrangler(['pages', 'secret', 'list', '--project-name', PROJECT]);
+  return { ok: list.ok, has: /\bREVIEW_DATABASE_URL\b/.test(list.out) };
 }
 
 export const putAppLogin = (url) => wrangler(['pages', 'secret', 'put', 'REVIEW_DATABASE_URL', '--project-name', PROJECT], { input: url });

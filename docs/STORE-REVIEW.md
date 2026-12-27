@@ -8,16 +8,25 @@ Reserved sign-ins: office `store.reviewer@theconts.com`; cleaner `EMP-9001`; tec
 
 ## Switch it on
 
-Steps marked (owner) need the owner's hands: they use production credentials or choose a password.
+The normal way is the Actions workflow **Build the store review copy** (`.github/workflows/review-copy.yml`): it uses
+the connection string and Cloudflare token GitHub already holds, so nobody pastes anything.
+
+Steps marked (owner) need the owner's hands.
 
 1. Merge and publish the app as usual. Nothing changes yet. There is no migration.
-2. (owner) Double-click `scripts/review-setup.command` in Finder (or `node scripts/review-setup.mjs --prompt`).
-   Paste the admin (`postgres`) connection string, the Session pooler one; type `BUILD`; choose the reviewer's password
-   and 6-digit PIN (each asked twice, nothing shows); type `CONNECT`. It makes the password of `pos_review` itself,
-   prints `Done` only after checking that the login reaches the copy and nothing else, and hands the app the secret
-   `REVIEW_DATABASE_URL` through wrangler (a browser opens if Cloudflare needs a sign-in).
-3. Publish the app once more (a Pages secret takes effect from the next deployment).
-4. (owner) If step 2 said the app did not get the login, run it again and type `CONNECT`.
+2. (owner, once) Choose the reviewer's sign-ins and store them as two repository secrets at
+   <https://github.com/Houzs-IT/Conts-ERP/settings/secrets/actions/new> (Settings > Secrets and variables > Actions >
+   New repository secret):
+   - `REVIEW_PASSWORD`: at least 12 characters, with one uppercase letter and one digit;
+   - `REVIEW_PIN`: 6 digits, not all the same and not a simple run (both field sign-ins use it).
+   Keep a copy of both: step 6 needs them, and GitHub never shows a secret again.
+3. Actions > Build the store review copy > Run workflow, `mode` = `plan`. It changes nothing, and says what is missing.
+   Then run it again with `mode` = `apply` and `confirm` = `BUILD-REVIEW-COPY`. The same from a terminal:
+   `gh workflow run review-copy.yml -R Houzs-IT/Conts-ERP -f mode=apply -f confirm=BUILD-REVIEW-COPY`.
+   It builds the copy, reads it back on a new connection, makes the password of `pos_review` itself and hands the app
+   the secret `REVIEW_DATABASE_URL`. The log is public: it shows no connection string, address or password.
+4. Publish the app once (a Pages secret takes effect from the next deployment): Actions > Deploy Property OS >
+   Run workflow, or `gh workflow run deploy-property-os.yml -R Houzs-IT/Conts-ERP`.
 5. (owner) Sign in at erp.theconts.com with each of the three sign-ins and look around. Sign out.
    For the steps in the store note:
    - Payslip: sign in as the cleaner, open Pay, pick last month in the Month box, then Save payslip as PDF. It is an
@@ -25,6 +34,12 @@ Steps marked (owner) need the owner's hands: they use production credentials or 
    - Owner statement: sign in as the office account, open Owners, open an owner, press Generate statement (or
      Statement PDF once it exists). No statement is stored in the copy; it is built from the invented stays and bills.
 6. (owner) Put the three sign-ins in App Store Connect (App Review Information) and Play Console (App access).
+
+If a run says the app did not get the login, or the deployed app refuses a reviewer although the copy is built, run the
+workflow again with `app_login` = `new`, then publish (step 4).
+
+By hand on a Mac, only if Actions cannot be used: double-click `scripts/review-setup.command`. It asks for the admin
+connection string, the passwords and whether to connect the app.
 
 The login `pos_review` may hold at most 10 connections at once, so nobody knocking on the reviewer's address can take
 the ones real staff need; past that the reviewer is told the server is busy. The limit is on the database login; the
@@ -37,8 +52,10 @@ To remove it altogether, as the admin: `drop schema review cascade; drop role po
 
 The copy is built from the structure of `pos` as it stands, so it does not follow later migrations by itself.
 
-- After a migration, and before each store submission: run step 2 again (press Enter at the password questions to
-  keep them, and at the `CONNECT` question). It rebuilds `review` only and puts fresh dates in the invented data.
+- After a migration, and before each store submission: run the workflow with `mode` = `apply` again (step 3). It
+  rebuilds `review` only, puts fresh dates in the invented data, keeps the sign-ins and the app's login, so nothing
+  needs publishing and nothing is asked of the owner. To change the reviewer's password or PIN, edit the two secrets
+  and run it.
 - `DATABASE_URL=... node scripts/review-setup.mjs --check` lists columns the copy lacks. It compares columns only;
   a changed constraint or function also needs a rebuild.
 - A screen that needs a column the copy lacks fails for the reviewer only.
