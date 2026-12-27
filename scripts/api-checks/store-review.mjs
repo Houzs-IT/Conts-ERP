@@ -9,13 +9,14 @@
 //   CI_DB_URL=postgres://postgres@127.0.0.1:5432/ci node scripts/api-checks/store-review.mjs   (after ci-api-db.mjs and vite build)
 // It writes into that throwaway database (marked rows and the review copy).
 import postgres from 'postgres';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hashSecret, OFFICE, CLEANER, TECHNICIAN } from '../lib/review-seed.mjs';
 import { scramVerifier } from '../lib/review-clone.mjs';
+import { passwordRule, pinRule } from '../lib/review-rules.mjs';
 import { check, done } from './harness.mjs';
 
 const DB = process.env.CI_DB_URL ?? process.env.DB_URL;
@@ -70,6 +71,56 @@ check('guided: the copy is built and the app is given its login', /The app has t
 const given = new URL(readFileSync(got, 'utf8'));
 check('...the login it is given is pos_review with a new password', given.username === 'pos_review' && given.password.length >= 32, given.username);
 check('...and none of the secrets is printed', ![password, pin, given.password].some((v) => answered.includes(v)), 'a secret is in the output');
+
+// -- as .github/workflows/review-copy.yml runs it: public logs, so what is printed matters as much as what is done --
+writeFileSync(fake, `const a = process.argv.slice(2).join(' '); const fs = require('fs'); const got = ${JSON.stringify(got)};
+  if (process.env.DATABASE_URL || process.env.REVIEW_PASSWORD || process.env.REVIEW_PIN) process.exit(9);
+  if (a === 'pages project list') console.log('theconts-os');
+  if (a.startsWith('pages secret list') && fs.existsSync(got)) console.log('  - REVIEW_DATABASE_URL: Value Encrypted');
+  if (a.startsWith('pages secret put')) fs.writeFileSync(got, fs.readFileSync(0));`);
+rmSync(got);
+const admin = new URL(DB);
+admin.password ||= 'ci-admin-secret'; // trust auth ignores it; it stands for the real one in the output checks
+const workflow = (env, ...args) => {
+  const run = spawnSync(process.execPath, ['scripts/review-setup.mjs', '--public-log', '--app-login=auto', ...args],
+    { env: { ...process.env, GITHUB_ACTIONS: 'true', REVIEW_WRANGLER_JS: fake, DATABASE_URL: admin.toString(), REVIEW_PASSWORD: '', REVIEW_PIN: '', REVIEW_DB_PASSWORD: '', ...env }, encoding: 'utf8' });
+  return { code: run.status, out: `${run.stdout}${run.stderr}` };
+};
+// An add-mask line is read by the runner and never shown.
+const shown = (out) => out.split('\n').filter((l) => !l.startsWith('::add-mask::')).join('\n');
+const told = (out) => [admin.toString(), admin.password, admin.host, OFFICE.email, password, pin].filter((v) => shown(out).includes(v));
+const apply = ['--apply', '--confirm=BUILD-REVIEW-COPY'];
+const planned = workflow({});
+check('workflow plan: changes nothing and says the app has no login yet', planned.code === 0 && /Nothing was changed/.test(planned.out) && /a new one will be made/.test(planned.out) && !existsSync(got), planned.out);
+check('workflow apply without the confirm words is refused', workflow({}, '--apply').code === 1 && !existsSync(got));
+const first = workflow({}, ...apply);
+check('workflow apply: builds, reads back on a new connection and hands the app a login', first.code === 0 && /3 of 3 sign-ins set, 0 column\(s\) behind, 0 unsafe/.test(first.out) && existsSync(got), first.out);
+const handed = new URL(readFileSync(got, 'utf8'));
+const masked = first.out.split('\n').filter((l) => l.startsWith('::add-mask::'));
+check('...the new password is masked, and shown nowhere else', handed.password.length >= 32 && masked.some((l) => l.endsWith(handed.password)) && !shown(first.out).includes(handed.password), 'the password is in the log');
+check('...and no address, connection string, password or PIN is printed', !told(planned.out + first.out).length, `${told(planned.out + first.out).length} secret value(s) printed`);
+const again = workflow({ REVIEW_PASSWORD: `${password}\n`, REVIEW_PIN: pin }, ...apply);
+check('workflow run again: the app login is left alone', again.code === 0 && /left as it is/.test(again.out) && readFileSync(got, 'utf8') === handed.toString() && !told(again.out).length, again.out.replaceAll(password, '***'));
+const weak = workflow({ REVIEW_PIN: '111111' }, ...apply);
+check('workflow: a weak stored PIN is refused', weak.code === 1 && /REVIEW_PIN needs/.test(weak.out), weak.out);
+await sql`update review.users set password_hash = 'not-set' where id = ${OFFICE.id}`;
+const unset = workflow({}, ...apply);
+// -- scripts/review-signin-secrets.mjs, with a stand-in for gh -----------------------------------------------------
+const home = join(scratch, 'home');
+const gh = join(scratch, 'gh.js');
+writeFileSync(gh, `const a = process.argv.slice(2); require('fs').writeFileSync(${JSON.stringify(scratch)} + '/' + a[2], require('fs').readFileSync(0));`);
+const signins = (...args) => spawnSync(process.execPath, ['scripts/review-signin-secrets.mjs', ...args], { env: { ...process.env, HOME: home, REVIEW_GH_JS: gh }, encoding: 'utf8' });
+check('sign-ins: without --apply nothing is made', signins('REVIEW_PIN').status === 0 && !existsSync(home) && !existsSync(join(scratch, 'REVIEW_PIN')));
+const stored = signins('REVIEW_PASSWORD', 'REVIEW_PIN', '--apply');
+const sent = ['REVIEW_PASSWORD', 'REVIEW_PIN'].map((n) => readFileSync(join(scratch, n), 'utf8'));
+check('sign-ins: both pass the rules and reach gh on its input', stored.status === 0 && !passwordRule(sent[0]) && !pinRule(sent[1]), stored.stderr);
+check('...they are not printed', !sent.some((v) => `${stored.stdout}${stored.stderr}`.includes(v)), 'a secret is in the output');
+check('...and are kept in a file only this user can read', (statSync(join(home, '.conts-review', 'store-sign-in.txt')).mode & 0o777) === 0o600);
+signins('REVIEW_PIN', '--apply');
+check('...and a second run stores the same value', readFileSync(join(scratch, 'REVIEW_PIN'), 'utf8') === sent[1]);
+
+check('workflow: with no password stored or kept, nothing is built', unset.code === 1 && /Not set yet: the repository secret REVIEW_PASSWORD/.test(unset.out), unset.out);
+setup('--apply', '--confirm=BUILD-REVIEW-COPY');
 rmSync(scratch, { recursive: true, force: true });
 
 // -- 1. the database login itself -------------------------------------------------------------------------------
