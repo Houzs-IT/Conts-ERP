@@ -28,6 +28,8 @@ import { describePackageItems, groupPackageLinesByMainSupplier, packageLinesForS
 import { PoPackageSupplierDialog } from './PoPackageSupplierDialog';
 import { AddLineButton } from '../../vendor/scm/components/AddLineButton';
 import { ItemPickerDialog, type ItemPickerRow } from '../../vendor/scm/components/ItemPickerDialog';
+import { SkuSearchPickerDialog } from '../../vendor/scm/components/SkuSearchPickerDialog';
+import { useDebouncedValue } from '../../vendor/scm/lib/hooks';
 import { Button } from '@2990s/design-system';
 import {
   useCreateBinding,
@@ -54,7 +56,10 @@ import { bindMaterialsTo, formPickOfProduction, mainSupplierHolding, type Produc
 import { rematchLinesToCreditor } from './po-creditor-rematch';
 import { CreditorRematchSummary } from './CreditorRematchSummary';
 import { creditorIdsForLines } from './po-creditor-options';
-import { useMfgProducts, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabel } from '../../vendor/scm/lib/mfg-products-queries';
+import {
+  useMfgProducts, useMfgProductsByCodes, useMfgProductCount, useSupplierSkus, useFetchSupplierSkus, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabel,
+  type MfgProductRow,
+} from '../../vendor/scm/lib/mfg-products-queries';
 import { activeOptions, maintPickerValues, fmtMoneySen } from '@2990s/shared';
 import { useFabricTrackings, fabricOptionLabel, type FabricTrackingRow } from '../../vendor/scm/lib/fabric-queries';
 import { poMissingOptionLabels } from '../../conts/flowRules';
@@ -278,8 +283,21 @@ export const PurchaseOrderNew = () => {
   //   1 binding   → auto-set supplier + pull the binding's price/SKU
   //   N bindings  → show a hint banner so commander picks above
   //   0 bindings  → one-off purchase, commander enters everything manually
-  const allSkus = useMfgProducts();
-  const pickable = useMemo(() => pickableBindings(bindings, allSkus.data ?? []), [bindings, allSkus.data]);
+  /* This screen used to hold the whole SKU list for all of that (27 Dec 2026: 18,000 SKUs read 1,000 at a time kept
+     "Add items" greyed out). It now asks for three small things: the chosen supplier's own SKUs, the SKUs already on
+     the lines, and, in the item window, what matches the typed text. Only ACTIVE SKUs answer, as in the whole list. */
+  const supplierSkus = useSupplierSkus(supplierId || null);
+  const fetchSupplierSkus = useFetchSupplierSkus();
+  const supplierSkuRows = supplierId ? supplierSkus.data : undefined;
+  const pickable = useMemo(() => pickableBindings(bindings, supplierSkuRows ?? []), [bindings, supplierSkuRows]);
+  const supplierSkuByCode = useMemo(() => new Map((supplierSkuRows ?? []).map((p) => [p.code, p])), [supplierSkuRows]);
+  const lineCodesNow = [...new Set(lines.map((l) => l.itemCode.trim()).filter(Boolean))].sort().join('\n');
+  const lineCodesAsked = useDebouncedValue(lineCodesNow, 250);
+  const lineSkus = useMfgProductsByCodes(useMemo(() => (lineCodesAsked ? lineCodesAsked.split('\n') : []), [lineCodesAsked]));
+  // A SKU picked in the item window is known at once, before the lines' own read answers.
+  const [pickedSkus, setPickedSkus] = useState<ReadonlyMap<string, MfgProductRow>>(() => new Map());
+  const skuOf = (code: string): MfgProductRow | undefined => lineSkus.byCode.get(code) ?? supplierSkuByCode.get(code) ?? pickedSkus.get(code);
+  const isReadingLineSkus = lineCodesNow !== lineCodesAsked || lineSkus.isFetching;
   // One list for every line's Supplier SKU box: a copy sorted and drawn per line made each keystroke cost lines x SKUs.
   const supplierSkuOptions = useMemo(() => sortByText(pickable).map((b) => (
     <option key={b.id} value={b.supplier_sku || ''}>
@@ -324,10 +342,23 @@ export const PurchaseOrderNew = () => {
   /* PR #126 — Helper: look up an mfg_product by code → returns its category
      (lowercased). Used by both supplier-first and item-first flows to tag
      the line with which variant editor to show. */
-  const categoryForCode = (code: string): string | undefined => {
-    const sku = (allSkus.data ?? []).find((p) => p.code === code);
-    return sku?.category.toLowerCase();
-  };
+  const categoryForCode = (code: string): string | undefined => skuOf(code)?.category.toLowerCase();
+  /* A line whose SKU had not been read when it arrived takes the SKU's category once it is: the category decides the
+     options shown and, at receipt, which stock the goods land in. */
+  useEffect(() => {
+    setLines((prev) => {
+      let changed = false;
+      const next = prev.map((l) => {
+        if (l.category || !l.itemCode) return l;
+        const category = categoryForCode(l.itemCode);
+        if (!category) return l;
+        changed = true;
+        return { ...l, category };
+      });
+      return changed ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- categoryForCode reads the three maps below
+  }, [lineSkus.byCode, supplierSkuByCode, pickedSkus]);
   const [pendingItemPick, setPendingItemPick] = useState<{ rid: string; code: string } | null>(null);
   const itemSuppliersQuery = useSuppliersForMaterial(
     pendingItemPick ? 'mfg_product' : null,
@@ -665,10 +696,12 @@ export const PurchaseOrderNew = () => {
      the petty cash are existing creditors"): first the creditor's own products (with its price link), then the whole
      SKU Master, since item codes are company-wide and a petty cash shop often has no products linked. Waits until the
      creditor is settled, so a creditor's own product is preferred over a look-alike in the master. */
-  const creditorSettled = creditorChecked && (!supplierId || !supplierDetail.isLoading);
+  const creditorSettled = creditorChecked && (!supplierId || (!supplierDetail.isLoading && !supplierSkus.isLoading));
+  /* Matching a receipt line to a product reads every name, so this one flow still loads the whole list. */
+  const receiptSkus = useMfgProducts({ enabled: Boolean(fromReceipt) });
   useEffect(() => {
-    if (!fromReceipt || !creditorSettled || !allSkus.data) return;
-    const skus = allSkus.data;
+    if (!fromReceipt || !creditorSettled || !receiptSkus.data) return;
+    const skus = receiptSkus.data;
     setLines((prev) => prev.map((l) => {
       if (l.itemCode || !l.notes) return l;
       const b = matchBinding(l.notes, pickable);
@@ -678,7 +711,7 @@ export const PurchaseOrderNew = () => {
       return l;
     }));
   // eslint-disable-next-line react-hooks/exhaustive-deps -- categoryForCode is a stable code→category lookup, not a reactive trigger
-  }, [fromReceipt, creditorSettled, pickable, allSkus.data]);
+  }, [fromReceipt, creditorSettled, pickable, receiptSkus.data]);
   const copySource = usePurchaseOrderDetail(copyFrom);
   const copyApplied = useRef(false);
   useEffect(() => {
@@ -829,15 +862,16 @@ export const PurchaseOrderNew = () => {
     }
     if (nextSupplierId && filled.length > 0) {
       let next: SupplierDetail;
+      let nextSkus: MfgProductRow[];
       try {
-        next = await fetchSupplierDetail(nextSupplierId);
+        [next, nextSkus] = await Promise.all([fetchSupplierDetail(nextSupplierId), fetchSupplierSkus(nextSupplierId)]);
       } catch (e) {
         void notify({ title: 'Could not load the supplier’s items', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
         return;
       }
       const { supplier: nextSupplier, bindings: nextBindings } = next;
       const { kept, removed } = rematchLinesToCreditor(
-        lines, nextBindings, pickableBindings(nextBindings, allSkus.data ?? []), nextSupplier.code,
+        lines, nextBindings, pickableBindings(nextBindings, nextSkus), nextSupplier.code,
       );
       const proceed = await serviceConfirm({
         title: 'Change supplier?',
@@ -868,36 +902,27 @@ export const PurchaseOrderNew = () => {
   const [itemPicker, setItemPicker] = useState<ItemPickerTarget | null>(null);
   const isItemPickerOpen = itemPicker !== null;
   const isSupplierScoped = Boolean(supplierId) && pickable.length > 0;
-  const skusWithMainCost = useMfgProducts({ withMain: true, enabled: isItemPickerOpen && !isSupplierScoped });
-  const itemPickerRows = useMemo<ItemPickerRow[]>(() => {
-    const skus = allSkus.data ?? [];
-    if (isSupplierScoped) {
-      const skuByCode = new Map(skus.map((p) => [p.code, p]));
-      return sortByText(pickable).map((b) => {
-        const sku = skuByCode.get(b.item_code);
-        return {
-          key: b.id, code: b.item_code, name: b.material_name, supplierSku: b.supplier_sku,
-          categoryLabel: sku ? mfgCategoryLabel(sku.category) : 'Other',
-          priceLabel: fmtRm(b.unit_price_sen, b.currency), uom: sku?.uom ?? undefined,
-        };
-      });
-    }
-    const withMainByCode = new Map((skusWithMainCost.data ?? []).map((p) => [p.code, p]));
-    return sortByText(skus).map((p) => {
-      const withMain = withMainByCode.get(p.code);
-      const mainCostSen = withMain?.mainCostSen;
-      return {
-        // No supplier chosen yet: every supplier's SKU is shown and searched.
-        key: p.id, code: p.code, name: p.name, supplierSku: withMain?.supplierSkus?.join(' · ') || undefined,
-        categoryLabel: mfgCategoryLabel(p.category), uom: p.uom ?? undefined,
-        priceLabel: mainCostSen == null ? undefined : fmtRm(mainCostSen, 'MYR'),
-      };
-    });
-  }, [isSupplierScoped, pickable, allSkus.data, skusWithMainCost.data]);
+  // The supplier's SKUs decide which window opens (theirs, or the whole list), so the buttons wait for them.
+  const isReadingSupplierSkus = Boolean(supplierId) && (supplierDetail.isLoading || supplierSkus.isLoading);
+  const skuCount = useMfgProductCount({ enabled: isItemPickerOpen && !isSupplierScoped });
+  const itemPickerRows = useMemo<ItemPickerRow[]>(() => (isSupplierScoped ? sortByText(pickable).map((b) => {
+    const sku = supplierSkuByCode.get(b.item_code);
+    return {
+      key: b.id, code: b.item_code, name: b.material_name, supplierSku: b.supplier_sku,
+      categoryLabel: sku ? mfgCategoryLabel(sku.category) : 'Other',
+      priceLabel: fmtRm(b.unit_price_sen, b.currency), uom: sku?.uom ?? undefined,
+    };
+  }) : []), [isSupplierScoped, pickable, supplierSkuByCode]);
+  // No supplier chosen yet: the server searches the whole list, every supplier's SKU shown and searched.
+  const catalogueRow = (p: MfgProductRow): ItemPickerRow => ({
+    key: p.id, code: p.code, name: p.name, supplierSku: p.supplierSkus?.join(' · ') || undefined,
+    categoryLabel: mfgCategoryLabel(p.category), uom: p.uom ?? undefined,
+    priceLabel: p.mainCostSen == null ? undefined : fmtRm(p.mainCostSen, 'MYR'),
+  });
 
-  const pickedItemFields = ({ key, code }: ItemPickerRow): Partial<DraftLine> => {
+  const pickedItemFields = ({ key, code }: ItemPickerRow, picked?: MfgProductRow): Partial<DraftLine> => {
     const binding = isSupplierScoped ? pickable.find((b) => b.id === key) : undefined;
-    const sku = (allSkus.data ?? []).find((p) => p.code === code);
+    const sku = picked ?? skuOf(code);
     return {
       itemCode: code,
       materialName: binding?.material_name ?? sku?.name ?? '',
@@ -910,12 +935,12 @@ export const PurchaseOrderNew = () => {
     };
   };
 
-  const addPickedItem = (row: ItemPickerRow) => {
+  const addPickedItem = (row: ItemPickerRow, picked?: MfgProductRow) => {
     const line: DraftLine = {
       ...newLine(),
       warehouseId: purchaseLocationId || undefined,
       deliveryDate: expectedAt || undefined,
-      ...pickedItemFields(row),
+      ...pickedItemFields(row, picked),
     };
     setLines((prev) => (prev.length === 1 && !prev[0].itemCode && !prev[0].materialName ? [line] : [...prev, line]));
     // No supplier yet: the reverse lookup adopts the item's supplier, then the backfill effect fills the other lines.
@@ -923,18 +948,24 @@ export const PurchaseOrderNew = () => {
   };
 
   // Qty, discount, delivery date and remarks stay; the old item's options belong to the old item.
-  const replacePickedItem = (rid: string, row: ItemPickerRow) => {
-    setLine(rid, { ...pickedItemFields(row), variants: {} });
+  const replacePickedItem = (rid: string, row: ItemPickerRow, picked?: MfgProductRow) => {
+    setLine(rid, { ...pickedItemFields(row, picked), variants: {} });
     if (!supplierId) setPendingItemPick({ rid, code: row.code });
+  };
+  const pickFromCatalogue = (p: MfgProductRow): void => {
+    setPickedSkus((prev) => new Map(prev).set(p.code, p));
+    const row = catalogueRow(p);
+    if (itemPicker?.mode === 'replace') replacePickedItem(itemPicker.rid, row, p);
+    else addPickedItem(row, p);
   };
   const [isPackagePickerOpen, setIsPackagePickerOpen] = useState(false);
   const [packageAwaitingSupplier, setPackageAwaitingSupplier] = useState<{ code: string; lines: PackageLineOf[]; groups: PackageSupplierGroup[] } | null>(null);
   const hasItemLines = lines.some((l) => l.itemCode.trim());
   const canAddPackage = isSupplierScoped || (!supplierId && !hasItemLines);
-  const addPackageLinesFrom = (packageCode: string, packageLines: PackageLineOf[], supplierBindings: BindingRow[], expectedItemCodes?: ReadonlySet<string>) => {
+  const addPackageLinesFrom = (packageCode: string, packageLines: PackageLineOf[], supplierBindings: BindingRow[], supplierSkuList: readonly MfgProductRow[], expectedItemCodes?: ReadonlySet<string>) => {
     const { picks, skipped } = packageLinesForSupplier(packageLines, supplierBindings);
     const unexpectedSkips = expectedItemCodes ? skipped.filter((packageItem) => expectedItemCodes.has(packageItem.itemCode)) : skipped;
-    const skuByCode = new Map((allSkus.data ?? []).map((sku) => [sku.code, sku]));
+    const skuByCode = new Map(supplierSkuList.map((sku) => [sku.code, sku]));
     const packageDraftLines: DraftLine[] = picks.map(({ binding, qty }) => ({
       ...newLine(),
       warehouseId: purchaseLocationId || undefined,
@@ -962,7 +993,7 @@ export const PurchaseOrderNew = () => {
     try {
       const expanded = await expandPackage(hit.id);
       const packageLines = expanded.sections.flatMap((section) => section.lines);
-      if (supplierId) addPackageLinesFrom(hit.code, packageLines, pickable);
+      if (supplierId) addPackageLinesFrom(hit.code, packageLines, pickable, supplierSkuRows ?? []);
       else setPackageAwaitingSupplier({ code: hit.code, lines: packageLines, groups: groupPackageLinesByMainSupplier(packageLines) });
     } catch (e) {
       void notify({ title: `Could not add ${hit.code}`, body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
@@ -974,10 +1005,10 @@ export const PurchaseOrderNew = () => {
     const chosenItemCodes = new Set(groups.find((group) => group.supplierId === chosenSupplierId)?.items.map((packageItem) => packageItem.itemCode) ?? []);
     setPackageAwaitingSupplier(null);
     try {
-      const chosen = await fetchSupplierDetail(chosenSupplierId);
+      const [chosen, chosenSkus] = await Promise.all([fetchSupplierDetail(chosenSupplierId), fetchSupplierSkus(chosenSupplierId)]);
       setPendingItemPick(null);
       setSupplierId(chosenSupplierId);
-      addPackageLinesFrom(code, packageLines, pickableBindings(chosen.bindings, allSkus.data ?? []), chosenItemCodes);
+      addPackageLinesFrom(code, packageLines, pickableBindings(chosen.bindings, chosenSkus), chosenSkus, chosenItemCodes);
     } catch (e) {
       void notify({ title: `Could not add ${code}`, body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
     }
@@ -1084,6 +1115,12 @@ export const PurchaseOrderNew = () => {
       return;
     }
     const validLines = lines.filter((l) => l.itemCode.trim() && l.qty > 0);
+    /* A line added a moment ago may not have its SKU's category yet; it is saved on the line and decides which stock
+       the goods land in at receipt, so the save waits for the read. */
+    if (isReadingLineSkus && validLines.some((l) => !l.category)) {
+      notify({ title: 'Still reading the item details. Try again in a moment.', tone: 'info' });
+      return;
+    }
     /* PO variant gate (owner 2026-08-20). A supplier cannot make a sofa/bedframe
        without the spec, so CONFIRMING a PO requires the core variant axes
        (fabric / gaps / divan+leg+seat height) on every such line; Special Orders
@@ -1377,13 +1414,13 @@ export const PurchaseOrderNew = () => {
                 {areAllLinesCollapsed ? 'Expand all' : 'Collapse all'}
               </Button>
             )}
-            {allSkus.isError ? (
+            {supplierId && supplierSkus.isError ? (
               <span style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
                 The item list couldn't be loaded — refresh the page to try again.
               </span>
             ) : (
-              <Button variant="secondary" size="md" onClick={() => setItemPicker({ mode: 'add' })} disabled={allSkus.isLoading} style={{ minHeight: 44 }}>
-                <Plus {...ICON} /> {allSkus.isLoading ? 'Loading items…' : isSupplierScoped ? 'Add items from supplier' : 'Add items'}
+              <Button variant="secondary" size="md" onClick={() => setItemPicker({ mode: 'add' })} disabled={isReadingSupplierSkus} style={{ minHeight: 44 }}>
+                <Plus {...ICON} /> {isReadingSupplierSkus ? 'Loading items…' : isSupplierScoped ? 'Add items from supplier' : 'Add items'}
               </Button>
             )}
             <Button variant="secondary" size="md" onClick={() => setIsPackagePickerOpen(true)} disabled={!canAddPackage} title={canAddPackage ? undefined : 'Choose the supplier first'} style={{ minHeight: 44 }}>
@@ -1416,7 +1453,7 @@ export const PurchaseOrderNew = () => {
             </div>
           )}
           {lines.map((l, idx) => (
-            <PoLineMemo key={l.rid} deps={[l, idx, supplierId, pickable, currency, maint, fabrics, specialsPools, allSkus.data, allSkus.isLoading, warehouses.data, collapsedRids.has(l.rid)]} render={() => {
+            <PoLineMemo key={l.rid} deps={[l, idx, supplierId, pickable, currency, maint, fabrics, specialsPools, purchaseLineVariantCategory(l.category, skuOf(l.itemCode)), isReadingSupplierSkus, warehouses.data, collapsedRids.has(l.rid)]} render={() => {
             const lineTotalSen = Math.max(0, l.qty * l.unitPriceSen - (l.discountSen ?? 0));
             const categoryLabel = l.category?.toUpperCase() ?? 'UNSET';
             // PR #135 — drop mattress from the variant editor list.
@@ -1424,7 +1461,7 @@ export const PurchaseOrderNew = () => {
             // 出来呢？不需要带出来啊". For mattress SKUs the size + branding
             // are already encoded in the SKU code itself (e.g. "HAPPI.S
             // DEWCOOL MATT (S)"), so the editor was just visual noise.
-            const variantCategory = purchaseLineVariantCategory(l.category, (allSkus.data ?? []).find((sku) => sku.code === l.itemCode));
+            const variantCategory = purchaseLineVariantCategory(l.category, skuOf(l.itemCode));
             const showVariants  = showsVariantEditor(variantCategory) && maint;
             /* THE SPECIAL ORDER IS A SEPARATE QUESTION FROM THE VARIANT GRID,
                and the comment directly above is why this had to be said out
@@ -1480,7 +1517,7 @@ export const PurchaseOrderNew = () => {
                     <button
                       type="button"
                       onClick={() => setItemPicker({ mode: 'replace', rid: l.rid })}
-                      disabled={allSkus.isLoading}
+                      disabled={isReadingSupplierSkus}
                       aria-label={`Line ${idx + 1} item code: ${l.itemCode || 'none'}. Change item`}
                       className={`${styles.fieldInput} field-trigger ${PO_LINE_CONTROL} flex cursor-pointer items-center justify-between gap-2 text-left`}
                       style={{ fontFamily: 'var(--font-mono)' }}
@@ -1855,16 +1892,26 @@ export const PurchaseOrderNew = () => {
         totals={receiptTotals}
       />
       </div>
-      {itemPicker && (
+      {itemPicker && isSupplierScoped && (
         <ItemPickerDialog
           mode={itemPicker.mode}
           title={replacingLineIndex >= 0 ? `Change item · Line ${replacingLineIndex + 1}` : 'Select items'}
           currentCode={lines[replacingLineIndex]?.itemCode}
-          subtitle={isSupplierScoped
-            ? `${supplier?.code ?? ''} · ${supplier?.name ?? ''} · ${pickable.length} items offered`
-            : `All ${itemPickerRows.length} SKUs · pick a supplier first to see only theirs with prices`}
+          subtitle={`${supplier?.code ?? ''} · ${supplier?.name ?? ''} · ${pickable.length} items offered`}
           rows={itemPickerRows}
           onPick={(row) => (itemPicker.mode === 'replace' ? replacePickedItem(itemPicker.rid, row) : addPickedItem(row))}
+          onClose={() => setItemPicker(null)}
+        />
+      )}
+      {itemPicker && !isSupplierScoped && (
+        <SkuSearchPickerDialog
+          mode={itemPicker.mode}
+          title={replacingLineIndex >= 0 ? `Change item · Line ${replacingLineIndex + 1}` : 'Select items'}
+          currentCode={lines[replacingLineIndex]?.itemCode}
+          subtitle={`${skuCount.data == null ? 'All' : `All ${skuCount.data}`} SKUs · pick a supplier first to see only theirs with prices`}
+          withSuppliers
+          toRow={catalogueRow}
+          onPick={pickFromCatalogue}
           onClose={() => setItemPicker(null)}
         />
       )}

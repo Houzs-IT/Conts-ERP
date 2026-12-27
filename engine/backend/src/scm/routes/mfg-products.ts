@@ -19,7 +19,9 @@ import { Hono, type Context } from 'hono';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { supabaseAuth } from '../middleware/auth';
 import { escapeForOr } from '../lib/postgrest-search';
-import { paginateAll } from '../lib/paginate-all';
+import { chunkIn, paginateAll } from '../lib/paginate-all';
+import { pgrestIn } from '../lib/pgrest-in-list';
+import { inArm } from '../lib/so-ref-search';
 import { findSkuUsage, usageCheckFailedBody } from '../lib/sku-usage';
 import { SKU_NEVER_DELETED, skusAreNeverDeleted } from '../lib/sku-never-deleted';
 import { callerCompanySide, parseCompanySide, parseBrandingFilter, writeCompanySide, writeCompanySides } from '../lib/sku-company-side';
@@ -158,9 +160,36 @@ async function syncAnchorBindingFromProduct(
 
 // ── GET / ──────────────────────────────────────────────────────────────
 export const PICKER_LIMIT_MAX = 200;
+/** Codes one ?code= lookup may name; a longer document sends a second request. */
+export const CODE_LOOKUP_MAX = 100;
+/** Item codes a typed supplier SKU may add to one search. */
+const SUPPLIER_SKU_MATCH_CAP = 200;
+const LIST_SORTS: Readonly<Record<string, { col: string; ascending: boolean }>> = {
+  'code:asc': { col: 'code', ascending: true },
+  'name:asc': { col: 'name', ascending: true },
+  'base_price_sen:desc': { col: 'base_price_sen', ascending: false },
+};
 export const listMfgProductsHandler = async (c: AppContext) => {
   const category = c.req.query('category');
-  const search = c.req.query('search');
+  /* ?page= (a page index from 0) with ?pageSize= and ?q= is the paged contract the phone lists speak; it answers
+     { products, total, page, pageSize }. It is ?limit= / ?offset= / ?search= / ?withTotal=1 under other names. */
+  const pageRaw = c.req.query('page');
+  const paged = pageRaw !== undefined && pageRaw !== '';
+  const page = paged ? Math.max(0, Math.trunc(Number(pageRaw)) || 0) : 0;
+  const pageSizeRaw = Number(c.req.query('pageSize'));
+  const pageSize = Number.isFinite(pageSizeRaw) && pageSizeRaw > 0 ? Math.min(PICKER_LIMIT_MAX, Math.trunc(pageSizeRaw)) : 50;
+  const search = (paged ? c.req.query('q') : undefined) ?? c.req.query('search');
+  /* ?code= (repeated, so a code holding a comma cannot split): exactly these SKUs, for a document to show the names
+     and categories of the lines it already holds without the whole master. A GET for the same reason as
+     /product-models/by-code-batch: a POST here needs `edit` on Products. */
+  const lookupCodes = [...new Set((c.req.queries('code') ?? []).map((x) => x.trim()).filter(Boolean))];
+  if (lookupCodes.length > CODE_LOOKUP_MAX) return c.json({ error: 'bad_request', reason: `at most ${CODE_LOOKUP_MAX} codes per request` }, 400);
+  /* ?supplierId=: the SKUs this supplier is bound to, so a purchase screen knows which of the supplier's items are
+     still offered without the whole master. */
+  const supplierId = c.req.query('supplierId')?.trim() || null;
+  /* ?bySupplierSku=1: a search also finds a SKU by any supplier's own code for it (the purchase order's item window). */
+  const bySupplierSku = c.req.query('bySupplierSku') === '1';
+  const sort = LIST_SORTS[c.req.query('sort') ?? ''] ?? LIST_SORTS['code:asc']!;
   // B1 — the SKU Master screen asks for the per-row cost-anchor STATE (its cost
   // column marker). OPT-IN via ?anchorState=1 so the SO / PO / GRN catalog pickers
   // that load this SAME list stay a plain column read with no extra binding query.
@@ -178,10 +207,10 @@ export const listMfgProductsHandler = async (c: AppContext) => {
   /* ?limit= (audit 20 Nov 2026): the search-as-you-type pickers ask for the first matches only, in code order, instead
      of the whole catalogue. Without it, every row as before. */
   const limitRaw = Number(c.req.query('limit'));
-  const pickLimit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(PICKER_LIMIT_MAX, Math.floor(limitRaw)) : null;
+  const pickLimit = paged ? pageSize : Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(PICKER_LIMIT_MAX, Math.floor(limitRaw)) : null;
   const offsetRaw = Math.floor(Number(c.req.query('offset')));
-  const pickOffset = pickLimit != null && Number.isFinite(offsetRaw) && offsetRaw > 0 ? offsetRaw : 0;
-  const wantTotal = pickLimit != null && c.req.query('withTotal') === '1';
+  const pickOffset = paged ? page * pageSize : pickLimit != null && Number.isFinite(offsetRaw) && offsetRaw > 0 ? offsetRaw : 0;
+  const wantTotal = paged || (pickLimit != null && c.req.query('withTotal') === '1');
   const supabase = c.get('supabase');
   /* Branding (lib/sku-company-side): a salesperson on one brand is offered that brand's SKUs and the unbranded ones;
      ?branding= is the SKU Master's own filter (conts, dream_crafter or none). */
@@ -196,6 +225,14 @@ export const listMfgProductsHandler = async (c: AppContext) => {
   // the ACTIVE SKU master (1141 rows live) was silently truncated to 1000.
   // Page through with .range() and concatenate the lot.
   const s = search ? escapeForOr(search) : '';
+  /* A failed read of the supplier codes leaves the search as it was: code, name, description and barcode. */
+  let supplierSkuArm: string[] = [];
+  if (s && bySupplierSku) {
+    const { data: hits } = await scopeToCompany(
+      supabase.from('supplier_material_bindings').select('item_code').eq('material_kind', 'mfg_product').ilike('supplier_sku', `%${s}%`), c,
+    ).limit(SUPPLIER_SKU_MATCH_CAP);
+    supplierSkuArm = inArm('code', [...new Set(((hits ?? []) as Array<{ item_code: string | null }>).map((h) => String(h.item_code ?? '')).filter(Boolean))]);
+  }
   /* 防呆 — cost_price_sen IS NOT IN THIS SELECT, AND ITS ABSENCE IS THE GATE.
      There is no canViewScmProductCost strip below because there is nothing to
      strip: unlike GET /:id (select('*'), so it needs one), this select is an
@@ -214,7 +251,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
      records why it cannot be stripped blind (the sofa chain resolves a CHARGED
      price through the same field, so a blind strip reprices a build). That one
      needs the owner's ruling, not a strip. */
-  const read = (from: number, to: number) => {
+  const read = (from: number, to: number, onlyCodes?: readonly string[]) => {
     let q = supabase
       .from('mfg_products')
       .select(
@@ -234,7 +271,11 @@ export const listMfgProductsHandler = async (c: AppContext) => {
           'model:product_models(allowed_options)',
         wantTotal ? { count: 'exact' } : undefined,
       )
-      .order('code', { ascending: true });
+      // A SKU with no price comes last, not first, when the dearest is asked for first.
+      .order(sort.col, sort.col === 'code' ? { ascending: true } : { ascending: sort.ascending, nullsFirst: false });
+    // code is unique in a company, so pages of a list sorted by name or price neither skip nor repeat a row.
+    if (sort.col !== 'code') q = q.order('code', { ascending: true });
+    if (onlyCodes) q = pgrestIn(q, 'code', onlyCodes);
     if (!allStatuses) q = q.eq('status', 'ACTIVE');
     if (category) q = q.in('category', categoriesInGroup(category));
     if (group) q = q.eq('category_group', group);
@@ -244,17 +285,33 @@ export const listMfgProductsHandler = async (c: AppContext) => {
     else if (brandingFilter) q = q.eq('company_side', brandingFilter);
     // 0166 — barcode rides the same OR-chain so a scanner blast into the SKU
     // Master search box finds the row (escapeForOr keeps the grammar safe).
-    if (s) q = q.or(`code.ilike.%${s}%,name.ilike.%${s}%,description.ilike.%${s}%,barcode.ilike.%${s}%`);
+    // The phone list's search box also read the brand (AKEMI, NESTHOUZ...), so its paged search does too.
+    if (s) q = q.or([`code.ilike.%${s}%`, `name.ilike.%${s}%`, `description.ilike.%${s}%`, `barcode.ilike.%${s}%`, ...(paged ? [`branding.ilike.%${s}%`] : []), ...supplierSkuArm].join(','));
     q = scopeToCompany(q, c); // multi-company: mfg_products are per-company
     return q.range(from, to);
   };
-  const { data, error, count } = pickLimit != null
-    ? await read(pickOffset, pickOffset + pickLimit) // one row past the limit tells the picker there are more
-    : { ...(await paginateAll(read)), count: null };
+  type ListRead = { data: unknown[] | null; error: { message: string } | null; count: number | null };
+  const readList = async (): Promise<ListRead> => {
+    if (supplierId) {
+      const bound = await paginateAll<{ item_code: string | null }>((from, to) =>
+        scopeToCompany(supabase.from('supplier_material_bindings').select('item_code').eq('supplier_id', supplierId), c)
+          .order('item_code').order('id').range(from, to));
+      if (bound.error) return { data: null, error: bound.error, count: null };
+      const boundCodes = [...new Set((bound.data ?? []).map((b) => String(b.item_code ?? '')).filter(Boolean))];
+      const rows = await chunkIn<Record<string, unknown>>(boundCodes, (batch, from, to) => read(from, to, batch) as never);
+      return { data: rows.error ? null : rows.data.sort((a, b) => String(a.code).localeCompare(String(b.code))), error: rows.error, count: null };
+    }
+    if (lookupCodes.length > 0) return { ...(await read(0, lookupCodes.length - 1, lookupCodes)), count: null } as unknown as ListRead;
+    if (pickLimit != null) return (await read(pickOffset, pickOffset + pickLimit)) as unknown as ListRead; // one row past the limit tells the picker there are more
+    return { ...(await paginateAll(read)), count: null } as unknown as ListRead;
+  };
+  /* A supplier's SKUs and a code lookup answer every row they name: no page, no "more". */
+  const listLimit = supplierId || lookupCodes.length > 0 ? null : pickLimit;
+  const { data, error, count } = await readList();
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   // Flatten the joined model → a plain allowed_options field on each product.
-  const more = pickLimit != null && (data ?? []).length > pickLimit;
-  const products: Array<Record<string, unknown>> = ((pickLimit != null ? (data ?? []).slice(0, pickLimit) : (data ?? [])) as unknown as Array<Record<string, unknown> & { model?: { allowed_options: unknown } | Array<{ allowed_options: unknown }> | null }>)
+  const more = listLimit != null && (data ?? []).length > listLimit;
+  const products: Array<Record<string, unknown>> = ((listLimit != null ? (data ?? []).slice(0, listLimit) : (data ?? [])) as unknown as Array<Record<string, unknown> & { model?: { allowed_options: unknown } | Array<{ allowed_options: unknown }> | null }>)
     .map(({ model, ...p }) => {
       const m = Array.isArray(model) ? model[0] : model;
       return { ...p, allowed_options: m?.allowed_options ?? null };
@@ -363,7 +420,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
      stale one. Vary partitions the private cache per active company so a switch
      misses and refetches the correct list. See BUG-HISTORY.md 2026-07-19. */
   c.header('vary', 'X-Company-Id');
-  return c.json(pickLimit != null ? { products: shown, more, ...(wantTotal ? { total: count ?? products.length } : {}) } : { products: shown });
+  return c.json(listLimit != null ? { products: shown, more, ...(wantTotal ? { total: count ?? products.length } : {}), ...(paged ? { page, pageSize } : {}) } : { products: shown });
 };
 mfgProducts.get('/', listMfgProductsHandler);
 
