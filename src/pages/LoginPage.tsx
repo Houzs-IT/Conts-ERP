@@ -365,6 +365,7 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
 
         <div className="flex items-center justify-between gap-4 flex-wrap text-caption text-faint">
           <span>The Conts Sdn Bhd · 202301027399</span>
+          <a href="https://houzs-it.github.io/houzs-mobile/privacy/conts-erp.html" target="_blank" rel="noopener noreferrer" className="underline">Privacy policy</a>
           <span>{supportPhone}</span>
         </div>
       </div>
