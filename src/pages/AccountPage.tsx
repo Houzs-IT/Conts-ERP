@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import qrcode from 'qrcode-generator';
 import PageHeader from '../components/PageHeader';
+import AccountRemovalCard from '../components/AccountRemovalCard';
 import { Card, CardHeader } from '../components/Card';
 import { StatusBadge } from '../components/StatusBadge';
 import { Button } from '../components/Button';
@@ -142,6 +143,7 @@ export default function AccountPage({ gate = false }: { gate?: boolean }) {
           </div>
         )}
       </Card>
+      {user && user.role !== 'owner' && <AccountRemovalCard role={user.role} />}
       <Button variant="secondary" size="touch" icon={<Icon name="LogOut" size="sm" />} onClick={logout} className="w-full">Sign out</Button>
       <ConfirmDialog spec={confirm} busy={busy} onClose={() => setConfirm(null)} />
     </div>
