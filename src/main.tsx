@@ -63,5 +63,5 @@ createRoot(document.getElementById('root')!).render(
   <React.StrictMode><CrashScreen><BrowserRouter><App /></BrowserRouter></CrashScreen></React.StrictMode>
 );
 
-// Page timings (lib/page-speed.ts), on the live addresses only: not from local development, staging or a preview.
+// Page timings (lib/pageSpeedStart.ts), on the live addresses only: not from local development, staging or a preview.
 if (import.meta.env.PROD && /(^|\.)(theconts\.com|dreamcrafter\.my)$/i.test(window.location.hostname)) void loadPageSpeed();

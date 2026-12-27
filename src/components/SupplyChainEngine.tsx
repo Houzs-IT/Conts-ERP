@@ -9,6 +9,7 @@ import { engineSignInOwner, forgetEnginePath, forgetEngineSignIn, isResume, last
 import { forgetEngineRecord, readTabs, writeTabs } from '../lib/pageTabs';
 import { ENGINE_SIGN_IN_MAX_AGE_MS, openEngineSignIn } from '../lib/engineSignIn';
 import { useSession } from '../lib/session';
+import { takeRows } from '../lib/pageSpeedStart';
 import { engineFileProblem, saveEngineFile } from '../lib/engineFile';
 import { useToast } from './Toast';
 import { color } from '../theme';
@@ -123,6 +124,7 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
         tellTheme();
       }
       if (e.data?.type === 'conts:shown') setStarted(true);
+      if (e.data?.type === 'conts:page-speed') takeRows(e.data.rows);
       // In the phone app the frame cannot save or print a file itself (engine conts/phoneFiles.ts).
       if (e.data?.type === 'conts:file' && window.Capacitor) {
         if (e.data.problem) toast({ tone: 'warning', ...engineFileProblem(e.data.problem) });

@@ -2,7 +2,8 @@
 // templates, terms and letterheads) on a phone. The owner wants the same functions as on a computer (14 Oct
 // 2026), and the desktop screens already lay themselves out for a narrow window, so the phone mounts those
 // very screens under their own addresses instead of keeping a second copy that would drift from them.
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
+import { lazyPage as lazy } from "../conts/pageTiming";
 import { Navigate, Route, Routes } from "react-router-dom";
 import Scm2990Shell from "../pages/scm-v2/Scm2990Shell";
 import { CONTS_EMBEDDED } from "../conts/embed";
