@@ -9,6 +9,7 @@ import {
   backupCodesLeft, decryptSecret, encryptSecret, issueBackupCodes, matchTotp, newSecret, otpauthUri,
   twoFactorAvailable, twoFactorTables,
 } from '../../_lib/twoFactor';
+import { accountRemovalStatus, fileAccountRemoval } from '../../_lib/accountRemoval';
 
 /**
  * My account: the signed-in person's own sign-in security.
@@ -21,6 +22,8 @@ import {
  *   POST /api/account/2fa/backup-codes     { password } replace the backup codes, returned once
  *   POST /api/account/sign-out-others      end every other session and connected AI app; this one carries on
  *   POST /api/account/sessions/:id/end     end one of their other signed-in browsers (migration 0106)
+ *   GET  /api/account/removal-request      when the person's open account removal request was sent, if any
+ *   POST /api/account/removal-request      ask IT to remove the account (functions/_lib/accountRemoval.ts)
  */
 
 const UNAVAILABLE = 'Two-step sign-in cannot be set up yet: the server key for it (TOTP_ENC_KEY) has not been added. Ask management. Signing in with your password still works.';
@@ -29,6 +32,7 @@ const NOT_MIGRATED = 'Two-step sign-in needs a system update from IT. Ask manage
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
+  if (segments(params).join('/') === 'removal-request') return accountRemovalStatus(env, session);
   if (segments(params).length) return fail('NOT_FOUND', 'Not found.', 404);
 
   const tables = await twoFactorTables(env);
@@ -96,6 +100,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params, 
     }
     return json({ ok: true }, 200, kept ? { 'set-cookie': kept } : undefined);
   }
+
+  if (path === 'removal-request') return fileAccountRemoval(env, session, request);
 
   if (path === 'sign-out-others') {
     const kept = await keepOnlyThisSession(env, request, session);
