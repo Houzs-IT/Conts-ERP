@@ -30,7 +30,7 @@ const contextOf = (sb: unknown) => ({
   get: (k: string) => (k === 'supabase' ? sb : k === 'companyId' ? 1 : undefined),
   req: { query: () => undefined },
   json: (body: unknown, status = 200) => ({ body, status }),
-}) as never;
+}) as unknown as Parameters<typeof listDepositInvoicesHandler>[0];
 
 const many = (n: number, row: (i: number) => Row) => Array.from({ length: n }, (_, i) => row(i));
 
