@@ -11,7 +11,9 @@ import { requestStarted } from './pageSpeedStart';
  *
  * React calls the factory once per page and keeps the result, so only the first opening carries the download.
  */
-export function lazyPage<T extends ComponentType<never>>(load: () => Promise<{ default: T }>) {
+// `ComponentType<any>` is React's own bound for lazy(). Anything narrower refuses a screen that takes props.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function lazyPage<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
   return lazy(() => {
     const answered = requestStarted();
     return load().finally(answered);
