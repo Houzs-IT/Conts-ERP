@@ -1,4 +1,3 @@
-// @vitest-project light
 /* SIGN-IN CHECKS DO NOT WAIT FOR THE KEY-VALUE STORE, AND STILL REFUSE WHAT THEY REFUSED.
  *
  * Ported from Hookka's PR #2065. Every signed-in request used to await the store before doing
