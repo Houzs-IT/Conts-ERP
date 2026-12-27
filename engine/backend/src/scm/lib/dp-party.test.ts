@@ -70,7 +70,7 @@ describe('snapshotFromWarehouse — the destination of a transfer', () => {
 describe('snapshotFromWorkshop — where a lorry service goes', () => {
   const row = {
     code: 'WS0001', name: 'T FORCE AUTO SERVICES SDN BHD',
-    contact_name: 'Mr Tan', contact_phone: '0122223333', office_phone: '0388889999',
+    contact_name: 'Mr Tango', contact_phone: '0122223333', office_phone: '0388889999',
     address: 'No 8, Jalan Perusahaan, Shah Alam',
   };
 

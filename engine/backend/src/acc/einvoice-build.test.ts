@@ -11,7 +11,7 @@ const S: EInvoiceSettings = {
 };
 const DOC: EInvoiceDoc = { kind: 'INVOICE', number: 'SI-2611-0001', date: '2026-11-03', description: '1st Progress Billing for Interior Design & Renovation Works', amountSen: 1000000, references: [] };
 const BUYER: EInvoiceBuyer = {
-  name: 'MS LEE (SKYLINE D-25-13)', tin: 'IG12345678901', idType: 'NRIC', idNumber: '900101145678', sstNo: null,
+  name: 'MS LIMA (SKYLINE D-25-13)', tin: 'IG12345678901', idType: 'NRIC', idNumber: '900101145678', sstNo: null,
   address1: 'D-25-13 Skyline Residence', address2: null, city: 'Kuala Lumpur', postcode: '50450', state: 'W.P. Kuala Lumpur',
   country: 'Malaysia', phone: '0123456789', email: null,
 };

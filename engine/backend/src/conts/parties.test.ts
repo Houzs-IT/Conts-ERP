@@ -11,17 +11,17 @@ const P = (code: string, name: string, controlCode: string, kind: ParsedParty['k
 describe('importing parties', () => {
   test('imports debtors under their control', async () => {
     const sb = fakeSb({ debtors: [], suppliers: [] });
-    const r = await importParties(sb, CO, [P('301-M001', 'MS YAP (MAPLE A10-02)', '301-0000', 'DEBTOR')], {});
+    const r = await importParties(sb, CO, [P('301-M001', 'MS YANKEE (MAPLE A10-02)', '301-0000', 'DEBTOR')], {});
     expect(r).toMatchObject({ debtors: 1, creditors: 0, errors: [] });
-    expect(sb.tables.debtors[0]).toMatchObject({ company_id: CO, code: '301-M001', name: 'MS YAP (MAPLE A10-02)', control_account: '301-0000', is_active: true });
+    expect(sb.tables.debtors[0]).toMatchObject({ company_id: CO, code: '301-M001', name: 'MS YANKEE (MAPLE A10-02)', control_account: '301-0000', is_active: true });
   });
 
   test('a second import keeps a name finance changed', async () => {
-    const sb = fakeSb({ debtors: [{ id: 'd1', company_id: CO, code: '301-M001', name: 'MS YAP', control_account: '301-0000', is_active: true }], suppliers: [] });
-    const r = await importParties(sb, CO, [P('301-M001', 'MS YAP (MAPLE A10-02)', '301-0000', 'DEBTOR')], {});
+    const sb = fakeSb({ debtors: [{ id: 'd1', company_id: CO, code: '301-M001', name: 'MS YANKEE', control_account: '301-0000', is_active: true }], suppliers: [] });
+    const r = await importParties(sb, CO, [P('301-M001', 'MS YANKEE (MAPLE A10-02)', '301-0000', 'DEBTOR')], {});
     expect(r).toMatchObject({ debtors: 0, kept: 1 });
     expect(sb.tables.debtors).toHaveLength(1);
-    expect(sb.tables.debtors[0].name).toBe('MS YAP');
+    expect(sb.tables.debtors[0].name).toBe('MS YANKEE');
   });
 
   test('a matched supplier takes the AutoCount code and control', async () => {
@@ -112,7 +112,7 @@ describe('importing parties, a batch already saved', () => {
       if (t === 'debtors' && ++calls === 2) sb.tables.debtors.push({ company_id: CO, code: '301-M001', name: 'X', control_account: '301-0000' });
       return orig(t);
     }) as typeof sb.from;
-    const r = await importParties(sb, CO, [P('301-M001', 'MS YAP', '301-0000', 'DEBTOR'), P('301-M002', 'MR LIM', '301-0000', 'DEBTOR')], {});
+    const r = await importParties(sb, CO, [P('301-M001', 'MS YANKEE', '301-0000', 'DEBTOR'), P('301-M002', 'MR LIM', '301-0000', 'DEBTOR')], {});
     expect(r).toMatchObject({ debtors: 1, kept: 1, errors: [] });
   });
 });
@@ -129,7 +129,7 @@ describe('suggesting supplier matches, codes', () => {
 describe('the control a party posts to', () => {
   test('a debtor posts to its own control', async () => {
     const { debtorControl } = await import('./parties');
-    const sb = fakeSb({ debtors: [{ id: 'd1', company_id: CO, code: '301-M001', name: 'MS LEE', control_account: '301-0000', is_active: true }] });
+    const sb = fakeSb({ debtors: [{ id: 'd1', company_id: CO, code: '301-M001', name: 'MS LIMA', control_account: '301-0000', is_active: true }] });
     expect(await debtorControl(sb, CO, '301-M001')).toEqual({ ok: true, control: '301-0000' });
   });
 
@@ -149,7 +149,7 @@ describe('the control a party posts to', () => {
 
   test("a customer with a control posts AR to that control", async () => {
     const { resolveDebtorRoles } = await import('./parties');
-    const sb = fakeSb({ debtors: [{ id: 'd1', company_id: CO, code: '302-M001', name: 'MS LEE', control_account: '302-0000', is_active: true }], acc_account_roles: [] });
+    const sb = fakeSb({ debtors: [{ id: 'd1', company_id: CO, code: '302-M001', name: 'MS LIMA', control_account: '302-0000', is_active: true }], acc_account_roles: [] });
     const r = await resolveDebtorRoles(sb, CO, '302-M001');
     expect(r.ok && r.roles.AR).toBe('302-0000');
   });
@@ -173,8 +173,8 @@ describe('the control a party posts to', () => {
 describe('debtor codes', () => {
   test('the letter: MR / MS and their kin are M, anyone else their first letter, a digit 0', async () => {
     const { debtorLetter } = await import('./parties');
-    expect(debtorLetter('MS LEE')).toBe('M');
-    expect(debtorLetter('MR. / MS. LEE SOH TENG')).toBe('M');
+    expect(debtorLetter('MS LIMA')).toBe('M');
+    expect(debtorLetter('MR. / MS. LIMA SUMMIT TEAL')).toBe('M');
     expect(debtorLetter('Dr. Kris See')).toBe('D'); // as AutoCount coded him (301-D001): only the MR / MS family is M
     expect(debtorLetter('HOOKKA MANUFACTURING')).toBe('H');
     expect(debtorLetter('  the 2990 home')).toBe('T');
@@ -200,18 +200,18 @@ describe('opening a debtor for a new order', () => {
 
   test('a renovation customer gets the next 301 code', async () => {
     const { ensureDebtor } = await import('./parties');
-    const sb = fakeSb({ acc_debtor_control_map: MAP.map((r) => ({ ...r })), acc_account_roles: [], debtors: [{ id: 'd1', company_id: CO, code: '301-M154', name: 'MS IRIS', control_account: '301-0000', customer_id: null, phone: '011', is_active: true }] });
-    const r = await ensureDebtor(sb, CO, { name: 'MS CHEW', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' });
+    const sb = fakeSb({ acc_debtor_control_map: MAP.map((r) => ({ ...r })), acc_account_roles: [], debtors: [{ id: 'd1', company_id: CO, code: '301-M154', name: 'MS INDIA', control_account: '301-0000', customer_id: null, phone: '011', is_active: true }] });
+    const r = await ensureDebtor(sb, CO, { name: 'MS COMET', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' });
     expect(r).toEqual({ ok: true, code: '301-M155', created: true });
-    expect(sb.tables.debtors.find((d) => d.code === '301-M155')).toMatchObject({ name: 'MS CHEW', phone: '012', customer_id: 'c-9', control_account: '301-0000' });
+    expect(sb.tables.debtors.find((d) => d.code === '301-M155')).toMatchObject({ name: 'MS COMET', phone: '012', customer_id: 'c-9', control_account: '301-0000' });
   });
 
   test('the second order for the same customer reuses the debtor — by customer, else by name and phone', async () => {
     const { ensureDebtor } = await import('./parties');
     const sb = fakeSb({ acc_debtor_control_map: MAP.map((r) => ({ ...r })), acc_account_roles: [], debtors: [] });
-    const a = await ensureDebtor(sb, CO, { name: 'MS CHEW', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' });
-    const b = await ensureDebtor(sb, CO, { name: 'MS CHEW', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' });
-    const c = await ensureDebtor(sb, CO, { name: ' ms chew ', phone: '012', customerId: null, orderKind: 'RENOVATION' });
+    const a = await ensureDebtor(sb, CO, { name: 'MS COMET', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' });
+    const b = await ensureDebtor(sb, CO, { name: 'MS COMET', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' });
+    const c = await ensureDebtor(sb, CO, { name: ' ms comet ', phone: '012', customerId: null, orderKind: 'RENOVATION' });
     expect([a, b, c].map((x) => x.ok && x.code)).toEqual(['301-M001', '301-M001', '301-M001']);
     expect(b).toMatchObject({ created: false });
     expect(sb.tables.debtors).toHaveLength(1);
@@ -227,26 +227,26 @@ describe('opening a debtor for a new order', () => {
 
   test('the same customer on a job of the other kind gets a debtor of its own under that control (chew, 24 Oct 2026)', async () => {
     const { ensureDebtor } = await import('./parties');
-    const sb = fakeSb({ acc_debtor_control_map: MAP.map((r) => ({ ...r })), acc_account_roles: [], debtors: [{ id: 'd1', company_id: CO, code: '301-M001', name: 'MS LEE', control_account: '301-0000', customer_id: 'c-9', phone: '012', is_active: true }] });
-    expect(await ensureDebtor(sb, CO, { name: 'MS LEE', phone: '012', customerId: 'c-9', orderKind: 'INHOUSE_RENOVATION' })).toEqual({ ok: true, code: '302-M001', created: true });
-    expect(await ensureDebtor(sb, CO, { name: 'MS LEE', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' })).toEqual({ ok: true, code: '301-M001', created: false });
+    const sb = fakeSb({ acc_debtor_control_map: MAP.map((r) => ({ ...r })), acc_account_roles: [], debtors: [{ id: 'd1', company_id: CO, code: '301-M001', name: 'MS LIMA', control_account: '301-0000', customer_id: 'c-9', phone: '012', is_active: true }] });
+    expect(await ensureDebtor(sb, CO, { name: 'MS LIMA', phone: '012', customerId: 'c-9', orderKind: 'INHOUSE_RENOVATION' })).toEqual({ ok: true, code: '302-M001', created: true });
+    expect(await ensureDebtor(sb, CO, { name: 'MS LIMA', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' })).toEqual({ ok: true, code: '301-M001', created: false });
     expect(sb.tables.debtors.find((d) => d.code === '302-M001')).toMatchObject({ customer_id: 'c-9', control_account: '302-0000' });
   });
 
   test('a walk-in with no phone is not attached to another customer of the same name', async () => {
     const { ensureDebtor } = await import('./parties');
-    const sb = fakeSb({ acc_debtor_control_map: MAP.map((r) => ({ ...r })), acc_account_roles: [], debtors: [{ id: 'd1', company_id: CO, code: '301-M001', name: 'MR TAN', control_account: '301-0000', customer_id: null, phone: null, is_active: true }] });
-    const r = await ensureDebtor(sb, CO, { name: 'MR TAN', phone: null, customerId: 'c-7', orderKind: 'RENOVATION' });
+    const sb = fakeSb({ acc_debtor_control_map: MAP.map((r) => ({ ...r })), acc_account_roles: [], debtors: [{ id: 'd1', company_id: CO, code: '301-M001', name: 'MR TANGO', control_account: '301-0000', customer_id: null, phone: null, is_active: true }] });
+    const r = await ensureDebtor(sb, CO, { name: 'MR TANGO', phone: null, customerId: 'c-7', orderKind: 'RENOVATION' });
     expect(r).toEqual({ ok: true, code: '301-M002', created: true });
   });
 
   test('a name and phone match takes on the customer; one already tied to another customer is not it', async () => {
     const { ensureDebtor } = await import('./parties');
     const sb = fakeSb({ acc_debtor_control_map: MAP.map((r) => ({ ...r })), acc_account_roles: [], debtors: [
-      { id: 'd1', company_id: CO, code: '301-M001', name: 'MS LEE', control_account: '301-0000', customer_id: null, phone: '012', is_active: true },
+      { id: 'd1', company_id: CO, code: '301-M001', name: 'MS LIMA', control_account: '301-0000', customer_id: null, phone: '012', is_active: true },
       { id: 'd2', company_id: CO, code: '301-M002', name: 'MS WONG', control_account: '301-0000', customer_id: 'c-1', phone: '013', is_active: true },
     ] });
-    expect(await ensureDebtor(sb, CO, { name: 'MS LEE', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' })).toEqual({ ok: true, code: '301-M001', created: false });
+    expect(await ensureDebtor(sb, CO, { name: 'MS LIMA', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' })).toEqual({ ok: true, code: '301-M001', created: false });
     expect(sb.tables.debtors[0].customer_id).toBe('c-9');
     expect(await ensureDebtor(sb, CO, { name: 'MS WONG', phone: '013', customerId: 'c-2', orderKind: 'RENOVATION' })).toEqual({ ok: true, code: '301-M003', created: true });
   });
@@ -255,8 +255,8 @@ describe('opening a debtor for a new order', () => {
     const { ensureDebtor } = await import('./parties');
     const sb = fakeSb({ acc_debtor_control_map: MAP.map((r) => ({ ...r })), acc_account_roles: [], debtors: [] }, {}, [{ table: 'debtors', column: 'code' }]);
     const [a, b] = await Promise.all([
-      ensureDebtor(sb, CO, { name: 'MS CHEW', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' }),
-      ensureDebtor(sb, CO, { name: 'MR TAN', phone: '013', customerId: 'c-8', orderKind: 'RENOVATION' }),
+      ensureDebtor(sb, CO, { name: 'MS COMET', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' }),
+      ensureDebtor(sb, CO, { name: 'MR TANGO', phone: '013', customerId: 'c-8', orderKind: 'RENOVATION' }),
     ]);
     expect(a.ok && b.ok).toBe(true);
     expect(new Set(sb.tables.debtors.map((d) => d.code)).size).toBe(2);
@@ -294,9 +294,9 @@ describe('opening a debtor inside a renovation transaction', () => {
 
   test('a renovation customer gets the next 301 code, and the same customer keeps it', async () => {
     const { ensureDebtorSql } = await import('./parties');
-    const db = fakeDb([{ code: '301-M154', name: 'MS IRIS', phone: '011', customer_id: null }], { RENOVATION: '301-0000' });
-    expect(await ensureDebtorSql(db, CO, { name: 'MS CHEW', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' })).toBe('301-M155');
-    expect(await ensureDebtorSql(db, CO, { name: 'MS CHEW', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' })).toBe('301-M155');
+    const db = fakeDb([{ code: '301-M154', name: 'MS INDIA', phone: '011', customer_id: null }], { RENOVATION: '301-0000' });
+    expect(await ensureDebtorSql(db, CO, { name: 'MS COMET', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' })).toBe('301-M155');
+    expect(await ensureDebtorSql(db, CO, { name: 'MS COMET', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' })).toBe('301-M155');
     expect(db.debtors).toHaveLength(2);
   });
 
@@ -307,42 +307,42 @@ describe('opening a debtor inside a renovation transaction', () => {
     let first = true;
     db.q = async <T,>(text: string, params?: readonly unknown[]) => {
       // Another transaction takes 301-M001 between this one's look and its insert.
-      if (first && /insert into scm.debtors/.test(text)) { first = false; db.debtors.push({ code: '301-M001', name: 'MR TAN', phone: null, customer_id: 'c-8' }); }
+      if (first && /insert into scm.debtors/.test(text)) { first = false; db.debtors.push({ code: '301-M001', name: 'MR TANGO', phone: null, customer_id: 'c-8' }); }
       return q<T>(text, params);
     };
-    expect(await ensureDebtorSql(db, CO, { name: 'MS CHEW', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' })).toBe('301-M002');
+    expect(await ensureDebtorSql(db, CO, { name: 'MS COMET', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' })).toBe('301-M002');
   });
 
   test('the same customer on a job of the other kind gets a debtor of its own', async () => {
     const { ensureDebtorSql } = await import('./parties');
-    const db = fakeDb([{ code: '301-M001', name: 'MS LEE', phone: '012', customer_id: 'c-9', control_account: '301-0000' }], { RENOVATION: '301-0000', INHOUSE_RENOVATION: '302-0000' });
-    expect(await ensureDebtorSql(db, CO, { name: 'MS LEE', phone: '012', customerId: 'c-9', orderKind: 'INHOUSE_RENOVATION' })).toBe('302-M001');
-    expect(await ensureDebtorSql(db, CO, { name: 'MS LEE', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' })).toBe('301-M001');
+    const db = fakeDb([{ code: '301-M001', name: 'MS LIMA', phone: '012', customer_id: 'c-9', control_account: '301-0000' }], { RENOVATION: '301-0000', INHOUSE_RENOVATION: '302-0000' });
+    expect(await ensureDebtorSql(db, CO, { name: 'MS LIMA', phone: '012', customerId: 'c-9', orderKind: 'INHOUSE_RENOVATION' })).toBe('302-M001');
+    expect(await ensureDebtorSql(db, CO, { name: 'MS LIMA', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' })).toBe('301-M001');
   });
 
   test('a customer with no phone is not matched by name alone', async () => {
     const { ensureDebtorSql } = await import('./parties');
-    const db = fakeDb([{ code: '301-M001', name: 'MR TAN', phone: null, customer_id: null }], { RENOVATION: '301-0000' });
-    expect(await ensureDebtorSql(db, CO, { name: 'MR TAN', phone: null, customerId: 'c-7', orderKind: 'RENOVATION' })).toBe('301-M002');
+    const db = fakeDb([{ code: '301-M001', name: 'MR TANGO', phone: null, customer_id: null }], { RENOVATION: '301-0000' });
+    expect(await ensureDebtorSql(db, CO, { name: 'MR TANGO', phone: null, customerId: 'c-7', orderKind: 'RENOVATION' })).toBe('301-M002');
   });
 
   test('a per-project debtor is never reused', async () => {
-    /* One customer account per project (spec 2.5; chew 30 Oct 2026): MS LEE's second project is a new debtor, named with
+    /* One customer account per project (spec 2.5; chew 30 Oct 2026): MS LIMA's second project is a new debtor, named with
        its unit as AutoCount names them. */
     const { ensureDebtorSql } = await import('./parties');
-    const db = fakeDb([{ code: '301-M001', name: 'MS LEE', phone: '012', customer_id: 'c-9', control_account: '301-0000' }], { RENOVATION: '301-0000' });
-    const input = { name: 'MS LEE', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' as const, perProject: true, unitLabel: 'SKYLINE D-25-13' };
+    const db = fakeDb([{ code: '301-M001', name: 'MS LIMA', phone: '012', customer_id: 'c-9', control_account: '301-0000' }], { RENOVATION: '301-0000' });
+    const input = { name: 'MS LIMA', phone: '012', customerId: 'c-9', orderKind: 'RENOVATION' as const, perProject: true, unitLabel: 'SKYLINE D-25-13' };
     expect(await ensureDebtorSql(db, CO, input)).toBe('301-M002');
-    expect(db.debtors.find((d) => d.code === '301-M002')).toMatchObject({ name: 'MS LEE (SKYLINE D-25-13)', customer_id: 'c-9', control_account: '301-0000' });
+    expect(db.debtors.find((d) => d.code === '301-M002')).toMatchObject({ name: 'MS LIMA (SKYLINE D-25-13)', customer_id: 'c-9', control_account: '301-0000' });
     /* Never looked up by customer or by name: a third project opens a third account. */
     expect(await ensureDebtorSql(db, CO, { ...input, unitLabel: 'TROFI A-3-1' })).toBe('301-M003');
-    expect(db.debtors.find((d) => d.code === '301-M003')?.name).toBe('MS LEE (TROFI A-3-1)');
+    expect(db.debtors.find((d) => d.code === '301-M003')?.name).toBe('MS LIMA (TROFI A-3-1)');
   });
 
   test('a per-project debtor with no control row still opens nothing', async () => {
     const { ensureDebtorSql } = await import('./parties');
     const db = fakeDb([], {});
-    expect(await ensureDebtorSql(db, CO, { name: 'MS LEE', phone: null, customerId: null, orderKind: 'RENOVATION', perProject: true, unitLabel: 'X' })).toBeNull();
+    expect(await ensureDebtorSql(db, CO, { name: 'MS LIMA', phone: null, customerId: null, orderKind: 'RENOVATION', perProject: true, unitLabel: 'X' })).toBeNull();
     expect(db.debtors).toHaveLength(0);
   });
 

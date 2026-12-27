@@ -9,8 +9,8 @@ describe('projectCustomerHeading', () => {
     expect(projectCustomerHeading('QUAVER RESIDENCE A-17-12', '  ')).toBe('QUAVER RESIDENCE A-17-12');
   });
   it('groups lines without a project by customer', () => {
-    expect(projectCustomerHeading(null, 'MR TAN')).toBe('No project - MR TAN');
-    expect(projectCustomerHeading('', 'MS LIM')).not.toBe(projectCustomerHeading('', 'MR TAN'));
+    expect(projectCustomerHeading(null, 'MR TANGO')).toBe('No project - MR TANGO');
+    expect(projectCustomerHeading('', 'MS LIM')).not.toBe(projectCustomerHeading('', 'MR TANGO'));
   });
   it('has one heading for lines with neither', () => {
     expect(projectCustomerHeading(undefined, null)).toBe('No project, no customer');

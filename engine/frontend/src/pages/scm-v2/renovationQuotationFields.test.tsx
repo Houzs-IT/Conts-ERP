@@ -10,7 +10,7 @@ import { HeaderForm } from '../renovation/DocParts';
 import { RenovationOrderInfoCells } from './RenovationSoOrderInfo';
 
 const header: DocHeader = {
-  printFormat: 'AMOUNT', attention: '', customerName: 'Mr Tan', building: 'Ava', unitNo: 'A-1', preparedBy: '', docDate: '2026-12-01',
+  printFormat: 'AMOUNT', attention: '', customerName: 'Mr Tango', building: 'Ava', unitNo: 'A-1', preparedBy: '', docDate: '2026-12-01',
   lastAmended: null, validUntil: null, intro: null, termsNote: '', termTemplateId: null, docDiscountSen: 0, docDiscountLabel: '', promoLines: [],
 };
 

@@ -629,8 +629,8 @@ describe('ToPONo — the customer reference now lives only in customer_so_no', (
   /* docs/bugs/0926: ToPONo is the book's "PO Doc No.", where the office plug-in
      writes purchase order numbers. The reference belongs in Ref. */
   test('the reference the operator typed goes out as Ref, and never as the PO Doc No.', () => {
-    const p = createSo({ ...header, customer_so_no: 'MR TAN / SUNWAY', ref: null }, [line()], SALESPERSON, opts);
-    expect(p.Ref).toBe('MR TAN / SUNWAY');
+    const p = createSo({ ...header, customer_so_no: 'MR TANGO / SUNWAY', ref: null }, [line()], SALESPERSON, opts);
+    expect(p.Ref).toBe('MR TANGO / SUNWAY');
     expect(p.UDF.ToPONo).toBeUndefined();
   });
 

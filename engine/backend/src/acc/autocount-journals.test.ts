@@ -10,7 +10,7 @@ const world = () => fakeSb({
     acct('405-0001', 'LIABILITY'), acct('601-0010', 'EXPENSE'), acct('550-0010', 'INCOME')],
   acc_account_roles: [], journal_entries: [], journal_entry_lines: [],
   acc_company_settings: [{ company_id: CO, ledger_start_date: '2026-09-01', fiscal_year_end_month: 8 }],
-  debtors: [{ code: '301-M144', name: 'MR WAYNE', control_account: '301-0000', company_id: CO }],
+  debtors: [{ code: '301-M144', name: 'MR WHISKEY', control_account: '301-0000', company_id: CO }],
   suppliers: [{ id: 'S1', code: '400-H006', name: 'HOOKKA', control_account: '405-0000', company_id: CO }, { id: 'S2', code: '400-C011', name: 'CRAFT KITCHEN', control_account: null, company_id: CO }],
 });
 const lines = (sb: ReturnType<typeof world>) => sb.tables.journal_entry_lines.map((l) => [l.account_code, l.debit_sen, l.credit_sen, l.party_code ?? null, l.department ?? null]);
@@ -18,7 +18,7 @@ const lines = (sb: ReturnType<typeof world>) => sb.tables.journal_entry_lines.ma
 describe('AutoCount documents as journals', () => {
   test("a receipt: the customer's account becomes their control, the customer kept on the line; dated as AutoCount", async () => {
     const sb = world();
-    const r = await importAutocountJournals(sb, CO, [{ docNo: 'OR-004352', date: '2026-10-06', kind: 'BANK', narration: 'MR WAYNE', lines: [
+    const r = await importAutocountJournals(sb, CO, [{ docNo: 'OR-004352', date: '2026-10-06', kind: 'BANK', narration: 'MR WHISKEY', lines: [
       { accountCode: '310-0010', debitSen: 1_500_000, creditSen: 0 }, { accountCode: '301-M144', debitSen: 0, creditSen: 1_500_000 },
     ] }]);
     expect(r).toEqual({ posted: 1, already: 0, errors: [] });

@@ -120,7 +120,7 @@ function linkLabel(url) {
 
 const notionUrl = (id) => (id ? `https://app.notion.com/p/${id}` : null);
 
-/** A key pass date from its Notion title ("BARON B30-05 MS MICHELL @August 10, 2026" or "... 10/08/2026"). */
+/** A key pass date from its Notion title ("BARON B30-05 MS MESA @August 10, 2026" or "... 10/08/2026"). */
 export function keyMoveDate(title) {
   const m = /(\d{1,2}\/\d{1,2}\/\d{4}|[A-Za-z]+\s+\d{1,2},\s*\d{4})\s*$/.exec(String(title ?? "").trim());
   return m ? parseDate(m[1]) : null;

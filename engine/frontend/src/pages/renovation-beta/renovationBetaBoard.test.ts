@@ -43,7 +43,7 @@ function board(projects: BetaBoardProject[]): BetaBoard {
 const f4 = file("3d", 1, "2026-10-08");
 const f4b = file("3d", 2, "2026-10-16");
 const baron = project({
-  id: 4, building: "Baron", unitNo: "C-20-08", customerName: "Mr Albert", start3dOn: "2026-09-28", files: [f4, f4b], reviews: [approved(f4, "2026-10-09")],
+  id: 4, building: "Baron", unitNo: "C-20-08", customerName: "Mr Aspen", start3dOn: "2026-09-28", files: [f4, f4b], reviews: [approved(f4, "2026-10-09")],
   notes: [
     { id: 41, kind: "3d", notedOn: "2026-10-13", closedOn: null, days: null },
     { id: 42, kind: "3d", notedOn: "2026-10-20", closedOn: null, days: null },
@@ -52,7 +52,7 @@ const baron = project({
 const f5a = file("3d", 1, "2026-09-24");
 const f5b = file("2d", 1, "2026-10-09");
 const trinity = project({
-  id: 5, building: "Trinity Wellnessa", unitNo: "A2-15-03A", customerName: "Mr Teoh", lead: YT, start3dOn: "2026-09-14", start2dOn: "2026-09-28",
+  id: 5, building: "Trinity Wellnessa", unitNo: "A2-15-03A", customerName: "Mr Tulip", lead: YT, start3dOn: "2026-09-14", start2dOn: "2026-09-28",
   files: [f5a, f5b], reviews: [approved(f5a, "2026-09-26"), approved(f5b, "2026-10-12")], poDoneOn: "2026-10-12", handoverOn: "2026-11-27",
   appointments: [{ kind: "carpentry_measure", onDate: "2026-10-24", atTime: "10:00:00", personId: 2, withText: "Ah Seng (carpenter)", doneAt: null }],
 });
@@ -66,12 +66,12 @@ const lakeville = project({
     { kind: "site_briefing", onDate: "2026-10-26", atTime: "10:30:00", personId: 1, withText: "Alex", doneAt: null },
   ],
 });
-const fresh = project({ id: 13, building: "Bukit Jalil The Park 2", unitNo: "", customerName: "Ms Tan", lead: null, sitePic: null, measuredOn: null });
+const fresh = project({ id: 13, building: "Bukit Jalil The Park 2", unitNo: "", customerName: "Ms Tango", lead: null, sitePic: null, measuredOn: null });
 const f6 = file("3d", 1, "2026-10-20");
-const aster = project({ id: 6, building: "Aster Hill", unitNo: "B-01-06", customerName: "Mr Aiden", lead: YT, start3dOn: "2026-10-10", files: [f6] });
+const aster = project({ id: 6, building: "Aster Hill", unitNo: "B-01-06", customerName: "Mr Atlas", lead: YT, start3dOn: "2026-10-10", files: [f6] });
 const f1a = file("3d", 1, "2026-10-08");
 const legacy = project({
-  id: 1, building: "Legacy OUG", unitNo: "A26-03", customerName: "Mr Wayne", start3dOn: "2026-09-28", start2dOn: "2026-10-12", person2d: YX,
+  id: 1, building: "Legacy OUG", unitNo: "A26-03", customerName: "Mr Whiskey", start3dOn: "2026-09-28", start2dOn: "2026-10-12", person2d: YX,
   files: [f1a], reviews: [approved(f1a, "2026-10-10")],
 });
 const f10 = file("3d", 1, "2026-09-03");
@@ -190,7 +190,7 @@ describe("next step and Home", () => {
   });
   it("uses the building as the tag", () => {
     expect(get(13).tag).toBe("Bukit Jalil The Park 2");
-    expect(get(13).name).toBe("Bukit Jalil The Park 2 · Ms Tan");
+    expect(get(13).name).toBe("Bukit Jalil The Park 2 · Ms Tango");
   });
 });
 

@@ -86,7 +86,7 @@ export function BetaWsHeader({ d, p: board, people = [], canWrite, today, openDi
   const byId = new Map(people.map((x) => [x.id, x] as const));
   const infoOf = (id: number): string => personInfo(byId.get(id));
   const phone = (peopleQ.data?.data ?? []).find((x) => x.id === board.lead?.id)?.phone ?? null;
-  // Project names usually already end with the customer ("... MR WAYNE"); add it only when missing.
+  // Project names usually already end with the customer ("... MR WHISKEY"); add it only when missing.
   const customer = p.customer_name?.trim() ?? "";
   const withCustomer = customer && !p.name.toUpperCase().includes(customer.toUpperCase());
   const title = (withCustomer ? `${p.name} · ${customer}` : p.name).toUpperCase();

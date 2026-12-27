@@ -86,7 +86,7 @@ const get = (who: Who, path: string) => app(who).request(path, undefined, ENV);
 beforeEach(() => {
   tables = {
     mfg_sales_orders: [
-      { doc_no: 'SO-1', status: 'CONFIRMED', company_id: CO, salesperson_id: 11, ref: 'MR TAN / SUNWAY', customer_so_no: null },
+      { doc_no: 'SO-1', status: 'CONFIRMED', company_id: CO, salesperson_id: 11, ref: 'MR TANGO / SUNWAY', customer_so_no: null },
       { doc_no: 'SO-DRAFT', status: 'DRAFT', company_id: CO, salesperson_id: 11 },
       { doc_no: 'SO-DONE', status: 'CANCELLED', company_id: CO, salesperson_id: 11, ref: null, customer_so_no: 'CUST-PO-7' },
       { doc_no: 'SO-OTHER', status: 'CONFIRMED', company_id: 2, salesperson_id: 11 },
@@ -177,7 +177,7 @@ describe('a request left open from when the sales order needed signatures', () =
     await patch(NOBODY, '/mfg-purchase-orders/po-1/cancel', { reason: 'Supplier cannot deliver' });
     const { requests } = await body(await get(NOBODY, '/cancel-requests?scope=all'));
     const byDoc = Object.fromEntries(requests.map((r: { doc_number: string }) => [r.doc_number, r]));
-    expect(byDoc['SO-1']).toMatchObject({ doc_ref: 'MR TAN / SUNWAY', doc_customer_so_no: null });
+    expect(byDoc['SO-1']).toMatchObject({ doc_ref: 'MR TANGO / SUNWAY', doc_customer_so_no: null });
     // A purchase order has no such field - null, never another document's ref.
     expect(byDoc['PO-1']).toMatchObject({ doc_ref: null, doc_customer_so_no: null });
   });

@@ -41,13 +41,13 @@ const world = (over: Record<string, Row[]> = {}) => fakeSb(
     ],
     companies: [{ id: CO, code: '2990', name: '2990' }],
     projects: [{ id: 7, company_id: CO, name: 'SKYLINE A-12-06', funding: 'customer', limit_pct_bp: null, budget_sen: null }],
-    mfg_sales_orders: [{ doc_no: SO, company_id: CO, debtor_code: null, debtor_name: 'MS LEE', customer_id: 'cust-1', status: 'CONFIRMED', project_id: 7 }],
+    mfg_sales_orders: [{ doc_no: SO, company_id: CO, debtor_code: null, debtor_name: 'MS LIMA', customer_id: 'cust-1', status: 'CONFIRMED', project_id: 7 }],
     mfg_sales_order_payments: [
       { id: 'p-tr', so_doc_no: SO, paid_at: '2026-10-20', method: 'transfer', merchant_provider: null, amount_sen: 100_000, company_id: CO, created_by: 'sales-1' },
       { id: 'p-cash', so_doc_no: SO, paid_at: '2026-10-21', method: 'cash', merchant_provider: null, amount_sen: 50_000, company_id: CO, created_by: 'sales-1' },
     ],
     sales_invoices: [], sales_invoice_payments: [],
-    debtors: [{ company_id: CO, code: 'cust-1', name: 'MS LEE', control_account: '300-0000', is_active: true }],
+    debtors: [{ company_id: CO, code: 'cust-1', name: 'MS LIMA', control_account: '300-0000', is_active: true }],
     petty_cash_floats: [{ id: 'f1', company_id: CO, account_code: '320-0100', active: true }],
     acc_account_roles: [],
     acc_company_settings: [{ company_id: CO, deposit_invoice_enabled: true, deposit_invoice_from: '2026-10-01', project_limit_pct_bp: 7000 }],
@@ -131,7 +131,7 @@ describe('a recorded payment waits for finance', () => {
 
   test('the posters answer waiting_confirmation and write nothing — the dry run too, and an invoice payment too', async () => {
     const sb = world({
-      sales_invoices: [{ id: 'si-1', company_id: CO, invoice_number: '2990-SI-2610-001', debtor_code: 'cust-1', debtor_name: 'MS LEE', migrated_no_stock: false, so_doc_no: SO }],
+      sales_invoices: [{ id: 'si-1', company_id: CO, invoice_number: '2990-SI-2610-001', debtor_code: 'cust-1', debtor_name: 'MS LIMA', migrated_no_stock: false, so_doc_no: SO }],
     });
     await recordBoth(sb);
     expect(await postSoPayment(sb, payment(sb, 'p-tr') as never)).toEqual({ ok: true, status: 'waiting_confirmation' });
@@ -143,7 +143,7 @@ describe('a recorded payment waits for finance', () => {
 
   test('a customer credit applied to an invoice is not money arriving: nothing to confirm, it counts as it stands', async () => {
     const sb = world({
-      sales_invoices: [{ id: 'si-1', company_id: CO, invoice_number: '2990-SI-2610-001', debtor_code: 'cust-1', debtor_name: 'MS LEE', migrated_no_stock: false, so_doc_no: SO, status: 'SENT' }],
+      sales_invoices: [{ id: 'si-1', company_id: CO, invoice_number: '2990-SI-2610-001', debtor_code: 'cust-1', debtor_name: 'MS LIMA', migrated_no_stock: false, so_doc_no: SO, status: 'SENT' }],
       sales_invoice_payments: [{ id: 'sp-c', sales_invoice_id: 'si-1', paid_at: '2026-10-22', method: 'credit', merchant_provider: null, amount_sen: 7_000, company_id: CO }],
     });
     const r = await postSiPayment(sb, (sb.tables.sales_invoice_payments as Row[])[0] as never);
@@ -211,7 +211,7 @@ describe('finance confirms against the bank statement', () => {
 
   test('an invoice payment confirmed posts through the invoice poster', async () => {
     const sb = world({
-      sales_invoices: [{ id: 'si-1', company_id: CO, invoice_number: '2990-SI-2610-001', debtor_code: 'cust-1', debtor_name: 'MS LEE', migrated_no_stock: false, so_doc_no: SO, status: 'SENT' }],
+      sales_invoices: [{ id: 'si-1', company_id: CO, invoice_number: '2990-SI-2610-001', debtor_code: 'cust-1', debtor_name: 'MS LIMA', migrated_no_stock: false, so_doc_no: SO, status: 'SENT' }],
       sales_invoice_payments: [{ id: 'sp-1', sales_invoice_id: 'si-1', paid_at: '2026-10-22', method: 'transfer', merchant_provider: null, amount_sen: 9_000, company_id: CO }],
       acc_official_receipts: [{ id: 41, company_id: CO, or_number: '2990-DraftOR-2610-009', status: 'DRAFT', payment_source: 'SIPAY', payment_id: 'sp-1', amount_sen: 9_000, paid_at: '2026-10-22' }],
     });
@@ -471,7 +471,7 @@ describe('finance confirms what the payment says', () => {
 describe('a renovation payment ahead of its invoice offers the next instalment', () => {
   const RSO = '2990-SO-2611-009';
   const reno = (paySen: number, over: Record<string, Row[]> = {}) => world({
-    mfg_sales_orders: [{ doc_no: RSO, company_id: CO, so_kind: 'RENOVATION', status: 'RENO_CONFIRMED', debtor_code: 'cust-1', debtor_name: 'MS LEE', customer_id: 'cust-1', project_id: 7 }],
+    mfg_sales_orders: [{ doc_no: RSO, company_id: CO, so_kind: 'RENOVATION', status: 'RENO_CONFIRMED', debtor_code: 'cust-1', debtor_name: 'MS LIMA', customer_id: 'cust-1', project_id: 7 }],
     mfg_sales_order_items: [
       { id: 'i1', doc_no: RSO, company_id: CO, item_code: 'RN-WORKS', total_sen: 600_000, cancelled: false },
       { id: 'i2', doc_no: RSO, company_id: CO, item_code: 'RN-TVC', total_sen: 400_000, cancelled: false },
@@ -484,7 +484,7 @@ describe('a renovation payment ahead of its invoice offers the next instalment',
       { id: 'inst-3', so_doc_no: RSO, seq: 3, label: 'Handover', pct_bp: 3000 },
     ],
     reno_instalment_bills: [{ id: 'b-1', company_id: CO, so_doc_no: RSO, instalment_id: 'inst-1', seq: 1, kind: 'INVOICE', amount_sen: 300_000, sales_invoice_id: 'si-r1', credit_note_id: null }],
-    sales_invoices: [{ id: 'si-r1', company_id: CO, invoice_number: '2990-SI-2611-001', so_doc_no: RSO, status: 'SENT', total_sen: 300_000, debtor_code: 'cust-1', debtor_name: 'MS LEE' }],
+    sales_invoices: [{ id: 'si-r1', company_id: CO, invoice_number: '2990-SI-2611-001', so_doc_no: RSO, status: 'SENT', total_sen: 300_000, debtor_code: 'cust-1', debtor_name: 'MS LIMA' }],
     reno_contract_credits: [], acc_credit_notes: [],
     ...over,
   });
@@ -518,7 +518,7 @@ describe('a renovation payment ahead of its invoice offers the next instalment',
     const sb = reno(400_000, {
       reno_so_contracts: [{ so_doc_no: RSO, company_id: CO, advance_account_code: '480-S012', billed_before_golive_sen: 300_000 }],
       reno_instalment_bills: [],
-      sales_invoices: [{ id: 'si-ob', company_id: CO, invoice_number: 'IV-OB-1', opening_balance: true, status: 'SENT', total_sen: 300_000, debtor_code: 'cust-1', debtor_name: 'MS LEE' }],
+      sales_invoices: [{ id: 'si-ob', company_id: CO, invoice_number: 'IV-OB-1', opening_balance: true, status: 'SENT', total_sen: 300_000, debtor_code: 'cust-1', debtor_name: 'MS LIMA' }],
     });
     const r = await recordAndConfirm(sb);
     expect(r.body.billNext).toEqual({ soDocNo: RSO, instalmentId: 'inst-2', seq: 2, label: 'Carpentry', amountSen: 400_000, receivedSen: 400_000, billedSen: 300_000 });
@@ -544,7 +544,7 @@ describe('a renovation payment ahead of its invoice offers the next instalment',
         { id: 'inst-4', so_doc_no: RSO, seq: 4, label: 'Handover', pct_bp: 500 },
       ],
       reno_instalment_bills: [{ id: 'b-1', company_id: CO, so_doc_no: RSO, instalment_id: 'inst-1', seq: 1, kind: 'INVOICE', amount_sen: 1_500_000, sales_invoice_id: 'si-r1', credit_note_id: null }],
-      sales_invoices: [{ id: 'si-r1', company_id: CO, invoice_number: '2990-SI-2611-001', so_doc_no: RSO, status: 'CANCELLED', total_sen: 1_500_000, debtor_code: 'cust-1', debtor_name: 'MS LEE' }],
+      sales_invoices: [{ id: 'si-r1', company_id: CO, invoice_number: '2990-SI-2611-001', so_doc_no: RSO, status: 'CANCELLED', total_sen: 1_500_000, debtor_code: 'cust-1', debtor_name: 'MS LIMA' }],
     });
     const r = await recordAndConfirm(sb);
     expect(r.body.billNext).toEqual({ soDocNo: RSO, instalmentId: 'inst-1', seq: 1, label: 'Deposit', amountSen: 1_500_000, receivedSen: 2_000_000, billedSen: 0 });
@@ -598,7 +598,7 @@ describe('the draft entry of money waiting for the bank', () => {
 
   test('a bank line of the money confirms its receipt on that bank and is matched to the entry it posts', async () => {
     const sb = world({
-      acc_bank_statement_lines: [{ id: 501, company_id: CO, statement_id: 9, booked_on: '2026-10-21', description: 'MS LEE Fund Transfer', reference: null, amount_sen: 100_000, state: 'OPEN', kind: 'OTHER' }],
+      acc_bank_statement_lines: [{ id: 501, company_id: CO, statement_id: 9, booked_on: '2026-10-21', description: 'MS LIMA Fern Teal', reference: null, amount_sen: 100_000, state: 'OPEN', kind: 'OTHER' }],
       acc_bank_statement_matches: [],
     });
     await recordBoth(sb);

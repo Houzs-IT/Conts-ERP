@@ -55,8 +55,8 @@ function harness(over: { soDate?: string; billedBefore?: number; items?: Row[]; 
     companies: [{ id: CO, code: '2990', name: '2990' }],
     acc_account_roles: [],
     acc_company_settings: [{ company_id: CO, ledger_start_date: '2026-11-01', fiscal_year_end_month: 8 }],
-    debtors: [{ company_id: CO, code: '301-M002', name: 'MS LEE (SKYLINE D-25-13)', control_account: '301-0000', is_active: true }],
-    mfg_sales_orders: [{ doc_no: SO, company_id: CO, so_kind: 'RENOVATION', status: 'RENO_CONFIRMED', so_date: over.soDate ?? '2026-11-03', debtor_code: '301-M002', debtor_name: 'MS LEE' }],
+    debtors: [{ company_id: CO, code: '301-M002', name: 'MS LIMA (SKYLINE D-25-13)', control_account: '301-0000', is_active: true }],
+    mfg_sales_orders: [{ doc_no: SO, company_id: CO, so_kind: 'RENOVATION', status: 'RENO_CONFIRMED', so_date: over.soDate ?? '2026-11-03', debtor_code: '301-M002', debtor_name: 'MS LIMA' }],
     mfg_sales_order_items: (over.items ?? [
       item('s1', 200_000, 'RN-SVC', 1), item('e1', 400_000, 'RN-ELEC', 2), item('c1', 500_000, 'RN-CEIL', 3),
       item('t1', 600_000, 'RN-TV', 4), item('f1', 8_300_000, 'RN-SOFA', 5),
@@ -91,7 +91,7 @@ let invN = 0;
 async function invoice(sb: Sb, totalSen: number, date = '2026-11-05') {
   invN += 1;
   const no = `2990SI-2611-${String(invN).padStart(3, '0')}`;
-  sb.tables.sales_invoices.push({ id: `si-${invN}`, invoice_number: no, invoice_date: date, debtor_code: '301-M002', debtor_name: 'MS LEE', total_sen: totalSen, company_id: CO, so_doc_no: SO, status: 'SENT' });
+  sb.tables.sales_invoices.push({ id: `si-${invN}`, invoice_number: no, invoice_date: date, debtor_code: '301-M002', debtor_name: 'MS LIMA', total_sen: totalSen, company_id: CO, so_doc_no: SO, status: 'SENT' });
   sb.tables.sales_invoice_items.push({ id: `sii-${invN}`, sales_invoice_id: `si-${invN}`, item_code: 'RENO-PROGRESS', item_group: 'RENOVATION', line_total_sen: totalSen });
   return { no, r: await postSiRevenue(sb, no) };
 }
@@ -256,7 +256,7 @@ describe('renovation invoices by the waterfall', () => {
 
 /** A credit note row as creditContract / billInstalment leave it: DRAFT, one placeholder line. */
 function draftNote(sb: Sb, id: string, number: string, amount: number, date = '2026-11-20') {
-  sb.tables.acc_credit_notes.push({ id, company_id: CO, note_number: number, kind: 'CN', party_type: 'CUSTOMER', party_code: '301-M002', party_name: 'MS LEE', so_doc_no: SO, note_date: date, total_sen: amount, reason: 'Special discount', status: 'DRAFT' });
+  sb.tables.acc_credit_notes.push({ id, company_id: CO, note_number: number, kind: 'CN', party_type: 'CUSTOMER', party_code: '301-M002', party_name: 'MS LIMA', so_doc_no: SO, note_date: date, total_sen: amount, reason: 'Special discount', status: 'DRAFT' });
   sb.tables.acc_credit_note_lines.push({ id: `${id}-l1`, company_id: CO, note_id: id, line_no: 1, description: 'Special discount', account_code: '480-S012', amount_sen: amount });
   return sb.tables.acc_credit_notes.find((n) => n.id === id)!;
 }
@@ -486,7 +486,7 @@ function scriptDb(answers: Array<[RegExp, (params: readonly unknown[]) => unknow
   return { db, seen };
 }
 const head = {
-  doc_no: SO, status: 'RENO_IN_PROGRESS', so_kind: 'RENOVATION', so_date: '2026-11-03', debtor_name: 'MS LEE', debtor_code: '301-M002', project_id: 7,
+  doc_no: SO, status: 'RENO_IN_PROGRESS', so_kind: 'RENOVATION', so_date: '2026-11-03', debtor_name: 'MS LIMA', debtor_code: '301-M002', project_id: 7,
   local_total_sen: 10_000_000, paid_sen: 0, balance_sen: 0, version: 1, revision: 0, company_id: CO, branding: null, contract_version: 1,
   original_contract_sen: 10_000_000, doc_discount_sen: 0, promo_lines: [], brand_id: null,
 };
@@ -712,8 +712,8 @@ describe('review fixes', () => {
   test('two first invoices racing on an old contract seed its go-live amount once', async () => {
     const sb = harness({ soDate: '2026-10-10', billedBefore: 1_000_000 });
     sb.tables.sales_invoices.push(
-      { id: 'si-a', invoice_number: '2990SI-2611-801', invoice_date: '2026-11-12', debtor_code: '301-M002', debtor_name: 'MS LEE', total_sen: 100_000, company_id: CO, so_doc_no: SO, status: 'SENT' },
-      { id: 'si-b', invoice_number: '2990SI-2611-802', invoice_date: '2026-11-12', debtor_code: '301-M002', debtor_name: 'MS LEE', total_sen: 100_000, company_id: CO, so_doc_no: SO, status: 'SENT' },
+      { id: 'si-a', invoice_number: '2990SI-2611-801', invoice_date: '2026-11-12', debtor_code: '301-M002', debtor_name: 'MS LIMA', total_sen: 100_000, company_id: CO, so_doc_no: SO, status: 'SENT' },
+      { id: 'si-b', invoice_number: '2990SI-2611-802', invoice_date: '2026-11-12', debtor_code: '301-M002', debtor_name: 'MS LIMA', total_sen: 100_000, company_id: CO, so_doc_no: SO, status: 'SENT' },
     );
     await Promise.all([postSiRevenue(sb, '2990SI-2611-801'), postSiRevenue(sb, '2990SI-2611-802')]);
     const opening = sb.tables.reno_revenue_allocations.filter((a) => a.source_type === 'OPENING');

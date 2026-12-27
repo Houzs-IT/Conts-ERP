@@ -2601,7 +2601,7 @@ app.get("/finance/lines/:lineId", requirePageAccess("projects.list"), (c) => pro
 // ── Create ────────────────────────────────────────────────────
 
 // Event (project) creation is restricted to BD staff, the Owner account, and
-// Lim (weisiang329@gmail.com) — NOT other Super Admins nor anyone else (owner
+// Lim — NOT other Super Admins nor anyone else (owner
 // 2026-07-24). This is the authority; the FE hides the New Project button for
 // everyone else. Mirrors frontend auth/salesAccess.canCreateEvent.
 function canCreateEvent(

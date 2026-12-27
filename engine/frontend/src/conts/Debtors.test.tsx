@@ -11,7 +11,7 @@ vi.mock("./debtorQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./debtorQueries")>()),
   useDebtors: () => ({ isLoading: false, isError: false, data: { controls: [
     { code: "301-0000", name: "RENOVATION CUSTOMER", debtors: [
-      { id: "d1", code: "301-M001", name: "MS LEE", control_account: "301-0000", customer_id: null, phone: "012", email: null, address: null, notes: null, is_active: true,
+      { id: "d1", code: "301-M001", name: "MS LIMA", control_account: "301-0000", customer_id: null, phone: "012", email: null, address: null, notes: null, is_active: true,
         tin: null, id_type: null, id_number: null, sst_no: null, city: null, postcode: null, state: null, country: null },
     ] },
     { code: "302-0000", name: "INHOUSE RENOVATION CUSTOMER", debtors: [] },
@@ -34,7 +34,7 @@ import { Debtors } from "./Debtors";
 describe("Debtors", () => {
   it("lists each debtor with its control", () => {
     render(<MemoryRouter><Debtors /></MemoryRouter>);
-    expect(screen.getByText("301-0000 RENOVATION CUSTOMER · 301-M001 MS LEE")).toBeTruthy();
+    expect(screen.getByText("301-0000 RENOVATION CUSTOMER · 301-M001 MS LIMA")).toBeTruthy();
   });
 
   it("a new debtor goes in with its control and a blank code", async () => {
@@ -42,11 +42,11 @@ describe("Debtors", () => {
     saveAsync.mockResolvedValue({ debtor: {} });
     render(<MemoryRouter><Debtors /></MemoryRouter>);
     fireEvent.click(screen.getByRole("button", { name: /New debtor/ }));
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "MS CHEW" } });
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "MS COMET" } });
     fireEvent.change(screen.getByLabelText("Control"), { target: { value: "302-0000" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(saveAsync).toHaveBeenCalledTimes(1));
-    expect(saveAsync.mock.calls[0][0]).toMatchObject({ id: null, body: { name: "MS CHEW", controlAccount: "302-0000", code: "" } });
+    expect(saveAsync.mock.calls[0][0]).toMatchObject({ id: null, body: { name: "MS COMET", controlAccount: "302-0000", code: "" } });
   });
 
   it("a move asks first, and a refusal (still owing) is shown in the server's words", async () => {
@@ -55,7 +55,7 @@ describe("Debtors", () => {
     const refused = Object.assign(new Error("refused"), { status: 409, body: JSON.stringify({ error: "debtor_has_balance", message: "301-M001 still has a balance on 301-0000." }) });
     saveAsync.mockRejectedValueOnce(refused);
     render(<MemoryRouter><Debtors /></MemoryRouter>);
-    fireEvent.click(screen.getByText(/301-M001 MS LEE/));
+    fireEvent.click(screen.getByText(/301-M001 MS LIMA/));
     fireEvent.change(screen.getByLabelText("Control"), { target: { value: "302-0000" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "301-M001 still has a balance on 301-0000.");
@@ -68,7 +68,7 @@ describe("Debtors", () => {
     saveAsync.mockReset();
     confirmFn.mockResolvedValueOnce(false);
     render(<MemoryRouter><Debtors /></MemoryRouter>);
-    fireEvent.click(screen.getByText(/301-M001 MS LEE/));
+    fireEvent.click(screen.getByText(/301-M001 MS LIMA/));
     fireEvent.change(screen.getByLabelText("Control"), { target: { value: "302-0000" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(confirmFn).toHaveBeenCalled());
@@ -79,7 +79,7 @@ describe("Debtors", () => {
     saveAsync.mockReset();
     saveAsync.mockResolvedValue({ debtor: {} });
     render(<MemoryRouter><Debtors /></MemoryRouter>);
-    fireEvent.click(screen.getByText(/301-M001 MS LEE/));
+    fireEvent.click(screen.getByText(/301-M001 MS LIMA/));
     fireEvent.change(screen.getByLabelText("Tax ID (TIN)"), { target: { value: "IG12345678901" } });
     fireEvent.change(screen.getByLabelText("ID type"), { target: { value: "NRIC" } });
     fireEvent.change(screen.getByLabelText("ID number"), { target: { value: "900101-14-5678" } });
@@ -95,8 +95,8 @@ describe("Debtors: only changed tax fields are sent", () => {
     saveAsync.mockReset();
     saveAsync.mockResolvedValue({ debtor: {} });
     render(<MemoryRouter><Debtors /></MemoryRouter>);
-    fireEvent.click(screen.getByText(/301-M001 MS LEE/));
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "MS LEE AH" } });
+    fireEvent.click(screen.getByText(/301-M001 MS LIMA/));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "MS LIMA AMBER" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(saveAsync).toHaveBeenCalledTimes(1));
     const body = saveAsync.mock.calls[0][0].body as Record<string, unknown>;
@@ -109,7 +109,7 @@ describe("Debtors: address for the e-invoice", () => {
     saveAsync.mockReset();
     saveAsync.mockResolvedValue({ debtor: {} });
     render(<MemoryRouter><Debtors /></MemoryRouter>);
-    fireEvent.click(screen.getByText(/301-M001 MS LEE/));
+    fireEvent.click(screen.getByText(/301-M001 MS LIMA/));
     fireEvent.change(screen.getByLabelText("City"), { target: { value: "Kuala Lumpur" } });
     fireEvent.change(screen.getByLabelText("Postcode"), { target: { value: "50450" } });
     fireEvent.change(screen.getByLabelText("State"), { target: { value: "Kuala Lumpur" } });

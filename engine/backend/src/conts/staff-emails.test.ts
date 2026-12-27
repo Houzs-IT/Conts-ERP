@@ -34,10 +34,10 @@ describe('staff emails', () => {
       { userId: 'u-fong', name: 'Fong', department: 'Renovation', email: null, source: null },
       { userId: 'u-yj', name: 'Lim Yen Jun', department: 'Cleaning', email: 'yj@theconts.com', source: 'login' },
     ]);
-    expect((await put(a, 'u-yj', ' yenjun@gmail.com ')).status).toBe(200);
-    expect(sb.tables.staff_emails).toEqual([expect.objectContaining({ company_id: CO, user_id: 'u-yj', email: 'yenjun@gmail.com', updated_by: 'Anson' })]);
-    expect((await staffEmailsOf(sb, CO)).get('u-yj')).toEqual({ email: 'yenjun@gmail.com', source: 'finance' });
-    expect((await list())[1]).toMatchObject({ email: 'yenjun@gmail.com', source: 'finance' });
+    expect((await put(a, 'u-yj', ' sample.staff1@gmail.com ')).status).toBe(200);
+    expect(sb.tables.staff_emails).toEqual([expect.objectContaining({ company_id: CO, user_id: 'u-yj', email: 'sample.staff1@gmail.com', updated_by: 'Anson' })]);
+    expect((await staffEmailsOf(sb, CO)).get('u-yj')).toEqual({ email: 'sample.staff1@gmail.com', source: 'finance' });
+    expect((await list())[1]).toMatchObject({ email: 'sample.staff1@gmail.com', source: 'finance' });
     expect((await put(a, 'u-yj', '')).status).toBe(200);
     expect(sb.tables.staff_emails).toEqual([]);
     expect((await list())[1]).toMatchObject({ email: 'yj@theconts.com', source: 'login' });
@@ -46,7 +46,7 @@ describe('staff emails', () => {
   test('not an email is refused; without Ledger full nothing is read or saved', async () => {
     const sb = world();
     expect((await put(appFor(sb), 'u-fong', 'fong at gmail')).status).toBe(422);
-    expect((await put(appFor(sb, []), 'u-fong', 'fong@gmail.com')).status).toBe(403);
+    expect((await put(appFor(sb, []), 'u-fong', 'sample.staff2@gmail.com')).status).toBe(403);
     expect((await appFor(sb, []).request('/staff-emails')).status).toBe(403);
     expect(sb.tables.staff_emails).toEqual([]);
   });

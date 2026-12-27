@@ -109,7 +109,7 @@
 - `convertQuotationToSo` calls `ensureDebtorSql(..., perProject: true)` and `openAdvanceAccountSql`, and stores the code on `reno_so_contracts.advance_account_code`. A missing control map or parent account refuses the conversion with a message naming what finance must set (no guessing).
 
 - [ ] **Step 1: Write the failing tests**
-  - parties: `test('a per-project debtor is never reused')` — MS LEE already has 301-M001 → `perProject: true` returns 301-M002 named "MS LEE (SKYLINE D-25-13)".
+  - parties: `test('a per-project debtor is never reused')` — MS LIMA already has 301-M001 → `perProject: true` returns 301-M002 named "MS LIMA (SKYLINE D-25-13)".
   - advance: `test('the advance sub-account opens under the brand parent')` — kind INHOUSE_RENOVATION, project "SKYLINE D-25-13", existing 481-S011 → `'481-S012'`, inserted with parent 481-0000.
   - advance: `test('no parent account refuses by name')`.
 - [ ] **Step 2–4:** FAIL, implement, PASS.

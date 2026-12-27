@@ -18,15 +18,15 @@ describe("projectRows", () => {
   });
 
   it("searches name, customer and code, any case", () => {
-    const list = [p(1, { name: "ASTER HILL A-08-11 MS AMANDA", customer_name: "MS AMANDA", code: "RN-2607-003" }), p(2, { name: "BARON C-20-08" })];
-    expect(projectRows(list, "amanda").open.map((x) => x.id)).toEqual([1]);
+    const list = [p(1, { name: "ASTER HILL A-08-11 MS ATLAS", customer_name: "MS ATLAS", code: "RN-2607-003" }), p(2, { name: "BARON C-20-08" })];
+    expect(projectRows(list, "atlas").open.map((x) => x.id)).toEqual([1]);
     expect(projectRows(list, "2607").open.map((x) => x.id)).toEqual([1]);
     expect(projectRows(list, "a-08-11").open.map((x) => x.id)).toEqual([1]);
     expect(projectRows(list, "baron").open.map((x) => x.id)).toEqual([2]);
   });
 
   it("drops a leading SO - from the name", () => {
-    expect(cleanProjectName("SO - THE HIPSTER C10-05 MS IRIS")).toBe("THE HIPSTER C10-05 MS IRIS");
+    expect(cleanProjectName("SO - THE HIPSTER C10-05 MS INDIA")).toBe("THE HIPSTER C10-05 MS INDIA");
     expect(cleanProjectName("so- 18, USJ")).toBe("18, USJ");
     expect(cleanProjectName("ASTER HILL")).toBe("ASTER HILL");
   });

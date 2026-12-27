@@ -129,7 +129,7 @@ describe('parseChartXlsx — the AutoCount report shape', () => {
       at({ 0: 'Acc. No.', 3: 'Description', 9: 'Currency' }),
       ['CURRENT ASSETS'],
       at({ 0: '301-0000', 3: 'RENOVATION CUSTOMER', 9: 'MYR', 16: 'SDC' }),
-      at({ 0: '    301-M001', 3: 'MS YAP (MAPLE A10-02)', 9: 'MYR', 16: 'SDR' }),
+      at({ 0: '    301-M001', 3: 'MS YANKEE (MAPLE A10-02)', 9: 'MYR', 16: 'SDR' }),
       at({ 0: '310-0000', 3: 'CASH AT BANK', 9: 'MYR' }),
       at({ 0: '    310-0010', 3: 'HONG LEONG BANK', 9: 'MYR', 16: 'SBK' }),
       ['CURRENT LIABILITIES'],
@@ -155,7 +155,7 @@ describe('parseChartXlsx — the AutoCount report shape', () => {
     expect(p.rows.map((r) => r.code)).not.toContain('301-M001');
     expect(p.rows.map((r) => r.code)).not.toContain('400-A001');
     expect(p.parties).toEqual([
-      { code: '301-M001', name: 'MS YAP (MAPLE A10-02)', controlCode: '301-0000', kind: 'DEBTOR' },
+      { code: '301-M001', name: 'MS YANKEE (MAPLE A10-02)', controlCode: '301-0000', kind: 'DEBTOR' },
       { code: '400-A001', name: 'AR RAYYAN SHAH RESOURCES', controlCode: '400-0000', kind: 'CREDITOR' },
     ]);
   });
@@ -171,7 +171,7 @@ describe('parseChartXlsx — the AutoCount report shape', () => {
       at({ 0: 'Acc. No.', 3: 'Description', 9: 'Currency' }),
       ['CURRENT ASSETS'],
       at({ 0: '301-0000', 3: 'RENOVATION CUSTOMER', 16: 'SDC' }),
-      at({ 0: '    301-M1000', 3: 'MR TAN', 16: 'SDR' }),
+      at({ 0: '    301-M1000', 3: 'MR TANGO', 16: 'SDR' }),
     ];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Sheet');
@@ -183,7 +183,7 @@ describe('parseChartXlsx — the AutoCount report shape', () => {
     const aoa = [
       ['CURRENT ASSETS'],
       at({ 0: '301-0000', 3: 'RENOVATION CUSTOMER', 16: 'SDC' }),
-      at({ 0: '    301-M001', 3: 'MS YAP', 16: 'SDR' }),
+      at({ 0: '    301-M001', 3: 'MS YANKEE', 16: 'SDR' }),
     ];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Sheet');
@@ -536,7 +536,7 @@ describe('the upload preview', () => {
       cells({ 0: 'Acc. No.', 3: 'Description', 9: 'Currency' }),
       ['CURRENT ASSETS'],
       cells({ 0: '301-0000', 3: 'RENOVATION CUSTOMER', 16: 'SDC' }),
-      cells({ 0: '    301-M001', 3: 'MS YAP', 16: 'SDR' }),
+      cells({ 0: '    301-M001', 3: 'MS YANKEE', 16: 'SDR' }),
       ['CURRENT LIABILITIES'],
       cells({ 0: '400-0000', 3: 'TRADE CREDITORS', 16: 'SCC' }),
       cells({ 0: '    400-H006', 3: 'HOOKKA MANUFACTURING SDN BHD', 16: 'SCR' }),

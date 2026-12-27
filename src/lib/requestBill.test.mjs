@@ -24,7 +24,7 @@ test('what was typed or picked stays; a request against a PO or a supplier takes
 test('no supplier on the list: the printed issuer goes to Pay to, unless one is typed', () => {
   const read = { ...READ, supplier: null };
   assert.equal(requestBillFill(read, EMPTY).payeeName, 'ACE HARDWARE SDN BHD');
-  assert.equal(requestBillFill(read, { ...EMPTY, payeeName: 'Mr Tan' }).payeeName, undefined);
+  assert.equal(requestBillFill(read, { ...EMPTY, payeeName: 'Mr Tango' }).payeeName, undefined);
 });
 
 test('a past due date, a zero total or an unreadable bill fill nothing', () => {

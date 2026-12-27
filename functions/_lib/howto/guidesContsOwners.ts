@@ -36,7 +36,7 @@ export const GUIDES: HowToGuide[] = [
           // functions/api/owners/index.ts:157 — name required
           { label: 'Owner name', required: true, value: "The owner's name as on their IC or passport.", example: "'Lim Chee Keong'" },
           // functions/api/owners/index.ts:158,161 — valid email, not used by another owner
-          { label: 'Email', required: false, value: 'Must look like an email and not be used by another owner. Used for the owner portal.', example: "'chee.keong@gmail.com'" },
+          { label: 'Email', required: false, value: 'Must look like an email and not be used by another owner. Used for the owner portal.', example: "'owner@example.com'" },
           { label: 'Phone', required: false, value: 'A valid phone number.', example: "'+60 12-888 1234'" },
           { label: 'IC / passport number', required: false, value: 'Malaysian IC or a passport number.', example: "'900101-14-1234'" },
           { label: 'Bank', required: false, value: 'Choose the bank. Needed before the owner can be paid.', example: "'Maybank'" },
@@ -52,7 +52,7 @@ export const GUIDES: HowToGuide[] = [
     warnings: ['Payouts go to the bank account on this record: a wrong digit sends money to the wrong account.'],
     undo: 'Open the owner and click "Edit" to correct the details ("Edit owner details").',
     commonMistakes: [{ mistake: 'Adding the same owner twice with a different email.', fix: 'Search the owner list first ("Search owners"); an email already in use is refused.' }],
-    workedExample: "Owner 'Lim Chee Keong' with Maybank account 5140 1234 5678: Owners > Add owner > Owner name 'Lim Chee Keong' > Email 'chee.keong@gmail.com' > Bank 'Maybank' > Account number '5140 1234 5678' > Add owner.",
+    workedExample: "Owner 'Lim Chee Keong' with Maybank account 5140 1234 5678: Owners > Add owner > Owner name 'Lim Chee Keong' > Email 'owner@example.com' > Bank 'Maybank' > Account number '5140 1234 5678' > Add owner.",
     related: ['add-unit', 'owner-statement-generate'],
     nextStep: 'Add their unit and its contract (add-unit).',
     contact: 'Operations manager / finance.',

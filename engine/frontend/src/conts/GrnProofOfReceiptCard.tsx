@@ -7,7 +7,7 @@ import {
   docFilesKey, filesBaseUrl, formatWhen, listDocFiles, refusal, uploadDocFile,
 } from "../components/doc-attachments/docAttachmentsApi";
 
-/* The receiving side's twin of the DO's Proof of delivery card (CONTS-0008, Lim Wei Siang 31 Oct 2026: DO and GR
+/* The receiving side's twin of the DO's Proof of delivery card (CONTS-0008, owner, 31 Oct 2026: DO and GR
    both carry a POD). Photos taken when the goods arrive (their condition, the supplier's signed delivery order) are
    the GR's attachments with source 'pod'; they also list in Photos & documents, labelled Proof of receipt. */
 

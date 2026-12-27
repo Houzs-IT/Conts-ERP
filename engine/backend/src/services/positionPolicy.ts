@@ -1,7 +1,7 @@
 // ----------------------------------------------------------------------------
 // positionPolicy — THE single authoritative position-access policy, in code.
 //
-// WHY THIS EXISTS. Owner-directed architecture change (Lim Wei Siang, 2026-07-18):
+// WHY THIS EXISTS. Owner-directed architecture change (owner, 2026-07-18):
 // stop deriving a position's page access from the `position_page_access` matrix
 // TABLE and define it by ONE code policy he directs line by line ("这个有那个没有").
 // The end state is a SINGLE rule — not the old matrix AND a separate sales

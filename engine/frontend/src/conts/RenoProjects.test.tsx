@@ -6,7 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 // a new as-at date asks again; money sits right-aligned in RM.
 const asked: string[] = [];
 const ROW = {
-  soDocNo: "SO-1", projectId: 7, projectName: "SKYLINE D-25-13", customerCode: "301-M002", customerName: "MS LEE", salesperson: "ALEX",
+  soDocNo: "SO-1", projectId: 7, projectName: "SKYLINE D-25-13", customerCode: "301-M002", customerName: "MS LIMA", salesperson: "ALEX",
   brand: "The Conts", kind: "RENOVATION", status: "RENO_IN_PROGRESS", stage: "CARPENTRY", handoverDate: "2026-11-25", delayed: true,
   contractSen: 10_000_000, voSen: 1_000_000, revisedContractSen: 11_000_000, receivedSen: 2_000_000, outstandingSen: 9_000_000, collectedBp: 1818,
   nextInstalment: { seq: 3, label: "Handover", amountSen: 6_000_000, trigger: "manual" },

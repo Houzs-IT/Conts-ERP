@@ -127,7 +127,7 @@ const sectionsA = () => N([
 // Expected: 5323 + 360 + 540 + 300 + 1065 + 3231 - 550 + 0 + 100 = 10369, document discount 69 -> 10300.
 const qa = await tx((d) => M.createQuotation(d, actor, {
   projectId: proj.id, brandId: brand.id, sections: sectionsA(),
-  header: { customerName: 'MR FOO', customerPhone: '+60123456789', attention: 'MR FOO', building: 'AVA', unitNo: 'B31-09', siteAddress: 'B31-09 AVA\nJalan Ampang', state: 'Selangor', city: 'Ampang', postcode: '68000', preparedBy: 'MK', docDiscountSen: RM(69), docDiscountLabel: 'SHOWROOM DISCOUNT' },
+  header: { customerName: 'MR FJORD', customerPhone: '+60123456789', attention: 'MR FJORD', building: 'AVA', unitNo: 'B31-09', siteAddress: 'B31-09 AVA\nJalan Ampang', state: 'Selangor', city: 'Ampang', postcode: '68000', preparedBy: 'MK', docDiscountSen: RM(69), docDiscountLabel: 'SHOWROOM DISCOUNT' },
 }));
 check('quotation numbered QT-YYMM-NNN', /^QT-\d{4}-\d{3}$/.test(qa.quoteNo), qa.quoteNo);
 let q = await M.getQuotation(db, qa.id, 1);
@@ -289,7 +289,7 @@ await refusal('schedule frozen once paid', 'schedule_has_payments', () => tx((d)
 await db.q(`update scm.purchase_order_items set received_qty = qty where purchase_order_id = $1`, [poA.id]);
 sch = await M.readPoSchedule(db, poA.id, 1);
 check('completion payable once fully received', sch.instalments[1].payable && sch.instalments[0].outstandingSen === 0);
-await db.q(`insert into public.project_handovers (project_id, customer_signer_name, customer_signature_r2_key) values ($1, 'MR FOO', 'renovation/check/sig.png')`, [proj.id]);
+await db.q(`insert into public.project_handovers (project_id, customer_signer_name, customer_signature_r2_key) values ($1, 'MR FJORD', 'renovation/check/sig.png')`, [proj.id]);
 sch = await M.readPoSchedule(db, poA.id, 1);
 check('handover signed on the project makes retention payable', sch.handover === 'handed_over' && sch.instalments[2].payable, sch.handover);
 await tx((d) => M.releasePoInstalment(d, actor, sch.instalments[2].id, 'Handover signed, snag list closed'));
@@ -330,7 +330,7 @@ await refusal('omitting a line twice refused', 'omit_twice', () => tx((d) => M.s
   { kind: 'ITEM', voChange: 'OMIT', omitTargetLineId: wardrobe.id }, { kind: 'ITEM', voChange: 'OMIT', omitTargetLineId: wardrobe.id }] }], 'vo').value })));
 vov = await M.readVo(db, vo.id, 1);
 const sentVo = await tx((d) => M.setVoStatus(d, actor, vo.id, 'SENT', vov.version));
-const applied = await tx((d) => M.applyVo(d, actor, vo.id, { version: sentVo.version, signedName: 'MR FOO' }));
+const applied = await tx((d) => M.applyVo(d, actor, vo.id, { version: sentVo.version, signedName: 'MR FJORD' }));
 check('VO applied: revised contract = 10,300 - 5,113', applied.revisedContractSen === RM(10300 - 5113), `${applied.revisedContractSen}`);
 check('omitted lines that were on POs are flagged (2)', applied.flags === 2, `${applied.flags}`);
 const flags = await M.listPoFlags(db, conv.docNo);

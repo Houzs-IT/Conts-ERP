@@ -96,7 +96,7 @@ for (const [code, name, type, parent, special] of [
 }
 const debtor = (code, name, control) => db.q(`insert into scm.debtors (company_id, code, name, control_account) values ($1, $2, $3, $4)`, [CO, code, name, control]);
 await debtor('302-L900', 'MR LIM (VISTA C-3-3)', '302-0000');
-await debtor('302-M900', 'MS. / MR. LEE (VISTA B-2-2)', '302-0000');
+await debtor('302-M900', 'MS. / MR. LIMA (VISTA B-2-2)', '302-0000');
 await debtor('302-M901', 'MS. / MR. ONG (VISTA B-2-20)', '302-0000');
 
 const { id: supplierId } = await one(`insert into scm.suppliers (code, name) values ('TS-CARP', 'TEST Carpentry') returning id`);
@@ -150,7 +150,7 @@ const journal = async (jeNo, date, type, doc, lines) => {
 /* A: never in AutoCount; copied from MR LIM's order, so it carries his account and its payment is booked there, matched on the bank statement. */
 const A = 'TC-SO-2611-901';
 const itemsA = await order(A, '2026-11-27', projectA, {
-  customer: 'MS TAN', unit: 'A-10-5', code: '302-L900', rooms: ['KITCHEN', 'Balcony', 'Living hall'],
+  customer: 'MS TANGO', unit: 'A-10-5', code: '302-L900', rooms: ['KITCHEN', 'Balcony', 'Living hall'],
   lines: [
     { item: 'RN-LIGHT', name: 'Light fitting', room: 'Living hall', qty: 4, price: RM(250), cost: RM(100) },
     { item: 'RN-WARDROBE', name: 'Wardrobe', remark: 'Swing door, oak', room: 'Kitchen', qty: 1, price: RM(15000), cost: RM(3000), uom: 'SET' },
@@ -169,9 +169,9 @@ await db.q(`insert into scm.purchase_order_items (purchase_order_id, material_ki
 
 /* B: AutoCount booked 20,000 of it (2,000 collected and invoiced, 18,000 still owed); the order is 21,000. */
 const B = 'TC-SO-2611-902';
-await order(B, '2026-11-30', projectB, { customer: 'MR LEE', unit: 'B-2-2', rooms: ['Hall'], lines: [{ item: 'RN-WARDROBE', name: 'Wardrobe', room: 'Hall', qty: 1, price: RM(21000), cost: RM(1500) }] });
+await order(B, '2026-11-30', projectB, { customer: 'MR LIMA', unit: 'B-2-2', rooms: ['Hall'], lines: [{ item: 'RN-WARDROBE', name: 'Wardrobe', room: 'Hall', qty: 1, price: RM(21000), cost: RM(1500) }] });
 await db.q(`insert into scm.so_autocount_received (so_doc_no, company_id, received_sen) values ($1, $2, $3)`, [B, CO, RM(2000)]);
-await db.q(`insert into scm.sales_invoices (invoice_number, debtor_name, debtor_code, total_sen, status, opening_balance, company_id, created_by) values ('I-2607-900', 'MR LEE', '302-M900', $1, 'SENT', true, $2, $3)`, [RM(18000), CO, STAFF]);
+await db.q(`insert into scm.sales_invoices (invoice_number, debtor_name, debtor_code, total_sen, status, opening_balance, company_id, created_by) values ('I-2607-900', 'MR LIMA', '302-M900', $1, 'SENT', true, $2, $3)`, [RM(18000), CO, STAFF]);
 await journal('JE-2608-9002', '2026-08-31', 'OPENING', 'OPENING', [{ a: '302-0000', d: RM(10000), c: 0 }, { a: '481-V900', d: 0, c: RM(10000) }]);
 await journal('JE-2610-9003', '2026-10-31', 'ACJ', 'ACJ-2610', [{ a: '302-0000', d: RM(8000), c: 0 }, { a: '481-V900', d: 0, c: RM(8000) }]);
 
@@ -197,7 +197,7 @@ same('A: the account on it is the other customer’s', pa.account, { code: '302-
 same('A: its payments: one moves with its bank match, one waits', pa.payments.map((p) => [p.step, p.partyCode, p.bankMatched, p.monthClosed]), [['move', '302-L900', true, false], ['waiting', null, false, false]]);
 same('A: nothing suggested', pa.suggestions, { customers: [], advances: [] });
 const bare = await preview(plain(B));
-same('B: the accounts naming the unit are suggested, not B-2-20’s nor another building’s B-2-2', bare.suggestions, { customers: [{ code: '302-M900', name: 'MS. / MR. LEE (VISTA B-2-2)' }], advances: [{ code: '481-V900', name: 'VISTA B-2-2' }] });
+same('B: the accounts naming the unit are suggested, not B-2-20’s nor another building’s B-2-2', bare.suggestions, { customers: [{ code: '302-M900', name: 'MS. / MR. LIMA (VISTA B-2-2)' }], advances: [{ code: '481-V900', name: 'VISTA B-2-2' }] });
 same('B: where its two accounts sit', [bare.control, bare.advanceParent], ['302-0000', '481-0000']);
 check('B: without its customer it is stopped', bare.problems.some((p) => p.includes('choose the customer account')), bare.problems.join(' '));
 const inputB = { ...plain(B), customerCode: '302-M900', advanceAccountCode: '481-V900' };
@@ -227,7 +227,7 @@ const ha = await headOf(A);
 same('A: a renovation contract, its money in one figure, same totals, next version', [ha.so_kind, ha.status, ha.branding, ha.local_total_sen, ha.others_sen, ha.mattress_sofa_sen, ha.total_cost_sen, ha.others_cost_sen, ha.mattress_sofa_cost_sen, ha.version],
   ['RENOVATION', 'RENO_CONFIRMED', 'The Conts', RM(17000), RM(17000), 0, RM(3400), RM(3400), 0, pa.version + 1]);
 const ownCustomer = await one(`select code, name, control_account from scm.debtors where company_id = 1 and code = $1`, [ta.customerCode]);
-check('A: its own customer account, named by its unit', ha.debtor_code === ta.customerCode && ta.customerCode !== '302-L900' && ownCustomer.control_account === '302-0000' && ownCustomer.name === 'MS TAN (VISTA A-10-5)', JSON.stringify(ownCustomer));
+check('A: its own customer account, named by its unit', ha.debtor_code === ta.customerCode && ta.customerCode !== '302-L900' && ownCustomer.control_account === '302-0000' && ownCustomer.name === 'MS TANGO (VISTA A-10-5)', JSON.stringify(ownCustomer));
 const ownAdvance = await one(`select account_name, parent_code from scm.accounts where company_id = 1 and account_code = $1`, [ta.advanceAccountCode]);
 check('A: its own advance account under 481-0000', ta.advanceAccountCode.startsWith('481-') && ownAdvance.account_name === 'VISTA A-10-5', JSON.stringify(ownAdvance));
 const rows = await db.q(`select id::text as id, line_no, item_group, debtor_code, qty, unit_price_sen, discount_sen, total_sen, remark from scm.mfg_sales_order_items where doc_no = $1 order by line_no`, [A]);

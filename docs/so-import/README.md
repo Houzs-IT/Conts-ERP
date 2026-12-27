@@ -26,8 +26,8 @@ SKU matching: `build/so_rules.py` (the rules made for the AutoCount outstanding 
 fallbacks. About 98% of priced lines match a SKU directly; 20 lines fall back to RN-PROJECT_MGMT with their own
 description.
 
-Not imported to a project: THE HIPSTER C10-05 MS IRIS (no project in the system); its SO has no project link.
-ASTER HILL B-01-06 MR AIDEN is the project ASTER HILL A-01-06 (the PDF says A-01-06).
+Not imported to a project: THE HIPSTER C10-05 MS INDIA (no project in the system); its SO has no project link.
+ASTER HILL B-01-06 MR ATLAS is the project ASTER HILL A-01-06 (the PDF says A-01-06).
 
 Rebuild (paths in the scripts point at the scratch folder used on 26 Oct): `so_parse.py` -> `so_check2.py` ->
 `so_sku.py` -> `so_build.py`. Local test: `node scripts/dev-pglite.mjs`, then `build/local-setup.mjs <url>`, then
@@ -55,7 +55,7 @@ each SO's note, which is how an SO is traced back to Notion.
 | TC-SO-2610-013 | 2026-10-07 | TC-SO-2610-003 |
 | TC-SO-2610-014 | 2026-10-09 | TC-SO-2610-004 |
 | TC-SO-2610-015 | 2026-10-16 | TC-SO-2610-005 |
-| TC-SO-2610-016 | 2026-10-20 | TC-SO-2610-006 (MS IRIS, no project) |
+| TC-SO-2610-016 | 2026-10-20 | TC-SO-2610-006 (MS INDIA, no project) |
 
 Their quotations keep the numbers minted on the import day (e.g. QT-2610-009 for TC-SO-2508-002).
 
@@ -85,7 +85,7 @@ the import ran again:
 
 Rooms stay the contract's sections, as every quotation converts: these SOs are laid out by trade, and only 931 of
 3,752 lines name a room. SO numbers are minted again in SO-date order, so each month starts at 001 (October after
-the two test orders). MS IRIS is linked to project 100, made by the team on 29 Oct.
+the two test orders). MS INDIA is linked to project 100, made by the team on 29 Oct.
 
 ## Notion update (owner, 18 Nov 2026)
 
@@ -112,11 +112,11 @@ pages and lump-sum headings, whose totals are exact through the rules above.
 dry-run then apply) brings each SO to its latest PDF with one variation order: lines kept when the wording, qty and
 amount match (or the SKU, qty and amount, so wording fixes alone do not churn lines already on a PO), the rest
 omitted / added, and a "Price adjustment" line for any rest so the revised contract equals the printed final total.
-The two projects with no SO yet (AVA KIARA BAY D21-11 MR YAU, SAFFIRE NEW OFFICE) get their SO created the way the
+The two projects with no SO yet (AVA KIARA BAY D21-11 MR YARROW, SAFFIRE NEW OFFICE) get their SO created the way the
 first import did. Rooms already set on an SO are kept; only new lines take a room from their wording.
 
 Applied on production 18 Nov 2026 (dry-run three times first): 26 SOs changed by one VO each, 2 SOs created
-(TC-SO-2512-003 AVA KIARA BAY D21-11 MR YAU, TC-SO-2610-068 SAFFIRE NEW OFFICE), 53 already matching, 0 failed.
+(TC-SO-2512-003 AVA KIARA BAY D21-11 MR YARROW, TC-SO-2610-068 SAFFIRE NEW OFFICE), 53 already matching, 0 failed.
 Checked afterwards: a fresh dry-run reports all 81 matching; every SO's total equals its PDF's final total; qty, unit
 price and amount of every priced line equal the PDF's (78 SOs exactly; 3 carry one extra line, the lump-sum heading
 their PDF prices as a section). The one-off workflow was then removed.
@@ -133,8 +133,8 @@ column Quotation, 18 PDFs on Drive) are the truth for her SOs. The CODE/COLOUR o
   where it prints one (A-11-05, C-31-01, C-51-06: RM 35,990), else the SO's own total, unchanged.
 - ASTRUM, 5 new SOs (R-13-03, R-16-22, R-21-18, R-54-16, S-25-20): lines without prices plus one package line,
   RM 21,499 each (RM 14,999 + Airbnb RM 5,000 + electrical RM 1,500). The optional "extend kitchen top RM 100" is left out.
-- ASTRUM A-24-31 (no project before): project opened (customer SUN WENG FONG, from the quotation) and its SO at the printed
-  RM 23,500. ASTRUM S-24-29 (on the sheet, no project, no quotation): project only, customer SUWARNARAJ CHINNIAH (the
+- ASTRUM A-24-31 (no project before): project opened (customer SLATE WREN FABLE, from the quotation) and its SO at the printed
+  RM 23,500. ASTRUM S-24-29 (on the sheet, no project, no quotation): project only, customer SPRUCE COMET (the
   rental side's owner of that unit).
 - ASTRUM R-29-27, R-52-29, A-17-20 print no total: their SOs open at RM 0, to be updated when the price is known; ASTRUM
   R-19-23 (no project, no owner on record): project opened under "OWNER TO BE CONFIRMED" (owner, 27 Nov 2026).

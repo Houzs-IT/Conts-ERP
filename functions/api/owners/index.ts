@@ -12,7 +12,7 @@ import { purposeReady, codeOf } from '../../_lib/unitPurpose';
 import { contractTypes } from '../../_lib/contractTypes';
 
 const READ_ROLES = ['management']; // everyone else follows the area's level (mayWork / maySee / mayRun)
-/** Last four characters, ignoring spaces and dashes ("680606-08-5101" -> "5101"). */
+/** Last four characters, ignoring spaces and dashes ("900101-10-1234" -> "1234"). */
 const tail = (v: unknown) => String(v).replace(/[\s-]/g, '').slice(-4);
 
 /** GET /api/owners?month=YYYY-MM&id= — every owner (or one, with `id`) with their units, each unit's revenue model and

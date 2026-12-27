@@ -13,7 +13,7 @@
 
      npx tsx scripts/so-notion-update.mts --dry-run                 every change is made and rolled back; prints the plan
      npx tsx scripts/so-notion-update.mts --confirm-ref=<ref>       write; production needs its project ref typed back
-     npx tsx scripts/so-notion-update.mts --only="BARON B11-07 MS LEE"
+     npx tsx scripts/so-notion-update.mts --only="BARON B11-07 MS LIMA"
 
    RE-RUN: safe; an SO that matches its PDF is skipped. Only the Conts databases (production, staging) or localhost. */
 import { readFileSync } from 'node:fs';

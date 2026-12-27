@@ -104,7 +104,7 @@ export const myBankHandler = async (c: Ctx): Promise<Response> => {
 };
 
 /** GET /payees — the staff a claim can be paid to by name, because their account is saved (chew, 16 Dec 2026: KENG hands
- *  claims in for Mr Lim Wei Liang). Names only, with the name on the account when it is another: the number is read here
+ *  claims in for Mr Ledge Willow Larch). Names only, with the name on the account when it is another: the number is read here
  *  when the claim is handed in (savedPayee) and never goes to the form. Office staff only. */
 export const payeesHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);

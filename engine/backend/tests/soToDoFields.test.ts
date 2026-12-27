@@ -24,7 +24,7 @@ const nativeSo: Record<string, unknown> = {
   company_id: 1,
   debtor_code: "C-0042",
   debtor_name: "Tan Mei Ling",
-  agent: "Lim Wei Siang",
+  agent: "Ledge Willow Sierra",
   salesperson_id: "9f1c2d3e-0000-4000-8000-00000000abcd",
   address1: "12 Jalan Bukit Bintang",
   address2: "Unit 8-3, Menara Suria",
@@ -77,7 +77,7 @@ describe("soHeaderToDoSource — every field the owner listed arrives", () => {
   });
 
   test("salesperson prefers the readable agent, falls back to the id", () => {
-    expect(soHeaderToDoSource(nativeSo).salesperson).toBe("Lim Wei Siang");
+    expect(soHeaderToDoSource(nativeSo).salesperson).toBe("Ledge Willow Sierra");
     const noAgent = { ...nativeSo, agent: null };
     expect(soHeaderToDoSource(noAgent).salesperson).toBe(
       "9f1c2d3e-0000-4000-8000-00000000abcd",

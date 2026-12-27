@@ -46,7 +46,7 @@ beforeEach(() => {
     const method = init?.method ?? "GET";
     if (url.startsWith("/suppliers")) return { suppliers: [{ id: "sup-1", code: "OHANA", name: "Ohana Furniture", status: "ACTIVE" }] };
     if (url.startsWith("/inventory/warehouses")) return { warehouses: [{ id: "wh-1", code: "KL WAREHOUSE", name: "KL" }] };
-    if (url === "/mfg-purchase-orders/project-options") return { projects: [{ id: 7, code: "RN-2612-007", name: "BLOSSOM A-12-3", customer_name: "MS LEE", contract_status: null, planned_handover_date: null, handed_over_at: null, created_at: "2026-12-01", done: false, funding: "customer" }] };
+    if (url === "/mfg-purchase-orders/project-options") return { projects: [{ id: 7, code: "RN-2612-007", name: "BLOSSOM A-12-3", customer_name: "MS LIMA", contract_status: null, planned_handover_date: null, handed_over_at: null, created_at: "2026-12-01", done: false, funding: "customer" }] };
     if (method === "POST" && serverRefusal) throw serverRefusal;
     if (method === "POST" && url === "/mfg-purchase-orders") return { id: "po-1", poNumber: "PO-2609-100" };
     if (method === "POST" && url === "/grns") return { id: "grn-1", grnNumber: "GRN-2609-100" };
@@ -135,7 +135,7 @@ describe("MobilePurchaseDocNew — what it sends", () => {
     mount("po");
     await fill("po");
     fireEvent.click(screen.getByRole("combobox", { name: "Project" }));
-    fireEvent.click(await screen.findByText("MS LEE"));
+    fireEvent.click(await screen.findByText("MS LIMA"));
     await userEvent.click(screen.getByRole("button", { name: "Confirm PO" }));
     await okDialog();
     expect(bodyOf(writes()[0]!)).toMatchObject({ projectId: 7, supplierId: "sup-1", items: [{ itemCode: "PILLOW-STD" }] });
@@ -146,7 +146,7 @@ describe("MobilePurchaseDocNew — what it sends", () => {
     mount("po");
     await fill("po");
     fireEvent.click(screen.getByRole("combobox", { name: "Project PILLOW-STD" }));
-    fireEvent.click(await screen.findByText("MS LEE"));
+    fireEvent.click(await screen.findByText("MS LIMA"));
     await userEvent.click(screen.getByRole("button", { name: "Confirm PO" }));
     await okDialog();
     expect(bodyOf(writes()[0]!).projectId).toBeUndefined();

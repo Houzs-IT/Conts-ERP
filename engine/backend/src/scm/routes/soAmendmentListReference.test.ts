@@ -28,7 +28,7 @@ const AMENDMENTS = (): Row[] => [
 ];
 
 const ORDERS = (): Row[] => [
-  { doc_no: 'HC-SO-012442', ref: 'MR TAN / SUNWAY', customer_so_no: 'MR TAN / SUNWAY', company_id: 1 },
+  { doc_no: 'HC-SO-012442', ref: 'MR TANGO / SUNWAY', customer_so_no: 'MR TANGO / SUNWAY', company_id: 1 },
   { doc_no: 'HC-SO-012713', ref: null, customer_so_no: 'CUST-PO-7', company_id: 1 },
   { doc_no: 'HC-SO-004928', ref: null, customer_so_no: null, company_id: 1 },
   // Same number, another company: must never be the one read.
@@ -63,8 +63,8 @@ beforeEach(() => {
 describe('GET /so-amendments — the Sales Order reference on each row', () => {
   it('carries the order\'s ref and customer_so_no, raw, on every amendment of that order', async () => {
     const rows = byId(await list());
-    expect(rows.a1).toMatchObject({ so_ref: 'MR TAN / SUNWAY', so_customer_so_no: 'MR TAN / SUNWAY' });
-    expect(rows.a2).toMatchObject({ so_ref: 'MR TAN / SUNWAY', so_customer_so_no: 'MR TAN / SUNWAY' });
+    expect(rows.a1).toMatchObject({ so_ref: 'MR TANGO / SUNWAY', so_customer_so_no: 'MR TANGO / SUNWAY' });
+    expect(rows.a2).toMatchObject({ so_ref: 'MR TANGO / SUNWAY', so_customer_so_no: 'MR TANGO / SUNWAY' });
     expect(rows.a3).toMatchObject({ so_ref: null, so_customer_so_no: 'CUST-PO-7' });
     expect(rows.a4).toMatchObject({ so_ref: null, so_customer_so_no: null });
   });

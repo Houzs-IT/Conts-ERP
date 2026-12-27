@@ -23,7 +23,7 @@ const world = () => fakeSb({
     { company_id: CO, account_code: '400-0000', account_name: 'TRADE CREDITORS', account_type: 'LIABILITY', special_type: 'SCC' },
     { company_id: CO, account_code: '481-S032', account_name: 'SKYLINE A-12-06', account_type: 'LIABILITY', special_type: null },
   ],
-  debtors: [{ id: 'd1', company_id: CO, code: '301-M001', name: 'MS LEE', control_account: '301-0000', customer_id: 'c-9' }],
+  debtors: [{ id: 'd1', company_id: CO, code: '301-M001', name: 'MS LIMA', control_account: '301-0000', customer_id: 'c-9' }],
   suppliers: [{ id: 's1', company_id: CO, code: '400-H010', name: 'HOYEN SPACE', control_account: '400-0000' }],
   journal_entries: [],
   v_gl_entries: [
@@ -66,7 +66,7 @@ describe('a ledger for one party', () => {
     const res = await ask('kind=debtor&code=301-M001&from=2026-11-01&to=2026-11-30');
     expect(res.status).toBe(200);
     const b = await res.json() as Body;
-    expect(b.party).toMatchObject({ code: '301-M001', name: 'MS LEE' });
+    expect(b.party).toMatchObject({ code: '301-M001', name: 'MS LIMA' });
     expect(b.openingSen).toBe(-100_000);
     expect(b.lines.map((l) => [l.jeNo, l.debitSen, l.creditSen, l.balanceSen])).toEqual([
       ['JE-2', 3_000_000, 0, 2_900_000],

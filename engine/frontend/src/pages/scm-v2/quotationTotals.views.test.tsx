@@ -62,7 +62,7 @@ const saved = (l: QuoteFormLine, netSen: number): DocLine => ({
 const [cabinet, painting] = formLines as [QuoteFormLine, QuoteFormLine, QuoteFormLine];
 const savedSections: DocSection[] = [{ heading: 'Kitchen', bandColor: null, lumpSumSen: null, pageBreakBefore: false, lines: [saved(cabinet, 87_500), saved(painting, 25_000)] }];
 const header: DocHeader = {
-  printFormat: 'AMOUNT', attention: '', customerName: 'Mr Tan', building: 'Ava', unitNo: 'A-1', preparedBy: '', docDate: '2026-12-20',
+  printFormat: 'AMOUNT', attention: '', customerName: 'Mr Tango', building: 'Ava', unitNo: 'A-1', preparedBy: '', docDate: '2026-12-20',
   lastAmended: null, validUntil: null, intro: null, termsNote: '', termTemplateId: null, docDiscountSen: 10_000, docDiscountLabel: '', promoLines: [],
 };
 const view: QuotationView = {
@@ -78,7 +78,7 @@ const view: QuotationView = {
   editable: true,
 };
 const listRow: QuotationListRow = {
-  ...view.quotation, docNo: 'QT-2612-0001', customerName: 'Mr Tan', building: 'Ava', unitNo: 'A-1', docDate: '2026-12-20', printFormat: 'AMOUNT',
+  ...view.quotation, docNo: 'QT-2612-0001', customerName: 'Mr Tango', building: 'Ava', unitNo: 'A-1', docDate: '2026-12-20', printFormat: 'AMOUNT',
   totalSen: 102_500, projectCode: null, brandName: null,
 };
 
@@ -157,7 +157,7 @@ describe('one quotation, the same totals on every screen and on the PDF', () => 
     }) as typeof doc.text);
     const { items, totalSen } = quotationPrintItems(savedSections, header);
     await renderSalesOrderInto(doc, autoTable, {
-      doc_no: 'QT-2612-0001', so_date: '2026-12-20', status: 'DRAFT', debtor_code: null, debtor_name: 'Mr Tan', agent: null,
+      doc_no: 'QT-2612-0001', so_date: '2026-12-20', status: 'DRAFT', debtor_code: null, debtor_name: 'Mr Tango', agent: null,
       branding: null, venue: null, ref: null, po_doc_no: null, phone: null, address1: null, address2: null, address3: null, address4: null,
       mattress_sofa_sen: 0, bedframe_sen: 0, accessories_sen: 0, others_sen: 0, local_total_sen: totalSen, line_count: items.length,
       currency: 'MYR', note: null, paid_sen_total: 0,

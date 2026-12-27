@@ -311,7 +311,7 @@ describePg("renovation project routes on the real schema", () => {
     expect(got.json.sections.find((x: any) => x.id === loose.json.id).stage_key).toBe("furniture");
     expect((await P("PATCH", `/checklist-templates/sections/${loose.json.id}`, { stage_key: null })).status).toBe(200);
 
-    const r = await call("POST", "/", { name: `Stage copy ${run}`, projectTypeId: typeId, customerKind: "customer", customerName: "Mr Tan" });
+    const r = await call("POST", "/", { name: `Stage copy ${run}`, projectTypeId: typeId, customerKind: "customer", customerName: "Mr Tango" });
     expect(r.status).toBe(201);
     const d = await call("GET", `/${r.json.id}`);
     expect(d.json.checklist.length).toBe(35); // 34 seeded + the hand-added one, nothing doubled

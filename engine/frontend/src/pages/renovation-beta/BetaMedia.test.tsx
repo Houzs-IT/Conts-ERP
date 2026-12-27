@@ -121,8 +121,8 @@ describe("the project list", () => {
   });
 
   it("matches part of a word, any case, across the fields", () => {
-    const x = p(1, null, { building: "18 USJ 2/4P Service Residence", customer: "Ms Tan", code: "RN-2610-006", soDocNos: ["TC-SO-2610-002"], team: { "3": [{ id: 1, name: "Jia Xin" }], "2": [] } });
-    for (const q of ["usj", "ms tan", "rn-2610", "so-2610-002", "JIA", "usj tan"]) expect(matchesSearch(x, q), q).toBe(true);
+    const x = p(1, null, { building: "18 USJ 2/4P Service Residence", customer: "Ms Tango", code: "RN-2610-006", soDocNos: ["TC-SO-2610-002"], team: { "3": [{ id: 1, name: "Jia Xin" }], "2": [] } });
+    for (const q of ["usj", "ms tango", "rn-2610", "so-2610-002", "JIA", "usj tan"]) expect(matchesSearch(x, q), q).toBe(true);
     expect(matchesSearch(x, "nara")).toBe(false);
   });
 

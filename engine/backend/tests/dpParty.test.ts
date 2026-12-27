@@ -42,12 +42,12 @@ describe("snapshotFromSo — SO header, no contact person", () => {
 describe("snapshotFromSupplier — structured when present, legacy line otherwise", () => {
   test("the legacy single address falls back into address1 (rows not re-entered yet)", () => {
     const snap = snapshotFromSupplier({
-      name: "Guan Chong Timber Sdn Bhd", contact_person: "Mr. Tan", phone: "012-345",
+      name: "Guan Chong Timber Sdn Bhd", contact_person: "Mr. Tango", phone: "012-345",
       address: "Lot 12, Jalan Perusahaan 3, Batu Caves", postcode: "68100", state: "Selangor",
     });
     expect(snap.party_type).toBe("SUPPLIER");
     expect(snap.party_name).toContain("Guan Chong");
-    expect(snap.contact_name).toBe("Mr. Tan");
+    expect(snap.contact_name).toBe("Mr. Tango");
     expect(snap.address1).toContain("Lot 12");     // the whole legacy line, not dropped
     expect(snap.city).toBeNull();
     expect(snap.postcode).toBe("68100");
@@ -67,8 +67,8 @@ describe("snapshotFromSupplier — structured when present, legacy line otherwis
     expect(snap.city).toBe("Batu Caves");
   });
   test("contact falls back: attention when no contact_person, mobile when no phone", () => {
-    const snap = snapshotFromSupplier({ name: "X", attention: "Ms. Lee", mobile: "019-9" });
-    expect(snap.contact_name).toBe("Ms. Lee");
+    const snap = snapshotFromSupplier({ name: "X", attention: "Ms. Lima", mobile: "019-9" });
+    expect(snap.contact_name).toBe("Ms. Lima");
     expect(snap.contact_phone).toBe("019-9");
   });
 });

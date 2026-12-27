@@ -9,7 +9,7 @@ const JX = { id: 1, name: "Jia Xin" };
 
 function project(over: Partial<BetaBoardProject> & { id: number }): BetaBoardProject {
   return {
-    code: null, name: `Aster ${over.id}`, building: "Aster", unitNo: `A${over.id}`, customerName: "Mr Aiden", salesName: null, createdOn: null, handoverOn: null,
+    code: null, name: `Aster ${over.id}`, building: "Aster", unitNo: `A${over.id}`, customerName: "Mr Atlas", salesName: null, createdOn: null, handoverOn: null,
     lead: JX, person3d: null, person2d: null, sitePic: null, measuredOn: null,
     start3dOn: null, start2dOn: null, poDoneOn: null, files: [], notes: [], reviews: [], appointments: [], payment: { state: "ok", label: "1st payment" },
     ...over,

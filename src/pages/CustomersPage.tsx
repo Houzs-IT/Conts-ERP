@@ -37,7 +37,7 @@ const C = (o: Partial<Customer> & Pick<Customer, 'id' | 'code' | 'name'>): Custo
 });
 const FALLBACK: Payload = { generatedAt: '', data: [
   C({ id: 'c1', code: 'CUST-VJ', name: 'Vista Jaya Residences', contactPerson: 'Property Manager', phone: '+60312223344', state: 'Selangor', paymentTerms: '30 days', creditLimitSen: 5000000 }),
-  C({ id: 'c2', code: 'CUST-ARC', name: 'Arcoris Owner', contactPerson: 'Mr Tan', phone: '+60198887766', state: 'Kuala Lumpur', paymentTerms: 'COD' }),
+  C({ id: 'c2', code: 'CUST-ARC', name: 'Arcoris Owner', contactPerson: 'Mr Tango', phone: '+60198887766', state: 'Kuala Lumpur', paymentTerms: 'COD' }),
 ] };
 
 type Draft = Omit<Customer, 'creditLimitSen'> & { creditLimitSen: number | null };

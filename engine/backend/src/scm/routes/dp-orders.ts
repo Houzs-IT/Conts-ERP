@@ -54,7 +54,7 @@ export const dpOrders = new Hono<{ Bindings: Env; Variables: Variables }>();
 // system identity — the ordering the area-guard header documents.
 dpOrders.use('*', supabaseAuth);
 
-// ── Per-assignee row scope (owner rule, Lim Wei Siang) ──────────────────────
+// ── Per-assignee row scope (owner rule) ──────────────────────
 // A Driver / Helper may see and act on ONLY the delivery jobs assigned to them.
 // PR #756 gave this treatment to the SO / trip / board rows but deliberately
 // left the standalone DP-order surfaces (this router's list + write endpoints)

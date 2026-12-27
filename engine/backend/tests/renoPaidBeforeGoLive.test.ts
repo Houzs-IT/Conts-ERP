@@ -20,7 +20,7 @@ describe('allocatePaidBeforeGoLive', () => {
     expect(one(3_000_000, 5_000_000)).toBe(0);
     expect(one(3_000_000, -200_000)).toBe(3_000_000);
   });
-  test('paid ahead beyond every invoice counts on the part AutoCount never invoiced, up to it (chew, 25 Nov 2026: MS LEE)', () => {
+  test('paid ahead beyond every invoice counts on the part AutoCount never invoiced, up to it (chew, 25 Nov 2026: MS LIMA)', () => {
     const lee = (contract: number | null) => allocatePaidBeforeGoLive([{ soDocNo: 'TC-SO-2509-002', debtorCode: '301-M237', soDate: '2025-09-05',
       billedBeforeGoLiveSen: 4_424_500, contractSen: contract }], new Map([['301-M237', -71_200]])).get('TC-SO-2509-002');
     expect(lee(4_760_492)).toBe(4_495_700); // 44,245 + 712: the VO after go-live was paid ahead
@@ -136,7 +136,7 @@ describe('the billing view of a contract paid before go-live', () => {
     expect(p.receivedSen).toBe(5_500_000);
   });
 
-  test('money paid ahead of invoicing reads as received, up to the contract (MS LEE, chew 25 Nov 2026)', () => {
+  test('money paid ahead of invoicing reads as received, up to the contract (MS LIMA, chew 25 Nov 2026)', () => {
     const v = assembleView('SO', 'RENO_CONFIRMED', 4_424_500, 4_760_492, split, [], 0, [], 4_424_500, 0, 264_792, 4_495_700);
     expect(v.paidBeforeGoLiveSen).toBe(4_495_700);
     expect(v.receivedSen).toBe(4_495_700);

@@ -63,7 +63,7 @@ describe("the Defects queue never shows a count or an empty sentence it has not 
   it("a search that hides every row is named, and Clear search brings the rows back", async () => {
     h.answer = async () => ({
       checksReady: true, checks: [],
-      defects: [{ id: 1, projectId: 7, projectCode: "RN-7", projectName: "Skyline B31-09", customerName: "Mr Tan", location: "Kitchen",
+      defects: [{ id: 1, projectId: 7, projectCode: "RN-7", projectName: "Skyline B31-09", customerName: "Mr Tango", location: "Kitchen",
         description: "Chipped tile", trade: null, dueDate: null, reportedAt: "2026-12-20T02:00:00Z", fixedAt: null, redoCount: 0,
         assigneeId: null, assigneeName: null, assigneePhone: null, photoKey: null }],
     });

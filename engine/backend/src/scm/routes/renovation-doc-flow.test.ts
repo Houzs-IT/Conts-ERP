@@ -9,7 +9,7 @@ import { readRenoDocInfo, type RenoDocKind } from './renovation-doc-flow';
 
 const PROJECTS: Record<number, { code: string; name: string; building?: string; unit_no?: string }> = {
   7: { code: 'RN-2612-007', name: 'BLOSSOM' }, 8: { code: 'RN-2612-008', name: 'CEDAR' },
-  9: { code: 'RN-2612-009', name: 'SO - ASTER HILL B16-15 MR LEE', building: 'ASTER HILL', unit_no: 'B16-15' },
+  9: { code: 'RN-2612-009', name: 'SO - ASTER HILL B16-15 MR LIMA', building: 'ASTER HILL', unit_no: 'B16-15' },
 };
 const line = (id: string, projectId?: number | null) => ({
   id, room: null, category_group: null, sub_category: null,
@@ -45,7 +45,7 @@ describe('a document’s project', () => {
   });
 
   it('is titled by building and unit, or by its name when it has neither', async () => {
-    expect((await read('po', 9, []))?.info).toMatchObject({ projectName: 'SO - ASTER HILL B16-15 MR LEE', projectTitle: 'ASTER HILL B16-15', building: '', unitNo: '' });
+    expect((await read('po', 9, []))?.info).toMatchObject({ projectName: 'SO - ASTER HILL B16-15 MR LIMA', projectTitle: 'ASTER HILL B16-15', building: '', unitNo: '' });
     expect((await read('po', 7, []))?.info?.projectTitle).toBe('BLOSSOM');
   });
 

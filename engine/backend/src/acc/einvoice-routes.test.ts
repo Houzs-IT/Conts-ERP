@@ -18,9 +18,9 @@ function world(over: Record<string, Row[]> = {}) {
     acc_company_settings: [{ company_id: CO }],
     acc_einvoice_outbox: [
       { id: 'o1', company_id: CO, doc_kind: 'INVOICE', doc_number: 'SI-1', sales_invoice_id: 'si-1', debtor_code: '301-M002', status: 'NOT_READY',
-        missing: ['buyer ID number'], payload: { id: 'SI-1', issueDate: '2026-11-03', buyer: { name: 'MS LEE' }, totals: { payable: '15000.00' } }, prepared_at: '2026-11-03T02:00:00Z' },
+        missing: ['buyer ID number'], payload: { id: 'SI-1', issueDate: '2026-11-03', buyer: { name: 'MS LIMA' }, totals: { payable: '15000.00' } }, prepared_at: '2026-11-03T02:00:00Z' },
       { id: 'o2', company_id: CO, doc_kind: 'CREDIT_NOTE', doc_number: 'CN-1', credit_note_id: 'cn-1', debtor_code: '301-M002', status: 'CANCELLED',
-        missing: [], payload: { id: 'CN-1', issueDate: '2026-11-04', buyer: { name: 'MS LEE' }, totals: { payable: '100.00' } }, prepared_at: '2026-11-04T02:00:00Z' },
+        missing: [], payload: { id: 'CN-1', issueDate: '2026-11-04', buyer: { name: 'MS LIMA' }, totals: { payable: '100.00' } }, prepared_at: '2026-11-04T02:00:00Z' },
       { id: 'o3', company_id: 9, doc_kind: 'INVOICE', doc_number: 'OTHER', status: 'READY', missing: [], payload: {} },
     ],
     ...over,
@@ -85,7 +85,7 @@ describe('e-invoice routes', () => {
     expect(body.counts).toEqual({ NOT_READY: 1, READY: 0, SUBMITTED: 0, VALID: 0, REJECTED: 0, CANCELLED: 1 });
     expect(body.rows.map((r) => r.docNumber)).toEqual(['CN-1', 'SI-1']);
     expect(body.rows[1]).toEqual({
-      id: 'o1', docKind: 'INVOICE', docNumber: 'SI-1', debtorCode: '301-M002', debtorName: 'MS LEE', date: '2026-11-03', amountSen: 1_500_000,
+      id: 'o1', docKind: 'INVOICE', docNumber: 'SI-1', debtorCode: '301-M002', debtorName: 'MS LIMA', date: '2026-11-03', amountSen: 1_500_000,
       status: 'NOT_READY', missing: ['buyer ID number'],
     });
   });

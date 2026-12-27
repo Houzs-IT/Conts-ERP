@@ -12,8 +12,8 @@ describe('what a receipt reads', () => {
     expect(await receiptPaper(sb, { ...payment, source: 'SIPAY', docNo: 'uuid' })).toEqual({ docNo: 'TC-SI-2611-005', customerName: 'TESTING' });
   });
   it('an order payment takes the customer from the order', async () => {
-    const sb = client({ mfg_sales_orders: { debtor_name: 'TESTING MR TYGER' } });
-    expect(await receiptPaper(sb, { ...payment, source: 'SOPAY', docNo: 'TC-SO-2611-018' })).toEqual({ docNo: 'TC-SO-2611-018', customerName: 'TESTING MR TYGER' });
+    const sb = client({ mfg_sales_orders: { debtor_name: 'TESTING MR TULIP' } });
+    expect(await receiptPaper(sb, { ...payment, source: 'SOPAY', docNo: 'TC-SO-2611-018' })).toEqual({ docNo: 'TC-SO-2611-018', customerName: 'TESTING MR TULIP' });
   });
   it('a failed read keeps what the caller gave, so the receipt is still born', async () => {
     const sb = { from: () => { throw new Error('down'); } };
@@ -24,12 +24,12 @@ describe('what a receipt reads', () => {
 describe('who a printed receipt names', () => {
   it('a renamed order prints its current customer name, not the name stored at payment', () => {
     const parties = new Map([['SOPAY:TC-SO-2610-013', { name: 'Chow Zhi Hao', phone: null, addressLines: [], salesOrder: 'TC-SO-2610-013', branding: null }]]);
-    const printed = withReceiptParty({ payment_source: 'SOPAY', doc_no: 'TC-SO-2610-013', customer_name: 'RAYMOND AND HAO' }, parties);
+    const printed = withReceiptParty({ payment_source: 'SOPAY', doc_no: 'TC-SO-2610-013', customer_name: 'REED ASPEN HOTEL' }, parties);
     expect(printed.customer_name).toBe('Chow Zhi Hao');
   });
 
   it('a receipt whose order cannot be read keeps its stored name', () => {
-    const printed = withReceiptParty({ payment_source: 'SOPAY', doc_no: 'TC-SO-1', customer_name: 'RAYMOND AND HAO' }, new Map());
-    expect(printed.customer_name).toBe('RAYMOND AND HAO');
+    const printed = withReceiptParty({ payment_source: 'SOPAY', doc_no: 'TC-SO-1', customer_name: 'REED ASPEN HOTEL' }, new Map());
+    expect(printed.customer_name).toBe('REED ASPEN HOTEL');
   });
 });

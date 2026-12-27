@@ -16,8 +16,8 @@ function world(over: Record<string, Row[]> = {}) {
     acc_company_settings: [{ company_id: CO, ledger_start_date: '2026-11-01' }],
     accounts: [{ company_id: CO, account_code: '620-0010', account_type: 'EXPENSE' }],
     reno_so_contracts: [{ so_doc_no: SO, company_id: CO, project_id: 7, doc_date: '2026-11-03', billed_before_golive_sen: 0, golive_cost_sen: null,
-      original_contract_sen: 10_000_000, advance_account_code: '481-S012', customer_name: 'MS LEE' }],
-    mfg_sales_orders: [{ doc_no: SO, company_id: CO, status: 'RENO_IN_PROGRESS', project_id: 7, debtor_code: '301-M002', debtor_name: 'MS LEE', agent: 'ALEX' }],
+      original_contract_sen: 10_000_000, advance_account_code: '481-S012', customer_name: 'MS LIMA' }],
+    mfg_sales_orders: [{ doc_no: SO, company_id: CO, status: 'RENO_IN_PROGRESS', project_id: 7, debtor_code: '301-M002', debtor_name: 'MS LIMA', agent: 'ALEX' }],
     mfg_sales_order_items: [
       { id: 'a', doc_no: SO, company_id: CO, item_code: 'RN-X', total_sen: 10_000_000, line_cost_sen: 6_500_000, cancelled: false, created_at: '2026-11-03T03:00:00Z' },
       { id: 'vo', doc_no: SO, company_id: CO, item_code: 'RN-VO', total_sen: 1_000_000, line_cost_sen: 600_000, cancelled: false, created_at: '2026-11-20T03:00:00Z' },
@@ -86,7 +86,7 @@ describe('renovation project status rows', () => {
   it('a row has the SOP 4.2.3 numbers for the example contract', async () => {
     const [r] = await renoProjectRows(world(), CO, '2026-11-30');
     expect(r).toMatchObject({
-      soDocNo: SO, projectName: 'SKYLINE D-25-13', customerCode: '301-M002', customerName: 'MS LEE', salesperson: 'ALEX',
+      soDocNo: SO, projectName: 'SKYLINE D-25-13', customerCode: '301-M002', customerName: 'MS LIMA', salesperson: 'ALEX',
       brand: 'The Conts', kind: 'RENOVATION', status: 'RENO_IN_PROGRESS', stage: 'CARPENTRY', handoverDate: '2026-11-25', delayed: true,
       contractSen: 10_000_000, voSen: 1_000_000, revisedContractSen: 11_000_000,
       receivedSen: 2_500_000, outstandingSen: 8_500_000, collectedBp: 2273,

@@ -161,7 +161,7 @@ describe("a Sales Order from a list prints as its own page does", () => {
 
   beforeEach(() => {
     fetchPrintBundle.mockResolvedValue({
-      header: { debtor_name: "MR PAUL", so_date: "2025-08-05", status: "RENO_CONFIRMED", local_total_sen: 10000, currency: "MYR" },
+      header: { debtor_name: "MR PAPA", so_date: "2025-08-05", status: "RENO_CONFIRMED", local_total_sen: 10000, currency: "MYR" },
       items: [{ id: "l1", item_code: "A" }, { id: "l2", item_code: "B", cancelled: true }],
       payments: [],
     });

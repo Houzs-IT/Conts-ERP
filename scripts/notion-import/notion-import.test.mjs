@@ -28,11 +28,11 @@ test("parseCsv: BOM, quotes, embedded commas, newlines and doubled quotes", () =
 
 test("parseRelation: titles and page ids from URLs", () => {
   const cell = "Order List - X ✅ (https://app.notion.com/p/Order-List-X-33d7ce8e74e180478efdeef4e0b7fb66?pvs=21), "
-    + "PRE-RENO WORKS & ITEM DELIVERY - @THE FORESTA 19-05 MR KENNY   (https://app.notion.com/p/PRE-RENO-39f7ce8e74e180adb332f03135ba2402?pvs=21)";
+    + "PRE-RENO WORKS & ITEM DELIVERY - @THE FORESTA 19-05 MR KITE   (https://app.notion.com/p/PRE-RENO-39f7ce8e74e180adb332f03135ba2402?pvs=21)";
   const r = parseRelation(cell);
   assert.equal(r.length, 2);
   assert.equal(r[0].id, "33d7ce8e74e180478efdeef4e0b7fb66");
-  assert.equal(r[1].title, "PRE-RENO WORKS & ITEM DELIVERY - @THE FORESTA 19-05 MR KENNY");
+  assert.equal(r[1].title, "PRE-RENO WORKS & ITEM DELIVERY - @THE FORESTA 19-05 MR KITE");
   assert.deepEqual(parseRelation(""), []);
   assert.equal(pageIdOf("https://app.notion.com/p/2767ce8e74e18077897de9e7f249b6b6"), "2767ce8e74e18077897de9e7f249b6b6");
 });
@@ -55,16 +55,16 @@ test("dates, ranges, created time and money", () => {
 });
 
 test("parseTitle: unit and customer as the title has them", () => {
-  assert.deepEqual(parseTitle("BARON C-20-08 MR ALBERT"), { unitNo: "C-20-08", customerName: "MR ALBERT" });
+  assert.deepEqual(parseTitle("BARON C-20-08 MR ASPEN"), { unitNo: "C-20-08", customerName: "MR ASPEN" });
   assert.deepEqual(parseTitle("ALTRIS C13-3A"), { unitNo: "C13-3A", customerName: null });
-  assert.deepEqual(parseTitle("SO - CARRES PENANG ( MR NG )"), { unitNo: null, customerName: "MR NG" });
-  assert.deepEqual(parseTitle("HILLPARK D52-08 MR TERENCE (KRIS)"), { unitNo: "D52-08", customerName: "MR TERENCE (KRIS)" });
-  assert.deepEqual(parseTitle("CANDELA @ CHERAS NO.46 MR ANDY & MS JAMIE"), { unitNo: "NO.46", customerName: "MR ANDY & MS JAMIE" });
-  assert.deepEqual(parseTitle("AVA KIARA BAY B-23A-12 MR NG FAMILY"), { unitNo: "B-23A-12", customerName: "MR NG FAMILY" });
-  assert.deepEqual(parseTitle("THE FORESTA 19-05 MR KENNY "), { unitNo: "19-05", customerName: "MR KENNY" });
-  assert.deepEqual(parseTitle("ICON CITY T2-18-02 MR LOW"), { unitNo: "T2-18-02", customerName: "MR LOW" });
+  assert.deepEqual(parseTitle("SO - CARRES PENANG ( MR NECTAR )"), { unitNo: null, customerName: "MR NECTAR" });
+  assert.deepEqual(parseTitle("HILLPARK D52-08 MR TIDE (KRIS)"), { unitNo: "D52-08", customerName: "MR TIDE (KRIS)" });
+  assert.deepEqual(parseTitle("CANDELA @ CHERAS NO.46 MR ALPHA & MS JADE"), { unitNo: "NO.46", customerName: "MR ALPHA & MS JADE" });
+  assert.deepEqual(parseTitle("AVA KIARA BAY B-23A-12 MR NECTAR FOXTROT"), { unitNo: "B-23A-12", customerName: "MR NECTAR FOXTROT" });
+  assert.deepEqual(parseTitle("THE FORESTA 19-05 MR KITE "), { unitNo: "19-05", customerName: "MR KITE" });
+  assert.deepEqual(parseTitle("ICON CITY T2-18-02 MR LOTUS"), { unitNo: "T2-18-02", customerName: "MR LOTUS" });
   assert.deepEqual(parseTitle("SKYLINE PUDU SHOWROOM"), { unitNo: null, customerName: null });
-  assert.deepEqual(parseTitle("SO - NO.72 , JALAN AMAN ELEMEN 8 ( ELEMEN RESIDENCE ) MR ZHU "), { unitNo: "NO.72", customerName: "MR ZHU" });
+  assert.deepEqual(parseTitle("SO - NO.72 , JALAN AMAN ELEMEN 8 ( ELEMEN RESIDENCE ) MR ZULU "), { unitNo: "NO.72", customerName: "MR ZULU" });
 });
 
 test("splitFiles keeps URLs whole and flags file names", () => {
@@ -113,8 +113,8 @@ function fixture() {
       "Renovation Timeline 🔥": `PAINTING - @ALTRIS C13-3A (${url("PAINTING", "a".repeat(32))}), CARPENTRY - @ALTRIS C13-3A (${url("CARPENTRY", "b".repeat(32))}), CARPENTRY - @ALTRIS C13-3A (${url("CARPENTRY", "c".repeat(32))})`,
       "ID Task🔥": `2D Design - ALTRIS ✅ (${url("2D", "d".repeat(32))}), Site Measure - ALTRIS ✅ (${url("SM", "e".repeat(32))})`,
     },
-    { "SO Number": "ASTER HILL A-01-06 MR AIDEN ", "Building Name": "ASTER HILL", "SO Date": "23/03/2026", "Project Done": "No", "Reno Condition": "IN DEFECT", "Unit Key": "JIA XIN", "Sales Person": "Michell Lo Siaw Maan" },
-    { "SO Number": "QUAVE A-27-16 MR DARREN", "Building Name": "QUAVER", "SO Date": "09/10/2026", "Project Done": "No", "Reno Condition": "In Progress", "Sales Person": "" },
+    { "SO Number": "ASTER HILL A-01-06 MR ATLAS ", "Building Name": "ASTER HILL", "SO Date": "23/03/2026", "Project Done": "No", "Reno Condition": "IN DEFECT", "Unit Key": "JIA XIN", "Sales Person": "Michell Lo Siaw Maan" },
+    { "SO Number": "QUAVE A-27-16 MR DELTA", "Building Name": "QUAVER", "SO Date": "09/10/2026", "Project Done": "No", "Reno Condition": "In Progress", "Sales Person": "" },
   ];
   const proj = `ALTRIS C13-3A (${url("ALTRIS-C13-3A", PID)})`;
   const renoTasks = [
@@ -123,7 +123,7 @@ function fixture() {
     { Task: "x", Category: "CARPENTRY", Contractor: "", Date: "01/10/2025", Done: "Yes", "Project 🔥": proj, Text: "" },
     { Task: "", Category: "", Contractor: "", Date: "", Done: "No", "Project 🔥": "", Text: "" },
     { Task: "", Category: "", Contractor: "", Date: "", Done: "No", "Project 🔥": proj, Text: "" },
-    { Task: "x", Category: "PAINTING", Contractor: "", Date: "", Done: "No", "Project 🔥": `QUAVE A-27-16 MR DARREN (${url("Q", PID2)})`, Text: "" },
+    { Task: "x", Category: "PAINTING", Contractor: "", Date: "", Done: "No", "Project 🔥": `QUAVE A-27-16 MR DELTA (${url("Q", PID2)})`, Text: "" },
   ];
   const idTasks = [
     { Task: "2D Design - ALTRIS ✅", "Created time": "September 29, 2025 11:20 AM", Done: "Yes", Files: "https://drive.google.com/drive/folders/1Xw, ALTAR_SUBANG.pdf", PIC: "JoonJie Ho", "Project 🔥": proj, "End Date": "" },
@@ -222,7 +222,7 @@ test("buildSql: every payload carries its md5", () => {
       JSON.parse(text);
     }
   }
-  assert.match(buildSql(mapExport(fixture()))[0].sql, /MR AIDEN/);
+  assert.match(buildSql(mapExport(fixture()))[0].sql, /MR ATLAS/);
 });
 
 test("zip reader: stored and deflated entries", () => {
@@ -271,15 +271,15 @@ test("task notes rebuilt by the SQL from their parts equal the mapped notes", ()
 });
 
 test("parseRelation: links to pages inside a newer export", () => {
-  const r = parseRelation("HILLPARK D52-08 MR TERENCE (KRIS) (HILLPARK%20D52-08%20MR%20TERENCE%20(KRIS)%202a07ce8e74e180fda3a4d5fb3825ec8f.md), "
+  const r = parseRelation("HILLPARK D52-08 MR TIDE (KRIS) (HILLPARK%20D52-08%20MR%20TERENCE%20(KRIS)%202a07ce8e74e180fda3a4d5fb3825ec8f.md), "
     + `Order List - X ✅ (${url("Order-List-X", "3".repeat(32))})`);
-  assert.deepEqual(r, [{ title: "HILLPARK D52-08 MR TERENCE (KRIS)", id: "2a07ce8e74e180fda3a4d5fb3825ec8f" }, { title: "Order List - X ✅", id: "3".repeat(32) }]);
+  assert.deepEqual(r, [{ title: "HILLPARK D52-08 MR TIDE (KRIS)", id: "2a07ce8e74e180fda3a4d5fb3825ec8f" }, { title: "Order List - X ✅", id: "3".repeat(32) }]);
 });
 
 test("keyMoveDate: the date at the end of a key record title", () => {
-  assert.equal(keyMoveDate("THE HENGE E18-01 MR JAY  @August 10, 2026 "), "2026-08-10");
+  assert.equal(keyMoveDate("THE HENGE E18-01 MR JUNIPER  @August 10, 2026 "), "2026-08-10");
   assert.equal(keyMoveDate("CURVO A11-12 10/08/2026"), "2026-08-10");
-  assert.equal(keyMoveDate("CURVO A11-12 MS EIRENE"), null);
+  assert.equal(keyMoveDate("CURVO A11-12 MS EMBER"), null);
 });
 
 test("mapExport: PLASTER CEILING & PARTITION becomes two tasks; plain tasks keep their refs and occurrence", () => {

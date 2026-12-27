@@ -51,8 +51,8 @@ const world = (over: Record<string, Row[]> = {}) => fakeSb(
     companies: [{ id: CO, code: '2990' }],
     sales_invoice_payments: [],
     /* The confirmed card payment's order and customer, so its posting lands. */
-    mfg_sales_orders: [{ doc_no: '2990-SO-2606-002', company_id: CO, customer_id: 'cust-1', debtor_code: null, debtor_name: 'MS LEE' }],
-    debtors: [{ company_id: CO, code: 'cust-1', name: 'MS LEE', control_account: '300-0000', is_active: true }],
+    mfg_sales_orders: [{ doc_no: '2990-SO-2606-002', company_id: CO, customer_id: 'cust-1', debtor_code: null, debtor_name: 'MS LIMA' }],
+    debtors: [{ company_id: CO, code: 'cust-1', name: 'MS LIMA', control_account: '300-0000', is_active: true }],
     journal_entries: [], journal_entry_lines: [],
     ...over,
   },

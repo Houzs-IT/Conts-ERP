@@ -441,7 +441,7 @@ describe("stepperItems", () => {
 
 describe("designTodoRows (the board logic Calendar uses)", () => {
   const project = (o: Partial<BetaBoardProject> = {}): BetaBoardProject => ({
-    id: 7, code: null, name: "Legacy", building: "Legacy", unitNo: "A1", customerName: "Mr Wayne", salesName: "Chai", createdOn: "2026-09-01", handoverOn: "2026-11-15",
+    id: 7, code: null, name: "Legacy", building: "Legacy", unitNo: "A1", customerName: "Mr Whiskey", salesName: "Chai", createdOn: "2026-09-01", handoverOn: "2026-11-15",
     lead: { id: 1, name: "Jia Xin" }, person3d: null, person2d: null, sitePic: { id: 3, name: "Alex" }, measuredOn: "2026-09-01", start3dOn: null, start2dOn: null, poDoneOn: null,
     files: [], notes: [], reviews: [], appointments: [], payment: { state: "none" }, ...o,
   });

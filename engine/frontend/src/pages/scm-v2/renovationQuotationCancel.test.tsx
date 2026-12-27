@@ -31,7 +31,7 @@ import { QuotationDrawer, QuotationsList } from '../renovation/QuotationsList';
 import { cancelledNotice } from '../renovation/renovationQuotationCancel';
 
 const header: DocHeader = {
-  printFormat: 'AMOUNT', attention: '', customerName: 'Mr Tan', building: 'Ava', unitNo: 'A-1', preparedBy: '', docDate: '2026-12-20',
+  printFormat: 'AMOUNT', attention: '', customerName: 'Mr Tango', building: 'Ava', unitNo: 'A-1', preparedBy: '', docDate: '2026-12-20',
   lastAmended: null, validUntil: null, intro: null, termsNote: '', termTemplateId: null, docDiscountSen: 0, docDiscountLabel: '', promoLines: [],
 };
 
@@ -118,7 +118,7 @@ describe('Cancel quotation', () => {
 const BY_LEE = { by: 'Lee Wei Siang', on: '2026-12-26', reason: 'made by mistake' };
 const AFTER = 'It keeps its number and can no longer be sent, accepted or revised.';
 const listRowOf = (view: QuotationView): QuotationListRow => ({
-  ...view.quotation, docNo: view.revision.docNo, customerName: 'Mr Tan', building: 'Ava', unitNo: 'A-1', docDate: '2026-12-20',
+  ...view.quotation, docNo: view.revision.docNo, customerName: 'Mr Tango', building: 'Ava', unitNo: 'A-1', docDate: '2026-12-20',
   printFormat: 'AMOUNT', totalSen: 0, projectCode: null, brandName: null,
 });
 
@@ -154,7 +154,7 @@ describe('the banner on a cancelled quotation says who cancelled it, when and wh
 
 describe('the quotation list', () => {
   const row = (id: string, status: QuotationStatus, totalSen: number): QuotationListRow => ({
-    ...viewOf(status).quotation, id, quoteNo: id, docNo: id, customerName: 'Mr Tan', building: 'Ava', unitNo: 'A-1', docDate: '2026-12-20',
+    ...viewOf(status).quotation, id, quoteNo: id, docNo: id, customerName: 'Mr Tango', building: 'Ava', unitNo: 'A-1', docDate: '2026-12-20',
     printFormat: 'AMOUNT', totalSen, projectCode: null, brandName: null,
   });
 

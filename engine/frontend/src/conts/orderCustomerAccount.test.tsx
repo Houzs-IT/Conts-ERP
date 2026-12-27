@@ -44,7 +44,7 @@ describe("whose account it is", () => {
   it("is sent only while the order still names the customer it came with", () => {
     expect(accountToSend(LIM, "MR LIM")).toBe("302-L900");
     expect(accountToSend(LIM, " mr  lim ")).toBe("302-L900");
-    expect(accountToSend(LIM, "MS TAN")).toBeUndefined();
+    expect(accountToSend(LIM, "MS TANGO")).toBeUndefined();
     expect(accountToSend(LIM, "")).toBeUndefined();
     expect(accountToSend(null, "MR LIM")).toBeUndefined();
   });
@@ -84,7 +84,7 @@ describe("an order copied to a new one", () => {
   };
 
   it("for another customer, the name typed over: the old customer's account is not sent", async () => {
-    expect(await copy({ renovation: false, name: "MS TAN" })).toEqual({ debtorName: "MS TAN", debtorCode: undefined });
+    expect(await copy({ renovation: false, name: "MS TANGO" })).toEqual({ debtorName: "MS TANGO", debtorCode: undefined });
   });
 
   it("for the same customer: the account goes with it", async () => {

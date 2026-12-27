@@ -409,7 +409,7 @@ export const financeReceiptsHandler = async (c: Ctx): Promise<Response> => {
      the name and the flags, with only the last four digits of the account. */
   const full = hasHouzsPerm(c, FULL_KEY);
   /* An account that is not the person's own but is saved for someone else names them, so finance need not look it up
-     (chew, 16 Dec 2026: KENG's claims go to Mr Lim Wei Liang, saved as William). */
+     (chew, 16 Dec 2026: KENG's claims go to Mr Ledge Willow Larch, saved as William). */
   const savedFor = new Map([...saved].map(([userId, b]) => [digitsOf(b.accountNo), names.get(userId) ?? null]));
   /* Each line names its unit, job or project, for finance's Unit column (chew, 20 Nov 2026). */
   const labelled = await withTargetLabels(sb, co.companyId, views);

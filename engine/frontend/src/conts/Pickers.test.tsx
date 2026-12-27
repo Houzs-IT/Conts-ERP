@@ -7,9 +7,9 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 let projectsFailed = false;
 vi.mock("./projectLimitQueries", () => ({
   useProjectOptions: () => projectsFailed ? { isLoading: false, isError: true, data: undefined } : ({ isLoading: false, data: { projects: [
-    { id: 7, code: "RN-2607-003", name: "ASTER HILL A-08-11 MS AMANDA", customer_name: "MS AMANDA", contract_status: "RENO_IN_PROGRESS", planned_handover_date: "2026-11-25", handed_over_at: null, created_at: "2026-07-03T00:00:00Z", done: false, funding: "customer" },
-    { id: 8, code: "RN-2608-003", name: "BARON C-20-08 MR ALBERT", customer_name: "MR ALBERT", contract_status: "RENO_COMPLETED", planned_handover_date: null, handed_over_at: "2026-10-20T04:00:00Z", created_at: "2026-08-03T00:00:00Z", done: true, funding: "customer" },
-    { id: 9, code: "RN-2610-007", name: "SO - THE HIPSTER C10-05 MS IRIS", customer_name: null, contract_status: "RENO_CONFIRMED", planned_handover_date: null, handed_over_at: null, created_at: "2026-10-07T00:00:00Z", done: false, funding: "customer" },
+    { id: 7, code: "RN-2607-003", name: "ASTER HILL A-08-11 MS ATLAS", customer_name: "MS ATLAS", contract_status: "RENO_IN_PROGRESS", planned_handover_date: "2026-11-25", handed_over_at: null, created_at: "2026-07-03T00:00:00Z", done: false, funding: "customer" },
+    { id: 8, code: "RN-2608-003", name: "BARON C-20-08 MR ASPEN", customer_name: "MR ASPEN", contract_status: "RENO_COMPLETED", planned_handover_date: null, handed_over_at: "2026-10-20T04:00:00Z", created_at: "2026-08-03T00:00:00Z", done: true, funding: "customer" },
+    { id: 9, code: "RN-2610-007", name: "SO - THE HIPSTER C10-05 MS INDIA", customer_name: null, contract_status: "RENO_CONFIRMED", planned_handover_date: null, handed_over_at: null, created_at: "2026-10-07T00:00:00Z", done: false, funding: "customer" },
   ] } }),
   useUnitOptions: () => ({ isLoading: false, data: { units: [{ id: "u-a31", building: "ASTER HILL", unitNumber: "A-3-1" }, { id: "u-b", building: "BARON", unitNumber: "C-20-08" }] } }),
 }));
@@ -26,9 +26,9 @@ describe("ProjectPicker", () => {
     fireEvent.focus(field("Project"));
     /* The heading, and the completed project's own status. */
     expect(screen.getAllByText("Completed")).toHaveLength(2);
-    fireEvent.change(field("Project"), { target: { value: "amanda" } });
-    expect(screen.queryByText("BARON C-20-08 MR ALBERT")).toBeNull();
-    fireEvent.click(screen.getByText("ASTER HILL A-08-11 MS AMANDA"));
+    fireEvent.change(field("Project"), { target: { value: "atlas" } });
+    expect(screen.queryByText("BARON C-20-08 MR ASPEN")).toBeNull();
+    fireEvent.click(screen.getByText("ASTER HILL A-08-11 MS ATLAS"));
     expect(onChange).toHaveBeenCalledWith(7);
   });
 
@@ -36,7 +36,7 @@ describe("ProjectPicker", () => {
     const onChange = vi.fn();
     render(<ProjectPicker value={null} onChange={onChange} />);
     fireEvent.focus(field("Project"));
-    fireEvent.click(screen.getByText("BARON C-20-08 MR ALBERT"));
+    fireEvent.click(screen.getByText("BARON C-20-08 MR ASPEN"));
     expect(onChange).toHaveBeenCalledWith(8);
   });
 
@@ -53,7 +53,7 @@ describe("ProjectPicker", () => {
 
   it("shows the chosen project without SO -", () => {
     render(<ProjectPicker value={9} onChange={() => undefined} />);
-    expect(field("Project").value).toBe("THE HIPSTER C10-05 MS IRIS · RN-2610-007");
+    expect(field("Project").value).toBe("THE HIPSTER C10-05 MS INDIA · RN-2610-007");
   });
 });
 
@@ -83,7 +83,7 @@ describe("the drop-down", () => {
     expect(panel.style.position).toBe("fixed");
     /* No second search box inside the list. */
     expect(panel.querySelector("input")).toBeNull();
-    fireEvent.change(field("Project"), { target: { value: "iris" } });
+    fireEvent.change(field("Project"), { target: { value: "india" } });
     expect(screen.getAllByRole("option")).toHaveLength(1);
   });
 
@@ -119,7 +119,7 @@ describe("the drop-down", () => {
     render(<ProjectPicker value={8} onChange={onChange} />);
     fireEvent.focus(field("Project"));
     expect(screen.getByRole("option", { selected: true }).textContent).toContain("BARON");
-    fireEvent.change(field("Project"), { target: { value: "iris" } });
+    fireEvent.change(field("Project"), { target: { value: "india" } });
     fireEvent.keyDown(field("Project"), { key: "Enter" });
     expect(onChange).toHaveBeenCalledWith(9);
   });

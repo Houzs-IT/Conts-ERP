@@ -13,7 +13,7 @@ const inCompany = (q: unknown) => scopeToCompany(q, ctx);
 
 const world = () => fakeSb({
   mfg_sales_orders: [
-    { doc_no: 'SO-1', company_id: 1, ref: 'MR TAN / SUNWAY', customer_so_no: null },
+    { doc_no: 'SO-1', company_id: 1, ref: 'MR TANGO / SUNWAY', customer_so_no: null },
     { doc_no: 'SO-2', company_id: 1, ref: null, customer_so_no: 'CUST-PO-7' },
     { doc_no: 'SO-1', company_id: 2, ref: 'OTHER COMPANY', customer_so_no: null },
     { doc_no: 'SO-9', company_id: 2, ref: 'NOT OURS', customer_so_no: null },
@@ -30,7 +30,7 @@ describe('readSoRefs', () => {
     const { byDoc, error } = await readSoRefs(world(), ['SO-1', 'SO-1', 'SO-2', 'SO-9', null, ''], inCompany);
     expect(error).toBeNull();
     expect(Object.fromEntries(byDoc)).toEqual({
-      'SO-1': { ref: 'MR TAN / SUNWAY', customer_so_no: null },
+      'SO-1': { ref: 'MR TANGO / SUNWAY', customer_so_no: null },
       'SO-2': { ref: null, customer_so_no: 'CUST-PO-7' },
     });
   });
@@ -61,7 +61,7 @@ describe('the stamps', () => {
     const rows: Array<Record<string, unknown>> = [{ so_doc_no: 'SO-1' }, { so_doc_no: 'SO-404' }, { so_doc_no: null }];
     await stampSoRefs(world(), rows, 'so_doc_no', inCompany, 'test');
     expect(rows).toEqual([
-      { so_doc_no: 'SO-1', so_ref: 'MR TAN / SUNWAY', so_customer_so_no: null },
+      { so_doc_no: 'SO-1', so_ref: 'MR TANGO / SUNWAY', so_customer_so_no: null },
       { so_doc_no: 'SO-404', so_ref: null, so_customer_so_no: null },
       { so_doc_no: null, so_ref: null, so_customer_so_no: null },
     ]);

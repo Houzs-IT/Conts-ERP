@@ -81,14 +81,14 @@ describe('desktop Sales Order Amendment queue', () => {
 
   test('a Ref No. column shows the Sales Order reference, by the Sales Order list rule', () => {
     soRows = [
-      row('a', 14, { so_ref: 'MR TAN / SUNWAY', so_customer_so_no: 'IGNORED WHEN REF IS SET' }),
+      row('a', 14, { so_ref: 'MR TANGO / SUNWAY', so_customer_so_no: 'IGNORED WHEN REF IS SET' }),
       row('b', 13, { so_ref: null, so_customer_so_no: 'CUST-PO-7' }),
       row('c', 12, { so_ref: null, so_customer_so_no: null }),
     ];
     const { container } = render(<MemoryRouter><Amendments /></MemoryRouter>);
     expect(screen.getByRole('columnheader', { name: /^Ref No./ })).toBeTruthy();
     const rows = [...container.querySelectorAll('tr[data-vrow]')].map((tr) => tr.textContent);
-    expect(rows[0]).toContain('MR TAN / SUNWAY');
+    expect(rows[0]).toContain('MR TANGO / SUNWAY');
     expect(rows[0]).not.toContain('IGNORED WHEN REF IS SET');
     expect(rows[1]).toContain('CUST-PO-7');
   });
@@ -109,13 +109,13 @@ describe('desktop PO Amendments queue', () => {
 describe('phone queues', () => {
   test('an SO amendment card carries its approver badge and the order reference', () => {
     soRows = [
-      row('a', 14, { lane: 'DELIVERY', so_ref: 'MR TAN / SUNWAY' }),
+      row('a', 14, { lane: 'DELIVERY', so_ref: 'MR TANGO / SUNWAY' }),
       row('b', 13, { lane: 'LINES', so_ref: null, so_customer_so_no: null }),
     ];
     render(<MobileAmendments onBack={() => {}} onOpen={() => {}} />);
     const cards = [...document.querySelectorAll('.amd')];
     expect(cards[0]?.textContent).toContain('Logistic');
-    expect(cards[0]?.textContent).toContain('Ref MR TAN / SUNWAY');
+    expect(cards[0]?.textContent).toContain('Ref MR TANGO / SUNWAY');
     expect(cards[1]?.textContent).toContain('Purchaser');
     expect(cards[1]?.textContent).not.toContain('Ref');
   });

@@ -39,16 +39,16 @@ function world(over: { allocations?: Row[]; acControl?: string } = {}) {
     acc_account_roles: [],
     acc_company_settings: [{ company_id: CO, ledger_start_date: '2026-09-01', documents_cutover_date: '2026-11-16', fiscal_year_end_month: 8 }],
     debtors: [
-      { id: 'd-new', company_id: CO, code: '302-T002', name: 'TEO SENG FOOK (ASTRUM R-54-16)', control_account: '302-0000', is_active: true },
-      { id: 'd-ac', company_id: CO, code: '301-M138', name: 'MS. / MR. TEO SENG FOOK (ASTRUM R-53A-16)', control_account: over.acControl ?? '302-0000', is_active: true },
+      { id: 'd-new', company_id: CO, code: '302-T002', name: 'THORN SLATE FOXTROT (ASTRUM R-54-16)', control_account: '302-0000', is_active: true },
+      { id: 'd-ac', company_id: CO, code: '301-M138', name: 'MS. / MR. THORN SLATE FOXTROT (ASTRUM R-53A-16)', control_account: over.acControl ?? '302-0000', is_active: true },
     ],
-    mfg_sales_orders: [{ doc_no: SO, company_id: CO, so_kind: 'RENOVATION', status: 'RENO_CONFIRMED', so_date: '2026-11-27', debtor_code: '302-T002', debtor_name: 'TEO SENG FOOK' }],
+    mfg_sales_orders: [{ doc_no: SO, company_id: CO, so_kind: 'RENOVATION', status: 'RENO_CONFIRMED', so_date: '2026-11-27', debtor_code: '302-T002', debtor_name: 'THORN SLATE FOXTROT' }],
     mfg_sales_order_items: [item('i1', 2_049_900)],
     reno_so_contracts: [{ so_doc_no: SO, company_id: CO, advance_account_code: '481-A030', billed_before_golive_sen: 0, golive_contract_sen: null }],
     reno_revenue_allocations: over.allocations ?? [],
     /* AutoCount's code on the ledger: its receipt of 23 Oct. */
     v_gl_entries: [{ line_id: 1, company_id: CO, party_code: '301-M138', account_code: '302-0000', debit_sen: 0, credit_sen: 949_950 }],
-    sales_invoices: [{ id: 1, company_id: CO, invoice_number: 'I-2607-104', debtor_code: '301-M138', debtor_name: 'MS. / MR. TEO SENG FOOK (ASTRUM R-53A-16)' }],
+    sales_invoices: [{ id: 1, company_id: CO, invoice_number: 'I-2607-104', debtor_code: '301-M138', debtor_name: 'MS. / MR. THORN SLATE FOXTROT (ASTRUM R-53A-16)' }],
     customer_credits: [],
     journal_entries: [], journal_entry_lines: [],
   }, {}, [], ['journal_entry_lines']);
@@ -92,7 +92,7 @@ describe('a contract AutoCount booked, entered again after go-live', () => {
     expect(advanceOf(sb, '481-A030')).toBe(0);
     expect(sb.tables.reno_so_contracts[0]).toMatchObject({ advance_account_code: '481-A023', golive_contract_sen: 1_899_900, billed_before_golive_sen: 1_899_900 });
     /* The order keeps its customer; AutoCount's code goes into it and is switched off. */
-    expect(sb.tables.mfg_sales_orders[0]).toMatchObject({ debtor_code: '302-T002', debtor_name: 'TEO SENG FOOK', so_date: '2026-11-27' });
+    expect(sb.tables.mfg_sales_orders[0]).toMatchObject({ debtor_code: '302-T002', debtor_name: 'THORN SLATE FOXTROT', so_date: '2026-11-27' });
     expect(sb.tables.sales_invoices[0]).toMatchObject({ debtor_code: '302-T002' });
     expect(sb.tables.debtors.find((d) => d.code === '301-M138')).toMatchObject({ is_active: false });
     expect(sb.tables.journal_entries.find((j) => j.source_type === 'DMERGE')).toMatchObject({ source_doc_no: '301-M138>302-T002' });

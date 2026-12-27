@@ -49,7 +49,7 @@ describe("Beta timeline: filters", () => {
     expect(betaCategory(e("vo:1", "Variation order VO-1 drafted"))).toBe("sales");
     expect(betaCategory(e("design:1", "3D v1 submitted"))).toBe("design");
     expect(betaCategory(e("act:1", "Defect reported"))).toBe("site");
-    expect(betaCategory(e("act:2", "2D v2 approved by Mr Tan"))).toBe("design");
+    expect(betaCategory(e("act:2", "2D v2 approved by Mr Tango"))).toBe("design");
     expect(betaCategory(e("act:3", "Site measure booked"))).toBe("design");
     expect(betaCategory(e("act:4", "Reminder sent"))).toBe("customer");
     expect(betaCategory(e("act:5", "Project created"))).toBe("system");

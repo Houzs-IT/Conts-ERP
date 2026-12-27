@@ -14,7 +14,7 @@ import type { PoLineRead } from "./poProject";
 
 const BLOSSOM = { id: 7, code: "RN-2612-007", name: "BLOSSOM A-12-3" };
 const CEDAR = { id: 8, code: "RN-2612-008", name: "CEDAR COURT B-8-2" };
-const option = (p: typeof BLOSSOM) => ({ ...p, customer_name: "MS LEE", contract_status: null, planned_handover_date: null, handed_over_at: null, created_at: "2026-12-01", done: false, funding: "customer" });
+const option = (p: typeof BLOSSOM) => ({ ...p, customer_name: "MS LIMA", contract_status: null, planned_handover_date: null, handed_over_at: null, created_at: "2026-12-01", done: false, funding: "customer" });
 const line = (itemId: string, sen: number, project: typeof BLOSSOM | null = null, from: PoLineRead["from"] = project && "line"): PoLineRead => ({ itemId, project, from, sen });
 let saved: { project: typeof BLOSSOM | null; from: string | null; lines: PoLineRead[] };
 /** Where the PO's lines take that project from, as the server finds it once the PO names one. */

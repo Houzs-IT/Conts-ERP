@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────
 // deliveryScope.ts — per-assignee row visibility for the Delivery / TMS module.
 //
-// THE GAP THIS CLOSES (owner rule, Lim Wei Siang): a Driver / Helper may see
+// THE GAP THIS CLOSES (owner rule): a Driver / Helper may see
 // ONLY the delivery jobs assigned to THEIR OWN name (plus their own history),
 // and may act (POD / step submit) ONLY on a job they are assigned to. PR #747
 // gave Driver/Helper page-level VIEW of the Delivery Planning board

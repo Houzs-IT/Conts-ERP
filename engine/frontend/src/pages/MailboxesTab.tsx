@@ -481,7 +481,7 @@ function NewMailboxModal({
               disabled={busy}
               onChange={(e) => setLabel(e.target.value)}
               placeholder={
-                kind === "dept" ? "e.g. Sales Team" : "e.g. Lim Wei Siang"
+                kind === "dept" ? "e.g. Sales Team" : "e.g. Sample Person"
               }
               className={inputCls}
             />

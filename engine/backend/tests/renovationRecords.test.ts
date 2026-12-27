@@ -54,7 +54,7 @@ describe("manual step and hold flag", () => {
 
 describe("board row", () => {
   const f = {
-    project: { id: 3, code: "RN-2610-001", name: "BARON C-20-08 MR ALBERT", building: "BARON", unit_no: "C-20-08", customer_name: "MR ALBERT",
+    project: { id: 3, code: "RN-2610-001", name: "BARON C-20-08 MR ASPEN", building: "BARON", unit_no: "C-20-08", customer_name: "MR ASPEN",
       salesperson_name: "old text", sales_person_id: 5, sales_person_name: "Michell", planned_handover_date: null, handed_over_at: null,
       archived_at: null, source: "import", source_ref: "notion-page-1" },
     so: { doc_no: "SO-1", so_date: "2026-09-01", agent: "MK" },

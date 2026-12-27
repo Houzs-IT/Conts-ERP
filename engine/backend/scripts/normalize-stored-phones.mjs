@@ -151,7 +151,7 @@ function malaysianLocalShape(raw) {
  * This is decidable, not a lean: drop ONE leading 6 and ask whether what
  * remains is a valid Malaysian number.
  *
- *     "660196657356" -> "60196657356" -> +60 19-665 7356   valid   => doubled 6
+ *     "660196657356" -> "60190000011" -> +60 19-000 0011   valid   => doubled 6
  *     "6590254610"   -> "590254610"   -> not a MY number   invalid => really +65
  *
  * So it cannot misfire on the Singapore rows: dropping their 6 leaves nothing
@@ -189,7 +189,7 @@ function recoverableForeign(raw, dials) {
     const national = digits.slice(d.length);
     // An E.164 national part never keeps the local trunk 0. If it does, the
     // dial-code match is probably an accident: "660196657356" reads as
-    // +66 0196657356 (Thailand) but is far more likely "60196657356" — a real
+    // +66 0190000011 (Thailand) but is far more likely "60190000011" — a real
     // Malaysian number — with a 6 typed twice. Guessing Thailand there is the
     // same mistake as guessing Malaysia for a Singapore number. Send it to a
     // human.

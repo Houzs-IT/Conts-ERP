@@ -40,7 +40,7 @@ const cancel = (over: Partial<CancelRequestRow> = {}): CancelRequestRow => ({
   doc_status_at_request: 'CONFIRMED',
   status: 'REQUESTED',
   reason: 'Customer no longer wants the order',
-  doc_ref: 'MR TAN / SUNWAY',
+  doc_ref: 'MR TANGO / SUNWAY',
   doc_customer_so_no: null,
   requested_by: 7,
   requested_by_name: 'Farra',
@@ -128,7 +128,7 @@ describe('buildAmendmentQueueRows', () => {
       soDocNo: 'HC-SO-000002',
       numberLabel: 'Cancel',
       requestedByName: 'Farra',
-      reference: 'MR TAN / SUNWAY',
+      reference: 'MR TANGO / SUNWAY',
       requestedByStaffId: null,
       reason: 'Customer no longer wants the order',
       approverKey: 'CANCEL_L1',
@@ -155,8 +155,8 @@ describe('buildAmendmentQueueRows', () => {
      SAME rule the amendment rows and the Sales Order list use, so one order
      cannot show two references. */
   it("shows the Sales Order's reference, by the Sales Order list's own rule", () => {
-    const [withRef] = build([], [cancel({ doc_ref: 'MR TAN / SUNWAY', doc_customer_so_no: 'IGNORED' })]);
-    expect(withRef!.reference).toBe('MR TAN / SUNWAY');
+    const [withRef] = build([], [cancel({ doc_ref: 'MR TANGO / SUNWAY', doc_customer_so_no: 'IGNORED' })]);
+    expect(withRef!.reference).toBe('MR TANGO / SUNWAY');
     const [fallback] = build([], [cancel({ doc_ref: null, doc_customer_so_no: 'CUST-PO-7' })]);
     expect(fallback!.reference).toBe('CUST-PO-7');
     const [neither] = build([], [cancel({ doc_ref: null, doc_customer_so_no: null })]);

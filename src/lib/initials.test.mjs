@@ -13,5 +13,5 @@ test('avatar letters are one or two uppercase letters', () => {
   assert.equal(initials('Poh ying'), 'PY');
   assert.equal(initials('Laphii (Claude)'), 'LC');
   assert.equal(initials('It-Owner'), 'IO');
-  assert.equal(initials('  Lim  Wei Siang '), 'LW');
+  assert.equal(initials('  Ledge  Willow Sierra '), 'LW');
 });
