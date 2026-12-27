@@ -171,7 +171,12 @@ const [back] = await db('SELECT id, employee_id, is_active FROM users WHERE id =
 check('back in-house, Give app access reopens the same login and employee ID', r.status === 200 && r.json.userId === u.id && r.json.employeeId === employeeId && back.is_active === 1, { r, back });
 
 // Forgot PIN (migration 0531).
-const forgot = (body) => call(null, 'POST', '/api/auth/forgot-pin', body);
+// The server answers first and passes the request on afterwards, so what it writes is given a moment.
+const forgot = async (body) => {
+  const res = await call(null, 'POST', '/api/auth/forgot-pin', body);
+  await new Promise(done => setTimeout(done, 1500));
+  return res;
+};
 const requestsOf = () => db('SELECT requested_at FROM pin_requests WHERE user_id = $1', u.id);
 r = await forgot({ employeeId: 'EMP-99999' });
 const unknown = r;

@@ -116,7 +116,7 @@ test('"Forgot your PIN?" answers every number the same way and shows nothing of 
     const unsafe = async sql => (/FROM users WHERE employee_id/.test(sql) ? (account ? [account] : [])
       : /information_schema|to_regclass|pg_attribute/.test(sql) ? [{ x: 1, n: 1, ok: 1, there: 1 }] : []);
     const env = { TX: { unsafe, begin: fn => fn({ unsafe }) }, SESSION_SECRET: 'zztest' };
-    const res = await Forgot.onRequestPost({ request: new Request('https://erp.zztest.invalid/api/auth/forgot-pin', { method: 'POST', body: '{"employeeId":"EMP-001"}' }), env });
+    const res = await Forgot.onRequestPost({ request: new Request('https://erp.zztest.invalid/api/auth/forgot-pin', { method: 'POST', body: '{"employeeId":"EMP-001"}' }), env, waitUntil: () => {} });
     return [res.status, await res.text()];
   };
   const unused = await answer(null);
@@ -124,6 +124,28 @@ test('"Forgot your PIN?" answers every number the same way and shows nothing of 
   // Switched on: the same words, with or without an email of their own.
   assert.deepEqual(await answer(worker), unused);
   assert.doesNotMatch(unused[1], /@|phone|email/i);
+});
+
+test('"Forgot your PIN?" answers before the number is looked up, and records every number the same', async () => {
+  const Forgot = await import('../../functions/api/auth/forgot-pin.ts');
+  const recorded = [];
+  let release;
+  const held = new Promise(done => { release = done; });
+  const unsafe = async (sql, args) => {
+    if (/FROM users WHERE employee_id/.test(sql)) { await held; return []; }
+    if (/INSERT INTO login_events/.test(sql)) recorded.push(args[6]);
+    return /information_schema|to_regclass|pg_attribute/.test(sql) ? [{ x: 1, n: 1, ok: 1, there: 1 }] : [];
+  };
+  const env = { TX: { unsafe, begin: fn => fn({ unsafe }) }, SESSION_SECRET: 'zztest' };
+  const after = [];
+  const request = new Request('https://erp.zztest.invalid/api/auth/forgot-pin', { method: 'POST', body: '{"employeeId":"EMP-001"}' });
+  // The account query is held open: the answer must not wait for it, nor for what follows it.
+  const late = new Promise(done => setTimeout(done, 500, null));
+  const res = await Promise.race([Forgot.onRequestPost({ request, env, waitUntil: p => after.push(p) }), late]);
+  release();
+  assert.equal(res?.status, 200);
+  await Promise.all(after);
+  assert.deepEqual(recorded, ['pin_requested']);
 });
 
 test('nothing on screen names another company, and Automations is not on the phone menu', async () => {
