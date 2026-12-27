@@ -1,10 +1,10 @@
-import { useIsMobile } from "../mobile/useIsMobile";
 import { useState, useSyncExternalStore } from "react";
 import { useLocation } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import { useVersionCheck } from "../hooks/useVersionCheck";
 import { chunkFailureSnapshot, subscribeChunkFailure } from "../lib/staleBuild";
 import { runBeforeManualReload } from "../lib/beforeManualReload";
+import { usePhoneShellShown } from "../mobile/useIsMobile";
 
 /**
  * NewVersionBanner — a non-blocking "this tab is behind the deploy" prompt.
@@ -42,8 +42,8 @@ import { runBeforeManualReload } from "../lib/beforeManualReload";
  * 60s poll is the whole mechanism — which is what it was everywhere before.
  */
 export function NewVersionBanner() {
-  // Which tree is on screen, which after a fold or rotate is not what the width says.
-  const phoneTree = useIsMobile();
+  // Whether the tab bar is on screen, which after a fold or rotate is not what the width says.
+  const phoneShell = usePhoneShellShown();
   const { pathname } = useLocation();
   const { updateReady } = useVersionCheck({ routeKey: pathname });
   const chunkFailed = useSyncExternalStore(
@@ -66,16 +66,16 @@ export function NewVersionBanner() {
          with 16px + safe-area of bottom padding (src/mobile/mobile.css), so at
          the mobile breakpoint the pill has to clear ~74px or it lands on top of
          the tabs. `lg` is 1024px, which is exactly useIsMobile()'s breakpoint.
-         The original bottom-6 applies from there up, except on a touch device
-         that opened narrow and was then widened: it still shows the mobile
-         shell, so it keeps the raised offset. The arithmetic is pinned by a test in NewVersionBanner.test.tsx
+         The original bottom-6 applies from there up, except while the mobile
+         shell is still on screen after a fold or rotate: it keeps the raised
+         offset. The arithmetic is pinned by a test in NewVersionBanner.test.tsx
          that reads those two values back out of mobile.css. */
       /* Wraps below `sm`, single-line above it. A phone leaves roughly 110px
          between the dot and the Refresh button, so `truncate` cut the message to
          "This tab is running an olde…" — measured in the browser at 375x812.
          The desktop shell never saw that because the pill only ever mounted
          there, where the sentence fits. */
-      className={`fixed bottom-[calc(env(safe-area-inset-bottom)+90px)] left-1/2 z-[100] flex w-[calc(100vw-1.5rem)] max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-3 rounded-2xl bg-ink px-4 py-2.5 text-[12.5px] text-white shadow-slab sm:w-auto sm:rounded-full sm:pl-[18px] sm:pr-3 ${phoneTree ? "" : "lg:bottom-6"}`}
+      className={`fixed bottom-[calc(env(safe-area-inset-bottom)+90px)] left-1/2 z-[100] flex w-[calc(100vw-1.5rem)] max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-3 rounded-2xl bg-ink px-4 py-2.5 text-[12.5px] text-white shadow-slab sm:w-auto sm:rounded-full sm:pl-[18px] sm:pr-3 ${phoneShell ? "" : "lg:bottom-6"}`}
       role="status"
       aria-live="polite"
     >

@@ -1857,7 +1857,7 @@ function CaseDetail({ id, onBack }: { id: number; onBack: () => void }) {
 // must sit ABOVE the floating tab bar at z30) ───────────────────────
 function SheetShell({ title, onClose, children }: { title?: string; onClose: () => void; children: React.ReactNode }) {
   return (
-    <div className="hz-m" style={{ position: "fixed", inset: 0, zIndex: 40, background: "rgba(17,20,15,.4)", display: "flex", flexDirection: "column", justifyContent: "flex-end" }} onClick={onClose}>
+    <div role="dialog" className="hz-m" style={{ position: "fixed", inset: 0, zIndex: 40, background: "rgba(17,20,15,.4)", display: "flex", flexDirection: "column", justifyContent: "flex-end" }} onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()} style={{ background: "#fff", borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: "10px 18px", paddingBottom: "calc(env(safe-area-inset-bottom) + 24px)", maxHeight: "80%", overflowY: "auto" }}>
         <div style={{ width: 38, height: 4, borderRadius: 999, background: DIM, margin: "4px auto 14px" }} />
         {title && <div style={{ fontSize: 17, fontWeight: 700, color: INK, marginBottom: 14 }}>{title}</div>}
@@ -2206,7 +2206,7 @@ function NewCaseSheet({ onClose, onOpen }: { onClose: () => void; onOpen: (id: n
   // Create button entirely (owner: "no way to create"). Fixed + 40 lifts
   // the whole sheet above the tab bar, exactly like the Menu sheet.
   return (
-    <div className="hz-m" style={{ position: "fixed", inset: 0, zIndex: 40, background: "rgba(17,20,15,.4)", display: "flex", flexDirection: "column", justifyContent: "flex-end" }} onClick={onClose}>
+    <div role="dialog" className="hz-m" style={{ position: "fixed", inset: 0, zIndex: 40, background: "rgba(17,20,15,.4)", display: "flex", flexDirection: "column", justifyContent: "flex-end" }} onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()} style={{ background: "var(--app-bg)", borderTopLeftRadius: 18, borderTopRightRadius: 18, maxHeight: "92%", display: "flex", flexDirection: "column", paddingBottom: "env(safe-area-inset-bottom)" }}>
         {/* header (.hdr) — design: eyebrow "Document" + title, top-right × close */}
         <header className="hdr" style={{ borderTopLeftRadius: 18, borderTopRightRadius: 18 }}>
