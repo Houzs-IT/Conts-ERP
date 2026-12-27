@@ -510,6 +510,10 @@ self.addEventListener("fetch", (event) => {
   // saw these requests — this keeps that exact behavior.)
   if (url.pathname.startsWith("/api/")) return;
 
+  // "Is a newer build live?" is only worth asking the server, and a kept copy
+  // of each answer would fill the shell cache by one entry a minute.
+  if (url.pathname === "/version.json") return;
+
   // Print preview: served from PRINT_CACHE, never from the network and never
   // from the app shell. This MUST sit above the navigation branch — opening the
   // PDF in a tab IS a navigation, and navigationNetworkFirst would answer it
