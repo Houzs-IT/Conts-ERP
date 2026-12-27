@@ -279,6 +279,12 @@ Assigned tasks for the signed-in user, ordered by `dueAt`. Each row carries `uni
 
 ## 10. System
 
+### GET /api/health/db
+Public, no sign-in (asked by the IT Hub). `200 {"ok":true,"db_ms":n}` when the database answers, `503 {"ok":false,"db_ms":n}`
+when it fails or gives no answer in 8 s. Nothing else is ever in the reply.
+The supply chain engine has the same at `GET /health/db` (`engine/backend/src/services/healthDb.ts`), where both of its ways
+to the database, Hyperdrive and Supabase REST, must answer.
+
 ### GET /api/integrations
 `[ { provider, state, lastSyncedAt, lastError } ]` — `state` distinguishes connected, expired, degraded, failed so the shell can render the sync pill honestly.
 

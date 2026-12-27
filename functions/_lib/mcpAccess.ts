@@ -29,6 +29,7 @@ export const MCP_BLOCKED_PREFIXES = [
   '/api/import', // pulls from HostPlatform
   '/api/system/health/hub-report', // the cron worker's report to the IT Hub
   '/api/table-layouts', // a person's own column layouts, not business data
+  '/api/health', // the IT Hub's database check, not business data
 ];
 
 export type PathDecision = { ok: true; path: string } | { ok: false; reason: string };

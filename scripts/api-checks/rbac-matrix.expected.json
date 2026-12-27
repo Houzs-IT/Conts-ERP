@@ -140,6 +140,7 @@
  "GET /api/guest-documents/[id]/pdf": "AAFAFFFU",
  "GET /api/guests": "AAAAFFFU",
  "GET /api/guests/[id]": "AAAAFFFU",
+ "GET /api/health/db": "AAAAAAAA",
  "GET /api/holidays": "AAAAFFFU",
  "GET /api/housekeeping/board": "AAAAFFFU",
  "GET /api/housekeeping/clean-prices": "AAAAFFFU",
