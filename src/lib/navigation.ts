@@ -284,7 +284,7 @@ export const NAV: NavGroup[] = [
     // Guest messages from Airbnb, Booking.com and WhatsApp, below Reviews (owner, 2 Nov 2026; migration 0200 moved the
     // permission area with it, so nobody's access changed).
     { key: 'inbox', label: 'Messages', icon: 'inbox', path: '/communication/inbox', area: 'comms', badge: 'inbox' },
-    { key: 'automations', label: 'Automations', icon: 'workflow', path: '/communication/automations', area: 'automations' },
+    { key: 'automations', label: 'Automations', icon: 'workflow', path: '/communication/automations', area: 'automations', phone: false },
   ] },
   // The shared email inbox on theconts.com addresses (CONTS-0004): the engine's Mail Center, as in Houzs and Hookka.
   // Mailboxes (who reads which address) is for Full only, as the engine asks mail_center.manage for it.

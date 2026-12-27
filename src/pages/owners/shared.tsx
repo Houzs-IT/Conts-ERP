@@ -206,7 +206,7 @@ function StatementMakeUp({ s }: { s: OwnerStatement }) {
         <Link to={`/owners/statements/${encodeURIComponent(s.id)}`} className="text-gold-ink no-underline font-medium">Open the full owner statement</Link>
         {hasUnits
           ? <Link to={`/finance/statements/${encodeURIComponent(s.id)}/report?view=owner`} className="text-gold-ink no-underline font-medium">Owner Income Report</Link>
-          : <a href={`/api/statements/${encodeURIComponent(s.id)}/pdf?format=legacy`} target="_blank" rel="noreferrer" className="text-gold-ink no-underline font-medium">Owner statement as paid</a>}
+          : <a href={`/api/statements/${encodeURIComponent(s.id)}/pdf?format=legacy`} download={window.Capacitor ? '' : undefined} target="_blank" rel="noreferrer" className="text-gold-ink no-underline font-medium">Owner statement as paid</a>}
       </div>
     </div>
   );

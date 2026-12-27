@@ -22,6 +22,7 @@ import { drawDocLetterhead, getDocLetterhead } from '../../../lib/renovation/ren
 import { pushEscape } from '../../../lib/escapeStack';
 import { stampWatermark } from '../../../lib/renovation/doc-watermark';
 import { archivePrintedPdf, markDocumentNumber } from '../../../lib/printedPdfArchive';
+import { handFileToPhone, inPhoneAppFrame } from '../../../conts/phoneFiles';
 
 /* HOUZS letterhead — name / reg no / address / phone / email now come from the
    centralised Branding config (one editable record in Settings → Branding),
@@ -710,6 +711,8 @@ export function deliverPdfBlob(
 ): void {
   // Conts: the exact PDF delivered becomes the document's latest kept copy (lib/printedPdfArchive.ts), in the background.
   archivePrintedPdf(blob, filename);
+  // Conts: in the phone app the viewer below shows nothing to print or save, so the file goes to the phone's own.
+  if (inPhoneAppFrame()) { handFileToPhone(blob, filename); return; }
   if (action === 'save') {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

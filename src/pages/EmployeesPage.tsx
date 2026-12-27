@@ -108,7 +108,7 @@ export default function EmployeesPage() {
   else if (tab === 'standard-times') body = <StandardTimesTab />;
   else {
     body = <EmptyState icon="Activity" title="Production time is not decided yet"
-      body={`${UNDECIDED[tab] ?? ''} On Hookka this comes from factory job cards. It stays empty until The Conts decides what counts as production time for cleaning and repair jobs.`} />;
+      body={`${UNDECIDED[tab] ?? ''} It stays empty until The Conts decides what counts as production time for cleaning and repair jobs.`} />;
   }
 
   return (

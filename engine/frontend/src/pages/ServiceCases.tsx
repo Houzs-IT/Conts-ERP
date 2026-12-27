@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useMemo, useCallback, type ReactNode } from "react";
+import { inPhoneAppFrame } from "../conts/phoneFiles";
 import { NEXT_STAGE, STAGE_FUNNEL_DESC } from "./serviceCaseStages";
 import { createPortal } from "react-dom";
 import { useAnchoredPanel, anchoredPanelStyle } from "../lib/anchoredPanel";
@@ -7078,6 +7079,8 @@ function PrintMenu({
      reason — printing an iframe sidesteps the app's global @media print rules,
      which would otherwise put a blank sheet in the tray. */
   const printNow = async (v: PrintVariant, e: PrintEntity) => {
+    // Conts: a hidden frame cannot print in the phone app; the document opens there instead.
+    if (inPhoneAppFrame()) return openInTab(v, e);
     let html: string;
     try {
       html = await api.getHtml(path(v, e));

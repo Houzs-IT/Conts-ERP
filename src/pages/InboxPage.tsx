@@ -15,6 +15,7 @@ import { useToast } from '../components/Toast';
 import { relative, time, date as fmtDate, dateRange, count, guests as fmtGuests, buildingName } from '../lib/format';
 import { Button } from '../components/Button';
 import { deliveryToast } from '../lib/bookingStatus';
+import { linkDownload } from '../lib/linkDownload';
 import { refreshNavCounts } from '../lib/navBadges';
 import { useSession } from '../lib/session';
 import { mayWork } from '../lib/areaAccess';
@@ -332,8 +333,8 @@ export default function InboxPage() {
                             {m.attachments.length > 0 && (
                               <div className="flex flex-col gap-2 mt-2">
                                 {m.attachments.map(a => IMAGE.test(a.url)
-                                  ? <a key={a.url} href={a.url} target="_blank" rel="noreferrer noopener"><img src={a.url} alt={a.name} loading="lazy" className="block max-w-full max-h-[220px] rounded-control" /></a>
-                                  : <a key={a.url} href={a.url} target="_blank" rel="noreferrer noopener" className={cx('inline-flex items-center gap-1.5 text-meta', out ? 'text-white' : 'text-ink-2')}><Icon name="Paperclip" size="sm" />{a.name}</a>)}
+                                  ? <a key={a.url} href={a.url} download={linkDownload(a.url)} target="_blank" rel="noreferrer noopener"><img src={a.url} alt={a.name} loading="lazy" className="block max-w-full max-h-[220px] rounded-control" /></a>
+                                  : <a key={a.url} href={a.url} download={linkDownload(a.url)} target="_blank" rel="noreferrer noopener" className={cx('inline-flex items-center gap-1.5 text-meta', out ? 'text-white' : 'text-ink-2')}><Icon name="Paperclip" size="sm" />{a.name}</a>)}
                               </div>
                             )}
                           </div>

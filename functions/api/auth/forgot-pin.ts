@@ -1,11 +1,10 @@
-import { type Env, one, json, fail } from '../../_lib/db';
+import { type Env, one, json, fail, afterResponse } from '../../_lib/db';
 import { hasReachedResetLinkLimit, sendPasswordReset } from '../../_lib/auth';
 import { addressRefusal, logLogin, takeResetRequest } from '../../_lib/twoFactor';
 import { PIN_ROLES, employeeIdOf, hasEmployeeIds, hasRealEmail } from '../../_lib/fieldPin';
 import { listEmployees } from '../../_lib/hr';
-import { hasPinRequests, maskedEmail, openPinRequest } from '../../_lib/pinRequests';
+import { hasPinRequests, openPinRequest } from '../../_lib/pinRequests';
 import { accountOrigin } from '../../_lib/door';
-import { parsePhone } from '../../../src/lib/phone';
 import { isReviewEmployeeId } from '../../_lib/reviewSide';
 import { reviewUnavailable } from '../../_lib/review';
 
@@ -20,14 +19,11 @@ async function findPinAccount(env: Env, employeeId: string): Promise<PinAccount 
     employeeId, ...PIN_ROLES);
 }
 
-async function askOffice(env: Env, account: PinAccount, phone: string | null): Promise<Response> {
-  if (!(await hasPinRequests(env))) return fail('NOT_MIGRATED', 'The office cannot take PIN requests in the app yet. Call or WhatsApp them instead.', 503);
-  await openPinRequest(env, account.id);
-  const parsed = parsePhone(phone);
-  return json({ outcome: 'office', phoneEnding: parsed?.possible ? parsed.digits.slice(-3) : null }, 200, NO_STORE);
-}
+/** The one answer to every number, used or not, switched on or off: asked before sign-in, so it must not say which
+ *  employee numbers exist, nor anything of the worker's email or phone. */
+const sent = () => json({ outcome: 'sent' }, 200, NO_STORE);
 
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUntil }) => {
   const tooMany = () => fail('TOO_MANY_ATTEMPTS', 'Too many tries from this connection. Wait 15 minutes, or call the office now.', 429);
   if (await addressRefusal(env, request)) return tooMany();
 
@@ -36,22 +32,35 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!employeeId) return fail('VALIDATION', 'Enter your employee ID.', 422);
   if (isReviewEmployeeId(employeeId)) return reviewUnavailable();
 
-  const account = await findPinAccount(env, employeeId);
-  if (!account) {
-    await logLogin(env, request, { userId: null, email: employeeId, result: 'wrong_password', method: 'pin' });
-    return fail('NO_WORKER', `No worker uses ${employeeId}. Check the number and try again.`, 404);
-  }
   if (await takeResetRequest(env, request)) return tooMany();
-  const person = (await listEmployees(env)).find(employee => employee.userId === account.id);
-  if (!account.is_active || !person?.isActive) return fail('INACTIVE', `${employeeId} is switched off. Ask the office to switch it back on.`, 403);
-  await logLogin(env, request, { userId: account.id, email: employeeId, result: 'pin_requested', method: 'pin' });
-
-  if (hasRealEmail(account.email) && body?.toOffice !== true) {
-    if (await hasReachedResetLinkLimit(env, account.id)) {
-      return fail('TOO_MANY', 'Three links were sent in the last 15 minutes. Use the newest email, or try again later.', 429);
-    }
-    const sent = await sendPasswordReset(env, accountOrigin(request, 'staff'), account);
-    if (sent.state !== 'failed') return json({ outcome: 'emailed', email: maskedEmail(account.email) }, 200, NO_STORE);
-  }
-  return askOffice(env, account, person.phone);
+  if (!(await hasPinRequests(env))) return fail('NOT_MIGRATED', 'The office cannot take PIN requests in the app yet. Call or WhatsApp them instead.', 503);
+  // After the answer: the time an email takes would otherwise say that the number is real.
+  void afterResponse(waitUntil, () => passOn(env, request, employeeId, body?.toOffice === true));
+  return sent();
 };
+
+async function passOn(env: Env, request: Request, employeeId: string, toOffice: boolean): Promise<void> {
+  // The answer has gone, so nothing here can ask the worker to try again: each failure falls through to the next
+  // thing that still tells the office. An account that cannot be read leaves the number typed on the sign-in record.
+  const account = await findPinAccount(env, employeeId).catch(e => { console.error('[forgot-pin] account not read:', e); return null; });
+  // One record for every number, so that no later limit treats a used number and an unused one differently.
+  await logLogin(env, request, { userId: account?.id ?? null, email: employeeId, result: 'pin_requested', method: 'pin' });
+  if (!account?.is_active) return;
+  try {
+    if (await handledWithoutOffice(env, request, account, toOffice)) return;
+  } catch (e) {
+    console.error('[forgot-pin] reset link not sent, asking the office:', e);
+  }
+  // Tried twice: a second request for the same account changes nothing.
+  await openPinRequest(env, account.id).catch(() => openPinRequest(env, account.id));
+}
+
+/** True when there is nothing to ask the office: no longer on the staff list, or a reset link is on its way. */
+async function handledWithoutOffice(env: Env, request: Request, account: PinAccount, toOffice: boolean): Promise<boolean> {
+  const person = (await listEmployees(env)).find(employee => employee.userId === account.id);
+  if (!person?.isActive) return true;
+  if (!hasRealEmail(account.email) || toOffice) return false;
+  // Three links in 15 minutes is enough.
+  if (await hasReachedResetLinkLimit(env, account.id)) return true;
+  return (await sendPasswordReset(env, accountOrigin(request, 'staff'), account)).state !== 'failed';
+}
