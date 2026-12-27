@@ -155,6 +155,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const isRead = !init?.method || init.method === 'GET';
   if (!isRead && LAYOUT_ONLY.test(path.split('?')[0])) return requestOnce<T>(path, init, isRead);
   if (!isRead) {
+    takeEarly('/auth/session');
     wrote();
     try { return await requestOnce<T>(path, init, isRead); } finally { wrote(); }
   }
@@ -179,6 +180,16 @@ async function requestOnce<T>(path: string, init: RequestInit | undefined, isRea
   try { return await sendAndRead<T>(path, init, isRead); } finally { answered(); }
 }
 
+/** index.html asks who is signed in before this code has arrived. Its answer is used for the first such read only: a
+ *  later one (after a sign-in, a sign-out or a new password) must ask again. */
+function takeEarly(path: string): Promise<Response> | undefined {
+  if (path !== '/auth/session' || typeof window === 'undefined') return undefined;
+  const w = window as Window & { __contsSession?: Promise<Response> };
+  const early = w.__contsSession;
+  delete w.__contsSession;
+  return early;
+}
+
 async function sendAndRead<T>(path: string, init: RequestInit | undefined, isRead: boolean): Promise<T> {
   const content = !isRead && init?.method !== 'DELETE' && ONCE.test(path.split('?')[0]) ? contentOf(init?.body) : null;
   const intent = content !== null ? `${init?.method} ${path} ${content}` : null;
@@ -200,7 +211,7 @@ async function sendAndRead<T>(path: string, init: RequestInit | undefined, isRea
   for (let attempt = 0; attempt < (isRead ? 2 : 1); attempt++) {
     if (attempt > 0) await new Promise((r) => setTimeout(r, 300));
     try {
-      res = await send();
+      res = await (takeEarly(path) ?? send());
     } catch (e) {
       // A cancelled request is passed on as it is (useApi ignores it); it is not "could not reach the server".
       if (isAbort(e) || init?.signal?.aborted) throw e;
