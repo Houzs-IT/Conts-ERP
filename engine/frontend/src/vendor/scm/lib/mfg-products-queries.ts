@@ -287,25 +287,105 @@ export const SKU_PICKER_LIMIT = 50;
    code order, plus whether there are more, instead of the whole catalogue loading into every picker. The same
    fields as matchesProductQuery (code, name, description, barcode). Disabled until there is something to ask:
    a search of 2+ characters, or a category. */
-export function useMfgProductSearch(opts: { search: string; category?: string; enabled?: boolean; limit?: number; withMain?: boolean }) {
+export function useMfgProductSearch(opts: {
+  search: string; category?: string; enabled?: boolean; limit?: number; withMain?: boolean;
+  /** Ask with nothing typed too (the first SKUs in code order) and from the first character, for a window that opens on a list. */
+  browse?: boolean;
+  /** Also find a SKU by any supplier's own code for it. */
+  bySupplierSku?: boolean;
+  /** The answer says how many SKUs match in all. */
+  withTotal?: boolean;
+}) {
   const search = opts.search.trim();
   const category = opts.category ?? '';
   const limit = opts.limit ?? SKU_PICKER_LIMIT;
-  const ready = search.length >= 2 || category !== '';
+  const minChars = opts.browse === true ? 1 : 2;
+  const ready = opts.browse === true || search.length >= minChars || category !== '';
   const withMain = opts.withMain === true;
+  const bySupplierSku = opts.bySupplierSku === true;
+  const withTotal = opts.withTotal === true;
   return useQuery({
-    queryKey: ['mfg-products', activeCompanyKey(), 'picker', category || 'all', search, limit, withMain ? 'main' : ''],
+    queryKey: ['mfg-products', activeCompanyKey(), 'picker', category || 'all', search.length >= minChars ? search : '', limit, withMain ? 'main' : '', bySupplierSku ? 'supplier-sku' : '', withTotal ? 'total' : ''],
     queryFn: async ({ signal }) => {
       const params = new URLSearchParams({ limit: String(limit) });
-      if (search.length >= 2) params.set('search', search);
+      if (search.length >= minChars) params.set('search', search);
       if (category) params.set('category', category);
       /* The main supplier rides along for the SO picker's details (staff, 24 Dec 2026); its cost only reaches cost viewers. */
       if (withMain) params.set('withMain', '1');
-      return authedFetch<{ products: MfgProductRow[]; more?: boolean }>(`/mfg-products?${params.toString()}`, { signal });
+      if (bySupplierSku) params.set('bySupplierSku', '1');
+      if (withTotal) params.set('withTotal', '1');
+      return authedFetch<{ products: MfgProductRow[]; more?: boolean; total?: number }>(`/mfg-products?${params.toString()}`, { signal });
     },
     enabled: (opts.enabled ?? true) && ready,
     staleTime: 5 * 60_000,
     placeholderData: keepPreviousData,
+    retry: retryUnlessClientError,
+    retryDelay: 800,
+  });
+}
+
+/* A document's own SKUs (27 Dec 2026): a screen that only needs the name, category or unit of the codes already on its
+   lines asks for those codes, not for the whole master (18,000 SKUs read 1,000 at a time). `anyStatus` is for a saved
+   document, whose line may hold a SKU made inactive since; without it only ACTIVE SKUs answer, the same ones the
+   whole list held. A person on one company is not answered the other company's SKUs, as in the list. */
+const SKU_LOOKUP_BATCH = 50; // the route takes 100; 50 keeps a batch of long codes well inside the address length
+export async function fetchMfgProductsByCodes(codes: readonly string[], opts?: { anyStatus?: boolean; signal?: AbortSignal }): Promise<MfgProductRow[]> {
+  const wanted = [...new Set(codes.map((code) => code.trim()).filter(Boolean))];
+  const batches: string[][] = [];
+  for (let i = 0; i < wanted.length; i += SKU_LOOKUP_BATCH) batches.push(wanted.slice(i, i + SKU_LOOKUP_BATCH));
+  const answers = await Promise.all(batches.map((batch) => {
+    const params = new URLSearchParams();
+    for (const code of batch) params.append('code', code);
+    if (opts?.anyStatus) params.set('status', 'all');
+    return authedFetch<{ products: MfgProductRow[] }>(`/mfg-products?${params.toString()}`, { signal: opts?.signal });
+  }));
+  return answers.flatMap((answer) => answer.products);
+}
+
+const NO_SKUS: ReadonlyMap<string, MfgProductRow> = new Map();
+export function useMfgProductsByCodes(codes: readonly string[], opts?: { anyStatus?: boolean; enabled?: boolean }) {
+  const wanted = [...new Set(codes.map((code) => code.trim()).filter(Boolean))].sort();
+  const anyStatus = opts?.anyStatus === true;
+  const query = useQuery({
+    queryKey: ['mfg-products', activeCompanyKey(), 'by-code', anyStatus ? 'any' : 'active', wanted],
+    queryFn: async ({ signal }): Promise<ReadonlyMap<string, MfgProductRow>> =>
+      new Map((await fetchMfgProductsByCodes(wanted, { anyStatus, signal })).map((p) => [p.code, p])),
+    enabled: (opts?.enabled ?? true) && wanted.length > 0,
+    staleTime: 5 * 60_000,
+    // A line added or a code retyped keeps the SKUs already known on screen while the new set is read.
+    placeholderData: keepPreviousData,
+    retry: retryUnlessClientError,
+    retryDelay: 800,
+  });
+  return { ...query, byCode: wanted.length > 0 ? query.data ?? NO_SKUS : NO_SKUS };
+}
+
+/* The ACTIVE SKUs one supplier is bound to: which of the supplier's items a purchase screen still offers, with each
+   one's category and unit. */
+const supplierSkusQuery = (supplierId: string | null) => ({
+  queryKey: ['mfg-products', activeCompanyKey(), 'supplier', supplierId] as const,
+  queryFn: async ({ signal }: { signal?: AbortSignal }): Promise<MfgProductRow[]> =>
+    (await authedFetch<{ products: MfgProductRow[] }>(`/mfg-products?supplierId=${encodeURIComponent(supplierId ?? '')}`, { signal })).products,
+  staleTime: 5 * 60_000,
+  retry: retryUnlessClientError,
+  retryDelay: 800,
+});
+export function useSupplierSkus(supplierId: string | null) {
+  return useQuery({ ...supplierSkusQuery(supplierId), enabled: Boolean(supplierId) });
+}
+/** Loads a supplier's SKUs into the cache useSupplierSkus reads, for a handler that must decide before switching. */
+export function useFetchSupplierSkus(): (supplierId: string) => Promise<MfgProductRow[]> {
+  const qc = useQueryClient();
+  return (supplierId) => qc.fetchQuery(supplierSkusQuery(supplierId));
+}
+
+/** How many ACTIVE SKUs this person is offered, for a line that says the size of the list. */
+export function useMfgProductCount(opts?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: ['mfg-products', activeCompanyKey(), 'count'],
+    queryFn: async ({ signal }) => (await authedFetch<{ total?: number }>('/mfg-products?limit=1&withTotal=1', { signal })).total ?? null,
+    enabled: opts?.enabled ?? true,
+    staleTime: 5 * 60_000,
     retry: retryUnlessClientError,
     retryDelay: 800,
   });

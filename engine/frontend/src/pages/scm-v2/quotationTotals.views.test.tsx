@@ -24,7 +24,7 @@ vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ can: () => true, pa
 vi.mock('../../hooks/useStaffLookup', () => ({ useStaffLookup: () => ({ nameOf: () => 'Ali' }) }));
 vi.mock('../../vendor/scm/lib/mfg-products-queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../vendor/scm/lib/mfg-products-queries')>()),
-  useMfgProducts: () => ({ data: undefined, isLoading: true }),
+  useMfgProductsByCodes: () => ({ data: undefined, isLoading: true, byCode: new Map() }),
 }));
 vi.mock('../../vendor/scm/lib/renovation-catalog-queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../vendor/scm/lib/renovation-catalog-queries')>()),

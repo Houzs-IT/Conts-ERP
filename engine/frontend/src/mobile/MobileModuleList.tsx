@@ -64,7 +64,9 @@ export type FieldDef = [accessor: (row: any) => string, label: string, confident
 export type ChipDef = { key: string; label: string; match: (row: any) => boolean };
 
 /** A sort option for the sort control. */
-export type SortDef = { key: string; label: string; cmp: (a: any, b: any) => number };
+/** `server` (e.g. "name:asc"): on a server-paged list the sort is sent as `sort=` and the server orders the whole
+ *  table; without it the loaded rows are sorted here. */
+export type SortDef = { key: string; label: string; cmp: (a: any, b: any) => number; server?: string };
 
 export type ModuleConfig = {
   /** Big title, e.g. "Suppliers". */
@@ -114,6 +116,9 @@ export type ModuleConfig = {
   badgeText?: (row: any) => string;
   /** Primary chip filter row (status/level/category) with live counts. */
   chips?: ChipDef[];
+  /** On a server-paged list: the query parameter the chosen primary chip is sent as (its key is the value), so the
+   *  chip narrows the whole table and not only the rows loaded so far. */
+  chipParam?: string;
   /** Optional secondary chip filter (supplier / warehouse). */
   chips2?: ChipDef[];
   /** Sort options; the first is the default. */
@@ -344,6 +349,8 @@ const SERVER_PAGINATED = new Set<string>([
   // Their list handlers answer ?page= with a total since audit batch 3 (20 Nov 2026), searched on the server.
   "/delivery-returns",
   "/purchase-returns",
+  // The SKU master (18,000 SKUs) answers ?page= with a total since 27 Dec 2026; the phone list held all of it before.
+  "/mfg-products",
 ]);
 
 /** Split an endpoint string into its base path + parsed query params. */
@@ -408,12 +415,17 @@ export function MobileModuleList({
      fold in the debounced search. Sort is left to the server default (each
      handler already orders newest-first) — the configs don't expose the server
      column name, so we omit `sort` rather than send a wrong one. */
+  /* A chip or a sort the server applies restarts the list at page 0, like the search. */
+  const serverChip = wantsPagination && config.chipParam && chip !== "all" ? chip : "";
+  const serverSort = wantsPagination ? config.sorts?.find((sdef) => sdef.key === sortKey)?.server ?? "" : "";
   const buildUrl = (page: number): string => {
     const p = new URLSearchParams(baseParams);
     p.delete("limit");
     p.set("page", String(page));
     p.set("pageSize", String(PAGE_SIZE));
     if (debouncedQ) p.set("q", debouncedQ);
+    if (serverChip) p.set(config.chipParam!, serverChip);
+    if (serverSort) p.set("sort", serverSort);
     const s = p.toString();
     return s ? `${base}?${s}` : base;
   };
@@ -426,7 +438,7 @@ export function MobileModuleList({
     // and the server re-searches the whole table. Un-paged lists keep the old
     // single-fetch key (search/chip/sort stay client-side).
     queryKey: wantsPagination
-      ? ["mobile-module-paged", base, debouncedQ]
+      ? ["mobile-module-paged", base, debouncedQ, serverChip, serverSort]
       : ["mobile-module", config.core ? "core" : "scm", config.endpoint],
     queryFn: ({ pageParam, signal }) =>
       wantsPagination
@@ -484,7 +496,7 @@ export function MobileModuleList({
   // a search the server already ran.
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    const chipDef = chip !== "all" ? config.chips?.find((c) => c.key === chip) : undefined;
+    const chipDef = chip !== "all" && !serverChip ? config.chips?.find((c) => c.key === chip) : undefined;
     const chip2Def = chip2 !== "all" ? config.chips2?.find((c) => c.key === chip2) : undefined;
     let out = all.filter((r) => {
       if (chipDef && !safeMatch(chipDef.match, r)) return false;
@@ -495,14 +507,14 @@ export function MobileModuleList({
       }
       return true;
     });
-    const sortDef = config.sorts?.find((s) => s.key === sortKey);
+    const sortDef = serverSort ? undefined : config.sorts?.find((s) => s.key === sortKey);
     if (sortDef) out = out.slice().sort((a, b) => { try { return sortDef.cmp(a, b); } catch { return 0; } });
     return out;
-  }, [all, q, chip, chip2, sortKey, config, serverPaginated]);
+  }, [all, q, chip, chip2, sortKey, config, serverPaginated, serverChip, serverSort]);
 
   // Record-count note: the server's real total for a paginated list (when no
   // client-only chip is narrowing it), otherwise the count actually shown.
-  const clientFilterActive = chip !== "all" || chip2 !== "all";
+  const clientFilterActive = (chip !== "all" && !serverChip) || chip2 !== "all";
   const recordCount = serverPaginated && !clientFilterActive ? (serverTotal ?? rows.length) : rows.length;
 
   /* Infinite-scroll trigger — an IntersectionObserver watches a 1px sentinel
@@ -584,9 +596,9 @@ export function MobileModuleList({
           className="mt-1 px-1"
         />
         {serverPaginated && (
-          (config.chips?.length ?? 0) > 0 ||
+          ((config.chips?.length ?? 0) > 0 && !config.chipParam) ||
           (config.chips2?.length ?? 0) > 0 ||
-          (config.sorts?.length ?? 0) > 0
+          (config.sorts ?? []).some((sdef) => !sdef.server)
         ) && (
           <div className="mt-1 px-1 text-[10px] text-ink-muted">
             Search uses all pages; chips and sorting use loaded rows.
@@ -600,7 +612,8 @@ export function MobileModuleList({
               const count = c.key === "all" ? all.length : all.filter((r) => safeMatch(c.match, r)).length;
               return (
                 <button key={c.key} onClick={() => setChip(c.key)} className={on ? "chip on" : "chip"}>
-                  {c.label} ({count} loaded)
+                  {/* A chip the server applies has no count: the rows loaded so far are one page of its answer. */}
+                  {wantsPagination && config.chipParam ? c.label : `${c.label} (${count} loaded)`}
                 </button>
               );
             })}
@@ -1910,9 +1923,11 @@ export const MODULE_CONFIGS: Record<string, ModuleConfig> = {
         })),
       ];
     },
+    /* The server pages the SKU master 30 at a time, so the category chip, the search and the sort all go to it. */
+    chipParam: "category",
     sorts: [
-      { key: "name", label: "Name", cmp: (a, b) => byStr(a.name, b.name) },
-      { key: "price", label: "Price", cmp: (a, b) => byNum(pick(a, "basePriceSen", "base_price_sen"), pick(b, "basePriceSen", "base_price_sen")) },
+      { key: "name", label: "Name", cmp: (a, b) => byStr(a.name, b.name), server: "name:asc" },
+      { key: "price", label: "Price", cmp: (a, b) => byNum(pick(a, "basePriceSen", "base_price_sen"), pick(b, "basePriceSen", "base_price_sen")), server: "base_price_sen:desc" },
     ],
   },
 

@@ -738,6 +738,7 @@ Suggested order. Items 1-3 together are about 2 days and close the biggest gaps.
 - Reads still capped by `.limit(2000/3000/5000)` on small tables (payments, projects, PO items, suppliers, units...) stop quietly at 1,000 rows; none is close today (see PR #1119).
 - `computeSoLifecycle` / `soCurrentDocNo` put every SO on the list into one URL: fine at 148 orders, likely breaks past ~250-400.
 - Chart of accounts (571 rows) read unpaged in several places; `accounting-chart.ts` reads every company's chart.
+- Whole SKU list (`useMfgProducts`, 18,000 SKUs read 1,000 at a time) is still read at 34 places in 27 files after the pickers PR (branch `perf/pickers-ask-for-matches`, whose description lists them): desktop Products, SO from products, stock take/transfer/adjustment, PO/PI/GRN detail, consignment, Supplier detail. Suppliers (`useSuppliers`) are also read whole on about 30 screens.
 
 ## Engine sign-in checks and the key-value store (27 Dec 2026)
 - Sign-in checks no longer wait for the key-value store (ported from Hookka PR #2065): the speed gain is UNTESTED on a live system. Compare the `[req] ... ms` log line on staging for GET /api/auth/me and one list call, first click after a quiet minute, before and after.

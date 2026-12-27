@@ -18,7 +18,7 @@ import { DetailAside, DetailGrid, DetailMain, Section } from '../../components/D
 import { refusalOf, useBrands, useQuotation, useQuotationNumberInAddress, type QuotationView } from '../../lib/renovation/api';
 import { DATA_TABLE_LAYOUT_FAMILIES } from '../../components/dataTableLayoutFamilies';
 import { categoryRooms, roomOrdered } from '../../vendor/scm/lib/so-print-rooms';
-import { useMfgProducts } from '../../vendor/scm/lib/mfg-products-queries';
+import { useMfgProductsByCodes } from '../../vendor/scm/lib/mfg-products-queries';
 import { useRenovationCatalog } from '../../vendor/scm/lib/renovation-catalog-queries';
 import { soInfoApi } from '../projects/renovation/customerPropertyApi';
 import { fmtDate } from '../renovation/shared';
@@ -58,14 +58,20 @@ function QuotationView_({ view }: { view: QuotationView }) {
   const [tab, setTab] = useState<'quotation' | 'revisions'>('quotation');
   const [linesView, setLinesView] = useState<SoLinesView>('item');
   const { rows, rooms } = useMemo(() => quotationLines(revision.sections), [revision.sections]);
-  /* By category, built as the sales order builds it; by area until the catalog has loaded. */
-  const catalogQ = useMfgProducts({ enabled: true });
+  /* By category, built as the sales order builds it; by area until the lines' SKUs have been read. Only the SKUs on
+     this quotation are asked for (27 Dec 2026: it used to download the whole SKU list), in any status, so a line whose
+     SKU was made inactive since still falls under its category. */
+  const lineCodes = useMemo(() => rows.map((r) => r.item_code).filter(Boolean), [rows]);
+  const lineSkus = useMfgProductsByCodes(lineCodes, { anyStatus: true });
   const catalogNames = useRenovationCatalog();
   const categoryView = useMemo(() => {
-    if (!catalogQ.data) return undefined;
-    const products = new Map(catalogQ.data.map((p) => [p.code, { group: p.category_group || p.category, sub: p.sub_category }]));
-    return categoryRooms(rows as never, (code) => products.get(code), { groups: catalogNames.groups, subs: catalogNames.all });
-  }, [catalogQ.data, rows, catalogNames.groups, catalogNames.all]);
+    if (lineCodes.length > 0 && !lineSkus.data) return undefined;
+    const productOf = (code: string) => {
+      const p = lineSkus.byCode.get(code);
+      return p ? { group: p.category_group || p.category, sub: p.sub_category } : undefined;
+    };
+    return categoryRooms(rows as never, productOf, { groups: catalogNames.groups, subs: catalogNames.all });
+  }, [lineCodes.length, lineSkus.data, lineSkus.byCode, rows, catalogNames.groups, catalogNames.all]);
   const project = useQuery({
     queryKey: ['reno', 'so-info', 'project', quotation.projectId],
     queryFn: () => soInfoApi.project(quotation.projectId!),

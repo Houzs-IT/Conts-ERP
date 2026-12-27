@@ -45,7 +45,7 @@ import { readScmHandoff, removeScmHandoff, writeScmHandoff } from '../../lib/scm
 import { useActiveCurrencies, rateFor } from '../../vendor/scm/lib/currencies-queries';
 import { CurrencySelect } from '../../vendor/scm/components/CurrencySelect';
 import { usePurchaseOrderDetail, usePurchaseOrders, useSuppliers, useSupplierDetail } from '../../vendor/scm/lib/suppliers-queries';
-import { useMfgProducts, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabel } from '../../vendor/scm/lib/mfg-products-queries';
+import { useMfgProductSearch, useMfgProductsByCodes, useSupplierSkus, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabel } from '../../vendor/scm/lib/mfg-products-queries';
 import { useDebouncedValue } from '../../vendor/scm/lib/hooks';
 import { useWarehouses } from '../../vendor/scm/lib/inventory-queries';
 import { useRacks } from '../../vendor/scm/lib/warehouse-queries';
@@ -588,7 +588,9 @@ export const GrnNew = () => {
      /mfg-products request per pause, not per keystroke. Native <datalist>
      renders <option>s directly, so no render cap is needed — only the refetch. */
   const debouncedProductQuery = useDebouncedValue(productQuery, 250);
-  const productsQ = useMfgProducts({
+  /* The server answers the first 50 matches in code order (27 Dec 2026): this search used to read every match, which
+     for two common letters is most of the 18,000 SKUs. */
+  const productsQ = useMfgProductSearch({
     search: debouncedProductQuery,
     // The catalogue search fires only when someone types >=2 chars, which only
     // happens in a MANUAL line's item-code picker — so it stays dormant in a
@@ -596,17 +598,25 @@ export const GrnNew = () => {
     // a manual line added beside PO picks).
     enabled: debouncedProductQuery.trim().length >= 2,
   });
+  const foundProducts = productsQ.data?.products ?? [];
 
   // Commander 2026-05-29 — supplier-bound picks carry no category on the
-  // binding row, so (mirroring New PO's `allSkus`/`categoryForCode`) we pull
-  // the full catalogue to resolve a bound SKU's itemGroup. Fires only when a
+  // binding row, so (mirroring New PO's `categoryForCode`) a bound SKU's
+  // itemGroup is resolved from the SKU itself. Fires only when a
   // supplier is set AND a manual line actually exists (in any mode), so a
   // PO-sourced receipt with no hand-added line never pays for the lookup.
   /* Also for a renovation contract's lines (item_group RENOVATION, kept for accounting): their pill shows the SKU's
      own category instead (owner run, 1 Nov 2026). */
-  const allSkusQ = useMfgProducts({ enabled: (!!supplierId && lines.some((l) => l.purchaseOrderItemId === null)) || lines.some((l) => l.itemGroup?.toUpperCase() === 'RENOVATION') });
+  /* Two small reads in place of the whole SKU list (27 Dec 2026): the chosen supplier's own SKUs for a bound pick,
+     and the SKUs of the renovation lines for their pill. ACTIVE SKUs only, as the whole list was. */
+  const supplierSkusQ = useSupplierSkus(supplierId && lines.some((l) => l.purchaseOrderItemId === null) ? supplierId : null);
+  const renovationCodes = useMemo(
+    () => lines.filter((l) => l.itemGroup?.toUpperCase() === 'RENOVATION').map((l) => l.itemCode),
+    [lines],
+  );
+  const renovationSkusQ = useMfgProductsByCodes(renovationCodes);
   const categoryForCode = (code: string): string | undefined => {
-    const sku = (allSkusQ.data ?? []).find((p) => p.code === code);
+    const sku = supplierSkusQ.data?.find((p) => p.code === code) ?? renovationSkusQ.byCode.get(code);
     return sku?.category ? sku.category.toLowerCase() : undefined;
   };
 
@@ -635,7 +645,7 @@ export const GrnNew = () => {
   // Pick / type an internal SKU on a manual line → fill code + name + itemGroup
   // (category drives the variant editor below, exactly like the PO line picker).
   const pickItemForLine = (rid: string, code: string) => {
-    const sku = (productsQ.data ?? []).find((p) => p.code === code);
+    const sku = foundProducts.find((p) => p.code === code);
     setLine(rid, {
       itemCode: code,
       materialName: sku?.name ?? code,
@@ -1179,7 +1189,7 @@ export const GrnNew = () => {
                               if (bound) { pickBindingForLine(l.rid, bound); return; }
                               // No supplier (or no binding for this code) → fall
                               // back to the full SKU search match.
-                              const match = (productsQ.data ?? []).find((p) => p.code === code);
+                              const match = foundProducts.find((p) => p.code === code);
                               if (match) { pickItemForLine(l.rid, code); return; }
                               // Free typing — keep what's typed so the field
                               // stays editable; a stale supplier code must not
@@ -1202,7 +1212,7 @@ export const GrnNew = () => {
                                     {b.material_name} · {b.supplier_sku} · {fmtRm(b.unit_price_sen, b.currency)}
                                   </option>
                                 ))
-                              : sortByText(productsQ.data ?? []).map((p) => (
+                              : sortByText(foundProducts).map((p) => (
                                   <option key={p.id} value={p.code}>{p.name} · {mfgCategoryLabel(p.category)}</option>
                                 ))}
                           </datalist>
