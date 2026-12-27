@@ -59,3 +59,13 @@ button[aria-label^="Notifications"]:focus-visible {
 .menu-sheet button {
   -webkit-tap-highlight-color: transparent;
 }
+
+/* Column widths by hand on every table (engine/frontend/src/lib/columnResize.ts): a line between headings, which lights
+   up under the mouse. Text too long for a narrowed column is cut; cells with a field in them are left alone, since their
+   pickers open outside the cell. */
+@media (hover: hover) {
+  thead:hover th:not(:last-child) { background-image: linear-gradient(var(--color-line-strong), var(--color-line-strong)); background-size: 1px 50%; background-position: right center; background-repeat: no-repeat; }
+  thead th[data-col-edge] { background-image: linear-gradient(var(--color-gold), var(--color-gold)); background-size: 3px 100%; background-position: right center; background-repeat: no-repeat; }
+}
+[data-col-resizing], [data-col-resizing] * { cursor: col-resize !important; }
+table[data-resized] :is(td, th):not(:has(input, select, textarea, button)) { overflow: hidden; text-overflow: ellipsis; }
