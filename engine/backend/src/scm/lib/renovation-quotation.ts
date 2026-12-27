@@ -5,7 +5,7 @@
 import { auditEntity, mintDocNo, refuse, todayKl, yymmOf, type RenoDb, type RenoError } from './renovation-db';
 import { UUID_RE } from './doc-ref';
 import {
-  cloneSections, deleteStructure, insertInstalments, insertSections, readInstalments, readSections, readSectionsMany, totalsOf, type DocSectionOut,
+  cloneSections, deleteStructure, insertInstalments, insertSections, readInstalments, netTotalsMany, readSections, totalsOf, type DocSectionOut,
 } from './renovation-doc-lines';
 import type { DocHeaderInput, NormInstalment, NormSection, PrintFormat } from './renovation-validate';
 import {
@@ -435,6 +435,10 @@ export async function restoreQuotation(
   return setQuotationStatus(db, actor, id, to, version);
 }
 
+/** The most quotations one list answers. Rows are heads only, so this is far above a year's; the screen says so when a
+ *  list is cut here (QuotationsList.tsx). */
+export const QUOTATION_LIST_MAX = 2000;
+
 /** `ids`: only these quotations (lib/renovation-quotation-scope.ts, the caller's sales scope); null or absent lists every
  *  one, an empty list none. */
 export async function listQuotations(db: RenoDb, companyId: number, f: { projectId?: number | null; status?: string | null; q?: string | null; limit?: number; ids?: readonly string[] | null }) {
@@ -450,17 +454,15 @@ export async function listQuotations(db: RenoDb, companyId: number, f: { project
         and ($3::text is null or q.status = $3)
         and ($4::text is null or q.quote_no ilike '%' || $4 || '%' or r.customer_name ilike '%' || $4 || '%' or r.building ilike '%' || $4 || '%'
              or p.name ilike '%' || $4 || '%' or p.code ilike '%' || $4 || '%')
-        and ($6::text is null or q.id::text = any(string_to_array($6, ',')))
+        and ($6::text is null or q.id = any(string_to_array($6, ',')::uuid[]))
       order by q.created_at desc
       limit $5`,
-    [companyId, f.projectId ?? null, f.status ?? null, f.q ?? null, Math.min(f.limit ?? 200, 500), f.ids == null ? null : f.ids.join(',')],
+    [companyId, f.projectId ?? null, f.status ?? null, f.q ?? null, f.limit ?? QUOTATION_LIST_MAX, f.ids == null ? null : f.ids.join(',')],
   );
-  const structures = await readSectionsMany(db, 'revision', rows.map((r) => String(r.revision_id)));
-  const totals = new Map<string, number>();
-  for (const r of rows) totals.set(r.revision_id, totalsOf(structures.get(r.revision_id) ?? [], Number(r.doc_discount_sen)).finalSen);
+  const net = await netTotalsMany(db, 'revision', rows.map((r) => String(r.revision_id)));
   return rows.map((r) => ({
     ...headOf(r), docNo: r.doc_no, customerName: r.customer_name, building: r.building, unitNo: r.unit_no, docDate: r.doc_date,
-    printFormat: r.print_format, totalSen: totals.get(r.revision_id) ?? 0, projectCode: r.project_code ?? null, brandName: r.brand_name ?? null,
+    printFormat: r.print_format, totalSen: (net.get(r.revision_id) ?? 0) - Number(r.doc_discount_sen), projectCode: r.project_code ?? null, brandName: r.brand_name ?? null,
   }));
 }
 

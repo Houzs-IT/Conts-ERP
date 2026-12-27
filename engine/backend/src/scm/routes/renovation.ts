@@ -25,7 +25,7 @@ import type { Env, Variables } from '../env';
 import { isConnFailure } from '../../db/retryingSql';
 import { inRenoTx, qtyCapRefusalOf, renoDbOf, RenoError, sqlFor, type RenoDb } from '../lib/renovation-db';
 import {
-  createQuotation, createTemplate, getQuotation, getTemplate, listQuotations, listTemplates, newRevision, restoreQuotation, saveRevision,
+  createQuotation, createTemplate, getQuotation, getTemplate, listQuotations, listTemplates, newRevision, QUOTATION_LIST_MAX, restoreQuotation, saveRevision,
   saveTemplate, setQuotationStatus, type QuotationStatus, type RenoActor,
 } from '../lib/renovation-quotation';
 import { convertQuotationToSo, patchContract, readContract, setContractStatus, type RenoSoStatus } from '../lib/renovation-so';
@@ -175,7 +175,7 @@ renovation.get('/quotations', handle(null, async (c, { sqlRead }) => {
     q: c.req.query('q') || null,
     ids: await visibleQuotationIds(c.get('supabase'), companyId, await salesScopeOf(c)),
   });
-  return c.json({ quotations: rows });
+  return c.json({ quotations: rows, cutAt: rows.length >= QUOTATION_LIST_MAX ? QUOTATION_LIST_MAX : null });
 }));
 
 renovation.post('/quotations', handle(PERM.quote, async (c, { tx, sqlRead }) => {
