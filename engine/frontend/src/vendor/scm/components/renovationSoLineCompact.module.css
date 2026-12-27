@@ -18,7 +18,7 @@
     22px                  /* No */
     minmax(134px, 2fr)    /* Item */
     minmax(72px, 1fr)     /* Remarks */
-    56px                  /* Qty */
+    88px                  /* Qty + its unit */
     84px                  /* Unit price */
     86px                  /* Disc */
     106px                 /* Processing */
@@ -60,6 +60,10 @@
 
 .row > :nth-child(7),
 .row > :nth-child(8) { padding: 0 4px 0 8px; }
+
+/* Qty and its unit share one cell (staff list, 24 Dec 2026: "2.5" must read as 2.5 FT). The number keeps a width
+   that can be clicked and typed in, and a long unit (SQFT, METER) is shortened instead of squeezing it to nothing. */
+.row > :nth-child(4) input { min-width: 44px; }
 
 .row > :nth-child(2) > button {
   min-height: 34px;
