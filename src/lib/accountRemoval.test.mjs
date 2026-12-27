@@ -8,6 +8,8 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
 const { fileAccountRemoval, accountRemovalStatus } = await import('../../functions/_lib/accountRemoval.ts');
+const { sentDay } = await import('./accountRemovalDay.ts');
+const { date } = await import('./format.ts');
 
 const ENV = { IT_HUB_URL: 'https://hub.example/', IT_HUB_API_KEY: 'hub_conts_key' };
 const ANA = { userId: 'u-ana', email: 'ana@example.com', fullName: 'Ana', role: 'operations_staff' };
@@ -51,4 +53,9 @@ test('an owner login is refused and nothing is filed', async (t) => {
   const filed = fakeHub(t);
   assert.equal((await fileAccountRemoval(ENV, { ...ANA, role: 'owner' }, req())).status, 403);
   assert.deepEqual(filed, []);
+});
+
+test('a request sent at 23:30 UTC shows the Malaysia date, the next day', () => {
+  assert.equal(sentDay('2026-12-27T23:30:00.000Z'), '2026-12-28');
+  assert.equal(date('2026-12-27T23:30:00.000Z'), '28/12/2026');
 });

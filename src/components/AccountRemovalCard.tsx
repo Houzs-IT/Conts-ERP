@@ -5,6 +5,7 @@ import { useConfirm } from './ConfirmDialog';
 import { useApi } from '../lib/useApi';
 import { api } from '../lib/api';
 import { date } from '../lib/format';
+import { sentDay } from '../lib/accountRemovalDay';
 import { STRINGS, usePortalDates, usePortalLang } from '../lib/portalI18n';
 
 const FIELD_ROLES = ['housekeeper', 'technician', 'renovator'];
@@ -23,7 +24,7 @@ export default function AccountRemovalCard({ role }: { role: string }) {
   const sentAt = sentNow ?? data?.sentAt ?? null;
 
   async function request() {
-    const body = [t.who, t.signIn, t.records, t.job].join(' ');
+    const body = [t.who, t.removes, t.records].join(' ');
     if (await ask({ title: t.title, body, confirmLabel: t.confirm, cancelLabel: t.keep }) === null) return;
     setBusy(true);
     setFailed(false);
@@ -40,7 +41,7 @@ export default function AccountRemovalCard({ role }: { role: string }) {
       <CardHeader title={t.title} />
       <div className="px-5 pb-5 flex flex-col gap-3" lang={field ? lang : 'en'}>
         <p role="status" className="m-0 text-copy text-muted-ink">
-          {sentAt ? t.sent(field ? day(sentAt.slice(0, 10)) : date(sentAt)) : t.lead}
+          {sentAt ? t.sent(field ? day(sentDay(sentAt)) : date(sentAt)) : t.lead}
         </p>
         {failed && <p role="alert" className="m-0 text-copy text-danger">{t.failed}</p>}
         {!sentAt && <div><Button variant="secondary" size="sm" loading={busy} onClick={() => void request()}>{t.title}</Button></div>}
