@@ -40,18 +40,27 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
 };
 
 async function passOn(env: Env, request: Request, employeeId: string, toOffice: boolean): Promise<void> {
-  const account = await findPinAccount(env, employeeId);
+  // The answer has gone, so nothing here can ask the worker to try again: each failure falls through to the next
+  // thing that still tells the office. An account that cannot be read leaves the number typed on the sign-in record.
+  const account = await findPinAccount(env, employeeId).catch(e => { console.error('[forgot-pin] account not read:', e); return null; });
   // One record for every number, so that no later limit treats a used number and an unused one differently.
   await logLogin(env, request, { userId: account?.id ?? null, email: employeeId, result: 'pin_requested', method: 'pin' });
   if (!account?.is_active) return;
-  const person = (await listEmployees(env)).find(employee => employee.userId === account.id);
-  if (!person?.isActive) return;
-
-  if (hasRealEmail(account.email) && !toOffice) {
-    // Three links in 15 minutes is enough.
-    if (await hasReachedResetLinkLimit(env, account.id)) return;
-    const link = await sendPasswordReset(env, accountOrigin(request, 'staff'), account);
-    if (link.state !== 'failed') return;
+  try {
+    if (await handledWithoutOffice(env, request, account, toOffice)) return;
+  } catch (e) {
+    console.error('[forgot-pin] reset link not sent, asking the office:', e);
   }
-  await openPinRequest(env, account.id);
+  // Tried twice: a second request for the same account changes nothing.
+  await openPinRequest(env, account.id).catch(() => openPinRequest(env, account.id));
+}
+
+/** True when there is nothing to ask the office: no longer on the staff list, or a reset link is on its way. */
+async function handledWithoutOffice(env: Env, request: Request, account: PinAccount, toOffice: boolean): Promise<boolean> {
+  const person = (await listEmployees(env)).find(employee => employee.userId === account.id);
+  if (!person?.isActive) return true;
+  if (!hasRealEmail(account.email) || toOffice) return false;
+  // Three links in 15 minutes is enough.
+  if (await hasReachedResetLinkLimit(env, account.id)) return true;
+  return (await sendPasswordReset(env, accountOrigin(request, 'staff'), account)).state !== 'failed';
 }

@@ -102,11 +102,24 @@ test('in the phone app a file link saves the file instead of replacing the app w
     assert.equal(row().match(/download=""/g).length, 2);
   } finally { globalThis.window = before; }
   for (const path of ['pages/FieldReceiptsPage', 'components/ops/JobMoney', 'pages/ItSupportPage', 'pages/StatementDetailPage', 'pages/OwnerPortalPage',
-    'pages/OwnerIncomeReportPage', 'pages/owners/shared', 'pages/cleaning/OutsideBilling', 'pages/InboxPage']) {
+    'pages/OwnerIncomeReportPage', 'pages/owners/shared', 'pages/cleaning/OutsideBilling']) {
     const links = (await source(`src/${path}.tsx`)).split('\n').filter(l => /href=\{(`\/api\/|receiptFileHref|owedFileHref|a\.url)/.test(l));
     assert.ok(links.length, `${path} has its file links`);
     for (const line of links) assert.match(line, /download=\{window\.Capacitor \? '' : undefined\}/, path);
   }
+  // A guest's attachment is on the booking site's own server, which the app cannot fetch: it stays a plain link.
+  const { linkDownload } = await import('./linkDownload.ts');
+  try {
+    const location = { origin: 'https://erp.zztest.invalid' };
+    const urls = ['/api/documents/z/download', `${location.origin}/a.jpg`, 'https://other.zztest.invalid/a.jpg',
+      '//other.zztest.invalid/a.jpg', `${location.origin}.other.invalid/a.jpg`];
+    globalThis.window = { Capacitor: {}, location };
+    assert.deepEqual(urls.map(linkDownload), ['', '', undefined, undefined, undefined]);
+    globalThis.window = { location };
+    assert.deepEqual(urls.map(linkDownload), urls.map(() => undefined));
+  } finally { globalThis.window = before; }
+  const inbox = await source('src/pages/InboxPage.tsx');
+  assert.equal(inbox.match(/href=\{a\.url\} download=\{linkDownload\(a\.url\)\}/g)?.length, 2);
 });
 
 test('"Forgot your PIN?" answers every number the same way and shows nothing of the worker', async () => {
@@ -146,6 +159,41 @@ test('"Forgot your PIN?" answers before the number is looked up, and records eve
   assert.equal(res?.status, 200);
   await Promise.all(after);
   assert.deepEqual(recorded, ['pin_requested']);
+});
+
+test('a forgotten PIN still reaches the office when something fails after the answer', async () => {
+  const Forgot = await import('../../functions/api/auth/forgot-pin.ts');
+  const account = { id: 'ZZ1', email: 'zztest@zztest.invalid', is_active: 1 };
+  // `broken` fails each statement it matches, `times` times.
+  const run = async (broken, times = Infinity) => {
+    const seen = { recorded: 0, asked: 0 };
+    const unsafe = async sql => {
+      if (broken.test(sql) && times-- > 0) throw new Error('ZZTEST database');
+      if (/FROM users WHERE employee_id/.test(sql)) return [account];
+      if (/INSERT INTO login_events/.test(sql)) seen.recorded++;
+      if (/INSERT INTO pin_requests/.test(sql)) seen.asked++;
+      if (/p\.full_name/.test(sql)) return [{ p_user_id: account.id, is_active: 1 }];
+      return /information_schema|to_regclass|pg_attribute/.test(sql) ? [{ x: 1, n: 1, ok: 1, there: 1 }] : [];
+    };
+    const env = { TX: { unsafe, begin: fn => fn({ unsafe }) }, SESSION_SECRET: 'zztest' };
+    const after = [];
+    const request = new Request('https://erp.zztest.invalid/api/auth/forgot-pin', { method: 'POST', body: '{"employeeId":"EMP-001"}' });
+    const res = await Forgot.onRequestPost({ request, env, waitUntil: p => after.push(p) });
+    await Promise.all(after);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { outcome: 'sent' });
+    return seen;
+  };
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    // The staff list cannot be read; the reset link cannot be written; the office request fails once.
+    assert.deepEqual(await run(/p\.full_name/), { recorded: 1, asked: 1 });
+    assert.deepEqual(await run(/INSERT INTO password_reset_tokens/), { recorded: 1, asked: 1 });
+    assert.deepEqual(await run(/INSERT INTO pin_requests/, 1), { recorded: 1, asked: 1 });
+    // The account itself cannot be read: the number typed is still on the sign-in record.
+    assert.deepEqual(await run(/FROM users WHERE employee_id/), { recorded: 1, asked: 0 });
+  } finally { console.error = quiet; }
 });
 
 test('nothing on screen names another company, and Automations is not on the phone menu', async () => {

@@ -148,10 +148,9 @@ r = await call(mgmt, 'POST', `/api/users/${u.id}/security`, { action: 'temp_pass
 check('management reset gives a 6-digit temporary PIN', r.status === 200 && /^\d{6}$/.test(r.json.tempPassword), r);
 r = await call(mgmt, 'POST', `/api/users/${u.id}/resend-invite`, {});
 check('re-send invite refused for an account with no email (409)', r.status === 409 && r.json.error?.code === 'NO_EMAIL', r);
-// Cleaners and technicians live on HR > Employees only (owner, 23 Oct 2026): not on Users and roles, and switching one off on
-// HR > Employees switches their app login off with it.
+// Users and roles lists the cleaner too, and switching one off on HR > Employees switches their app login off with it.
 r = await call(mgmt, 'GET', '/api/users');
-check('Users and roles does not list the cleaner', r.status === 200 && !r.json.data?.some(x => x.id === u.id), r.json.data?.find(x => x.id === u.id));
+check('Users and roles lists the cleaner', r.status === 200 && r.json.data?.some(x => x.id === u.id && x.employeeId === employeeId), r.json.data?.find(x => x.id === u.id));
 r = await call(opsStaff, 'PATCH', `/api/housekeeping/cleaners/${cleanerId}`, { isActive: false });
 const [off] = await db('SELECT is_active FROM users WHERE id = $1', u.id);
 check('switching the cleaner off on HR > Employees switches their login off', r.status === 200 && off.is_active === 0, { r, off });
@@ -224,16 +223,17 @@ check('forgot password for a worker without an employee ID is refused (403)', r.
 await db('UPDATE users SET employee_id = $1 WHERE id = $2', employeeId, u.id);
 
 const PIN_REQUEST_LIMIT = 10;
-const [{ n: requestsSoFar }] = await db(`SELECT count(*)::int AS n FROM login_events WHERE result = 'pin_requested' AND ip IS NOT NULL`);
-check('each valid request is in the sign-in record with its connection', requestsSoFar === 4, { requestsSoFar });
+// Five PIN requests so far (the unused ID's among them) and the two reset-link requests just above: one count for both.
+const recorded = await db(`SELECT method, count(*)::int AS n FROM login_events WHERE result = 'pin_requested' AND ip IS NOT NULL GROUP BY method`);
+const by = Object.fromEntries(recorded.map(row => [row.method, row.n]));
+check('each valid request is in the sign-in record with its connection', by.pin === 5 && by.reset_link === 2, by);
 const statuses = [];
-// The unused ID above took one of the connection's requests too.
-for (let sent = requestsSoFar + 1; sent <= PIN_REQUEST_LIMIT; sent++) statuses.push((await forgot({ employeeId, toOffice: true })).status);
+for (let sent = by.pin + by.reset_link + 1; sent <= PIN_REQUEST_LIMIT + 1; sent++) statuses.push((await forgot({ employeeId, toOffice: true })).status);
 check('the eleventh request from one connection is refused (429)', statuses.slice(0, -1).every(status => status === 200) && statuses.at(-1) === 429, statuses);
 r = await call(null, 'POST', '/api/auth/login-pin', { employeeId, pin: '640275' });
 check('signing in still works from that connection', r.status === 200, r);
 r = await call(mgmt, 'GET', '/api/users/sign-ins?result=pin_requested');
-check('management can filter the sign-in record by PIN requests', r.status === 200 && r.json.total === PIN_REQUEST_LIMIT - 1, r);
+check('management can filter the sign-in record by PIN requests', r.status === 200 && r.json.total === PIN_REQUEST_LIMIT, r);
 await db(`DELETE FROM login_events WHERE result = 'pin_requested'`);
 
 console.log(fails ? `${fails} FAILED` : 'all passed');
