@@ -2751,7 +2751,8 @@ function DataTableInner<T, L>({
                           e.stopPropagation();
                           autoFitColumn(c.key);
                         }}
-                        className="absolute right-0 top-0 z-10 h-full w-1.5 cursor-col-resize touch-none select-none opacity-0 transition-opacity hover:bg-primary/40 group-hover/th:opacity-100"
+                        title="Drag to change the width"
+                        className="absolute right-0 top-0 z-10 h-full w-2 cursor-col-resize touch-none select-none transition-colors after:absolute after:inset-y-[25%] after:right-0 after:w-px after:bg-border-strong hover:bg-primary/40"
                       />}
                       {/* Insertion bar — where the carried column will land.
                           Owner 2026-07-24 asked for a BOLD line ("加粗线条"),
