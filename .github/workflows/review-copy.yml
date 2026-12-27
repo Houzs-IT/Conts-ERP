@@ -3,7 +3,8 @@
 # what is still missing. "apply" runs from main only and needs the word BUILD-REVIEW-COPY: it drops and rebuilds
 # schema `review` only, so it is safe to run again (after a migration, and before a store submission).
 # Secrets: PROD_DB_URL and CLOUDFLARE_API_TOKEN are already there. REVIEW_PASSWORD and REVIEW_PIN are the reviewer's
-# sign-ins, chosen by the owner; once the copy holds them a rebuild keeps them.
+# sign-ins: needed only when a plan run says they are not set, and then made by scripts/review-signin-secrets.mjs.
+# A copy that already holds them keeps them.
 # These logs are public: the script prints no connection string, address or password (--public-log), makes the
 # password of pos_review itself, masks it and hands it to Cloudflare on wrangler's input. Nothing is kept.
 name: Build the store review copy

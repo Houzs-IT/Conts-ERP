@@ -26,6 +26,7 @@ import { seed, hashSecret, OFFICE, CLEANER, TECHNICIAN, NOT_SET } from './lib/re
 import { askHidden, askShown } from './lib/ask-hidden.mjs';
 import { appLoginState, appLoginUrl, cloudflareReady, putAppLogin } from './lib/app-login.mjs';
 import { describeTarget } from './lib/describe-target.mjs';
+import { passwordRule, pinRule } from './lib/review-rules.mjs';
 
 const APPLY = process.argv.includes('--apply');
 const CHECK = process.argv.includes('--check');
@@ -108,9 +109,6 @@ const taken = await sql`select 1 from pos.users where lower(email) = ${OFFICE.em
 const officeName = PUBLIC ? 'the reserved office address' : OFFICE.email;
 if (taken.length) stop(`A real account already uses ${officeName}, ${CLEANER.employeeId} or ${TECHNICIAN.employeeId}. Change that account first. Nothing was changed.`);
 
-const passwordRule = (v) => (v.length >= 12 && /[A-Z]/.test(v) && /[0-9]/.test(v) ? '' : 'at least 12 characters with an uppercase letter and a digit');
-const pinRule = (v) => (/^\d{6}$/.test(v) && !/^(\d)\1{5}$/.test(v) && !'0123456789'.includes(v) && !'9876543210'.includes(v)
-  ? '' : '6 digits that are not all the same or a simple run');
 /** The reviewer sign-ins the copy already holds, which a rebuild keeps. */
 const storedSignIns = async () => (state.copy ? sql.unsafe(`select id, password_hash from ${SCHEMA}.users where id like 'review-login-%'`) : []);
 
@@ -136,7 +134,7 @@ if (PUBLIC) {
     console.log(giveApp ? 'App login: a new one will be made and handed to the app.' : 'App login: the app has one, it is left as it is.');
   }
   if (missing.length) {
-    const wanted = `Not set yet: the repository secret ${missing.join(' and ')} (GitHub: Settings > Secrets and variables > Actions > New repository secret).`;
+    const wanted = `Not set yet: the repository secret ${missing.join(' and ')} (to make it on a Mac without typing it: node scripts/review-signin-secrets.mjs, docs/STORE-REVIEW.md).`;
     if (APPLY) stop(`${wanted} Nothing was changed.`);
     console.log(wanted);
   }

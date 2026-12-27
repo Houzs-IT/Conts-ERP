@@ -11,11 +11,12 @@
 import postgres from 'postgres';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hashSecret, OFFICE, CLEANER, TECHNICIAN } from '../lib/review-seed.mjs';
 import { scramVerifier } from '../lib/review-clone.mjs';
+import { passwordRule, pinRule } from '../lib/review-rules.mjs';
 import { check, done } from './harness.mjs';
 
 const DB = process.env.CI_DB_URL ?? process.env.DB_URL;
@@ -104,6 +105,20 @@ const weak = workflow({ REVIEW_PIN: '111111' }, ...apply);
 check('workflow: a weak stored PIN is refused', weak.code === 1 && /REVIEW_PIN needs/.test(weak.out), weak.out);
 await sql`update review.users set password_hash = 'not-set' where id = ${OFFICE.id}`;
 const unset = workflow({}, ...apply);
+// -- scripts/review-signin-secrets.mjs, with a stand-in for gh -----------------------------------------------------
+const home = join(scratch, 'home');
+const gh = join(scratch, 'gh.js');
+writeFileSync(gh, `const a = process.argv.slice(2); require('fs').writeFileSync(${JSON.stringify(scratch)} + '/' + a[2], require('fs').readFileSync(0));`);
+const signins = (...args) => spawnSync(process.execPath, ['scripts/review-signin-secrets.mjs', ...args], { env: { ...process.env, HOME: home, REVIEW_GH_JS: gh }, encoding: 'utf8' });
+check('sign-ins: without --apply nothing is made', signins('REVIEW_PIN').status === 0 && !existsSync(home) && !existsSync(join(scratch, 'REVIEW_PIN')));
+const stored = signins('REVIEW_PASSWORD', 'REVIEW_PIN', '--apply');
+const sent = ['REVIEW_PASSWORD', 'REVIEW_PIN'].map((n) => readFileSync(join(scratch, n), 'utf8'));
+check('sign-ins: both pass the rules and reach gh on its input', stored.status === 0 && !passwordRule(sent[0]) && !pinRule(sent[1]), stored.stderr);
+check('...they are not printed', !sent.some((v) => `${stored.stdout}${stored.stderr}`.includes(v)), 'a secret is in the output');
+check('...and are kept in a file only this user can read', (statSync(join(home, '.conts-review', 'store-sign-in.txt')).mode & 0o777) === 0o600);
+signins('REVIEW_PIN', '--apply');
+check('...and a second run stores the same value', readFileSync(join(scratch, 'REVIEW_PIN'), 'utf8') === sent[1]);
+
 check('workflow: with no password stored or kept, nothing is built', unset.code === 1 && /Not set yet: the repository secret REVIEW_PASSWORD/.test(unset.out), unset.out);
 setup('--apply', '--confirm=BUILD-REVIEW-COPY');
 rmSync(scratch, { recursive: true, force: true });

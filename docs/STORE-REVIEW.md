@@ -14,14 +14,14 @@ the connection string and Cloudflare token GitHub already holds, so nobody paste
 Steps marked (owner) need the owner's hands.
 
 1. Merge and publish the app as usual. Nothing changes yet. There is no migration.
-2. (owner, once) Choose the reviewer's sign-ins and store them as two repository secrets at
-   <https://github.com/Houzs-IT/Conts-ERP/settings/secrets/actions/new> (Settings > Secrets and variables > Actions >
-   New repository secret):
-   - `REVIEW_PASSWORD`: at least 12 characters, with one uppercase letter and one digit;
-   - `REVIEW_PIN`: 6 digits, not all the same and not a simple run (both field sign-ins use it).
-   Keep a copy of both: step 6 needs them, and GitHub never shows a secret again.
-3. Actions > Build the store review copy > Run workflow, `mode` = `plan`. It changes nothing, and says what is missing.
-   Then run it again with `mode` = `apply` and `confirm` = `BUILD-REVIEW-COPY`. The same from a terminal:
+2. Actions > Build the store review copy > Run workflow, `mode` = `plan`. It changes nothing, and says what is missing.
+   From a terminal: `gh workflow run review-copy.yml -R Houzs-IT/Conts-ERP -f mode=plan`.
+   Only if it prints `Not set yet: the repository secret ...`, make exactly the ones it names, on a Mac where `gh` is
+   signed in (nobody thinks one up or types it):
+   `node scripts/review-signin-secrets.mjs REVIEW_PASSWORD REVIEW_PIN --apply`.
+   It stores them as repository secrets and keeps them in `~/.conts-review/store-sign-in.txt` for steps 5 and 6.
+   If it says `the present one is kept`, the copy already holds that sign-in: do not make a new one.
+3. Run it again with `mode` = `apply` and `confirm` = `BUILD-REVIEW-COPY`:
    `gh workflow run review-copy.yml -R Houzs-IT/Conts-ERP -f mode=apply -f confirm=BUILD-REVIEW-COPY`.
    It builds the copy, reads it back on a new connection, makes the password of `pos_review` itself and hands the app
    the secret `REVIEW_DATABASE_URL`. The log is public: it shows no connection string, address or password.
@@ -54,8 +54,8 @@ The copy is built from the structure of `pos` as it stands, so it does not follo
 
 - After a migration, and before each store submission: run the workflow with `mode` = `apply` again (step 3). It
   rebuilds `review` only, puts fresh dates in the invented data, keeps the sign-ins and the app's login, so nothing
-  needs publishing and nothing is asked of the owner. To change the reviewer's password or PIN, edit the two secrets
-  and run it.
+  needs publishing and nothing is asked of the owner. To change the reviewer's password or PIN, delete
+  `~/.conts-review`, run `scripts/review-signin-secrets.mjs` with `--apply` (step 2) and then the workflow.
 - `DATABASE_URL=... node scripts/review-setup.mjs --check` lists columns the copy lacks. It compares columns only;
   a changed constraint or function also needs a rebuild.
 - A screen that needs a column the copy lacks fails for the reviewer only.
