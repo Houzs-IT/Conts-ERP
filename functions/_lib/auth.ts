@@ -154,14 +154,14 @@ async function endAiConnections(env: Env, userId: string): Promise<void> {
 }
 
 /** After someone changed their own password, or asked to sign out everywhere else: every other session and AI app ends,
- *  and the browser asking carries on with the cookie this returns (signed after the stamp). Null when the database has
- *  neither migration 0055 nor 0106. */
+ *  and the browser asking carries on with the cookie this returns (signed after the stamp, ending when it would have
+ *  before). Null when the database has neither migration 0055 nor 0106. */
 export async function keepOnlyThisSession(env: Env, request: Request, session: Session): Promise<string | null> {
   if (!(await revokeSessions(env, session.userId, session.sid))) return null;
   await new Promise(r => setTimeout(r, 2));
   const { ttlHours, absoluteDays } = sessionLimits(await securitySettings(env), session.role);
   const { userId, email, role, side, departmentId, positionId, kind, fullName, sid, short } = session;
-  const token = await signSession(env.SESSION_SECRET, { userId, email, role, side, departmentId, positionId, kind, fullName, sid, short }, ttlHours, absoluteDays);
+  const token = await signSession(env.SESSION_SECRET, { userId, email, role, side, departmentId, positionId, kind, fullName, sid, short, signedInAt: session.signedInAt ?? session.iat }, ttlHours, absoluteDays);
   return cookie(request, token, ttlHours * 3600);
 }
 
@@ -240,6 +240,9 @@ export function sessionLimits(settings: SecuritySettings, role: string) {
 export interface Session { userId: string; email: string; role: string; side?: Side; departmentId?: string | null; positionId?: string | null; kind?: DepartmentKind | null; fullName: string; iat: number; sid?: string;
   /** Signed in without "Keep me signed in": the cookie goes when the browser closes, and ends after 12 hours. */
   short?: boolean; manage?: boolean; picked?: Level | null;
+  /** When this person signed in, on a cookie signed again since (keepOnlyThisSession); absent means `iat`. The longest
+   *  a session lasts counts from here; the sign-out cut-off compares `iat`. */
+  signedInAt?: number;
   /** Every area's level for this person (levelsFor), set by requireSession and never stored in the cookie. */
   levels?: Record<string, Level> }
 
@@ -258,10 +261,10 @@ const SHORT_SESSION_DAYS = 0.5;
  *  `iat` back in when it slides an existing session's idle deadline forward, so the
  *  absolute cap always counts from first login, never from the latest request. */
 export async function signSession(
-  secret: string, s: { userId: string; email: string; role: string; side?: Side; departmentId?: string | null; positionId?: string | null; kind?: DepartmentKind | null; fullName: string; sid?: string; short?: boolean },
+  secret: string, s: { userId: string; email: string; role: string; side?: Side; departmentId?: string | null; positionId?: string | null; kind?: DepartmentKind | null; fullName: string; sid?: string; short?: boolean; signedInAt?: number },
   ttlHours: number, absoluteDays: number, iat = Date.now(),
 ) {
-  const exp = Math.min(Date.now() + ttlHours * 36e5, iat + (s.short ? SHORT_SESSION_DAYS : absoluteDays) * 864e5);
+  const exp = Math.min(Date.now() + ttlHours * 36e5, (s.signedInAt ?? iat) + (s.short ? SHORT_SESSION_DAYS : absoluteDays) * 864e5);
   const body = btoa(JSON.stringify({ ...s, iat, exp })).replace(/=+$/, '');
   return `${body}.${await hmac(secret, body)}`;
 }
@@ -285,7 +288,7 @@ export async function readSession(secret: string, token: string | null): Promise
   try {
     const p = JSON.parse(atob(body));
     if (!p.exp || p.exp < Date.now()) return null;
-    return { userId: p.userId, email: p.email, role: p.role, fullName: p.fullName, iat: p.iat ?? Date.now(), ...(p.short === true ? { short: true } : {}), ...(typeof p.sid === 'string' ? { sid: p.sid } : {}), ...(isSide(p.side) ? { side: p.side } : {}),
+    return { userId: p.userId, email: p.email, role: p.role, fullName: p.fullName, iat: p.iat ?? Date.now(), ...(p.short === true ? { short: true } : {}), ...(typeof p.signedInAt === 'number' ? { signedInAt: p.signedInAt } : {}), ...(typeof p.sid === 'string' ? { sid: p.sid } : {}), ...(isSide(p.side) ? { side: p.side } : {}),
       ...(typeof p.departmentId === 'string' ? { departmentId: p.departmentId } : {}), ...(typeof p.positionId === 'string' ? { positionId: p.positionId } : {}), ...(isKind(p.kind) ? { kind: p.kind } : {}) };
   } catch { return null; }
 }
