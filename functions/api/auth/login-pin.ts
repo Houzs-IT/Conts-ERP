@@ -7,7 +7,7 @@ import { completeSignIn, takeTry, tryFailed, tryReleased, type SignInUser } from
 import { PIN_ROLES, employeeIdOf, hasEmployeeIds } from '../../_lib/fieldPin';
 
 /**
- * POST /api/auth/login-pin { employeeId, pin } — the field app's sign-in for cleaners and technicians given app access
+ * POST /api/auth/login-pin { employeeId, pin, remember } — the field app's sign-in for cleaners and technicians given app access
  * on HR > Employees. "1", "001" and "EMP-001" all mean EMP-001. Same records as POST /api/auth/login. Wrong
  * PINs stop the connection they came from, and only many more lock the account (functions/_lib/pinLock.ts), so six digits
  * are never open to unlimited guessing and a stranger cannot lock the workers out.
@@ -17,7 +17,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (busy) return fail('TOO_MANY_ATTEMPTS', busy, 429);
   const settings = await securitySettings(env);
 
-  const b = await request.json<{ employeeId?: unknown; pin?: unknown }>().catch(() => null);
+  const b = await request.json<{ employeeId?: unknown; pin?: unknown; remember?: unknown }>().catch(() => null);
   const pin = typeof b?.pin === 'string' ? b.pin.trim() : '';
   if (typeof b?.employeeId !== 'string' || !b.employeeId.trim() || !pin) return fail('VALIDATION', 'Enter your employee ID and PIN.', 422);
   const employeeId = employeeIdOf(b.employeeId);
@@ -76,5 +76,5 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       200, { 'cache-control': 'no-store' });
   }
 
-  return completeSignIn(env, request, user, settings, 'pin', true);
+  return completeSignIn(env, request, user, settings, 'pin', b.remember === true);
 };
