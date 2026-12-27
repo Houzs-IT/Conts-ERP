@@ -5,6 +5,8 @@ import { doorFor, doorRefusal } from '../../_lib/door';
 import { ADDRESS_FAILURE_LIMIT, addressRefusal, takeAddressTry, logLogin, signChallenge, twoFactorAvailable, twoFactorTables } from '../../_lib/twoFactor';
 import { completeSignIn, takeTry, tryFailed, tryReleased, type SignInUser } from '../../_lib/signIn';
 import { PIN_ROLES } from '../../_lib/fieldPin';
+import { isReviewEmail } from '../../_lib/reviewSide';
+import { reviewUnavailable } from '../../_lib/review';
 
 /**
  * POST /api/auth/login { email, password }
@@ -19,6 +21,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { email, password, remember } = await request.json<{ email: string; password: string; remember?: unknown }>();
   if (!email || !password) return fail('VALIDATION', 'Enter your email and password.', 422);
   const address = email.toLowerCase().trim();
+  // The store reviewer's sign-in is never looked up in the real database (functions/_lib/review.ts routes it away).
+  if (!env.REVIEW && isReviewEmail(address)) return reviewUnavailable();
 
   const totp = await twoFactorTables(env);
   const user = await one<SignInUser & { password_hash: string; failed_attempts: number; locked_until: string | null; is_active: number }>(env,

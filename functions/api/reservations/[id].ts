@@ -1,4 +1,5 @@
 import { type Env, one, all, json, fail } from '../../_lib/db';
+import { sideKey } from '../../_lib/reviewSide';
 import { rmText } from '../../_lib/format';
 import { REVIEW_COLUMNS, REVIEW_FROM, reviewOut, cleanColumn } from '../../_lib/reviews';
 import { can } from '../../_lib/access';
@@ -22,15 +23,16 @@ const OPTIONAL_MONEY = {
 } as const;
 /** Which optional columns this database has. Remembered once all are there, so opening a booking stops paying a
  *  catalogue query on every request; until then it is asked each time, so a migration applied later is seen. */
-let optionalSeen: { column_name: string }[] | null = null;
+const optionalSeen: { real?: { column_name: string }[]; review?: { column_name: string }[] } = {};
 async function optionalColumns(env: Env): Promise<{ column_name: string }[]> {
-  if (optionalSeen) return optionalSeen;
+  const side = sideKey(env), seen = optionalSeen[side];
+  if (seen) return seen;
   const wanted = [...Object.keys(OPTIONAL_MONEY), 'staff_notes'];
   const rows = await all<{ column_name: string }>(env, `
     SELECT DISTINCT column_name FROM information_schema.columns
     WHERE table_name = 'reservations' AND table_schema = ANY(current_schemas(false))
       AND column_name IN (${wanted.map(c => `'${c}'`).join(', ')})`);
-  if (rows.length === wanted.length) optionalSeen = rows;
+  if (rows.length === wanted.length) optionalSeen[side] = rows;
   return rows;
 }
 const TEXT_FIELDS = new Set(['payout_date', 'payment_method', 'rate_plan', 'guest_nationality']);

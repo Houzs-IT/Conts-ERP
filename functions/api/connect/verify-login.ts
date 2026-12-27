@@ -3,6 +3,8 @@ import { securitySettings, timingSafeEqualStr, upgradeHash, verifyPassword } fro
 import { ADDRESS_FAILURE_LIMIT, CONNECT_FAILURE_LIMIT, addressRefusal, takeAddressTry, decryptSecret, logLogin, matchTotp, readChallenge, signChallenge, twoFactorTables, useBackupCode } from '../../_lib/twoFactor';
 import { takeTry, tryFailed, tryReleased } from '../../_lib/signIn';
 import { PIN_ROLES } from '../../_lib/fieldPin';
+import { isReviewEmail } from '../../_lib/reviewSide';
+import { reviewUnavailable } from '../../_lib/review';
 
 /**
  * POST /api/connect/verify-login — Houzs Connect (the company chat) checks a Conts account here, so Conts staff
@@ -58,6 +60,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const busy = await addressRefusal(env, from, limit);
   if (busy) return fail('TOO_MANY_ATTEMPTS', busy, 429);
   const body = await request.json<{ email?: string; password?: string; challenge?: string; code?: string }>().catch(() => null);
+  if (isReviewEmail(body?.email)) return reviewUnavailable();
   const settings = await securitySettings(env);
   const totp = await twoFactorTables(env);
   const columns = `id, email, full_name, password_hash, role, failed_attempts, locked_until, is_active, must_change_password${totp ? ', totp_enabled_at, totp_secret, totp_last_step' : ''}`;

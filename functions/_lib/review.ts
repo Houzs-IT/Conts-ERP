@@ -1,0 +1,130 @@
+/**
+ * Store-reviewer mode, the gate (called by functions/api/_middleware.ts before anything else).
+ *
+ * The side of a request is decided by the server only:
+ *  - the two sign-ins (and the requests that name an account) by WHO is named: the reserved reviewer identities;
+ *  - everything else by the session cookie's signature. A reviewer's cookie is signed with a key of its own derived
+ *    from SESSION_SECRET, so neither side's cookie verifies on the other.
+ * A reviewer request runs the same middleware and the same handlers, with an env built from an allow list: the review
+ * database login, a derived session key, the file bucket under its own prefix, and none of the keys that reach
+ * outside. There is no fallback: without REVIEW_DATABASE_URL, or when that login fails its checks, the reviewer is
+ * refused.
+ */
+import { type Env, fail, one, withRequestDb } from './db';
+import { hmac, readCookie, readSession } from './auth';
+import { employeeIdOf } from './fieldPin';
+import { routeAreas, reviewClosed } from './access';
+import { isReviewEmail, isReviewEmployeeId, runInReview } from './reviewSide';
+
+export type Side = 'real' | 'review' | 'refused';
+
+export const reviewSecret = (sessionSecret: string): Promise<string> => hmac(sessionSecret, 'store-review-session-v1');
+
+/** Requests that name the account in their body, and the field they name it in. */
+const NAMED: Record<string, 'email' | 'employeeId'> = {
+  '/api/auth/login': 'email',
+  '/api/auth/login-pin': 'employeeId',
+  '/api/auth/forgot-password': 'email',
+  '/api/auth/forgot-pin': 'employeeId',
+  '/api/connect/verify-login': 'email',
+};
+
+/** As Pages matches it: any letter case, repeated and trailing slashes. */
+const pathOf = (request: Request) => new URL(request.url).pathname.toLowerCase().replace(/\/{2,}/g, '/').replace(/(.)\/$/, '$1');
+
+async function namesReviewer(request: Request, field: 'email' | 'employeeId'): Promise<boolean> {
+  const body = await request.clone().json().catch(() => null) as Record<string, unknown> | null;
+  if (!body || typeof body !== 'object') return false;
+  return field === 'email' ? isReviewEmail(body.email) : isReviewEmployeeId(employeeIdOf(body.employeeId));
+}
+
+export async function sideOfRequest(request: Request, env: Env): Promise<Side> {
+  const field = request.method === 'POST' ? NAMED[pathOf(request)] : undefined;
+  let review: boolean;
+  if (field) {
+    review = await namesReviewer(request, field);
+  } else {
+    const token = readCookie(request);
+    if (!token || !env.SESSION_SECRET || await readSession(env.SESSION_SECRET, token)) return 'real';
+    review = !!await readSession(await reviewSecret(env.SESSION_SECRET), token);
+  }
+  if (!review) return 'real';
+  return env.REVIEW_DATABASE_URL && env.SESSION_SECRET ? 'review' : 'refused';
+}
+
+/** Files of the review side live under one prefix of the same bucket; it can name no other key. */
+export const REVIEW_PREFIX = 'store-review/';
+export function reviewBucket(bucket: R2Bucket): R2Bucket {
+  const at = (key: string) => REVIEW_PREFIX + key;
+  return {
+    get: (key: string, ...more: unknown[]) => (bucket.get as (...a: unknown[]) => unknown)(at(key), ...more),
+    head: (key: string) => bucket.head(at(key)),
+    put: (key: string, ...more: unknown[]) => (bucket.put as (...a: unknown[]) => unknown)(at(key), ...more),
+    delete: (keys: string | string[]) => bucket.delete(Array.isArray(keys) ? keys.map(at) : at(keys)),
+  } as unknown as R2Bucket;
+}
+
+/** The plain settings a reviewer request keeps. Everything else (every key and address that reaches outside, VIEW_AS,
+ *  the real database) is left out, so each integration answers "not set up". A new setting is left out until it is
+ *  added here. */
+const KEPT = ['APP_NAME', 'DEFAULT_LOCALE', 'TIMEZONE', 'CURRENCY', 'CURRENCY_PREFIX', 'MONEY_MINOR_UNITS', 'RESET_TOKEN_MINUTES',
+  'QUIET_HOURS_START', 'QUIET_HOURS_END', 'ASSETS'];
+
+export async function reviewEnv(env: Env): Promise<Env> {
+  const all = env as unknown as Record<string, unknown>;
+  return {
+    ...Object.fromEntries(KEPT.filter(k => all[k] !== undefined).map(k => [k, all[k]])),
+    HYPERDRIVE: { connectionString: env.REVIEW_DATABASE_URL! },
+    SESSION_SECRET: await reviewSecret(env.SESSION_SECRET),
+    ...(env.MEDIA ? { MEDIA: reviewBucket(env.MEDIA) } : {}),
+    REVIEW: true,
+  } as Env;
+}
+
+/** Asked on every reviewer request, before anything else is read: the login really is one that cannot reach the real
+ *  tables. A secret holding the wrong connection string is refused here rather than used. */
+export async function proveReviewDb(env: Env): Promise<void> {
+  const r = await one<{ schema: string | null; unsafe: number }>(env, `
+    SELECT current_schema() AS schema, (
+      (SELECT count(*) FROM pg_namespace n WHERE n.nspname IN ('pos', 'demo', 'demo_pos', 'scm', 'backup') AND has_schema_privilege(n.oid, 'USAGE'))
+      + (SELECT count(*) FROM pg_roles r WHERE r.rolname = current_user AND (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole))
+      + (SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = current_user)
+    )::int AS unsafe`);
+  if (r?.schema !== 'review' || r.unsafe !== 0) throw new Error(`the review login is not confined (schema ${r?.schema}, ${r?.unsafe} problems)`);
+}
+
+/** What a reviewer may not use at all: the supply chain engine and its forwards, anything whose only job is another
+ *  system, and Demo mode (it reads real rows). */
+const REFUSED = /^\/api\/(supply-chain|claims|mcp|ai-connector|meetings|public|connect|demo|auth\/(view-as|forgot-password|forgot-pin|reset-password))(\/|$)/;
+/** Refused for changes only. */
+const REFUSED_WRITES = /^\/api\/(integrations|import|account\/(password|2fa)|auth\/change-password)(\/|$)/;
+
+export function reviewRefusal(request: Request): Response | null {
+  const path = pathOf(request);
+  const read = request.method === 'GET' || request.method === 'HEAD';
+  // The one supply chain read the menu needs: it answers "no engine here".
+  if (read && path === '/api/supply-chain/engine') return null;
+  const areas = routeAreas(request.method, path);
+  if (REFUSED.test(path) || (!read && REFUSED_WRITES.test(path)) || (areas?.length && areas.every(reviewClosed))) {
+    return fail('REVIEW_ACCOUNT', 'Not available in the review account.', 403);
+  }
+  return null;
+}
+
+export const reviewUnavailable = () => fail('REVIEW_UNAVAILABLE', 'The review account is not available right now.', 503);
+
+/** Runs `handle` for a reviewer request: proves the login first, refuses what is closed, and marks the work as the
+ *  reviewer's so that nothing is sent outside. */
+export function asReviewer(request: Request, env: Env, waitUntil: (p: Promise<unknown>) => void,
+  handle: (env: Env) => Promise<Response>): Promise<Response> {
+  return runInReview(async () => {
+    const own = await reviewEnv(env);
+    try {
+      await withRequestDb(() => proveReviewDb(own), waitUntil);
+    } catch (e) {
+      console.error('Review database refused', (e as { code?: string }).code ?? (e instanceof Error ? e.message : ''));
+      return reviewUnavailable();
+    }
+    return reviewRefusal(request) ?? handle(own);
+  });
+}

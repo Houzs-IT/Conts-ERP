@@ -29,7 +29,11 @@ const DEFAULT_UPLIFT: Record<string, number> = { ...UPLIFT_FALLBACK };
 export function setDefaultUplifts(shares: Record<string, number>): void { Object.assign(DEFAULT_UPLIFT, shares); }
 
 /** The share of the direct price a channel adds while nobody has set its rule by hand. */
-export const defaultUpliftShare = (channel: string) => DEFAULT_UPLIFT[channel] ?? 0;
+export const defaultUpliftShare = (channel: string) => (fixed() ? UPLIFT_FALLBACK : DEFAULT_UPLIFT)[channel] ?? 0;
+let fixed = (): boolean => false;
+/** Work for which the built-in shares stand and Settings is not read: the store reviewer's (unitPricing.ts), so that
+ *  neither side ever prices with the other's setting. */
+export function fixUpliftsWhen(when: () => boolean): void { fixed = when; }
 
 export type ChannelMode = 'default' | 'amount' | 'percent' | 'fixed';
 export interface ChannelRule {

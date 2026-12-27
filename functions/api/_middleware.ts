@@ -15,6 +15,9 @@ import { UNREADABLE_BODY, connectorDecision } from '../_lib/mcpActions';
 import { APPROVALS_PATH, SWITCHES_PATH } from '../_lib/aiConnector';
 import { connectorLandingOk } from '../_lib/mcpCatalog';
 import { MCP_TOKEN_PREFIX, resolveAccessToken, type McpIdentity } from '../_lib/mcpStore';
+import { asReviewer, reviewUnavailable, sideOfRequest } from '../_lib/review';
+import { matchRoute } from '../_lib/mcpRoutes';
+import { apiRoutes, apiWriteRoutes } from '../_lib/apiRoutes.generated';
 
 /**
  * Runs before every /api endpoint. Most endpoints only check that someone is signed
@@ -303,9 +306,10 @@ const handle: PagesFunction<Env> = async ({ request: asked, env, next, waitUntil
   const response = isPolled(request.method, path)
     ? await withPollEtag(request, answered, `${session.userId}|${session.role}|${demoRun ? 'demo' : ''}`)
     : answered;
-  closePastStaysSometimes(env, waitUntil);
+  // No background job acts on the store reviewer's side (functions/_lib/review.ts).
+  if (!env.REVIEW) closePastStaysSometimes(env, waitUntil);
   // Any write may have queued Channex updates; send them once the burst of edits has gone quiet.
-  if (request.method !== 'GET' && response.status < 400) {
+  if (!env.REVIEW && request.method !== 'GET' && response.status < 400) {
     // Cloudflare cancels waitUntil work 30 s after the response (Hookka 87fc435a9), so the wait plus the flush stay
     // inside that: the flush stops starting Channex calls once its budget is spent and leaves the rest queued for the
     // cron worker's next minute. One client for the whole flush (db.ts afterResponse), not a connect for each statement
@@ -336,7 +340,33 @@ export const handleApiRequest = handle;
 
 /** An endpoint that throws (a database error, a bug) would otherwise reach the browser as the platform's own error
  *  page or a raw message. It is logged here and answered in the standard envelope with a plain sentence instead. */
+/** Which database this request belongs to is decided first, by the server (functions/_lib/review.ts). A real person's
+ *  request goes on exactly as before. The store reviewer's runs the same code on an env of its own: Pages cannot hand
+ *  the next handler another env, so the route table runs it in-process. */
 export const onRequest: PagesFunction<Env> = async (ctx) => {
+  const side = await sideOfRequest(ctx.request, ctx.env);
+  if (side === 'real') return answer(ctx);
+  if (side === 'refused') return reviewUnavailable();
+  const waitUntil = (p: Promise<unknown>) => ctx.waitUntil(p);
+  return asReviewer(ctx.request, ctx.env, waitUntil, env => answer(reviewContext(ctx, env)));
+};
+
+/** The request's context on the reviewer's env, its `next` running the matching handler with that same env. */
+function reviewContext(ctx: Parameters<PagesFunction<Env>>[0], env: Env): Parameters<PagesFunction<Env>>[0] {
+  const own = { ...ctx, env, request: ctx.request, waitUntil: (p: Promise<unknown>) => ctx.waitUntil(p), passThroughOnException: () => {} };
+  const next = async (input?: Request | string, init?: RequestInit): Promise<Response> => {
+    const request = input === undefined ? ctx.request : typeof input === 'string' ? new Request(new URL(input, ctx.request.url), init) : input;
+    const method = request.method === 'HEAD' ? 'GET' : request.method.toUpperCase();
+    const path = new URL(request.url).pathname;
+    const hit = matchRoute(method === 'GET' ? apiRoutes() : apiWriteRoutes(), path, method);
+    if (!hit) return fail('NOT_FOUND', 'That address does not exist.', 404);
+    const run = hit.route.handler as unknown as (c: unknown) => Response | Promise<Response>;
+    return run({ ...own, request, params: hit.params, functionPath: path, next: () => fail('NOT_FOUND', 'That address does not exist.', 404) });
+  };
+  return { ...own, next } as unknown as Parameters<PagesFunction<Env>>[0];
+}
+
+const answer = async (ctx: Parameters<PagesFunction<Env>>[0]): Promise<Response> => {
   try {
     return await withRequestDb(async () => handle(ctx), p => ctx.waitUntil(p));
   } catch (e) {

@@ -1,4 +1,5 @@
 import { maySeeCleanerPay } from '../../_lib/cleaningPowers';
+import { sideKey } from '../../_lib/reviewSide';
 import { type Env, all, one, json, fail, nowIso, afterResponse } from '../../_lib/db';
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { MYT_DATE, SHEET_CLEANER } from '../../_lib/ops';
@@ -139,11 +140,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
   // The next 60 days too, so a backlog clears, at most every few minutes (performance, 12 Nov 2026: sweeping 60 days
   // before every board read, the 30-second refresh included, was most of its 1.2 s). One after the other on one client,
   // as before: two plans running at once could each make the same job.
-  const sweep = sweepDue();
+  const sweep = sweepDue(sideKey(env));
   if (date >= today || sweep) {
     afterResponse(waitUntil, async () => {
       if (date >= today) await ensureTurnovers(env, { from: date, to: date }, 50);
-      if (sweep) await ensureTurnovers(env, { from: today, to: plusDays(today, 60) }, 50).catch(() => { lastSweep = 0; });
+      if (sweep) await ensureTurnovers(env, { from: today, to: plusDays(today, 60) }, 50).catch(() => { lastSweep[sideKey(env)] = 0; });
     });
   }
 
@@ -221,13 +222,13 @@ const LATER_ARRIVAL_SQL = (unit: string, day: string) => `SELECT r.check_in, r.c
   WHERE r.unit_id = ${unit} AND r.check_in > ${day} AND ${LIVE_STAY_SQL('r')} AND r.state NOT IN ('checked_in','checked_out')
   ORDER BY r.check_in, r.check_in_time LIMIT 1`;
 
-let lastSweep = 0;
+const lastSweep = { real: 0, review: 0 };
 /** Whether the 60-day turnover sweep the board used to run before every read is due: at most every 5 minutes per
  *  Worker instance, after the response, as closePastStaysSometimes does (lib/autoCheckout.ts). */
-function sweepDue(): boolean {
+function sweepDue(side: keyof typeof lastSweep): boolean {
   const now = Date.now();
-  if (now - lastSweep < 5 * 60_000) return false;
-  lastSweep = now;
+  if (now - lastSweep[side] < 5 * 60_000) return false;
+  lastSweep[side] = now;
   return true;
 }
 
