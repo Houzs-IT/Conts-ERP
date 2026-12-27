@@ -11,18 +11,13 @@ Reserved sign-ins: office `store.reviewer@theconts.com`; cleaner `EMP-9001`; tec
 Steps marked (owner) need the owner's hands: they use production credentials or choose a password.
 
 1. Merge and publish the app as usual. Nothing changes yet. There is no migration.
-2. (owner) Build the copy. In Terminal, in the repository:
-   `node scripts/review-setup.mjs --prompt` shows the target and the plan, then
-   `node scripts/review-setup.mjs --prompt --apply --confirm=BUILD-REVIEW-COPY`.
-   It asks for, without showing them: the admin (`postgres`) connection string, a new password for `pos_review`
-   (16 letters and digits or more; nothing else, so it can go in a connection string), the reviewer's office
-   password and the 6-digit PIN. It prints `Done` only after checking that `pos_review` reaches the copy and nothing
-   else; on any doubt it changes nothing and says why.
-3. (owner) Give the app the login:
-   `npx wrangler pages secret put REVIEW_DATABASE_URL --project-name theconts-os` and paste
-   `postgresql://pos_review.<project-ref>:<that password>@<pooler-host>:5432/postgres?sslmode=require`
-   (the pooler host is the one in the existing Hyperdrive connection string).
-4. Publish the app once more (a Pages secret takes effect from the next deployment).
+2. (owner) Double-click `scripts/review-setup.command` in Finder (or `node scripts/review-setup.mjs --prompt`).
+   Paste the admin (`postgres`) connection string, the Session pooler one; type `BUILD`; choose the reviewer's password
+   and 6-digit PIN (each asked twice, nothing shows); type `CONNECT`. It makes the password of `pos_review` itself,
+   prints `Done` only after checking that the login reaches the copy and nothing else, and hands the app the secret
+   `REVIEW_DATABASE_URL` through wrangler (a browser opens if Cloudflare needs a sign-in).
+3. Publish the app once more (a Pages secret takes effect from the next deployment).
+4. (owner) If step 2 said the app did not get the login, run it again and type `CONNECT`.
 5. (owner) Sign in at erp.theconts.com with each of the three sign-ins and look around. Sign out.
    For the steps in the store note:
    - Payslip: sign in as the cleaner, open Pay, pick last month in the Month box, then Save payslip as PDF. It is an
@@ -43,7 +38,7 @@ To remove it altogether, as the admin: `drop schema review cascade; drop role po
 The copy is built from the structure of `pos` as it stands, so it does not follow later migrations by itself.
 
 - After a migration, and before each store submission: run step 2 again (press Enter at the password questions to
-  keep them). It rebuilds `review` only and puts fresh dates in the invented data.
+  keep them, and at the `CONNECT` question). It rebuilds `review` only and puts fresh dates in the invented data.
 - `DATABASE_URL=... node scripts/review-setup.mjs --check` lists columns the copy lacks. It compares columns only;
   a changed constraint or function also needs a rebuild.
 - A screen that needs a column the copy lacks fails for the reviewer only.

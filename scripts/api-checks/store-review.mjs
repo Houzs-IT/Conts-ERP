@@ -11,7 +11,9 @@
 import postgres from 'postgres';
 import { spawn, execFileSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { hashSecret, OFFICE, CLEANER, TECHNICIAN } from '../lib/review-seed.mjs';
 import { scramVerifier } from '../lib/review-clone.mjs';
 import { check, done } from './harness.mjs';
@@ -52,6 +54,23 @@ const built = setup('--apply', '--confirm=BUILD-REVIEW-COPY');
 check('the copy is built and its login is confined', /reaches the copy only/.test(built), built);
 check('...and it is run again without harm', /reaches the copy only/.test(setup('--apply', '--confirm=BUILD-REVIEW-COPY')));
 check('...and prints no password or PIN', !built.includes(password) && !built.includes(pin), 'a secret is in the output');
+
+// -- the guided run (scripts/review-setup.command): answers only, and the app is handed its login by wrangler -------
+const scratch = mkdtempSync(join(tmpdir(), 'review-guided-'));
+const fake = join(scratch, 'wrangler.js');
+const got = join(scratch, 'secret.txt');
+writeFileSync(fake, `const a = process.argv.slice(2).join(' '); const fs = require('fs');
+  if (a === 'pages project list') console.log('theconts-os');
+  if (a.startsWith('pages secret put')) fs.writeFileSync(${JSON.stringify(got)}, fs.readFileSync(0));`);
+const guided = (...answers) => execFileSync(process.execPath, ['scripts/review-setup.mjs', '--prompt'],
+  { env: { ...process.env, REVIEW_WRANGLER_JS: fake }, input: answers.join('\n'), encoding: 'utf8' });
+check('guided: without BUILD nothing is changed', /Nothing was changed/.test(guided(DB, '')));
+const answered = guided(DB, 'BUILD', password, password, pin, pin, 'CONNECT');
+check('guided: the copy is built and the app is given its login', /The app has the review login/.test(answered), answered);
+const given = new URL(readFileSync(got, 'utf8'));
+check('...the login it is given is pos_review with a new password', given.username === 'pos_review' && given.password.length >= 32, given.username);
+check('...and none of the secrets is printed', ![password, pin, given.password].some((v) => answered.includes(v)), 'a secret is in the output');
+rmSync(scratch, { recursive: true, force: true });
 
 // -- 1. the database login itself -------------------------------------------------------------------------------
 const review = postgres(as('pos_review'), { max: 1, prepare: false, onnotice: () => {} });
