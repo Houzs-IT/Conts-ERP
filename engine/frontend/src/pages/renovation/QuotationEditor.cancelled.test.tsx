@@ -69,7 +69,7 @@ afterEach(() => { cleanup(); h.view = undefined; h.sent.length = 0; h.asked.leng
 describe('the phone quotation screen, cancelled', () => {
   it('says who cancelled it, on which day and why, and that it can be restored', async () => {
     show(viewOf('CANCELLED', { by: 'Lee Wei Siang', on: '2026-12-26', reason: 'made by mistake' }));
-    expect(await screen.findByText('Cancelled by Lee Wei Siang on 26/12/2026: made by mistake. It keeps its number, and can be restored if it was cancelled by mistake.')).toBeTruthy();
+    expect(await screen.findByText('Cancelled by Lee Wei Siang on 26/12/2026: made by mistake. It keeps its number, and Restore quotation puts it back as it was.')).toBeTruthy();
     expect(screen.queryByText(/start a new revision/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Cancel quotation' })).toBeNull();
   });

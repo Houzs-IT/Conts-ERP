@@ -164,7 +164,7 @@ describe('Restore quotation', () => {
 
 /* The cancel's audit row, as GET /quotations/:id hands it over (renovation-quotation.ts readCancellation). */
 const BY_LEE = { by: 'Lee Wei Siang', on: '2026-12-26', reason: 'made by mistake' };
-const AFTER = 'It keeps its number, and can be restored if it was cancelled by mistake.';
+const AFTER = 'It keeps its number, and Restore quotation puts it back as it was.';
 const listRowOf = (view: QuotationView): QuotationListRow => ({
   ...view.quotation, docNo: view.revision.docNo, customerName: 'Mr Tan', building: 'Ava', unitNo: 'A-1', docDate: '2026-12-20',
   printFormat: 'AMOUNT', totalSen: 0, projectCode: null, brandName: null,

@@ -31,7 +31,8 @@ export const restoreConfirm = (quoteNo: string): ConfirmOpts => ({
   confirmLabel: 'Restore quotation',
 });
 
-const CANCELLED_AFTER = 'It keeps its number, and can be restored if it was cancelled by mistake.';
+// The banner is read on a quotation that is already cancelled, so it says what can be done now, not "if by mistake".
+const CANCELLED_AFTER = 'It keeps its number, and Restore quotation puts it back as it was.';
 
 /** The banner on a cancelled quotation: who cancelled it, on which day and, when one was typed, why, as the audit log
  *  holds them ("Cancelled by Lee Wei Siang on 26/12/2026: made by mistake."), then what that means. A quotation
