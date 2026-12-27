@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createPageSpeed, startPageSpeed } from "./page-speed.ts";
+import { afterPaintOrWait, createPageSpeed, FRAME_WAIT_MS, startPageSpeed } from "./page-speed.ts";
 
 function rig() {
   let clock = 0, id = 0;
@@ -142,4 +142,23 @@ test("in the browser: a click to another page is timed, a filter in the address 
     assert.deepEqual(sent.map((x) => [x.page, x.n, x.total_ms]), [["/start", 1, 700], ["/orders/:id", 1, 300]]);
     assert.equal(calls.length, 3, "every click went through");
   } finally { performance.now = realNow; }
+});
+
+test("a window that is not being drawn still finishes: the wait for a frame gives way to a short timer", () => {
+  // No frame ever comes (a covered window, a pane that is not shown): the timer runs it, once.
+  let ran = 0; const timers = [];
+  afterPaintOrWait(() => {}, (run, ms) => timers.push({ run, ms }), () => { ran += 1; });
+  assert.equal(ran, 0, "nothing before either comes");
+  assert.equal(timers[0].ms, FRAME_WAIT_MS);
+  timers[0].run();
+  assert.equal(ran, 1);
+
+  // The frame comes first (the ordinary case): it runs then, and the timer that fires later does nothing more.
+  ran = 0; const frames = [], later = [];
+  afterPaintOrWait((run) => frames.push(run), (run) => later.push(run), () => { ran += 1; });
+  frames.shift()(); frames.shift()();
+  assert.equal(ran, 1, "after the second frame, as before");
+  later[0]();
+  assert.equal(ran, 1, "never twice");
+  assert.ok(FRAME_WAIT_MS <= 500, "short enough that it cannot hide a slow page");
 });

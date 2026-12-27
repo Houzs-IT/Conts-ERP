@@ -40,6 +40,24 @@ export type PageSpeedDeps = {
   clearTimer: (timer: unknown) => void;
 };
 
+/** How long to wait for the browser to draw before going on without it. */
+export const FRAME_WAIT_MS = 250;
+
+/**
+ * Runs `run` once: after the next drawn frame, or after FRAME_WAIT_MS when no frame comes.
+ *
+ * A window that is not being drawn (covered by another window, or in a pane that is not shown) gets no animation
+ * frame at all, and the browser does not always call such a page hidden. Waiting for the frame alone left every
+ * opening unfinished until the 60 s give-up, so an ordinary page was written down as stuck for a minute: a false
+ * alarm on the one figure meant to be believed. Seen on 27 Dec 2026 in a browser pane that was not on screen.
+ */
+export function afterPaintOrWait(frame: (run: () => void) => unknown, setTimer: (run: () => void, ms: number) => unknown, run: () => void) {
+  let ran = false;
+  const once = () => { if (!ran) { ran = true; run(); } };
+  frame(() => frame(once));
+  setTimer(once, FRAME_WAIT_MS);
+}
+
 export function createPageSpeed(deps: PageSpeedDeps) {
   const sums = new Map<string, PageSpeedRow>();
   let opening: Opening | null = null;
@@ -162,7 +180,7 @@ export function startPageSpeed(o: {
     send: (rows, leaving) => quietly(() => o.send(rows, leaving)),
     isPhone: o.isPhone,
     now: () => performance.now(),
-    afterPaint: (run) => requestAnimationFrame(() => requestAnimationFrame(run)),
+    afterPaint: (run) => afterPaintOrWait((f) => requestAnimationFrame(f), (f, ms) => window.setTimeout(f, ms), run),
     setTimer: (run, ms) => window.setTimeout(run, ms),
     clearTimer: (timer) => window.clearTimeout(timer as number),
   });
