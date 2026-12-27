@@ -22,6 +22,7 @@ import { registerPwa } from "./pwa";
 import { installGlobalErrorReporting } from "./lib/errorReporter";
 import { installChunkFailureWatch } from "./lib/staleBuild";
 import { installColumnResize } from "./lib/columnResize";
+import { readMyLineLayout, saveMyLineLayout } from "./lib/tableLayouts";
 import { clearStaleTableSorts } from "./lib/staleSortReset";
 import { consumeCompanyUrlSeed } from "./lib/activeCompany";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -103,7 +104,7 @@ installGlobalErrorReporting();
    boot is not missed. See lib/staleBuild.ts for exactly what is and is not
    covered. */
 installChunkFailureWatch();
-installColumnResize();
+installColumnResize({ read: (key) => readMyLineLayout(key).widths, save: (key, widths) => saveMyLineLayout(key, [], widths) });
 /* A PRINT that hits a chunk a deploy deleted reloads once and reopens its
    preview (lib/chunkActionRecovery.ts). That listener installs itself on the
    first tracked print, so it is not imported here: it would add ~0.9 KB gzip to

@@ -2,13 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installColumnResize, keyOf, shiftWidths } from "./columnResize";
 
 const kept = new Map<string, Record<string, number>>();
-vi.mock("./tableLayouts", () => ({
-  readMyLineLayout: (key: string) => ({ order: [], widths: kept.get(key) ?? {} }),
-  saveMyLineLayout: (key: string, _order: string[], widths: Record<string, number>) => void kept.set(key, widths),
-}));
+const store = { read: (key: string) => kept.get(key) ?? {}, save: (key: string, widths: Record<string, number>) => void kept.set(key, widths) };
 
 let stop = () => {};
-beforeEach(() => { kept.clear(); stop = installColumnResize(); });
+beforeEach(() => { kept.clear(); stop = installColumnResize(store); });
 afterEach(() => { stop(); document.body.innerHTML = ""; });
 
 /** Three columns of 100 px each. */

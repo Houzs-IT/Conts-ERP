@@ -12,6 +12,8 @@ import { hasUnsavedWork, NEW_VERSION_EVENT } from './lib/unsavedWork';
 import { installNumberWheelGuard } from './lib/numberWheel';
 import { indexedDbBackend, setSnapshotBackend } from './lib/snapshots';
 import { installActionGuard } from './lib/snapshotView';
+import { columnWidths } from './lib/columnWidths';
+import { installColumnResize } from '../engine/frontend/src/lib/columnResize';
 import { signInToEngineAtLoad } from './lib/engineSignIn';
 import { isMeterFailure, loadPageSpeed } from './lib/pageSpeedStart';
 
@@ -20,6 +22,7 @@ import('./lib/errorReporter').then(m => m.installErrorReporting()).catch(() => {
 signInToEngineAtLoad(window.location.pathname);
 initTheme();
 installNumberWheelGuard();
+installColumnResize(columnWidths);
 // The main screens' saved answers (lib/snapshots.ts), read now so they are ready when the session arrives; and the
 // guard that keeps actions disabled while one is on screen (lib/snapshotView.ts).
 setSnapshotBackend(indexedDbBackend());

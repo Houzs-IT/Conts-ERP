@@ -1,15 +1,17 @@
 // Drag a line between two column headers to move width from one column to the other, on every plain
 // <table> of the app (owner, 24 Dec 2026: "all columns"). A table that draws its own handles is left to them, and so is
-// a page made to be printed. The widths are kept per person on their account, per set of headings.
+// a page made to be printed. The widths are kept per set of headings, where the app says (Store). Property OS uses this file too.
 // The table keeps its total width, so nothing is pushed off the screen.
 
 import { dragX } from "./dragX";
-import { readMyLineLayout, saveMyLineLayout } from "./tableLayouts";
 
 const EDGE_PX = 6;
 const MIN_PX = 36;
 /** Widths are kept as parts of this, not pixels: the server keeps 40 to 2,000 (routes/tableLayouts.ts). */
 const PARTS = 2000;
+
+type Widths = Record<string, number>;
+export interface WidthStore { read: (key: string) => Widths; save: (key: string, widths: Widths) => void }
 
 /** Two neighbours after `dx` moves from the right one to the left one; neither gets narrower than the minimum, or than it already was. */
 export function shiftWidths(widths: number[], i: number, dx: number): number[] {
@@ -26,7 +28,7 @@ function headerCells(table: HTMLTableElement): HTMLTableCellElement[] | null {
 
 /** The headings, without sort arrows so that sorting does not lose the widths, as a short key. */
 export function keyOf(cells: HTMLTableCellElement[]): string {
-  const text = cells.map((c) => (c.textContent ?? "").replace(/[^\p{L}\p{N}%]+/gu, " ").trim()).join("|");
+  const text = cells.map((c) => c.textContent.replace(/[^\p{L}\p{N}%]+/gu, " ").trim()).join("|");
   let h = 5381;
   for (const ch of text) h = (Math.imul(h, 33) ^ (ch.codePointAt(0) ?? 0)) >>> 0;
   return `cols-${cells.length}-${h.toString(36)}`;
@@ -57,11 +59,11 @@ function apply(table: HTMLTableElement, cells: HTMLTableCellElement[], key: stri
   });
 }
 
-function restore(table: HTMLTableElement) {
+function restore(table: HTMLTableElement, store: WidthStore) {
   const cells = headerCells(table);
   const key = cells && keyOf(cells);
   // "at" is the table's width when they were set.
-  const kept = key ? readMyLineLayout(key).widths : {};
+  const kept = key ? store.read(key) : {};
   const parts = cells?.map((_, i) => kept[`c${i}`] ?? 0) ?? [];
   const sum = parts.reduce((a, b) => a + b, 0);
   // On a much narrower screen the shares would squeeze the small columns: the table's own widths are better there.
@@ -82,7 +84,7 @@ function edgeAt(e: MouseEvent): { table: HTMLTableElement; cells: HTMLTableCellE
   return null;
 }
 
-export function installColumnResize(): () => void {
+export function installColumnResize(store: WidthStore): () => void {
   let marked: HTMLElement | null = null;
   let dragging = false;
   let swallowClick = false;
@@ -123,7 +125,7 @@ export function installColumnResize(): () => void {
       mark(null);
       if (!shares) return;
       const kept = Object.fromEntries(shares.map((x, j) => [`c${j}`, Math.round(x * PARTS)]));
-      saveMyLineLayout(key, [], { ...kept, at: Math.round(Math.min(total, table.parentElement?.clientWidth ?? total)) });
+      store.save(key, { ...kept, at: Math.round(Math.min(total, table.parentElement?.clientWidth ?? total)) });
     });
   };
 
@@ -140,11 +142,11 @@ export function installColumnResize(): () => void {
     if (!edge) return;
     e.preventDefault();
     e.stopPropagation();
-    saveMyLineLayout(keyOf(edge.cells), [], {});
+    store.save(keyOf(edge.cells), {});
     clear(edge.table);
   };
 
-  const restoreAll = () => document.querySelectorAll("table").forEach(restore);
+  const restoreAll = () => document.querySelectorAll("table").forEach((t) => restore(t, store));
   const HEAD = "table, thead, thead *";
   const seen = new MutationObserver((records) => {
     if (dragging) return;
