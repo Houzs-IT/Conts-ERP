@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { afterPaintOrWait, createPageSpeed, FRAME_WAIT_MS, startPageSpeed } from "./page-speed.ts";
+import { afterPaintOrWait, createPageSpeed, FRAME_WAIT_MS, startPageSpeed } from "../../engine/frontend/src/conts/page-speed.ts";
 
 function rig() {
   let clock = 0, id = 0;
@@ -161,4 +161,20 @@ test("a window that is not being drawn still finishes: the wait for a frame give
   later[0]();
   assert.equal(ran, 1, "never twice");
   assert.ok(FRAME_WAIT_MS <= 500, "short enough that it cannot hide a slow page");
+});
+
+test("rows from the supply chain frame join this page's own, under this page's device", () => {
+  const r = rig();
+  r.setPhone(true);
+  const row = { page: "/scm/sales-orders/:id", device: "desktop", n: 1, total_ms: 4000, worst_ms: 4000, slow_n: 1, stuck_n: 0 };
+  r.speed.takeRows([row]);
+  r.speed.takeRows([{ ...row, total_ms: 1000, worst_ms: 1000, slow_n: 0, extra: "no" }]);
+  assert.deepEqual(r.rows(), [{ page: "/scm/sales-orders/:id", device: "phone", n: 2, total_ms: 5000, worst_ms: 4000, slow_n: 1, stuck_n: 0 }]);
+});
+
+test("a row from the frame that is not one, or names a record, is left out", () => {
+  const r = rig();
+  const row = { page: "/scm/grns", n: 1, total_ms: 1, worst_ms: 1, slow_n: 0, stuck_n: 0 };
+  for (const bad of [null, "x", [null], [{ ...row, page: "/scm/sales-orders/TC-SO-2611-913" }], [{ ...row, n: -1 }], [{ ...row, total_ms: 1.5 }], [{ ...row, page: 5 }]]) r.speed.takeRows(bad);
+  assert.deepEqual(r.rows(), []);
 });

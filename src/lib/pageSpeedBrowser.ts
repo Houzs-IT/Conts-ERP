@@ -1,5 +1,5 @@
 // The page timing meter wired to this app. Loaded on its own, after the app is mounted (pageSpeedStart.ts).
-import { startPageSpeed } from './page-speed';
+import { startPageSpeed } from '../../engine/frontend/src/conts/page-speed';
 import { pageOf } from './pageOf';
 import { readDevice } from './deviceClass';
 

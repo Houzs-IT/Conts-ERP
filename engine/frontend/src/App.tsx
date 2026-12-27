@@ -1,4 +1,5 @@
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
+import { lazyPage as lazy } from "./conts/pageTiming";
 import { BackTrailRecorder } from "./lib/backTrail";
 import { Routes, Route, Navigate, useParams, useLocation } from "react-router-dom";
 import { CONTS_HOME, CONTS_EXTRAS, isContsHiddenPath } from "./conts/navOnly";

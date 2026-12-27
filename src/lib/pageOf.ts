@@ -1,6 +1,6 @@
 // A path as its page pattern, for the page timings (page-speed.ts): ids never leave the browser. The list follows the
 // routes in App.tsx; add a new screen here to have it timed. Sign-in, password, AI app sign-in and guest booking
-// addresses are left out on purpose, and the supply chain screens (a separate app in a frame) are not timed.
+// addresses are left out on purpose; the supply chain screens time themselves (engine/frontend/src/conts/pageTiming.ts).
 const PAGES = [
   '/', '/engine', '/notifications', '/portfolio', '/portfolio/owner-report', '/account', '/my-claims', '/settings',
   '/reservations/calendar', '/reservations/bookings', '/reservations/guests',

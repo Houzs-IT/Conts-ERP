@@ -1,4 +1,5 @@
-import { useEffect, useState, lazy, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { lazyPage as lazy } from "../conts/pageTiming";
 import { LazySlot } from "../components/LazySlot";
 import { useAuth } from "./AuthContext";
 import {

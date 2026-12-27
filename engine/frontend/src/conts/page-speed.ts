@@ -5,6 +5,9 @@
 // A page is open from the moment the address changes (first load: from the start
 // of the page load) until its requests are answered, drawn, and no new one has
 // started for half a second. Requests after that (badges, polls) are not counted.
+//
+// One copy, used twice: Property OS (src/lib/pageSpeedBrowser.ts) times its own pages and sends the sums; the supply
+// chain screens in its frame time theirs (pageTiming.ts) and hand the rows up, because only Property OS can send them.
 
 export type PageSpeedRow = {
   page: string;
@@ -145,6 +148,24 @@ export function createPageSpeed(deps: PageSpeedDeps) {
       };
     },
 
+    /** Rows measured by the screens in a frame, added to this page's own. A row that is not one is left out: one bad
+     *  row would make the server refuse all of them. The device is this page's, a frame cannot tell. */
+    takeRows(rows: unknown) {
+      if (!Array.isArray(rows)) return;
+      const device = deps.isPhone() ? "phone" : "desktop";
+      for (const given of rows.slice(0, MAX_ROWS) as (Partial<PageSpeedRow> | null)[]) {
+        if (typeof given?.page !== "string" || !/^\/[a-z/:-]*$/.test(given.page) || given.page.length > 120) continue;
+        const { page, n, total_ms, worst_ms, slow_n, stuck_n } = given as PageSpeedRow;
+        if ([n, total_ms, worst_ms, slow_n, stuck_n].some((v) => !Number.isSafeInteger(v) || v < 0)) continue;
+        const key = `${device} ${page}`;
+        const row = sums.get(key);
+        if (row) {
+          row.n += n; row.total_ms += total_ms; row.slow_n += slow_n; row.stuck_n += stuck_n;
+          row.worst_ms = Math.max(row.worst_ms, worst_ms);
+        } else if (sums.size < MAX_ROWS) sums.set(key, { page, device, n, total_ms, worst_ms, slow_n, stuck_n });
+      }
+    },
+
     /** A hidden tab runs slowly: what was being measured is dropped. */
     tabHidden() {
       opening = null;
@@ -174,6 +195,7 @@ export function startPageSpeed(o: {
   send: PageSpeedDeps["send"];
   isPhone: () => boolean;
   pageOf: (path: string) => string | null;
+  sendEveryMs?: number;
 }) {
   const quietly = (run: () => void) => { try { run(); } catch { /* measuring must never disturb the page */ } };
   const speed = createPageSpeed({
@@ -199,7 +221,7 @@ export function startPageSpeed(o: {
 
   document.addEventListener("visibilitychange", () => { if (document.hidden) speed.tabHidden(); });
   window.addEventListener("pagehide", () => speed.tabHidden());
-  window.setInterval(() => speed.flush(false), SEND_EVERY_MS);
+  window.setInterval(() => speed.flush(false), o.sendEveryMs ?? SEND_EVERY_MS);
   if (!document.hidden) quietly(() => speed.openPage(o.pageOf(path), 0));
   return speed;
 }

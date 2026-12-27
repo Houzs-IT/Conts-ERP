@@ -2,7 +2,7 @@ import { type Env, fail } from '../_lib/db';
 import { requireSession } from '../_lib/auth';
 
 /**
- * POST /api/page-speed: how long pages took in this person's browser (src/lib/page-speed.ts). Passed on to the IT Hub,
+ * POST /api/page-speed: how long pages took in this person's browser (engine/frontend/src/conts/page-speed.ts). Passed on to the IT Hub,
  * which adds them up for every system; nothing is kept here. The person is the signed-in one, never a value from the
  * request. A unit owner's timings are dropped: their names do not belong in the hub.
  */

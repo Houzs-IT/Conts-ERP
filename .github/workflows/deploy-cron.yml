@@ -12,6 +12,7 @@ on:
       - 'worker/**'
       - 'functions/_lib/**'
       - 'engine/frontend/src/vendor/shared/format.ts'
+      - 'engine/frontend/src/conts/page-speed.ts'
       - 'wrangler.cron.toml'
       - 'scripts/cron-deploy.mjs'
       - 'package-lock.json'
