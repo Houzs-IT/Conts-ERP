@@ -67,6 +67,17 @@ export async function screenCrashes(env: Env): Promise<Check> {
   });
 }
 
+/** What failed in the last 7 days: the newest 20, and how many there really were. A wrong password or code is a person's
+ *  slip, kept in History, and not a fault of the system: 14 of the 20 shown on 28 Dec 2026 were that. */
+export async function failures(env: Env) {
+  const where = "action LIKE '%fail%' AND action <> 'auth.sign_in_failed' AND occurred_at >= ?";
+  const recent = await all<{ occurred_at: string; action: string; entity_table: string; entity_id: string; after_state: string | null }>(env,
+    `SELECT occurred_at, action, entity_table, entity_id, after_state FROM audit_log WHERE ${where} ORDER BY occurred_at DESC LIMIT 20`, ago(7 * DAY)).catch(() => []);
+  const n = await one<{ day: number; week: number }>(env,
+    `SELECT count(*) FILTER (WHERE occurred_at >= ?)::int AS day, count(*)::int AS week FROM audit_log WHERE ${where}`, ago(DAY), ago(7 * DAY)).catch(() => null);
+  return { recent, lastDay: n?.day ?? recent.filter(r => r.occurred_at >= ago(DAY)).length, lastWeek: n?.week ?? recent.length };
+}
+
 /** The size of the database, for the trend the IT Hub keeps of it. There is no agreed limit, so it never raises
  *  anything; a size that cannot be read is "off", not a fault of the system. */
 export async function databaseSize(env: Env): Promise<Check> {
@@ -262,9 +273,7 @@ export async function measureHealth(env: Env, origin: string) {
       : { value: 'Running', status: 'ok', summary: 'Nothing waiting on them' };
   });
 
-  const recent = await all<{ occurred_at: string; action: string; entity_table: string; entity_id: string; after_state: string | null }>(env, `
-    SELECT occurred_at, action, entity_table, entity_id, after_state FROM audit_log
-    WHERE action LIKE '%fail%' AND occurred_at >= ? ORDER BY occurred_at DESC LIMIT 20`, ago(7 * DAY)).catch(() => []);
+  const { recent, lastDay, lastWeek } = await failures(env);
   const unitName = new Map((await all<{ id: string; label: string }>(env, `
     SELECT u.id, p.name || ' ' || COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS label FROM units u JOIN properties p ON p.id = u.property_id`).catch(() => [])).map(u => [u.id, u.label]));
   const problems = recent.map(r => {
@@ -274,8 +283,7 @@ export async function measureHealth(env: Env, origin: string) {
     try { const e = JSON.parse(error)?.errors; const first = Object.values(e?.details ?? {})[0]; error = String((Array.isArray(first) ? first[0] : first) ?? e?.title ?? error); } catch { /* plain text */ }
     return { at: r.occurred_at, what: PROBLEM[r.action] ?? r.action.replace(/[._]/g, ' '), where: r.entity_table === 'units' ? unitName.get(r.entity_id) ?? null : null, error: error.slice(0, 160) || null };
   });
-  const lastDay = problems.filter(p => p.at >= ago(DAY)).length;
-  const errors: Check = { key: 'problems', label: 'Problems 24h', value: String(lastDay), status: lastDay > 0 ? 'warning' : 'ok', summary: `${problems.length} in 7 days` };
+  const errors: Check = { key: 'problems', label: 'Problems 24h', value: String(lastDay), status: lastDay > 0 ? 'warning' : 'ok', summary: `${lastWeek} in 7 days` };
 
   const checks = [...await Promise.all([email, channex, bookings, queue, whatsapp, hostplatform, jobs, channelStatus(env), guarded('screens', 'Screen crashes (24 h)', () => screenCrashes(env)),
     guarded('emails_24h', 'Emails (24 h)', () => emails24h(env)), databaseSize(env)]), errors];

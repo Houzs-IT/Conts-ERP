@@ -7,9 +7,10 @@ import { register } from 'node:module';
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
-const { databaseSize, emails24h } = await import('../../functions/_lib/systemHealth.ts');
+const { databaseSize, emails24h, failures } = await import('../../functions/_lib/systemHealth.ts');
 const { PGlite } = await import('@electric-sql/pglite');
 const db = new PGlite();
+await db.exec('create table audit_log (occurred_at text, action text, entity_table text, entity_id text, after_state text)');
 await db.exec('create table notification_log (state text, channel text, sent_at text, queued_at text)');
 const env = { TX: { unsafe: async (sql, args) => (await db.query(sql, args)).rows } };
 const at = hours => new Date(Date.now() - hours * 3600e3).toISOString();
@@ -34,4 +35,14 @@ test('database size is GB with one decimal; unreadable says so and raises nothin
   assert.match(real.value, /^\d+\.\d GB$/);
   const no = await databaseSize({ TX: { unsafe: async () => { throw new Error('ZZTEST permission denied'); } } });
   assert.deepEqual([no.value, no.status, no.summary], ['—', 'off', 'Could not be read']);
+});
+
+test('problems: a wrong password is not one, and the count does not stop at the 20 shown', async () => {
+  const log = (action, hours) => db.query("insert into audit_log values ($1, $2, 'cron', 'ZZTEST', null)", [at(hours), action]);
+  for (let i = 0; i < 23; i++) await log('cron.failed', 30 + i);
+  await log('notification.failed', 2);
+  await log('auth.sign_in_failed', 1);
+  await log('cron.failed', 24 * 8);
+  const f = await failures(env);
+  assert.deepEqual([f.lastDay, f.lastWeek, f.recent.length, f.recent[0].action], [1, 24, 20, 'notification.failed']);
 });
