@@ -47,7 +47,7 @@ describe("the payments an order's terms set, as its own page fills them", () => 
     const sum = (confirmed: boolean) => receipts.filter((r) => r.confirmed === confirmed).reduce((n, r) => n + r.amount_sen, 0);
     const answer = (sql: string): Row[] => {
       if (/to_char\(p\.paid_at/.test(sql)) return receipts;
-      if (/with mine as/.test(sql) || /reno_contract_credits/.test(sql)) return [];
+      if (/with mine as/.test(sql) || /reno_contract_credits/.test(sql) || /from scm\.reno_variation_orders/.test(sql)) return [];
       if (/group by p\.so_doc_no/.test(sql)) return [{ so_doc_no: "TC-1", paid_sen: sum(true), waiting_sen: sum(false), before_golive_sen: 0 }];
       if (/from scm\.reno_instalment_bills b/.test(sql)) return (of.bills ?? []).map((b) => ({ so_doc_no: "TC-1", instalment_id: `i${b.seq}`, seq: b.seq, kind: "INVOICE", amount_sen: b.sen, invoice_date: "2026-12-01", invoice_number: `INV-${b.seq}`, sales_invoice_id: `s${b.seq}`, note_number: null, credit_note_id: null, paid_sen: b.paid, waiting_sen: 0, si_status: "SENT", cn_status: null }));
       if (/from scm\.reno_doc_instalments/.test(sql)) return (of.terms ?? TERMS).map((pct_bp, i) => ({ id: `i${i + 1}`, so_doc_no: "TC-1", seq: i + 1, label: `PAYMENT ${i + 1}`, pct_bp, description: "", stage_code: null, trigger: "manual" }));

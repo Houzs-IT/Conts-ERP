@@ -177,6 +177,8 @@ export interface BillingInstalment extends Instalment {
   billedBeforeGoLive?: boolean;
   /** Its share of that invoicing, what was paid on it in AutoCount, and whether that paid it in full (chew, 23 Nov 2026). */
   beforeGoLiveSen?: number; paidBeforeGoLiveSen?: number; paidBeforeGoLive?: boolean;
+  /** The part of amountSen that is approved variation-order money, and the VOs it comes from (owner, 27 Dec 2026). */
+  voShareSen?: number; voNos?: string[];
 }
 
 /** A credit note that lowered the contract. */

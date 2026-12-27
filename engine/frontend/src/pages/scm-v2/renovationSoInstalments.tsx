@@ -4,7 +4,9 @@
    paymentsOf): money on a bill counts for that instalment, money recorded on the order fills the rest in order.
    Only money finance has confirmed is paid (chew, 21 Nov 2026; SOP 4.2): what is recorded but not confirmed yet fills
    the instalments the same way as "waiting for finance", so the salesperson still sees it.
-   Conts only: an order with no instalment schedule shows nothing and Add Payment keeps the balance default. */
+   Conts only: an order with no instalment schedule shows nothing and Add Payment keeps the balance default.
+   Owner, 27 Dec 2026 (walk W1-14): an instalment grown by a variation order says so under its amount, so nobody has to
+   work out why a later payment is bigger than the contract first said. */
 import { useState, type ReactElement } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -14,6 +16,7 @@ import { InstalmentEditor } from "../renovation/DocParts";
 import { Field, inputCls } from "../renovation/shared";
 import { cn } from "../../lib/utils";
 import { instalmentsFromTermLines, refusalOf, saveSoInstalments, useTerms, type Instalment } from "../../lib/renovation/api";
+import { instalmentVoNote } from "../../vendor/shared/renovation-money";
 import { customerTerms, findMatchingTerm } from "../../lib/renovation/paymentTerms";
 import { contractNotice, refreshAfterContract } from "../../conts/newContract";
 import { serviceNotify } from "../../vendor/scm/lib/dialog-service";
@@ -23,6 +26,9 @@ interface BillingInstalment {
   description?: string; stageCode?: string | null; trigger?: Instalment["trigger"];
   /** Invoiced by AutoCount before go-live: its share of that invoicing, and what was paid on it there (chew, 23 Nov 2026). */
   billedBeforeGoLive?: boolean; beforeGoLiveSen?: number; paidBeforeGoLiveSen?: number;
+  /** The part of this instalment that is approved variation-order money, and the VOs it comes from. */
+  voShareSen?: number;
+  voNos?: string[];
   bill: {
     kind: "INVOICE" | "CREDIT_NOTE" | "ZERO"; amountSen: number;
     /** Confirmed money taken on the invoice itself; waitingSen: taken on it, not confirmed yet. */
@@ -50,6 +56,8 @@ export interface SoInstalmentRow {
   /** Invoiced by AutoCount before go-live (never billed here); paidBeforeGoLive: paid in full there. */
   beforeGoLive?: boolean; paidBeforeGoLive?: boolean;
   partBeforeGoLiveSen?: number;
+  /** "Includes RM 1,200.00 from VO-...": how much of this instalment came from the approved variation orders. */
+  voNote?: string;
   id?: string; billable?: boolean; document?: { number: string; invoiceId: string | null };
 }
 
@@ -104,9 +112,12 @@ export function instalmentRows(view: BillingView | undefined, autocountReceivedS
       waitingSen += take;
     }
     const number = i.bill?.invoiceNumber ?? i.bill?.noteNumber ?? null;
+    /* An instalment AutoCount billed before go-live shows that invoicing, not an amount of ours, so it explains no VO. */
+    const voNote = beforeGoLive ? null : instalmentVoNote(i.voShareSen ?? 0, i.voNos ?? []);
     return {
       seq: i.seq, label: i.label || `Instalment ${i.seq}`, pctBp: i.pctBp, amountSen, paidSen, id: i.id, billable: Boolean(i.isNext && !i.bill),
       ...(waitingSen > 0 ? { waitingSen } : {}),
+      ...(voNote ? { voNote } : {}),
       ...(partBeforeGoLiveSen > 0 ? { partBeforeGoLiveSen } : {}),
       ...(beforeGoLive ? { beforeGoLive: true, ...(amountSen > 0 && paidBefore >= amountSen ? { paidBeforeGoLive: true } : {}) } : {}),
       ...(number ? { document: { number, invoiceId: i.bill?.salesInvoiceId ?? null } } : {}),
@@ -161,6 +172,7 @@ export function SoInstalments({ rows, money, onBill, onPrintInvoice }: {
               {!r.slot && <span className="text-[11px] text-ink-muted">{(r.pctBp / 100).toFixed(r.pctBp % 100 ? 1 : 0)}%</span>}
             </div>
             <div className="text-[17px] font-bold tabular-nums text-ink">{r.slot && r.amountSen === 0 ? "-" : money(r.amountSen)}</div>
+            {r.voNote && <div className="text-[11px] leading-snug text-ink-muted">{r.voNote}</div>}
             <div className={`text-[12px] font-semibold ${paid ? "text-synced" : part || due ? "text-warning-text" : "text-ink-muted"}`}>
               {paid ? (r.slot ? "Received" : r.paidBeforeGoLive ? "Paid before go-live" : "Paid") : toBillHere ? `${money(partSen)} billed before go-live${r.paidSen >= partSen ? " and paid" : ""}, ${money(r.amountSen - partSen)} to bill` : part ? `${money(r.paidSen)} paid, ${money(toCollectSen(r))} to collect` : r.slot ? "Not received" : r.beforeGoLive ? "Billed before go-live, not paid" : "Not paid"}
             </div>
