@@ -1,5 +1,6 @@
 import type { ApiError } from './types';
 import { clearSnapshots, saveSnapshot } from './snapshots';
+import { requestStarted } from './pageSpeedStart';
 
 // Fields written out rather than as constructor parameter properties, so Node can load this file for tests (type
 // stripping does not support those).
@@ -172,7 +173,13 @@ function requestProblem(path: string, status: number | undefined, ms: number, up
   if (kind && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('conts:request-problem', { detail: { kind, api: path, status } }));
 }
 
+/** One request, counted in the time of the page it was made for (lib/pageSpeedStart.ts). */
 async function requestOnce<T>(path: string, init: RequestInit | undefined, isRead: boolean): Promise<T> {
+  const answered = requestStarted();
+  try { return await sendAndRead<T>(path, init, isRead); } finally { answered(); }
+}
+
+async function sendAndRead<T>(path: string, init: RequestInit | undefined, isRead: boolean): Promise<T> {
   const content = !isRead && init?.method !== 'DELETE' && ONCE.test(path.split('?')[0]) ? contentOf(init?.body) : null;
   const intent = content !== null ? `${init?.method} ${path} ${content}` : null;
   const key = intent ? writeKeys.get(intent) ?? crypto.randomUUID() : null;
