@@ -1,9 +1,8 @@
 # Open items
 
 ## Open after 26 Dec 2026 (experience walk batch 2 shipped; waiting on the owner)
-- Staging is missing migration 0544_client_errors (from #2075). Production has it (applied about 21:44 MYT on 26 Dec, by the session that owns it), and every engine deploy since #2078 succeeded. Apply it on staging ("Apply migrations to staging", only=0544) so staging matches production.
-- Owner action: Users and roles > Permissions > Roles > Sales Executive > Supply chain > Sales orders actions > untick "See every salesperson's orders" > Save role. Decision 2 (a salesperson sees their own chain, #2058, #2072) only takes effect after this. Change it on the screen, not by migration, so pushEngineRights runs.
-- Owner or FONG action: HR > Employees > CK 1 (EMP-026) > Reset PIN. #2053 is live; a department save had turned his phone login into an office login.
+- Owner action: Users and roles > Permissions > Roles > Sales Executive > Supply chain > Sales orders actions > untick "See every salesperson's orders" > Save role. Decision 2 (a salesperson sees their own chain, #2058, #2072) only takes effect after this. Change it on the screen, not by migration, so pushEngineRights runs. The Sales department also has it at Full; that needs no change: the untick saves an explicit No access on the position, and a position's setting wins over its department's (functions/_lib/access.ts resolveRole). Read on 27 Dec: still ticked; all 9 active salespeople hold Sales Executive and none has a personal setting for it.
+- Owner or FONG action: HR > Employees > CK 1 (EMP-026) > Reset PIN. #2053 is live; a department save had turned his phone login into an office login. Read on 27 Dec: not reset yet (his audit trail ends 18 Nov).
 - Owner questions (recommendation in brackets):
   - Sales Executive has "Invoices and payments" at Full since a 4 Dec "Bulk role update". Close it? (yes, unless he opened it on purpose)
   - A package made by mistake: delete it or switch it off? (switch off)
