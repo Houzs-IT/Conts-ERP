@@ -63,7 +63,7 @@ test('the password sign-in counts only an exact true', async () => {
 
 test('the code step counts only an exact true, with an app code or a backup code', async () => {
   const Code = await import('../../functions/api/auth/login-2fa.ts');
-  const key = { TOTP_ENC_KEY: 'zztest-totp-key-0123456789' };
+  const key = { TOTP_ENC_KEY: 'zztest-'.repeat(3) };
   const secret = T.newSecret();
   const user = person({ totp_enabled_at: '2026-01-01', totp_secret: await T.encryptSecret(key, secret), totp_last_step: null });
   const env = { ...envWith([[/FROM users WHERE id/, [user]], [/UPDATE user_backup_codes/, [{ id: 'c1' }]], TRIES]), ...key };
