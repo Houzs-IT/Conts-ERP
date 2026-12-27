@@ -12,7 +12,7 @@ import { Button } from '../../components/Button';
 import { useAuth } from '../../auth/AuthContext';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { usePrompt } from '../../vendor/scm/components/PromptDialog';
-import { cancelledNotice, cancelPrompt, isCancellable } from './renovationQuotationCancel';
+import { cancelledNotice, cancelPrompt, isCancellable, isRestorable, restoreConfirm } from './renovationQuotationCancel';
 import { useToast } from '../../hooks/useToast';
 import {
   contractPostingWarning, instalmentsForSave, refusalOf, renoSend, sectionsForSave, sectionsWithRemarkInItem, useBrands, useQuotation, useQuotationNumberInAddress, useRenoMutation, useTerms,
@@ -147,6 +147,10 @@ export function QuotationEditor() {
     if (reason === null) return;
     await act(() => renoSend(`/quotations/${quotation.id}/status`, 'POST', { status: 'CANCELLED', version, reason: reason.trim() || null })).catch(() => undefined);
   };
+  const restoreQuotation = async () => {
+    if (!(await serviceConfirm(restoreConfirm(quotation.quoteNo)))) return;
+    await act(() => renoSend(`/quotations/${quotation.id}/restore`, 'POST', { version })).catch(() => undefined);
+  };
   const convert = async () => {
     if (!(await serviceConfirm({ title: 'Convert to the sales order?', body: `Every line of ${revision.docNo} becomes the contract of this project, and the quotation locks.`, confirmLabel: 'Convert' }))) return;
     setError(null);
@@ -204,6 +208,7 @@ export function QuotationEditor() {
           {quotation.status !== 'ACCEPTED' && quotation.status !== 'DRAFT' && quotation.status !== 'CANCELLED' && <Button variant="secondary" onClick={newRevision}>New revision R{quotation.currentRev + 1}</Button>}
           {quotation.status === 'ACCEPTED' && <Button onClick={convert}>Convert to sales order</Button>}
           {isCancellable(quotation.status, quotation.lockedAt) && <Button variant="ghost" disabled={run.isPending} onClick={cancelQuotation}>Cancel quotation</Button>}
+          {isRestorable(quotation.status, quotation.lockedAt) && <Button variant="secondary" disabled={run.isPending} onClick={restoreQuotation}>Restore quotation</Button>}
           <Button variant="ghost" icon={<FileDown size={15} />} onClick={() => setIsSavingPackage(true)}>Save as package</Button>
         </div>
       )}
