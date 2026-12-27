@@ -23,7 +23,7 @@ interface SessionCtx {
   user: SessionUser | null;
   loading: boolean;
   login: (email: string, password: string, remember: boolean) => Promise<SignedIn>;
-  loginPin: (employeeId: string, pin: string) => Promise<SignedIn>;
+  loginPin: (employeeId: string, pin: string, remember: boolean) => Promise<SignedIn>;
   verifyCode: (challenge: string, code: string, remember: boolean) => Promise<SignedIn>;
   logout: () => Promise<void>;
   requestReset: (email: string) => Promise<void>;
@@ -113,7 +113,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   };
 
   /** Cleaners and technicians given app access on HR > Employees: employee ID (EMP-001) and 6-digit PIN. */
-  const loginPin = async (employeeId: string, pin: string) => finish(await api.post<SignInAnswer>('/auth/login-pin', { employeeId, pin }));
+  const loginPin = async (employeeId: string, pin: string, remember: boolean) =>
+    finish(await api.post<SignInAnswer>('/auth/login-pin', { employeeId, pin, remember }));
 
   /** The second step: a code from the authenticator app or a backup code. */
   const verifyCode = async (challenge: string, code: string, remember: boolean) =>

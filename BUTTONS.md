@@ -19,7 +19,7 @@ Conventions used in every row:
 | --- | --- | --- | --- |
 | Sign in | `POST /api/auth/login` | `sessions`, `users.last_login_at`, `users.failed_attempts` | Sets the session cookie, returns `user.role` and a resolved `home`. The client redirects; it never asks which portal |
 | Show / Hide password | — | — | Toggles the input between `password` and `text` |
-| Keep me signed in | — | — | Requests the 30-day absolute session instead of the 8-hour one |
+| Keep me signed in (Office and Worker tabs) | — | — | Ticked: the session ends 30 days from the sign-in at the latest. Not ticked, and after a reset link: 12 hours at most, and it goes when the browser closes |
 | Forgot password? | route | — | `/forgot-password` |
 | Send reset link | `POST /api/auth/forgot-password` | `password_reset_tokens` | Always the same success block. Never reveals whether the account exists |
 | Save and sign in | `POST /api/auth/reset-password` | `users.password_hash`, `password_reset_tokens.used_at` | Signs in and routes to the role home |

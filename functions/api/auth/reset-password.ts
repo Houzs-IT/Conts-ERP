@@ -135,8 +135,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   const { ttlHours, absoluteDays } = sessionLimits(settings, user.role);
   const [sid, place] = await Promise.all([startSession(env, request, user.id, absoluteDays), placeOf(env, user.id)]);
   const { side, departmentId, positionId, kind } = place;
+  // A reset link has no "Keep me signed in" tick, so this sign-in is a short one.
   const sessionToken = await signSession(env.SESSION_SECRET, {
-    userId: user.id, email: user.email, role: user.role, side, departmentId, positionId, kind, fullName: user.full_name, sid,
+    userId: user.id, email: user.email, role: user.role, side, departmentId, positionId, kind, fullName: user.full_name, sid, short: true,
   }, ttlHours, absoluteDays);
 
   return json({

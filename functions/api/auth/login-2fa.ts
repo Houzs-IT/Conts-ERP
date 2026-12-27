@@ -12,7 +12,7 @@ import { completeSignIn, takeTry, tryFailed, tryReleased, lockedMessage, type Si
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const busy = await addressRefusal(env, request);
   if (busy) return fail('TOO_MANY_ATTEMPTS', busy, 429);
-  const body = await request.json<{ challenge?: string; code?: string; remember?: boolean }>().catch(() => null);
+  const body = await request.json<{ challenge?: string; code?: string; remember?: unknown }>().catch(() => null);
   const userId = await readChallenge(env, body?.challenge);
   if (!userId || !(await twoFactorTables(env))) return fail('CHALLENGE_EXPIRED', 'This sign-in took too long. Enter your email and password again.', 401);
   const code = String(body?.code ?? '').trim();
@@ -40,7 +40,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     if (step !== null) {
       await held.giveBack();
       await run(env, 'UPDATE users SET totp_last_step = ? WHERE id = ?', step, user.id);
-      return completeSignIn(env, request, user, settings, 'totp', body?.remember !== false);
+      return completeSignIn(env, request, user, settings, 'totp', body?.remember === true);
     }
     if (!secret) {
       // The server key is missing or changed: no authenticator code can be checked, only backup codes.
@@ -51,7 +51,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     }
   } else if (await useBackupCode(env, user.id, code)) {
     await held.giveBack();
-    return completeSignIn(env, request, user, settings, 'backup_code', body?.remember !== false);
+    return completeSignIn(env, request, user, settings, 'backup_code', body?.remember === true);
   }
 
   const locked = await tryFailed(env, settings, user.id, turn);
