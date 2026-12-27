@@ -3,6 +3,7 @@ import { standardOn, type LevelPrices, type ChannelRule } from '../lib/pricing';
 import { Button } from '../components/Button';
 import { EmptyState } from '../components/States';
 import { usePhone } from './finance/listKit';
+import { useTreeDevice } from '../lib/treeDevice';
 import { Link, useSearchParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import Icon from '../components/Icon';
@@ -154,7 +155,8 @@ function useFolded(userId: string | undefined) {
 }
 
 export default function CalendarPage() {
-  const phone = usePhone();
+  // Which calendar, not how it is spaced: a fold keeps the one that is open, with its picked nights and dialogs.
+  const phone = useTreeDevice() === 'phone';
   const [params] = useSearchParams();
   if (phone && params.get('rates') !== '1') return <UnitMonthCalendar />;
   return <CalendarBoard />;
@@ -553,7 +555,7 @@ function CalendarBoard() {
           <div style={{ minWidth: `calc(var(--unit-col) + ${span * COL}px)` }} aria-busy={loading}
             className={`transition-opacity duration-150 ${loading && data ? 'opacity-70' : ''}`}>
             <div className="sticky top-0 z-20 flex bg-muted [border-bottom:1px_solid_var(--color-line)]">
-              <div className={`${STICKY_COL} bg-muted! z-30 flex items-end ${selectable ? 'pl-0' : 'pl-2 md:pl-3'} pr-2 md:pr-3 pb-2.5 text-meta font-semibold text-muted-ink whitespace-nowrap`}>
+              <div className={`${STICKY_COL} bg-muted! z-30 flex items-end ${selectable ? 'pl-0' : 'pl-2 md:pl-3'} pr-2 md:pr-3 pb-2.5 text-meta font-semibold text-muted-ink whitespace-nowrap pointer-coarse:max-md:whitespace-normal pointer-coarse:max-md:leading-tight`}>
                 {selectable && units.length > 0 && (
                   <label className="grid flex-none w-8 place-items-center cursor-pointer" title="Select every unit shown, for a price change">
                     <input type="checkbox" checked={selected.size > 0 && units.every(u => selected.has(u.id))} ref={el => { if (el) el.indeterminate = selected.size > 0 && !units.every(u => selected.has(u.id)); }}
