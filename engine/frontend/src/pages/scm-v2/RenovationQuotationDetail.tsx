@@ -61,7 +61,7 @@ function QuotationView_({ view }: { view: QuotationView }) {
   /* By category, built as the sales order builds it; by area until the lines' SKUs have been read. Only the SKUs on
      this quotation are asked for (27 Dec 2026: it used to download the whole SKU list), in any status, so a line whose
      SKU was made inactive since still falls under its category. */
-  const lineCodes = useMemo(() => rows.map((r) => r.item_code ?? '').filter(Boolean), [rows]);
+  const lineCodes = useMemo(() => rows.map((r) => r.item_code).filter(Boolean), [rows]);
   const lineSkus = useMfgProductsByCodes(lineCodes, { anyStatus: true });
   const catalogNames = useRenovationCatalog();
   const categoryView = useMemo(() => {

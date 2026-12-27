@@ -347,15 +347,12 @@ export const PurchaseOrderNew = () => {
      options shown and, at receipt, which stock the goods land in. */
   useEffect(() => {
     setLines((prev) => {
-      let changed = false;
       const next = prev.map((l) => {
         if (l.category || !l.itemCode) return l;
         const category = categoryForCode(l.itemCode);
-        if (!category) return l;
-        changed = true;
-        return { ...l, category };
+        return category ? { ...l, category } : l;
       });
-      return changed ? next : prev;
+      return next.some((l, i) => l !== prev[i]) ? next : prev;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- categoryForCode reads the three maps below
   }, [lineSkus.byCode, supplierSkuByCode, pickedSkus]);
@@ -1118,7 +1115,7 @@ export const PurchaseOrderNew = () => {
     /* A line added a moment ago may not have its SKU's category yet; it is saved on the line and decides which stock
        the goods land in at receipt, so the save waits for the read. */
     if (isReadingLineSkus && validLines.some((l) => !l.category)) {
-      notify({ title: 'Still reading the item details. Try again in a moment.', tone: 'info' });
+      void notify({ title: 'Still reading the item details. Try again in a moment.', tone: 'info' });
       return;
     }
     /* PO variant gate (owner 2026-08-20). A supplier cannot make a sofa/bedframe

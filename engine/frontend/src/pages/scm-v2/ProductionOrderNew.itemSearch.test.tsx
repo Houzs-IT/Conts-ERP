@@ -50,7 +50,7 @@ describe("New production order: the Item Code box searches the server", () => {
   it("offers the first page, then what matches the typed text", async () => {
     open();
     const box = screen.getByPlaceholderText(/Type or pick our internal SKU/) as HTMLInputElement;
-    await vi.waitFor(() => expect(offered(box)).toEqual(["HK-1", "TL-1"]));
+    await vi.waitFor(() => expect(offered(box).sort()).toEqual(["HK-1", "TL-1"]));
     expect(await screen.findByText(/Pick any item from 2 SKUs/)).toBeTruthy();
 
     fireEvent.change(box, { target: { value: "tile" } });

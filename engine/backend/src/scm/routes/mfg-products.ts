@@ -19,7 +19,7 @@ import { Hono, type Context } from 'hono';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { supabaseAuth } from '../middleware/auth';
 import { escapeForOr } from '../lib/postgrest-search';
-import { chunkIn, paginateAll } from '../lib/paginate-all';
+import { chunkIn, paginateAll, type PageResult } from '../lib/paginate-all';
 import { pgrestIn } from '../lib/pgrest-in-list';
 import { inArm } from '../lib/so-ref-search';
 import { findSkuUsage, usageCheckFailedBody } from '../lib/sku-usage';
@@ -298,7 +298,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
           .order('item_code').order('id').range(from, to));
       if (bound.error) return { data: null, error: bound.error, count: null };
       const boundCodes = [...new Set((bound.data ?? []).map((b) => String(b.item_code ?? '')).filter(Boolean))];
-      const rows = await chunkIn<Record<string, unknown>>(boundCodes, (batch, from, to) => read(from, to, batch) as never);
+      const rows = await chunkIn<Record<string, unknown>>(boundCodes, (batch, from, to) => read(from, to, batch) as unknown as PromiseLike<PageResult<Record<string, unknown>>>);
       return { data: rows.error ? null : rows.data.sort((a, b) => String(a.code).localeCompare(String(b.code))), error: rows.error, count: null };
     }
     if (lookupCodes.length > 0) return { ...(await read(0, lookupCodes.length - 1, lookupCodes)), count: null } as unknown as ListRead;
