@@ -36,6 +36,28 @@ const CHANNELS = ['airbnb', 'booking_com', 'agoda', 'direct'];
 
 const day = (today, n) => new Date(Date.parse(`${today}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 
+/** The cleaner's payslip for the month before `today`, paid: what the Pay screen shows and saves as a PDF. A full month,
+ *  every working day worked, at the default pay rules (functions/_lib/payrollCalc.ts; the test recomputes it). */
+export function demoPayslip(today) {
+  const period = day(`${today.slice(0, 7)}-01`, -1).slice(0, 7);
+  let workingDays = 0;
+  for (let d = `${period}-01`; d.startsWith(period); d = day(d, 1)) if (new Date(`${d}T00:00:00Z`).getUTCDay() !== 0) workingDays++;
+  const now = `${today}T00:00:00.000Z`;
+  return {
+    id: 'rv-payslip-1', employee_id: 'rv-employee-1', period, status: 'paid', employee_name: CLEANER.name, employee_no: CLEANER.employeeId,
+    pay_basis: 'monthly', payment_method: 'cash', bank_name: null, bank_account: null,
+    basic_salary_sen: 180000, day_rate_sen: 6923, hour_rate_sen: 865, working_days: workingDays, days_worked: workingDays,
+    paid_leave_days: 0, absent_days: 0, absence_deduction_sen: 0, ot_hours: 0, ot_sen: 0, sunday_hours: 0, sunday_sen: 0,
+    holiday_hours: 0, holiday_sen: 0, late_short_hours: 0, late_short_sen: 0, allowance_sen: 0, gross_sen: 180000,
+    epf_employee_sen: 19800, epf_employer_sen: 23400, socso_employee_sen: 745, socso_employer_sen: 2615,
+    eis_employee_sen: 390, eis_employer_sen: 390, pcb_sen: 0, pcb_status: 'DISABLED',
+    pcb_note: 'Not registered for PCB — no tax is withheld for this employee.', advance_sen: 0, penalty_sen: 0,
+    total_deductions_sen: 20935, net_sen: 159065, rules: '{}',
+    generated_by: OFFICE.id, generated_at: now, approved_by: OFFICE.id, approved_at: now, paid_by: OFFICE.id, paid_at: now,
+    created_at: now, updated_at: now,
+  };
+}
+
 /** Fills the empty copy. `hashes`: { office, cleaner, technician }, each a stored password form or NOT_SET. */
 export async function seed(tx, hashes, today, { future = 150, past = 45 } = {}) {
   await tx.unsafe('set local search_path = review');
@@ -58,11 +80,13 @@ export async function seed(tx, hashes, today, { future = 150, past = 45 } = {}) 
   ]);
   await insert('cleaners', [{ id: 'rv-cleaner-1', full_name: CLEANER.name, employment_type: 'internal', user_id: CLEANER.id, is_active: 1, ...stamp }]);
   await insert('technicians', [{ id: 'rv-technician-1', full_name: TECHNICIAN.name, employment_type: 'internal', user_id: TECHNICIAN.id, is_active: 1, ...stamp }]);
-  const employee = { status: 'active', join_date: day(today, -400), pay_basis: 'monthly', basic_salary_sen: 180000, ...stamp };
+  const employee = { status: 'active', join_date: day(today, -400), pay_basis: 'monthly', basic_salary_sen: 180000,
+    payment_method: 'cash', epf_enabled: 1, socso_enabled: 1, eis_enabled: 1, ...stamp };
   await insert('employees', [
     { id: 'rv-employee-1', cleaner_id: 'rv-cleaner-1', technician_id: null, ...employee },
     { id: 'rv-employee-2', cleaner_id: null, technician_id: 'rv-technician-1', ...employee },
   ]);
+  await insert('payslips', [demoPayslip(today)]);
 
   await insert('settings', [
     ['company.legalName', 'Demo Stays Sdn Bhd'], ['company.address', '1 Example Road, Kuala Lumpur'], ['company.supportEmail', 'support@example.com'],
@@ -78,6 +102,8 @@ export async function seed(tx, hashes, today, { future = 150, past = 45 } = {}) 
   }));
   await insert('units', units);
   await insert('owner_contracts', units.map((u, i) => ({ id: `rv-contract-${i + 1}`, owner_id: u.owner_id, unit_id: u.id, management_fee_pct: 20, starts_on: day(today, -300), model: 'management', revenue_model: 'management', created_at: now })));
+  // The owner statement reads a unit's terms through this link.
+  await tx.unsafe(`update units set contract_id = replace(id, 'rv-unit-', 'rv-contract-')`);
   await insert('access_credentials', units.map((u, i) => ({ id: `rv-access-${i + 1}`, unit_id: u.id, kind: 'door_code', label: 'Front door', secret: '', instruction: 'Sample instruction: ask reception for the card.', updated_at: now })));
   await insert('guests', GUESTS.map((name, i) => ({ id: `rv-guest-${i + 1}`, full_name: name, email: `guest${i + 1}@example.com`, phone: '+60 10-000 0000', created_at: now })));
 
@@ -119,10 +145,12 @@ export async function seed(tx, hashes, today, { future = 150, past = 45 } = {}) 
     repair(3, 'rv-unit-3', 'Balcony light does not switch on', 'electrical', 'open', false),
     repair(4, 'rv-unit-4', 'Wardrobe door hinge is loose', 'furniture', 'resolved', true, { resolved_at: now }),
   ]);
-  await insert('expenses', units.slice(0, 6).map((u, i) => ({
-    id: `rv-expense-${i + 1}`, unit_id: u.id, category: ['electricity', 'water', 'internet'][i % 3], description: 'Sample monthly bill',
-    amount: 4500 + i * 900, incurred_on: day(today, -10), deduct_month: today.slice(0, 7), charge_to: 'owner', created_at: now,
-  })));
+  // Bills for this month and for last month, which is the month an owner's page opens on.
+  const lastMonthEnd = day(`${today.slice(0, 7)}-01`, -1);
+  await insert('expenses', [day(today, -10), lastMonthEnd].flatMap((on, m) => units.slice(0, 7).map((u, i) => ({
+    id: `rv-expense-${m * 7 + i + 1}`, unit_id: u.id, category: ['electricity', 'water', 'internet'][i % 3], description: 'Sample monthly bill',
+    amount: 4500 + i * 900, incurred_on: on, deduct_month: m ? lastMonthEnd.slice(0, 7) : today.slice(0, 7), charge_to: 'owner', created_at: now,
+  }))));
   await insert('reviews', Array.from({ length: 6 }, (_, i) => ({
     id: `rv-review-${i + 1}`, unit_id: units[i].id, channel: CHANNELS[i % 3], rating: 4 + (i % 2), comment: 'Sample review text for the store review.',
     reviewed_at: `${day(today, -3 - i)}T10:00:00.000Z`, guest_name: GUESTS[i],

@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import qrcode from 'qrcode-generator';
 import PageHeader from '../components/PageHeader';
 import AccountRemovalCard from '../components/AccountRemovalCard';
+import PrivacyRow from '../components/PrivacyRow';
 import { Card, CardHeader } from '../components/Card';
 import { StatusBadge } from '../components/StatusBadge';
 import { Button } from '../components/Button';
@@ -73,6 +74,7 @@ export default function AccountPage({ gate = false }: { gate?: boolean }) {
       <div className="flex flex-col gap-4">
         <PageHeader title="Set up two-step sign-in" sub="Management requires it for your role. It takes about two minutes and you need your phone." />
         {twoStep}
+        <PrivacyRow />
         <div><Button variant="tertiary" size="md" onClick={logout}>Sign out</Button></div>
       </div>
     );
@@ -144,6 +146,7 @@ export default function AccountPage({ gate = false }: { gate?: boolean }) {
         )}
       </Card>
       {user && user.role !== 'owner' && <AccountRemovalCard role={user.role} />}
+      <PrivacyRow />
       <Button variant="secondary" size="touch" icon={<Icon name="LogOut" size="sm" />} onClick={logout} className="w-full">Sign out</Button>
       <ConfirmDialog spec={confirm} busy={busy} onClose={() => setConfirm(null)} />
     </div>
