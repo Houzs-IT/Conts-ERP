@@ -175,6 +175,12 @@ export default defineConfig(({ mode }) => {
       // namespace moved again. The real durable fix is the SHORT TTL in
       // public/_headers — read the warning there before touching either.
       assetsDir: "assets3",
+      // Files import each other by a name that does not change; index.html maps it to
+      // the hashed file. Without this one changed line in the shell renamed
+      // initial-app, and with it every file that imports it: 600 of 833 files a
+      // release, 10 of 15 MB, of which 44 had really changed (28 Dec 2026).
+      // Needs the browsers this build already targets (Safari 16.4 and up).
+      chunkImportMap: true,
       // Don't <link rel="modulepreload"> the heavy on-demand chunks (jspdf /
       // xlsx / leaflet). They're only ever reached via dynamic import() at a
       // print/export/map click, so preloading them makes a COLD first visit
