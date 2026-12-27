@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState, type ReactNode } from 'react';
+import { Suspense, useState, type ReactNode } from 'react';
+import { lazyPage } from '../lib/lazyPage';
 import { useSearchParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import { StatTile, StatRow, Segmented } from '../components/Metric';
@@ -9,19 +10,19 @@ import { useApi } from '../lib/useApi';
 import { PinRequestsCard } from './workers/PinRequestsCard';
 import type { AttendanceLine } from '../../functions/api/attendance/index';
 
-const WorkingHoursTab = lazy(() => import('./workers/WorkingHoursTab'));
-const AttendanceTab = lazy(() => import('./workers/AttendanceTab'));
-const PunchSitesTab = lazy(() => import('./workers/PunchSitesTab'));
-const PayrollTab = lazy(() => import('./workers/PayrollTab'));
-const AdvancesTab = lazy(() => import('./workers/AdvancesTab'));
-const EmployeesTab = lazy(() => import('./workers/EmployeesTab'));
-const OutsideTab = lazy(() => import('./workers/OutsideTab'));
-const LeaveTab = lazy(() => import('./workers/LeaveTab'));
-const PenaltiesTab = lazy(() => import('./workers/PenaltiesTab'));
-const LaborCostTab = lazy(() => import('./workers/LaborCostTab'));
-const DepartmentLaborTab = lazy(() => import('./workers/DepartmentLaborTab'));
-const EmployeePerformanceTab = lazy(() => import('./workers/EmployeePerformanceTab'));
-const StandardTimesTab = lazy(() => import('./workers/StandardTimesTab'));
+const WorkingHoursTab = lazyPage(() => import('./workers/WorkingHoursTab'));
+const AttendanceTab = lazyPage(() => import('./workers/AttendanceTab'));
+const PunchSitesTab = lazyPage(() => import('./workers/PunchSitesTab'));
+const PayrollTab = lazyPage(() => import('./workers/PayrollTab'));
+const AdvancesTab = lazyPage(() => import('./workers/AdvancesTab'));
+const EmployeesTab = lazyPage(() => import('./workers/EmployeesTab'));
+const OutsideTab = lazyPage(() => import('./workers/OutsideTab'));
+const LeaveTab = lazyPage(() => import('./workers/LeaveTab'));
+const PenaltiesTab = lazyPage(() => import('./workers/PenaltiesTab'));
+const LaborCostTab = lazyPage(() => import('./workers/LaborCostTab'));
+const DepartmentLaborTab = lazyPage(() => import('./workers/DepartmentLaborTab'));
+const EmployeePerformanceTab = lazyPage(() => import('./workers/EmployeePerformanceTab'));
+const StandardTimesTab = lazyPage(() => import('./workers/StandardTimesTab'));
 
 /* ------------------------------------------------------------------ *
  * HR > Employees: Hookka's Employees page (erp.hookka.com /employees),

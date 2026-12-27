@@ -1,4 +1,5 @@
-import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
+import { Fragment, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react';
+import { lazyPage } from '../lib/lazyPage';
 import { createPortal } from 'react-dom';
 import { LOOKS, readWs, sidebarLookKey, useDarkTheme, type SidebarLook } from './Sidebar';
 import { color, radius, text, shell, motion } from '../theme';
@@ -12,9 +13,9 @@ import { DemoButton } from './DemoMode';
 import { Link } from 'react-router-dom';
 
 // Staging only (it renders nothing elsewhere), so it stays out of the entry script.
-const ViewAs = lazy(() => import('./ViewAs'));
+const ViewAs = lazyPage(() => import('./ViewAs'));
 // The search box loads when it is first opened.
-const GlobalSearch = lazy(() => import('./GlobalSearch'));
+const GlobalSearch = lazyPage(() => import('./GlobalSearch'));
 
 /* ------------------------------------------------------------------ *
  * Application shell top bar (BUTTONS.md §2).
