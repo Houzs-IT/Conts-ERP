@@ -29,7 +29,9 @@ export function useSoPrintLayout(docNo: string | null | undefined, items: readon
   const [pricedLineIds, setPricedLineIds] = useState<string[]>([]);
   const printRooms: SoPrintRooms | undefined = renoMode && renoRooms && renoRooms.roomSections.length > 0
     ? { order: renoRooms.roomSections, byItem: renoRooms.itemRooms } : undefined;
-  const areaBreaks = newPageRooms(useContract(printRooms && docNo ? docNo : undefined).data?.sections ?? []);
+  // Only a contract has them: asked for a draft order, the server refuses and the page says something did not load.
+  const isContract = renoRooms?.soKind === "RENOVATION";
+  const areaBreaks = newPageRooms(useContract(printRooms && isContract && docNo ? docNo : undefined).data?.sections ?? []);
   /* The printed Start / End date are the linked project's (owner, 15 Oct 2026). The PDF's standard font has no em
      dash (it prints blank), so the print says "-" where the page says "—". */
   const renoDates = renoMode && renoRooms ? projectDatesText(renoRooms.project, "so") : null;
