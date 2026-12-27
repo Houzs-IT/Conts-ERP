@@ -347,8 +347,7 @@ export const onRequest: PagesFunction<Env> = async (ctx) => {
   const side = await sideOfRequest(ctx.request, ctx.env);
   if (side === 'real') return answer(ctx);
   if (side === 'refused') return reviewUnavailable();
-  const waitUntil = (p: Promise<unknown>) => ctx.waitUntil(p);
-  return asReviewer(ctx.request, ctx.env, waitUntil, env => answer(reviewContext(ctx, env)));
+  return asReviewer(ctx.request, ctx.env, (env, gate) => answer(reviewContext(ctx, env), gate));
 };
 
 /** The request's context on the reviewer's env, its `next` running the matching handler with that same env. */
@@ -366,9 +365,10 @@ function reviewContext(ctx: Parameters<PagesFunction<Env>>[0], env: Env): Parame
   return { ...own, next } as unknown as Parameters<PagesFunction<Env>>[0];
 }
 
-const answer = async (ctx: Parameters<PagesFunction<Env>>[0]): Promise<Response> => {
+/** `gate` (the store reviewer's checks) runs first on the same database connection; its response is the answer. */
+const answer = async (ctx: Parameters<PagesFunction<Env>>[0], gate?: () => Promise<Response | null>): Promise<Response> => {
   try {
-    return await withRequestDb(async () => handle(ctx), p => ctx.waitUntil(p));
+    return await withRequestDb(async () => (gate && await gate()) || handle(ctx), p => ctx.waitUntil(p));
   } catch (e) {
     // The demo store's own refusal (migration 0203, demo.refuse_write): a real-only table changed in Demo mode.
     const msg = e instanceof Error ? e.message : '';
@@ -378,7 +378,8 @@ const answer = async (ctx: Parameters<PagesFunction<Env>>[0]): Promise<Response>
     // other reads. The same for a connection refused, reset or dropped before the answer (transientDb). Logged on its own
     // line so it can be counted, and answered as busy (503, which the screen tries again) rather than as a fault. A read
     // only: a write keeps the answer below, as it may have saved part of its work, and the browser never resends a write.
-    if (transientDb(e) && ctx.request.method === 'GET') {
+    // The reviewer's login has few connections and its rows are invented: busy for a change too.
+    if (transientDb(e) && (ctx.request.method === 'GET' || ctx.env.REVIEW)) {
       console.error(poolFull(e) ? 'Database pool full' : 'Database connection failed', ctx.request.method, new URL(ctx.request.url).pathname, poolFull(e) ? '' : e);
       return json({ error: { code: 'BUSY', message: 'The server is busy right now. Wait a moment and try again.' } }, 503, { 'retry-after': '1' });
     }

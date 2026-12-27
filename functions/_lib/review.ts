@@ -3,6 +3,7 @@
  *
  * The side of a request is decided by the server only:
  *  - the two sign-ins (and the requests that name an account) by WHO is named: the reserved reviewer identities;
+ *  - the second step of a sign-in (login-2fa) by the signature of the challenge the first step handed out;
  *  - everything else by the session cookie's signature. A reviewer's cookie is signed with a key of its own derived
  *    from SESSION_SECRET, so neither side's cookie verifies on the other.
  * A reviewer request runs the same middleware and the same handlers, with an env built from an allow list: the review
@@ -10,7 +11,8 @@
  * outside. There is no fallback: without REVIEW_DATABASE_URL, or when that login fails its checks, the reviewer is
  * refused.
  */
-import { type Env, fail, one, withRequestDb } from './db';
+import { type Env, fail, one } from './db';
+import { readChallenge } from './twoFactor';
 import { hmac, readCookie, readSession } from './auth';
 import { employeeIdOf } from './fieldPin';
 import { routeAreas, reviewClosed } from './access';
@@ -41,7 +43,12 @@ async function namesReviewer(request: Request, field: 'email' | 'employeeId'): P
 export async function sideOfRequest(request: Request, env: Env): Promise<Side> {
   const field = request.method === 'POST' ? NAMED[pathOf(request)] : undefined;
   let review: boolean;
-  if (field) {
+  if (request.method === 'POST' && pathOf(request) === '/api/auth/login-2fa') {
+    // The challenge says whose password step this finishes; a cookie left in the browser does not.
+    const body = await request.clone().json().catch(() => null) as { challenge?: unknown } | null;
+    review = !!env.SESSION_SECRET && !await readChallenge(env, body?.challenge)
+      && !!await readChallenge({ SESSION_SECRET: await reviewSecret(env.SESSION_SECRET) } as Env, body?.challenge);
+  } else if (field) {
     review = await namesReviewer(request, field);
   } else {
     const token = readCookie(request);
@@ -82,13 +89,18 @@ export async function reviewEnv(env: Env): Promise<Env> {
 }
 
 /** Asked on every reviewer request, before anything else is read: the login really is one that cannot reach the real
- *  tables. A secret holding the wrong connection string is refused here rather than used. */
+ *  tables. A secret holding the wrong connection string, or a login since given a real or public table, is refused. */
 export async function proveReviewDb(env: Env): Promise<void> {
   const r = await one<{ schema: string | null; unsafe: number }>(env, `
     SELECT current_schema() AS schema, (
       (SELECT count(*) FROM pg_namespace n WHERE n.nspname IN ('pos', 'demo', 'demo_pos', 'scm', 'backup') AND has_schema_privilege(n.oid, 'USAGE'))
       + (SELECT count(*) FROM pg_roles r WHERE r.rolname = current_user AND (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole))
       + (SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member WHERE r.rolname = current_user)
+      + (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname IN ('public', 'pos') AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+             AND CASE WHEN has_any_column_privilege(c.oid, 'SELECT, INSERT, UPDATE') OR has_table_privilege(c.oid, 'DELETE, TRUNCATE')
+               THEN NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
+               ELSE false END)
     )::int AS unsafe`);
   if (r?.schema !== 'review' || r.unsafe !== 0) throw new Error(`the review login is not confined (schema ${r?.schema}, ${r?.unsafe} problems)`);
 }
@@ -113,18 +125,20 @@ export function reviewRefusal(request: Request): Response | null {
 
 export const reviewUnavailable = () => fail('REVIEW_UNAVAILABLE', 'The review account is not available right now.', 503);
 
-/** Runs `handle` for a reviewer request: proves the login first, refuses what is closed, and marks the work as the
- *  reviewer's so that nothing is sent outside. */
-export function asReviewer(request: Request, env: Env, waitUntil: (p: Promise<unknown>) => void,
-  handle: (env: Env) => Promise<Response>): Promise<Response> {
+/** Runs `handle` for a reviewer request, marked as the reviewer's so that nothing is sent outside. `handle` asks
+ *  `gate` first, on the request's own database connection (the login has few): a response from it is the answer. */
+export function asReviewer(request: Request, env: Env,
+  handle: (env: Env, gate: () => Promise<Response | null>) => Promise<Response>): Promise<Response> {
   return runInReview(async () => {
     const own = await reviewEnv(env);
-    try {
-      await withRequestDb(() => proveReviewDb(own), waitUntil);
-    } catch (e) {
-      console.error('Review database refused', (e as { code?: string }).code ?? (e instanceof Error ? e.message : ''));
-      return reviewUnavailable();
-    }
-    return reviewRefusal(request) ?? handle(own);
+    return handle(own, async () => {
+      try {
+        await proveReviewDb(own);
+      } catch (e) {
+        console.error('Review database refused', (e as { code?: string }).code ?? (e instanceof Error ? e.message : ''));
+        return reviewUnavailable();
+      }
+      return reviewRefusal(request);
+    });
   });
 }

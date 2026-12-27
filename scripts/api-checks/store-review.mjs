@@ -13,6 +13,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { hashSecret, OFFICE, CLEANER, TECHNICIAN } from '../lib/review-seed.mjs';
+import { scramVerifier } from '../lib/review-clone.mjs';
 import { check, done } from './harness.mjs';
 
 const DB = process.env.CI_DB_URL ?? process.env.DB_URL;
@@ -44,7 +45,7 @@ await sql`update pos.users set full_name = ${REAL + ' Boss'}, password_hash = ${
 const password = `Rv${randomBytes(10).toString('hex')}7`;
 const pin = '582914';
 const setup = (...args) => execFileSync(process.execPath, ['scripts/review-setup.mjs', ...args],
-  { env: { ...process.env, DATABASE_URL: DB, REVIEW_PASSWORD: password, REVIEW_PIN: pin, REVIEW_DB_PASSWORD: '' }, encoding: 'utf8' });
+  { env: { ...process.env, DATABASE_URL: DB, REVIEW_PASSWORD: password, REVIEW_PIN: pin, REVIEW_DB_PASSWORD: '' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const plan = setup();
 check('without --apply the setup script only says what it would do', /Nothing was changed/.test(plan), plan);
 const built = setup('--apply', '--confirm=BUILD-REVIEW-COPY');
@@ -71,6 +72,32 @@ async function picture() {
   return out;
 }
 const differences = (a, b) => Object.keys({ ...a, ...b }).filter((k) => a[k] !== b[k]);
+
+// The verifier the script sends is the one PostgreSQL itself would have made of the password.
+await sql.unsafe(`drop role if exists zz_scram; create role zz_scram password 'ZzScramCheck12345'`);
+const [{ theirs }] = await sql`select rolpassword as theirs from pg_authid where rolname = 'zz_scram'`;
+await sql.unsafe('drop role zz_scram');
+const salt = Buffer.from(theirs.split('$')[1].split(':')[1], 'base64');
+check('the database would store exactly the verifier the script sends', scramVerifier('ZzScramCheck12345', salt) === theirs, theirs.slice(0, 14));
+check('the login holds few connections at once', (await sql`select rolconnlimit as n from pg_roles where rolname = 'pos_review'`)[0].n === 10);
+
+// A later migration that reaches a schema nobody listed: stubbed where it can be, refused where it cannot.
+await sql.unsafe(`drop schema if exists zz_elsewhere cascade; drop view if exists pos.zz_view; drop function if exists pos.zz_fn(); drop table if exists pos.zz_table;
+  create schema zz_elsewhere; create table zz_elsewhere.money (amount int); insert into zz_elsewhere.money values (777);
+  create function zz_elsewhere.next_no() returns int language sql as 'select 1';
+  create view pos.zz_view as select amount from zz_elsewhere.money;
+  create function pos.zz_fn() returns setof int language plpgsql as 'begin return query select amount from zz_elsewhere.money; end'`);
+const elsewhere = setup('--apply', '--confirm=BUILD-REVIEW-COPY');
+check('a view and a function over an unlisted schema are copied empty', /empty in the copy: view zz_view/.test(elsewhere) && /empty in the copy: function zz_fn/.test(elsewhere), elsewhere);
+const seen = async (text) => { try { return (await review.unsafe(text)).length; } catch (e) { return e.code; } };
+const [viewRows, fnRows] = [await seen('select * from review.zz_view'), await seen('select * from review.zz_fn()')];
+check('...and show the reviewer nothing of it', viewRows === 0 && fnRows === 0, `view ${viewRows}, function ${fnRows}`);
+await sql.unsafe(`create table pos.zz_table (n int default zz_elsewhere.next_no())`);
+let refused = '';
+try { setup('--apply', '--confirm=BUILD-REVIEW-COPY'); } catch (e) { refused = `${e.stderr}`; }
+check('a column default calling into an unlisted schema stops the build', /UNSAFE: review zz_table depends on zz_elsewhere/.test(refused), refused || 'it was built');
+await sql.unsafe(`drop view pos.zz_view; drop function pos.zz_fn(); drop table pos.zz_table; drop schema zz_elsewhere cascade`);
+setup('--apply', '--confirm=BUILD-REVIEW-COPY');
 
 // -- the server -------------------------------------------------------------------------------------------------
 let server, log = '';
@@ -139,12 +166,26 @@ try {
   await start(as('pos_review'));
 
   // -- the real side warms its caches first ---------------------------------------------------------------------
+  // Settings > Pricing changed from the built-in shares: a worker keeps them in memory.
+  await sql`delete from pos.settings where key in ('locale.airbnbUplift', 'locale.bookingComUplift', 'locale.agodaUplift')`;
+  for (const [key, value] of [['locale.airbnbUplift', '77'], ['locale.bookingComUplift', '88'], ['locale.agodaUplift', '99']]) {
+    await sql`insert into pos.settings (key, value, updated_at) values (${key}, ${value}, ${stamp})`;
+  }
   const realLogin = await call('POST', '/api/auth/login', { body: { email: boss.email, password: REAL_PASSWORD } });
   check('a real person signs in as before', realLogin.status === 200 && !!realLogin.cookie, `${realLogin.status} ${realLogin.text.slice(0, 200)}`);
   const realUnits = await call('GET', '/api/units', { cookie: realLogin.cookie });
   check('...and sees the real units', realUnits.text.includes(`${REAL}-1`), realUnits.text.slice(0, 200));
   const realSweep = await readAll(realLogin.cookie);
   check('the markers are visible to the sweep (a real session finds them)', realSweep.leaks.length > 10, `${realSweep.leaks.length} routes show a marker`);
+
+  const shares = async (cookie) => {
+    const rules = await call('GET', '/api/pricing/rules', { cookie });
+    const board = await call('GET', '/api/reservations/calendar', { cookie });
+    return { rules, board };
+  };
+  const warm = await shares(realLogin.cookie);
+  check('a real person prices with their own setting', warm.board.json?.upliftShares?.airbnb === 0.77 && warm.rules.json?.units?.some((u) => u.rates?.some((r) => r.upliftShare === 0.77)),
+    `${warm.board.status} ${JSON.stringify(warm.board.json?.upliftShares)}`);
 
   // -- sign-ins -------------------------------------------------------------------------------------------------
   const office = await call('POST', '/api/auth/login', { body: { email: ' Store.Reviewer@theconts.com ', password } });
@@ -181,6 +222,37 @@ try {
     check(`refused to the reviewer: ${method} ${path}`, res.status === 403 && res.json?.error?.code === 'REVIEW_ACCOUNT', `${res.status} ${res.text.slice(0, 120)}`);
   }
 
+  const own2 = await shares(office.cookie);
+  const BUILT_IN = { airbnb: 0.12, booking_com: 0.18, agoda: 0.16 };
+  const board = own2.board.json;
+  check('the reviewer\'s shares are the built-in ones', JSON.stringify(board?.upliftShares) === JSON.stringify(BUILT_IN), JSON.stringify(board?.upliftShares));
+  const priced = Object.entries(board?.uplifts ?? {}).map(([k, v]) => { const [unit, channel] = k.split(':'); return { k, v, want: Math.round(board.baseRate[unit] * BUILT_IN[channel]) }; });
+  const off = priced.filter((p) => p.v !== p.want);
+  check('...and so are the prices worked out from them', priced.length > 0 && off.length === 0, JSON.stringify(off.slice(0, 2)));
+  const onRules = own2.rules.json?.units?.flatMap((u) => u.rates.filter((r) => r.mode === 'default').map((r) => ({ ...r, base: u.baseRate, price: u.levels[r.channel].base }))) ?? [];
+  const wrong = onRules.filter((r) => r.upliftSen !== Math.round(r.base * BUILT_IN[r.channel]) || r.price !== r.base + r.upliftSen);
+  check('...on the Pricing page too', onRules.length > 0 && wrong.length === 0, JSON.stringify(wrong.slice(0, 2)));
+
+  // -- connections: the login's limit, and what a screen needs under it -----------------------------------------
+  const burst = await Promise.all(['/api/units', '/api/reservations', '/api/owners', '/api/dashboard/kpis', '/api/reservations/calendar', '/api/pricing/rules', '/api/guests', '/api/analytics']
+    .map((path) => call('GET', path, { cookie: office.cookie })));
+  check('a screen\'s handful of requests at once are all answered', burst.every((r) => r.status === 200), burst.map((r) => r.status).join(' '));
+  const held = [];
+  try {
+    for (let i = 0; i < 12; i++) {
+      const c = postgres(as('pos_review'), { max: 1, onnotice: () => {} });
+      try { await c`select 1`; held.push(c); } catch { await c.end({ timeout: 1 }); break; }
+    }
+    const t0 = Date.now();
+    const full = await call('GET', '/api/units', { cookie: office.cookie });
+    const tried = await call('POST', '/api/auth/login', { body: { email: OFFICE.email, password: 'wrong' } });
+    check('with every reviewer connection taken, the reviewer is told at once', full.status === 503 && tried.status === 503 && Date.now() - t0 < 4000, `${full.status} ${tried.status} in ${Date.now() - t0} ms, ${held.length} held`);
+    const meanwhile = await call('GET', '/api/units', { cookie: realLogin.cookie });
+    check('...and real staff are not affected', meanwhile.status === 200, `${meanwhile.status}`);
+  } finally {
+    await Promise.all(held.map((c) => c.end({ timeout: 1 })));
+  }
+
   // -- 3. every write -------------------------------------------------------------------------------------------
   const own = await call('POST', '/api/expenses', { cookie: office.cookie, body: { unitId: 'rv-unit-1', category: 'consumables', amount: 100, incurredOn: today, chargeTo: 'the_conts', description: 'RVWRITE check' } });
   const [{ n }] = await sql`select count(*)::int as n from review.expenses where description = 'RVWRITE check'`;
@@ -205,6 +277,14 @@ try {
   console.log(`      writes: ${JSON.stringify(statuses)}; 500 on: ${[...new Set(broken)].join(', ') || 'none'}`);
   const changed = differences(before, await picture());
   check('after every read and write by the reviewer, every table outside the copy is as it was', changed.length === 0, changed.join(', '));
+
+  // -- the second step of a real sign-in, with the reviewer\'s cookie still in the browser ------------------------
+  const [second] = await sql`select id, email, password_hash, totp_enabled_at from pos.users where role = 'operations_staff' and is_active = 1 and id <> ${boss.id} order by id limit 1`;
+  await sql`update pos.users set password_hash = ${await hashSecret(REAL_PASSWORD)}, totp_enabled_at = ${stamp}, must_change_password = 0, failed_attempts = 0, locked_until = null where id = ${second.id}`;
+  const step1 = await call('POST', '/api/auth/login', { cookie: office.cookie, body: { email: second.email, password: REAL_PASSWORD } });
+  const step2 = await call('POST', '/api/auth/login-2fa', { cookie: office.cookie, body: { challenge: step1.json?.challenge, code: 'not-a-code' } });
+  check('a real person\'s second step goes to the real side', step1.json?.twoStep === true && step2.json?.error?.code === 'INVALID_CODE', `${step1.status} then ${step2.status} ${step2.text.slice(0, 160)}`);
+  await sql`update pos.users set password_hash = ${second.password_hash}, totp_enabled_at = ${second.totp_enabled_at}, failed_attempts = 0, locked_until = null where id = ${second.id}`;
 
   // -- 4. sessions and caches -----------------------------------------------------------------------------------
   const office2 = await call('POST', '/api/auth/login', { body: { email: OFFICE.email, password } });
@@ -234,7 +314,8 @@ try {
   await stop();
 
   // -- 5. the setting missing, or wrong -------------------------------------------------------------------------
-  for (const [name, url] of [['without the setting', null], ['with a login that can read the real tables', as('pos_app')], ['with the owner connection string', DB], ['with a database that does not answer', 'postgres://pos_review@127.0.0.1:1/none']]) {
+  await sql.unsafe('grant select on public.pos_migrations to pos_review');
+  for (const [name, url] of [['with a login since given a public table', as('pos_review')], ['without the setting', null], ['with a login that can read the real tables', as('pos_app')], ['with the owner connection string', DB], ['with a database that does not answer', 'postgres://pos_review@127.0.0.1:1/none']]) {
     await start(url);
     for (const [path, sent] of [['/api/auth/login', { email: OFFICE.email, password }], ['/api/auth/login-pin', { employeeId: CLEANER.employeeId, pin }], ['/api/auth/login-pin', { employeeId: TECHNICIAN.employeeId, pin }]]) {
       const res = await call('POST', path, { body: sent });
@@ -246,6 +327,7 @@ try {
     const list = await call('GET', '/api/units', { cookie: real.cookie });
     check(`${name}: a real person signs in and works as before`, real.status === 200 && list.text.includes(`${REAL}-1`), `${real.status} ${list.status}`);
     await stop();
+    if (url === as('pos_review')) await sql.unsafe('revoke select on public.pos_migrations from pos_review');
   }
 } catch (e) {
   check('the check ran to the end', false, e.stack ?? e.message);

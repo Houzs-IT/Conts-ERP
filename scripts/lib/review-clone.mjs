@@ -1,16 +1,69 @@
 // The store review copy's structure and grants (scripts/review-setup.mjs): schema `review` built from the structure of
 // schema `pos` as it stands, with no rows, and the login `pos_review` that can reach nothing else. Every function
 // takes a postgres.js transaction.
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
+
 export const SCHEMA = 'review';
 export const ROLE = 'pos_review';
 export const MARK = 'conts-store-review-copy';
 
 /** Schemas holding the company's data: the review login may not even enter them. */
 export const APP_SCHEMAS = ['pos', 'demo', 'demo_pos', 'scm', 'backup'];
-const OUTSIDE = /\b(pos|demo|demo_pos|scm|backup|public|auth|storage|vault)\.[a-z_"]/i;
+/** The most connections the login may hold at once, so that whoever knocks on the reviewer's address cannot take the
+ *  ones real staff need. A request holds one (two while it saves in a transaction); a screen asks a handful at once. */
+export const CONNECTION_LIMIT = 10;
+
+/** Every schema that is not the database's own nor `home`, as the database lists them now. A schema holding nothing but
+ *  an extension's objects is not one of them: an extension's functions read nothing of the company's. */
+export async function outsideSchemas(tx, home) {
+  const rows = await tx`
+    select n.nspname as name from pg_namespace n
+    where n.nspname !~ '^pg_' and n.nspname not in ('information_schema', ${home})
+      and not (
+        exists (select 1 from pg_extension x where x.extnamespace = n.oid)
+        and not exists (select 1 from pg_class c where c.relnamespace = n.oid and c.relkind in ('r', 'p', 'v', 'm', 'f', 'S')
+          and not exists (select 1 from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e'))
+        and not exists (select 1 from pg_proc p where p.pronamespace = n.oid
+          and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')))`;
+  return rows.map((r) => r.name);
+}
+
+/** Whether a piece of SQL text names one of `schemas`: qualified, quoted or in a search_path. For function bodies,
+ *  which the database keeps as text; everything else is asked of pg_depend. */
+export function namesSchema(text, schemas) {
+  if (!schemas.length) return false;
+  const any = schemas.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  return new RegExp(`(?<![\\w.])"?(?:${any})"?\\s*\\.\\s*[a-z_"]|search_path[^\\n]*\\b(?:${any})\\b`, 'i').test(text);
+}
+
+/** What the objects of `home` depend on in another schema, by the database's own record (views through their rewrite
+ *  rules, defaults, triggers, constraints, indexes, types): [{ what, needs }]. */
+export const reaches = (tx, home) => tx`
+  with mine (cls, obj, what) as (
+    select 'pg_class'::regclass, c.oid, c.relname::text from pg_class c where c.relnamespace = to_regnamespace(${home})
+    union all select 'pg_proc'::regclass, p.oid, p.proname::text from pg_proc p where p.pronamespace = to_regnamespace(${home})
+    union all select 'pg_rewrite'::regclass, w.oid, c.relname::text from pg_rewrite w join pg_class c on c.oid = w.ev_class where c.relnamespace = to_regnamespace(${home})
+    union all select 'pg_trigger'::regclass, t.oid, t.tgname::text from pg_trigger t join pg_class c on c.oid = t.tgrelid
+      where c.relnamespace = to_regnamespace(${home}) and not t.tgisinternal
+    union all select 'pg_attrdef'::regclass, a.oid, c.relname::text from pg_attrdef a join pg_class c on c.oid = a.adrelid where c.relnamespace = to_regnamespace(${home})
+    union all select 'pg_constraint'::regclass, k.oid, k.conname::text from pg_constraint k where k.connamespace = to_regnamespace(${home}))
+  select distinct m.what, i.identity as needs
+  from mine m join pg_depend d on d.classid = m.cls and d.objid = m.obj
+    cross join lateral pg_identify_object(d.refclassid, d.refobjid, 0) i
+  where i.schema is not null and i.schema <> ${home} and i.schema <> 'information_schema' and i.schema !~ '^pg_'
+    and not exists (select 1 from pg_depend e where e.classid = d.refclassid and e.objid = d.refobjid and e.deptype = 'e')
+  order by 1, 2`;
 
 /** A definition deparsed from `pos` (with an empty search_path, so every name is qualified), moved to `review`. */
 export const moved = (text) => text.replace(/(?<![\w.])pos\./g, `${SCHEMA}.`).replace(/'pos'/g, `'${SCHEMA}'`);
+
+/** What PostgreSQL itself stores for a password (SCRAM-SHA-256, RFC 5802). ASCII passwords only. */
+export function scramVerifier(password, salt = randomBytes(16), rounds = 4096) {
+  const salted = pbkdf2Sync(password, salt, rounds, 32, 'sha256');
+  const key = (label) => createHmac('sha256', salted).update(label).digest();
+  const stored = createHash('sha256').update(key('Client Key')).digest('base64');
+  return `SCRAM-SHA-256$${rounds}:${salt.toString('base64')}$${stored}:${key('Server Key').toString('base64')}`;
+}
 
 const q = (name) => `"${name.replaceAll('"', '""')}"`;
 const rel = (schema, name) => `${q(schema)}.${q(name)}`;
@@ -23,19 +76,21 @@ export async function dropCopy(tx) {
 }
 
 async function functions(tx, report) {
+  const outside = await outsideSchemas(tx, 'pos');
   const rows = await tx`
     select p.proname as name, pg_get_functiondef(p.oid) as def, p.prosrc as src, p.prosecdef as definer, p.proretset as many,
       pg_get_function_arguments(p.oid) as args, pg_get_function_result(p.oid) as result, p.prokind as kind
     from pg_proc p where p.pronamespace = 'pos'::regnamespace order by p.proname`;
   for (const f of rows) {
     if (f.kind !== 'f') throw new Error(`pos.${f.name} is not a plain function: review-clone.mjs does not copy it yet.`);
-    if (!OUTSIDE.test(f.src.replace(/(?<![\w.])pos\./g, ''))) {
+    // The whole definition: body (either form), argument and return types, SET search_path.
+    if (!namesSchema(f.def.replace(/(?<![\w.])pos\./g, ''), outside)) {
       // Runs as whoever calls it, never as its owner.
       await tx.unsafe(moved(f.def).replace(/\n SECURITY DEFINER\b/g, '').replace(/ SECURITY DEFINER\b/g, ''));
       continue;
     }
     if (f.result === 'trigger') throw new Error(`The trigger function pos.${f.name} reads outside schema pos: it cannot be copied safely.`);
-    // It reads the books (another system's tables): the copy answers with nothing.
+    // It reaches another schema (the books, say): the copy answers with nothing.
     const body = f.result === 'void' || f.many ? 'begin return; end' : 'begin return null; end';
     await tx.unsafe(`create function ${rel(SCHEMA, f.name)}(${moved(f.args)}) returns ${moved(f.result)} language plpgsql as $stub$ ${body} $stub$`);
     report.stubs.push(`function ${f.name}`);
@@ -87,10 +142,11 @@ async function tables(tx, report) {
 
 async function views(tx, report) {
   let left = await tx`select c.oid::int as oid, c.relname as name, pg_get_viewdef(c.oid) as def from pg_class c where c.relnamespace = 'pos'::regnamespace and c.relkind = 'v' order by 1`;
+  const beyond = new Set((await reaches(tx, 'pos')).map((r) => r.what));
   while (left.length) {
     const later = [];
     for (const v of left) {
-      if (OUTSIDE.test(v.def.replace(/(?<![\w.])pos\./g, ''))) {
+      if (beyond.has(v.name)) {
         const cols = await tx`select a.attname as name, format_type(a.atttypid, a.atttypmod) as type from pg_attribute a where a.attrelid = ${v.oid} and a.attnum > 0 order by a.attnum`;
         await tx.unsafe(`create view ${rel(SCHEMA, v.name)} as select ${cols.map((c) => `null::${moved(c.type)} as ${q(c.name)}`).join(', ')} where false`);
         report.stubs.push(`view ${v.name}`);
@@ -160,9 +216,11 @@ export async function buildCopy(tx) {
 export async function grantCopy(tx, password) {
   const [role] = await tx`select 1 as ok from pg_roles where rolname = ${ROLE}`;
   if (!role) await tx.unsafe(`create role ${ROLE} login noinherit`);
+  await tx.unsafe(`alter role ${ROLE} connection limit ${CONNECTION_LIMIT}`);
   await tx.unsafe(`alter role ${ROLE} set search_path = ${SCHEMA}`);
   await tx.unsafe(`alter role ${ROLE} set statement_timeout = '20s'`);
-  if (password) await tx.unsafe(`alter role ${ROLE} password '${password.replaceAll("'", "''")}'`);
+  // The verifier, not the password, goes in the statement (and so in any database log).
+  if (password) await tx.unsafe(`alter role ${ROLE} password '${scramVerifier(password)}'`);
   await tx.unsafe(`grant usage on schema ${SCHEMA} to ${ROLE}`);
   await tx.unsafe(`grant select, insert, update, delete on all tables in schema ${SCHEMA} to ${ROLE}`);
   await tx.unsafe(`grant usage, select, update on all sequences in schema ${SCHEMA} to ${ROLE}`);
@@ -207,20 +265,17 @@ export async function audit(tx) {
     const [e] = await fromExtension('pg_proc', f.oid);
     (e.yes ? notes : problems).push(`${ROLE} may run ${f.name}, which runs as its owner`);
   }
-  // Nothing in the copy may name the real tables: triggers, functions, views, defaults and foreign keys included.
+  // Nothing in the copy may reach another schema: what the database records it depends on, then what its function
+  // bodies (kept as text) name.
   await tx.unsafe(`set local search_path = ''`);
+  for (const r of await reaches(tx, SCHEMA)) problems.push(`${SCHEMA} ${r.what} depends on ${r.needs}`);
+  const outside = await outsideSchemas(tx, SCHEMA);
   const texts = await tx`
-    select 'function ' || p.proname as what, p.prosrc || ' ' || coalesce(array_to_string(p.proconfig, ' '), '') as text, p.prosecdef as definer
-      from pg_proc p where p.pronamespace = ${SCHEMA}::regnamespace
-    union all select 'view ' || c.relname, pg_get_viewdef(c.oid), false from pg_class c where c.relnamespace = ${SCHEMA}::regnamespace and c.relkind = 'v'
-    union all select 'trigger ' || t.tgname, pg_get_triggerdef(t.oid), false from pg_trigger t join pg_class c on c.oid = t.tgrelid
-      where c.relnamespace = ${SCHEMA}::regnamespace and not t.tgisinternal
-    union all select 'default on ' || c.relname, pg_get_expr(d.adbin, d.adrelid), false from pg_attrdef d join pg_class c on c.oid = d.adrelid where c.relnamespace = ${SCHEMA}::regnamespace
-    union all select 'constraint ' || k.conname, pg_get_constraintdef(k.oid), false from pg_constraint k where k.connamespace = ${SCHEMA}::regnamespace
-    union all select 'index ' || c.relname, pg_get_indexdef(c.oid), false from pg_class c where c.relnamespace = ${SCHEMA}::regnamespace and c.relkind = 'i'`;
-  for (const t of texts) {
-    if (t.definer) problems.push(`${SCHEMA} ${t.what} runs as its owner`);
-    if (OUTSIDE.test(t.text) || /search_path=.*\bpos\b/.test(t.text)) problems.push(`${SCHEMA} ${t.what} names another schema`);
+    select p.proname::text as name, pg_get_functiondef(p.oid) as def, p.prosecdef as definer
+    from pg_proc p where p.pronamespace = to_regnamespace(${SCHEMA})`;
+  for (const f of texts) {
+    if (f.definer) problems.push(`${SCHEMA} function ${f.name} runs as its owner`);
+    if (namesSchema(f.def.replaceAll(`${SCHEMA}.`, ''), outside)) problems.push(`${SCHEMA} function ${f.name} names another schema`);
   }
   return { problems, notes };
 }

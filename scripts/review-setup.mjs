@@ -8,7 +8,7 @@
 //
 // DATABASE_URL: the admin connection (the `postgres` user), from the environment or asked for with --prompt.
 // Passwords are never written down or printed. From the environment, or asked for with --prompt (nothing shows):
-//   REVIEW_DB_PASSWORD  the password of the login pos_review (at least 16 characters)
+//   REVIEW_DB_PASSWORD  the password of the login pos_review (at least 16 letters and digits)
 //   REVIEW_PASSWORD     the reviewer's office password (at least 12 characters, one uppercase letter, one digit)
 //   REVIEW_PIN          the reviewer's field PIN, 6 digits (both field sign-ins use it)
 // Left out on a later run, each stays as it was.
@@ -18,6 +18,7 @@ import postgres from 'postgres';
 import { SCHEMA, ROLE, buildCopy, grantCopy, audit, drift } from './lib/review-clone.mjs';
 import { seed, hashSecret, OFFICE, CLEANER, TECHNICIAN, NOT_SET } from './lib/review-seed.mjs';
 import { askHidden } from './lib/ask-hidden.mjs';
+import { describeTarget } from './lib/describe-target.mjs';
 
 const APPLY = process.argv.includes('--apply');
 const CHECK = process.argv.includes('--check');
@@ -27,8 +28,9 @@ const stop = (message) => { console.error(message); process.exit(1); };
 
 const url = PROMPT ? (await askHidden('Paste the admin database connection string (nothing will show), then press Enter: ')).trim() : process.env.DATABASE_URL;
 if (!url) stop('DATABASE_URL not set. Nothing was changed.');
-const ref = url.match(/postgres\.([a-z0-9]{20})\b/)?.[1] ?? url.match(/db\.([a-z0-9]{20})\.supabase\.co/)?.[1] ?? null;
-console.log(`Target database: ${ref ?? url.replace(/\/\/[^@]*@/, '//***@')}`);
+const target = describeTarget(url);
+if (!target) stop('DATABASE_URL is not a valid connection string. Nothing was changed.');
+console.log(`Target database: ${target}`);
 let sql;
 try { sql = postgres(url, { max: 1, prepare: false, ssl: /localhost|127\.0\.0\.1/.test(url) ? false : 'require', onnotice: () => {} }); }
 catch { stop('DATABASE_URL is not a valid connection string. Nothing was changed.'); }
@@ -61,7 +63,7 @@ const secret = async (name, question) => process.env[name] || (PROMPT ? (await a
 const dbPassword = await secret('REVIEW_DB_PASSWORD', `Password for the login ${ROLE} (Enter: leave as it is): `);
 const password = await secret('REVIEW_PASSWORD', `Reviewer office password for ${OFFICE.email} (Enter: leave as it is): `);
 const pin = await secret('REVIEW_PIN', `Reviewer 6-digit PIN for ${CLEANER.employeeId} and ${TECHNICIAN.employeeId} (Enter: leave as it is): `);
-if (dbPassword && dbPassword.length < 16) stop('REVIEW_DB_PASSWORD needs at least 16 characters. Nothing was changed.');
+if (dbPassword && !/^[A-Za-z0-9]{16,}$/.test(dbPassword)) stop('REVIEW_DB_PASSWORD needs at least 16 characters, letters and digits only (it goes in a connection string). Nothing was changed.');
 if (password && !(password.length >= 12 && /[A-Z]/.test(password) && /[0-9]/.test(password))) stop('REVIEW_PASSWORD needs at least 12 characters with an uppercase letter and a digit. Nothing was changed.');
 if (pin && (!/^\d{6}$/.test(pin) || /^(\d)\1{5}$/.test(pin) || '0123456789'.includes(pin) || '9876543210'.includes(pin))) stop('REVIEW_PIN needs 6 digits that are not all the same or a simple run. Nothing was changed.');
 

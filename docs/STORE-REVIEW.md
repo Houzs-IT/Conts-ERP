@@ -15,7 +15,7 @@ Steps marked (owner) need the owner's hands: they use production credentials or 
    `node scripts/review-setup.mjs --prompt` shows the target and the plan, then
    `node scripts/review-setup.mjs --prompt --apply --confirm=BUILD-REVIEW-COPY`.
    It asks for, without showing them: the admin (`postgres`) connection string, a new password for `pos_review`
-   (16 characters or more; letters and digits only, so it can go in a connection string), the reviewer's office
+   (16 letters and digits or more; nothing else, so it can go in a connection string), the reviewer's office
    password and the 6-digit PIN. It prints `Done` only after checking that `pos_review` reaches the copy and nothing
    else; on any doubt it changes nothing and says why.
 3. (owner) Give the app the login:
@@ -25,6 +25,10 @@ Steps marked (owner) need the owner's hands: they use production credentials or 
 4. Publish the app once more (a Pages secret takes effect from the next deployment).
 5. (owner) Sign in at erp.theconts.com with each of the three sign-ins and look around. Sign out.
 6. (owner) Put the three sign-ins in App Store Connect (App Review Information) and Play Console (App access).
+
+The login `pos_review` may hold at most 10 connections at once, so nobody knocking on the reviewer's address can take
+the ones real staff need; past that the reviewer is told the server is busy. The limit is on the database login; the
+pooler's own limit on client connections is shared by every login and is not changed by this.
 
 To switch it off: `npx wrangler pages secret delete REVIEW_DATABASE_URL --project-name theconts-os` and publish.
 To remove it altogether, as the admin: `drop schema review cascade; drop role pos_review;`.
@@ -38,8 +42,9 @@ The copy is built from the structure of `pos` as it stands, so it does not follo
 - `DATABASE_URL=... node scripts/review-setup.mjs --check` lists columns the copy lacks. It compares columns only;
   a changed constraint or function also needs a rebuild.
 - A screen that needs a column the copy lacks fails for the reviewer only.
-- A migration may add something the script does not copy (a partitioned table, a procedure, a view or trigger that
-  reads another schema). The script stops and says so; CI (`store-review`) runs it on every migration.
+- A view or function that reaches another schema is copied empty. A default, constraint or trigger that does, or
+  something the script does not copy (a partitioned table, a procedure), stops the build and says so; CI
+  (`store-review`) runs it on every pull request.
 
 ## What the reviewer does not have
 
@@ -48,5 +53,8 @@ integrations, system health, import, Demo mode, password and two-step changes. N
 channel, calendar import, IT Hub, HR or AI call is made: none of those keys are given to a reviewer request and
 `fetch` refuses. No background job runs for it. Screens that read the books (owner payouts due, unit ledger rent,
 utility payment requests) show nothing.
+
+Channel prices for the reviewer always use the built-in default shares (Airbnb 12%, Booking.com 18%, Agoda 16%)
+and commissions, not what Settings > Pricing says on either side.
 
 Files the reviewer uploads go under `store-review/` in the same R2 bucket; delete that prefix whenever you like.

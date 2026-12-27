@@ -119,7 +119,7 @@ export const poolFull = (e: unknown) => /EMAXCONNSESSION|max clients reached|too
 const CONNECTION_CODES = new Set(['CONNECT_TIMEOUT', 'CONNECTION_CLOSED', 'CONNECTION_ENDED', 'CONNECTION_DESTROYED', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN', '57P01', '57P02', '57P03']);
 const CONNECTION_TEXT = /Network connection lost|connection attempt failed|connection (?:terminated|refused|reset|closed)|failed to connect|could not connect|Hyperdrive|socket hang up|write CONNECTION_CLOSED/i;
 export function transientDb(e: unknown): boolean {
-  if (poolFull(e)) return true;
+  if (poolFull(e) || /too many connections for role/i.test(e instanceof Error ? e.message : String(e))) return true;
   const code = String((e as { code?: unknown } | null)?.code ?? '');
   if (CONNECTION_CODES.has(code) || /^08[0-9A-Z]{3}$/.test(code)) return true;
   return CONNECTION_TEXT.test(e instanceof Error ? e.message : String(e));
@@ -130,7 +130,8 @@ async function retryPoolFull<T>(work: () => Promise<T>): Promise<T> {
     try {
       return await work();
     } catch (e) {
-      if (!poolFull(e) || attempt >= 5) throw e;
+      // The store reviewer's login has a small connection limit (scripts/lib/review-clone.mjs): answer busy at once.
+      if (!poolFull(e) || attempt >= (inReview() ? 1 : 5)) throw e;
       await new Promise(r => setTimeout(r, 100 * 2 ** attempt + Math.random() * 100));
     }
   }

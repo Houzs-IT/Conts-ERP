@@ -28,11 +28,11 @@ const DEFAULT_UPLIFT: Record<string, number> = { ...UPLIFT_FALLBACK };
 /** Sets the default shares from Settings (fractions, e.g. 0.12). */
 export function setDefaultUplifts(shares: Record<string, number>): void { Object.assign(DEFAULT_UPLIFT, shares); }
 
-/** The share of the direct price a channel adds while nobody has set its rule by hand. */
+/** The share of the direct price a channel adds while nobody has set its rule by hand. Every price reads it here. */
 export const defaultUpliftShare = (channel: string) => (fixed() ? UPLIFT_FALLBACK : DEFAULT_UPLIFT)[channel] ?? 0;
 let fixed = (): boolean => false;
-/** Work for which the built-in shares stand and Settings is not read: the store reviewer's (unitPricing.ts), so that
- *  neither side ever prices with the other's setting. */
+/** Work that always prices with the built-in shares, whatever Settings put in DEFAULT_UPLIFT above: the store
+ *  reviewer's (unitPricing.ts). The shares in the review copy's own Settings are not applied either. */
 export function fixUpliftsWhen(when: () => boolean): void { fixed = when; }
 
 export type ChannelMode = 'default' | 'amount' | 'percent' | 'fixed';
@@ -69,7 +69,7 @@ function onTop(channel: string, direct: number, rule: ChannelRule): number {
   if (channel === 'web') return direct;
   if (rule.mode === 'amount') return direct + Number(rule.uplift ?? 0);
   if (rule.mode === 'percent') return direct + Math.round(direct * Number(rule.percent ?? 0) / 100);
-  return direct + Math.round(direct * (DEFAULT_UPLIFT[channel] ?? 0));
+  return direct + Math.round(direct * defaultUpliftShare(channel));
 }
 
 /** A channel's price for each level of a unit. */
@@ -108,7 +108,7 @@ export function priceOn(lp: LevelPrices, date: string, holidayNight: boolean): n
  *  prices a new direct price this way). Direct has none. Percent and fixed rules are handled by levelPrices. */
 export function upliftFor(channel: string, webSen: number, saved: number | null | undefined): number {
   if (channel === 'web') return 0;
-  return saved !== null && saved !== undefined ? Number(saved) : Math.round(webSen * (DEFAULT_UPLIFT[channel] ?? 0));
+  return saved !== null && saved !== undefined ? Number(saved) : Math.round(webSen * defaultUpliftShare(channel));
 }
 
 /** A channel's price for a new direct price of one night, under its rule: the Calendar's "Change prices" sets the

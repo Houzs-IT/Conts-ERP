@@ -13,6 +13,11 @@ const { reviewSql, runInReview, inReview, REVIEW_EMAIL } = await import('../../f
 const { signSession } = await import('../../functions/_lib/auth.ts');
 const { all } = await import('../../functions/_lib/db.ts');
 const { levelsFor } = await import('../../functions/_lib/access.ts');
+const { signChallenge } = await import('../../functions/_lib/twoFactor.ts');
+const { setDefaultUplifts, levelPrices, upliftFor, channelFromDirect, defaultUpliftShare, UPLIFT_FALLBACK } = await import('../../functions/_lib/channelPrice.ts');
+await import('../../functions/_lib/unitPricing.ts');
+const { describeTarget } = await import('../../scripts/lib/describe-target.mjs');
+const { namesSchema, scramVerifier } = await import('../../scripts/lib/review-clone.mjs');
 
 const SECRET = 'zztest-session-secret';
 const who = { userId: 'u1', email: 'someone@theconts.com', role: 'management', fullName: 'Someone' };
@@ -98,4 +103,42 @@ test('the engine and the other systems are closed, on the server and in the menu
   assert.equal(levels.serviceCases, 'none');
   assert.equal(levels.ledger, 'none');
   assert.notEqual(levels.units, 'none');
+});
+
+test('the second sign-in step goes where its challenge came from, whatever cookie is left over', async () => {
+  const mine = await signChallenge({ SESSION_SECRET: SECRET }, 'u1');
+  const theirs = await signChallenge({ SESSION_SECRET: await reviewSecret(SECRET) }, 'review-login-office');
+  const step = (cookie, challenge) => req('/api/auth/login-2fa', cookie, { challenge, code: '1' });
+  for (const env of [unset, set]) {
+    for (const r of [step(rev, mine), step(real, mine), step(null, mine), step(rev, 'nonsense.x'), step(rev, undefined)]) assert.equal(await sideOfRequest(r, env), 'real');
+  }
+  assert.equal(await sideOfRequest(step(real, theirs), set), 'review');
+  assert.equal(await sideOfRequest(step(null, theirs), unset), 'refused');
+});
+
+test('a real uplift setting never reaches a reviewer\'s price', async () => {
+  setDefaultUplifts({ airbnb: 0.5, booking_com: 0.5, agoda: 0.5 });
+  const unit = { base: 10000, weekend: 20000, holiday: 30000, holidayEve: false };
+  const all3 = () => [levelPrices('airbnb', unit), upliftFor('airbnb', 10000, null), channelFromDirect('airbnb', 10000, { mode: 'default' }), defaultUpliftShare('airbnb')];
+  assert.deepEqual(all3(), [{ base: 15000, weekend: 30000, holiday: 45000 }, 5000, 15000, 0.5]);
+  await runInReview(async () => {
+    assert.deepEqual(all3(), [{ base: 11200, weekend: 22400, holiday: 33600 }, 1200, 11200, 0.12]);
+  });
+  setDefaultUplifts(UPLIFT_FALLBACK);
+});
+
+test('a connection string is named without any of its user or password', () => {
+  assert.equal(describeTarget('postgresql://postgres.abcdefghij0123456789:p@ss:w0rd@pooler.example.com:5432/postgres'), 'abcdefghij0123456789');
+  assert.equal(describeTarget('postgres://admin:se@cr@et@db.example.com/postgres'), 'db.example.com');
+  for (const odd of ['postgres://admin:12/se@cret@db.example.com/x', 'postgres://admin:12?se@cret@db.example.com/x', 'postgres://admin:12#se@cret@db.example.com/x']) {
+    assert.doesNotMatch(describeTarget(odd) ?? '', /12|se|cret|admin/);
+  }
+  for (const bad of ['postgres://admin:pa/ss@host', 'host=x password=hunter2', 'hunter2', '']) assert.equal(describeTarget(bad), null);
+});
+
+test('text that names another schema is caught, whichever schema it is', () => {
+  const outside = ['scm', 'zz_elsewhere'];
+  for (const t of ['select * from zz_elsewhere.money', 'from "zz_elsewhere" . "money"', 'SET search_path TO \'pg_temp\', \'zz_elsewhere\'', 'scm.staff']) assert.equal(namesSchema(t, outside), true, t);
+  for (const t of ['select * from money', 'select x.scm from t x', 'my_scm.a', 'zz_elsewhere_2.a']) assert.equal(namesSchema(t, outside), false, t);
+  assert.match(scramVerifier('abc', Buffer.from('0123456789abcdef')), /^SCRAM-SHA-256\$4096:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$/);
 });
