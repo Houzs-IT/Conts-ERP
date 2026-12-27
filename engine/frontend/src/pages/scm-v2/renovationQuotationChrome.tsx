@@ -12,14 +12,19 @@ import {
   type ContractPosting, type DocHeader, type DocSection, type Instalment, type QuotationView,
 } from '../../lib/renovation/api';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
+import { usePrompt } from '../../vendor/scm/components/PromptDialog';
+import { cancelledNotice, cancelPrompt, isCancellable } from '../renovation/renovationQuotationCancel';
 import { useConvertAskingCustomer } from '../renovation/useCustomerForSo';
 import { HeaderForm, InstalmentEditor, totalsOfSections, TotalsCard } from '../renovation/DocParts';
+import { discountLinesToHeader } from './renovationQuotationForm';
 import { QuotationSoPrint } from './renovationQuotationPrint';
 import { Card, ErrorBanner, todayIso } from '../renovation/shared';
 import { SaveAsPackageDialog } from '../renovation/renovationPackagePick';
 
 /** The header a copied quotation starts with: who the customer is and where the work is are cleared (the copy is
-    for someone else), the dates restart today, and the package's own wording, discount and print setup stay. */
+    for someone else), the dates restart today, and the package's own wording, discount and print setup stay. The
+    salesperson is cleared too: the server then makes the person copying it its salesperson (owner, 26 Dec 2026: a
+    quotation belongs to whoever opened it). */
 export function copiedHeader(h: DocHeader, brandId: number | null): DocHeader {
   return {
     ...h,
@@ -27,7 +32,7 @@ export function copiedHeader(h: DocHeader, brandId: number | null): DocHeader {
     attention: '', customerName: '', customerPhone: '', customerEmail: '',
     building: '', unitNo: '', siteAddress: '', propertyType: '', layoutLabel: '',
     bedrooms: null, bedroomsText: '', bathrooms: null, builtUpSqft: null, landAreaSqft: null, landSize: '',
-    state: '', city: '', postcode: '',
+    state: '', city: '', postcode: '', salespersonId: '',
     docDate: todayIso(), lastAmended: null, validUntil: null,
   };
 }
@@ -51,9 +56,11 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
   const [error, setError] = useState<string | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
   const [isSavingPackage, setIsSavingPackage] = useState(false);
+  const prompt = usePrompt();
   const run = useRenoMutation(async (fn: () => Promise<unknown>) => fn());
   const busy = run.isPending;
   const current = canQuote && !quotation.lockedAt && revision.revNo === quotation.currentRev;
+  const cancellable = current && isCancellable(quotation.status, quotation.lockedAt);
 
   const act = async (fn: (version: number) => Promise<unknown>) => {
     setError(null);
@@ -70,6 +77,11 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
     if (!(await serviceConfirm({ title: `Start revision R${quotation.currentRev + 1}?`, body: `${revision.docNo} is frozen as sent; the new revision is a copy you can edit.` }))) return;
     await act((version) => renoSend(`/quotations/${quotation.id}/revisions`, 'POST', { version }));
     setParams({}, { replace: true });
+  };
+  const cancelQuotation = async () => {
+    const reason = await prompt(cancelPrompt(quotation.quoteNo));
+    if (reason === null) return;
+    await act((version) => renoSend(`/quotations/${quotation.id}/status`, 'POST', { status: 'CANCELLED', version, reason: reason.trim() || null }));
   };
   const convert = async () => {
     if (!(await serviceConfirm({ title: 'Convert to the sales order?', body: `Every line of ${revision.docNo} becomes the contract of this project, and the quotation locks.`, confirmLabel: 'Convert' }))) return;
@@ -114,11 +126,12 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
       {canQuote && <Button variant="ghost" icon={<Copy size={15} />} disabled={busy} onClick={copyAsNew}>Copy as new</Button>}
       {current && <Button variant="ghost" icon={<FileDown size={15} />} onClick={() => setIsSavingPackage(true)}>Save as package</Button>}
       {current && quotation.status === 'DRAFT' && <Button variant="secondary" icon={<Send size={15} />} disabled={busy} onClick={() => status('SENT')}>Mark sent</Button>}
-      {current && quotation.status === 'SENT' && <Button variant="primary" icon={<FileCheck2 size={15} />} disabled={busy} onClick={() => status('ACCEPTED', `Mark ${revision.docNo} accepted by the customer?`)}>Accepted</Button>}
-      {current && (quotation.status === 'DRAFT' || quotation.status === 'SENT') && <Button variant="danger" disabled={busy} onClick={() => status('REJECTED', 'Mark this quotation rejected?')}>Rejected</Button>}
+      {current && quotation.status === 'SENT' && <Button variant="primary" icon={<FileCheck2 size={15} />} disabled={busy} onClick={() => status('ACCEPTED', `Mark ${revision.docNo} accepted by the customer?`)}>Mark accepted</Button>}
+      {current && quotation.status === 'SENT' && <Button variant="danger" disabled={busy} onClick={() => status('REJECTED', 'Mark this quotation rejected?')}>Mark rejected</Button>}
       {current && quotation.status === 'ACCEPTED' && <Button variant="secondary" disabled={busy} onClick={() => status('SENT')}>Undo accept</Button>}
-      {current && quotation.status !== 'ACCEPTED' && quotation.status !== 'DRAFT' && <Button variant="secondary" disabled={busy} onClick={newRevision}>New revision R{quotation.currentRev + 1}</Button>}
+      {current && quotation.status !== 'ACCEPTED' && quotation.status !== 'DRAFT' && quotation.status !== 'CANCELLED' && <Button variant="secondary" disabled={busy} onClick={newRevision}>New revision R{quotation.currentRev + 1}</Button>}
       {current && quotation.status === 'ACCEPTED' && <Button disabled={busy} onClick={convert}>Convert to sales order</Button>}
+      {cancellable && <Button variant="ghost" disabled={busy} onClick={cancelQuotation}>Cancel quotation</Button>}
       {editable && <Button icon={<Pencil size={15} />} disabled={busy} onClick={onEdit}>Edit</Button>}
       {error && <div className="basis-full"><ErrorBanner error={error} onClose={() => setError(null)} /></div>}
       <SaveAsPackageDialog docNo={revision.docNo} defaultName={`${header.building || header.customerName} ${header.unitNo}`.trim()} sections={sections}
@@ -139,8 +152,18 @@ export function QuotationNotices({ view, editable }: { view: QuotationView; edit
       </div>
     );
   }
+  if (quotation.status === 'CANCELLED') {
+    return <div className="rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">{cancelledNotice(view.cancellation)}</div>;
+  }
   if (editable || revision.revNo !== quotation.currentRev || quotation.status === 'DRAFT') return null;
   return <div className="rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">This revision is {quotation.status.toLowerCase()}; start a new revision to change it.</div>;
+}
+
+/** The new quotation's totals: the same card the edit form shows, with the Discount lines taken as the total discount
+    the way the save stores them (experience walk W1-3: the new form showed only a Subtotal). */
+export function QuotationFormTotals({ sections }: { sections: DocSection[] }) {
+  const d = discountLinesToHeader(sections, { docDiscountSen: 0, docDiscountLabel: '' });
+  return <TotalsCard sections={d.sections} docDiscountSen={d.docDiscountSen} />;
 }
 
 /** Under the lines: print details, payment terms, files and the totals as the quotation prints them. */
@@ -161,7 +184,7 @@ export function QuotationCards({ view, canQuote, editable, sections, header, onH
     <div className="grid grid-cols-1 gap-3 xl:grid-cols-[1fr_300px]">
       <div className="min-w-0 space-y-3">
         <Card title="Quotation details">
-          <HeaderForm header={header} disabled={!editable} brands={[]} brandId={brandId} partyElsewhere discountAsLine onChange={onHeader} />
+          <HeaderForm header={header} disabled={!editable} brands={[]} brandId={brandId} partyElsewhere discountAsLine quotation onChange={onHeader} />
         </Card>
         <Card title="Payment schedule">
           <InstalmentEditor rows={instalments} disabled={!editable} terms={(terms.data?.templates ?? []).filter((t) => t.brandId == null || t.brandId === brandId)}

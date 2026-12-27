@@ -26,6 +26,7 @@ import { getBrandingCompanyCode } from "../../lib/branding";
 import { customerRefOf } from "../../lib/customer-ref";
 import { cn } from "../../lib/utils";
 import { SO_AUDIT_LABELS } from "./so-audit-labels";
+import { auditActionTitle } from "../../components/audit/audit-labels";
 import { soRowStatus } from "./so-list-status";
 import { simplifiedAmendmentPill } from "../../vendor/scm/lib/status-pill";
 
@@ -313,6 +314,7 @@ export function OrderTotalCard({
   totalSen,
   title = "Order total",
   statusShown,
+  subtotalNote,
 }: {
   header: SoTotalHeader;
   subtotalSen: number;
@@ -325,6 +327,8 @@ export function OrderTotalCard({
   /** A quotation's words and status; a sales order uses its own. */
   title?: string;
   statusShown?: { tone: "success" | "warning" | "error" | "neutral"; blurb: string };
+  /** A muted line under Subtotal (a quotation's "Includes line discounts of RM 175.00"). */
+  subtotalNote?: string | null;
 }) {
   /* The auto-derived delivery fee is inside `totalSen` but was not itemised,
      so an all-FOC order read "Subtotal 0 → Total 250" with nothing explaining
@@ -359,6 +363,7 @@ export function OrderTotalCard({
 
       <div className="mt-4 space-y-2 border-t border-border-subtle pt-4">
         <TotalLine k="Subtotal" v={fmtMoney(subtotalSen, header.currency)} />
+        {subtotalNote && <div className="-mt-1 text-[11.5px] text-ink-muted">{subtotalNote}</div>}
         {discountSen !== totalDiscountSen && (
           <TotalLine k="Discount" v={fmtMoney(discountSen - totalDiscountSen, header.currency)} />
         )}
@@ -517,7 +522,7 @@ export function soLineColumns<T extends SoDisplayLine>({ docNo, docId, currency,
     },
     {
       key: "disc",
-      label: "Disc",
+      label: "Discount",
       width: "88px",
       align: "right",
       getValue: (l) => l.discount_sen,
@@ -782,7 +787,7 @@ export function SoRecentActivityCard({ header, auditEntries, lineCount }: {
             auditEntries.slice(0, 4).map((e, i, shown) => (
               <ActivityRow
                 key={e.id}
-                title={SO_AUDIT_LABELS.actions[e.action] ?? e.action.replace(/_/g, " ")}
+                title={auditActionTitle(e.action, SO_AUDIT_LABELS)}
                 meta={`${fmtDateTime(e.created_at)}${
                   e.actor_name_snapshot ? ` · ${e.actor_name_snapshot}` : ""
                 }`}

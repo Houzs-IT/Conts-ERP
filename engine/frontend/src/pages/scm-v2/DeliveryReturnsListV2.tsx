@@ -88,6 +88,7 @@ import {
 } from "../../vendor/scm/lib/return-line-export-columns";
 import { fetchDeliveryReturnExportRows } from "../../vendor/scm/lib/return-list-export";
 import { returnGridColumns, type ReturnColumnValues } from "./return-list-line-columns";
+import { isBlankCell } from "../../lib/phoneCard";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 // Subset of the DR header (see DeliveryReturnsList.tsx for the full 40-field
@@ -614,7 +615,7 @@ function DetailDrawer({
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-2 border-t border-border bg-surface px-5 py-3">
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-surface px-5 py-3">
               <Button variant="ghost" icon={<Edit3 size={14} />} onClick={onEdit}>
                 Edit
               </Button>
@@ -670,7 +671,7 @@ function DetailDrawer({
 
 function MetaItem({ k, v, mono }: { k: string; v: ReactNode; mono?: boolean }) {
   return (
-    <div>
+    <div className={isBlankCell(v) ? "max-sm:hidden" : undefined}>
       <dt className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
         {k}
       </dt>
@@ -696,7 +697,7 @@ function SectionHeading({ children }: { children: ReactNode }) {
 
 function RowKV({ k, v }: { k: string; v: ReactNode }) {
   return (
-    <div className="flex items-start gap-3 border-b border-border-subtle px-4 py-2.5 last:border-b-0">
+    <div className={cn("flex items-start gap-3 border-b border-border-subtle px-4 py-2.5 last:border-b-0", isBlankCell(v) && "max-sm:hidden")}>
       <span className="w-20 shrink-0 font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
         {k}
       </span>
@@ -1078,18 +1079,20 @@ export function DeliveryReturnsListV2() {
   const lineTotal = (l: DrGridLine) => senToRinggit(l.line_total_sen, 2);
   const columnValues: Record<string, ReturnColumnValues<DrRow, DrGridLine>> = {
     doc_no: {
+      label: "Doc. No.",
       doc: (r) => r.return_number,
       width: "156px",
       render: (r) => <span className={cn("font-docno text-[12.5px] font-semibold text-ink", cancelledDocNoClass(r.status))}>{r.return_number}</span>,
     },
     doc_date: { doc: (r) => r.return_date || null, width: "108px" },
-    debtor_code: { doc: (r) => r.debtor_code || null, width: "120px", mono: true },
+    debtor_code: { label: "Customer Code", doc: (r) => r.debtor_code || null, width: "120px", mono: true },
     debtor_name: {
+      label: "Customer",
       doc: (r) => r.debtor_name || null,
       width: "200px",
       render: (r) => <span className="text-[13px] font-semibold text-ink">{r.debtor_name || "—"}</span>,
     },
-    agent: { doc: (r) => r.ac_agent ?? null, width: "140px" },
+    agent: { label: "Salesperson", doc: (r) => r.ac_agent ?? null, width: "140px" },
     currency_code: { doc: (r) => r.currency || null, width: "90px" },
     currency_rate: { doc: (r) => returnCurrencyRate(r.currency), width: "90px" },
     inclusive: { doc: () => null, width: "90px" },
@@ -1498,7 +1501,6 @@ export function DeliveryReturnsListV2() {
         <PageHeader
           eyebrow="Sales"
           title="Delivery returns"
-          description="Goods returned by customers — Open to Refunded. Click any row for the quick view; double-click to open the full page and edit."
           primaryAction={
             <div className="flex items-stretch gap-2">
               <Button
@@ -1550,9 +1552,9 @@ export function DeliveryReturnsListV2() {
             />
             <StatCard compact
               pending={statsPending} {...statsFail}
-              label="Pending"
+              label="Waiting for refund"
               value={stats.pendingCount.toLocaleString("en-MY")}
-              subtitle="Received · awaiting refund"
+              subtitle="Open or inspected, not refunded yet"
               tone="warning"
             />
             <StatCard compact

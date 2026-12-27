@@ -1,3 +1,4 @@
+import { tellConnect } from '../../_lib/connectNotify';
 import { type Env, all, one, run, json, fail, audit, nowIso } from '../../_lib/db';
 import { requireSession, securitySettings, twoStepRequired, verifyPassword, hashPassword, keepOnlyThisSession, cancelResetLinks, sessionTable, endSession } from '../../_lib/auth';
 import { notify } from '../../_lib/notify';
@@ -8,6 +9,7 @@ import {
   backupCodesLeft, decryptSecret, encryptSecret, issueBackupCodes, matchTotp, newSecret, otpauthUri,
   twoFactorAvailable, twoFactorTables,
 } from '../../_lib/twoFactor';
+import { accountRemovalStatus, fileAccountRemoval } from '../../_lib/accountRemoval';
 
 /**
  * My account: the signed-in person's own sign-in security.
@@ -20,14 +22,17 @@ import {
  *   POST /api/account/2fa/backup-codes     { password } replace the backup codes, returned once
  *   POST /api/account/sign-out-others      end every other session and connected AI app; this one carries on
  *   POST /api/account/sessions/:id/end     end one of their other signed-in browsers (migration 0106)
+ *   GET  /api/account/removal-request      when the person's open account removal request was sent, if any
+ *   POST /api/account/removal-request      ask IT to remove the account (functions/_lib/accountRemoval.ts)
  */
 
 const UNAVAILABLE = 'Two-step sign-in cannot be set up yet: the server key for it (TOTP_ENC_KEY) has not been added. Ask management. Signing in with your password still works.';
-const NOT_MIGRATED = 'Two-step sign-in needs a database update (migration 0098) that has not been applied yet. Ask management.';
+const NOT_MIGRATED = 'Two-step sign-in needs a system update from IT. Ask management.';
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
+  if (segments(params).join('/') === 'removal-request') return accountRemovalStatus(env, session);
   if (segments(params).length) return fail('NOT_FOUND', 'Not found.', 404);
 
   const tables = await twoFactorTables(env);
@@ -57,7 +62,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   }, 200, { 'cache-control': 'no-store' });
 };
 
-export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, params, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   const path = segments(params).join('/');
@@ -77,6 +82,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
       return fail('VALIDATION', 'The new password is the same as your current one. Choose a different password.', 422, { password: 'Same as your current password' });
     }
     await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', await hashPassword(password), nowIso(), session.userId);
+    tellConnect({ env, request, waitUntil }, session);
     // Whoever else was signed in with the old password is out, as after a reset (functions/api/auth/reset-password.ts).
     await cancelResetLinks(env, session.userId);
     const kept = await keepOnlyThisSession(env, request, session);
@@ -95,9 +101,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     return json({ ok: true }, 200, kept ? { 'set-cookie': kept } : undefined);
   }
 
+  if (path === 'removal-request') return fileAccountRemoval(env, session, request);
+
   if (path === 'sign-out-others') {
     const kept = await keepOnlyThisSession(env, request, session);
-    if (!kept) return fail('NOT_MIGRATED', 'Signing out other devices needs a database update (migration 0055) that has not been applied yet.', 503);
+    if (!kept) return fail('NOT_MIGRATED', 'Signing out other devices needs a system update from IT.', 503);
     await endEngineAccess(env, session.userId);
     await audit(env, { ...me, action: 'account.sign_out_others' });
     return json({ ok: true }, 200, { 'set-cookie': kept });
@@ -105,8 +113,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
 
   const ending = /^sessions\/([0-9a-f-]{36})\/end$/.exec(path);
   if (ending) {
-    if (ending[1] === session.sid) return fail('VALIDATION', 'That is this browser. Use Log out instead.', 422);
-    if (!(await sessionTable(env))) return fail('NOT_MIGRATED', 'Signing out one device needs a database update (migration 0106) that has not been applied yet.', 503);
+    if (ending[1] === session.sid) return fail('VALIDATION', 'That is this browser. Use Sign out instead.', 422);
+    if (!(await sessionTable(env))) return fail('NOT_MIGRATED', 'Signing out one device needs a system update from IT.', 503);
     await endSession(env, ending[1], session.userId);
     // Supply chain cannot tell devices apart, so its sessions all end; this browser signs on again by itself.
     await endEngineAccess(env, session.userId);

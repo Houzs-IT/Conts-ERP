@@ -62,7 +62,7 @@ const LEDGER_ICON: Record<string, string> = {
   'payment-vouchers': 'banknote', 'money-received': 'hand-coins', 'bank-reconciliation': 'landmark',
   'journal-entries': 'notebook-pen', 'general-ledger': 'book-open-text', 'trial-balance': 'scale',
   'profit-and-loss': 'chart-line', 'balance-sheet': 'columns-2', 'debtor-ageing': 'user-round-check',
-  'creditor-ageing': 'truck', 'chart-of-accounts': 'list-tree', 'item-group-accounts': 'boxes', 'ledger-setup': 'settings', 'staff-banks': 'landmark', 'staff-emails': 'mail',
+  'creditor-ageing': 'truck', 'chart-of-accounts': 'list-tree', 'item-group-accounts': 'boxes', 'ledger-setup': 'settings', 'bank-and-voucher-numbering': 'hash', 'staff-banks': 'landmark', 'staff-emails': 'mail',
   'payment-requests': 'file-input', 'limit-requests': 'gauge', 'petty-cash': 'piggy-bank', 'ap-invoices': 'file-text',
   'supplier-ledger': 'book-user', 'deposit-invoices': 'file-plus', 'other-debtors': 'users', 'credit-debit-notes': 'file-minus',
   'not-yet-billed': 'hourglass', 'e-invoice': 'badge-check', 'official-receipts': 'receipt-text', 'debtors': 'contact',
@@ -86,7 +86,7 @@ const FINANCE_LAYOUT: Array<[part: string, entries: string[]]> = [
   ['Books', ['journal-entries', 'general-ledger']],
   // 'pnl': the Profit and loss list (PNL_TREE).
   ['Reports', ['pnl', 'balance-sheet', 'trial-balance', 'desk:unitPnl', 'rental-unit-costs', 'department-spend', 'renovation-projects']],
-  ['Setup', ['chart-of-accounts', 'item-group-accounts', 'ledger-setup', 'branding', 'staff-banks', 'staff-emails']],
+  ['Setup', ['chart-of-accounts', 'item-group-accounts', 'ledger-setup', 'bank-and-voucher-numbering', 'branding', 'staff-banks', 'staff-emails']],
 ];
 
 /** A folding list's entries as they show, each with whether it is a heading's and that heading open (finance, 18 Dec
@@ -284,7 +284,7 @@ export const NAV: NavGroup[] = [
     // Guest messages from Airbnb, Booking.com and WhatsApp, below Reviews (owner, 2 Nov 2026; migration 0200 moved the
     // permission area with it, so nobody's access changed).
     { key: 'inbox', label: 'Messages', icon: 'inbox', path: '/communication/inbox', area: 'comms', badge: 'inbox' },
-    { key: 'automations', label: 'Automations', icon: 'workflow', path: '/communication/automations', area: 'automations' },
+    { key: 'automations', label: 'Automations', icon: 'workflow', path: '/communication/automations', area: 'automations', phone: false },
   ] },
   // The shared email inbox on theconts.com addresses (CONTS-0004): the engine's Mail Center, as in Houzs and Hookka.
   // Mailboxes (who reads which address) is for Full only, as the engine asks mail_center.manage for it.
@@ -344,7 +344,7 @@ export const NAV: NavGroup[] = [
       { key: 'salesOrders', label: 'Sales orders', icon: 'shopping-cart', path: '/sales/orders' },
       // The Packages module (owner, 20 Nov 2026): packages and kits for the renovation sales order: engine only.
       { key: 'renoPackages', label: 'Packages', icon: 'package', path: '/sales/packages', area: 'scPackages' },
-      { key: 'salesOrderAmendment', label: 'VO', icon: 'file-pen-line', path: '/sales/amendments', area: 'scVariationOrders' },
+      { key: 'salesOrderAmendment', label: 'Variation orders', icon: 'file-pen-line', path: '/sales/amendments', area: 'scVariationOrders' },
       { key: 'deliveryOrders', label: 'Delivery orders', icon: 'truck', path: '/sales/delivery-orders', area: 'scDeliveryOrders' },
       { key: 'salesInvoices', label: 'Sales invoices', icon: 'receipt', path: '/sales/invoices', area: 'scInvoices' },
       { key: 'salesReturns', label: 'Delivery returns', icon: 'undo-2', path: '/sales/returns', area: 'scDeliveryReturns' },
@@ -365,7 +365,7 @@ export const NAV: NavGroup[] = [
       { key: 'purchaseOrders', label: 'Purchase orders', icon: 'clipboard-list', path: '/procurement/purchase-orders' },
       { key: 'poAmendments', label: 'PO amendments', icon: 'file-diff', path: '/procurement/po-amendments' },
       { key: 'cancellationRequests', label: 'Cancellation requests', icon: 'ban', path: '/procurement/cancellations' },
-      { key: 'goodsReceived', label: 'Goods receipt', icon: 'package-check', path: '/procurement/goods-received', area: 'scGoodsReceipt' },
+      { key: 'goodsReceived', label: 'Goods receipts', icon: 'package-check', path: '/procurement/goods-received', area: 'scGoodsReceipt' },
       { key: 'purchaseInvoices', label: 'Purchase invoices', icon: 'receipt-text', path: '/procurement/purchase-invoices', area: 'scInvoices' },
       { key: 'purchaseReturns', label: 'Purchase returns', icon: 'package-x', path: '/procurement/purchase-returns' },
     ] },
@@ -387,8 +387,8 @@ export const NAV: NavGroup[] = [
       { key: 'racksBins', label: 'Racks & bins', icon: 'archive', path: '/procurement/racks' },
       { key: 'stock', label: 'Stock', icon: 'boxes', path: '/procurement/stock' },
       { key: 'adjustments', label: 'Stock adjustments', icon: 'sliders-horizontal', path: '/procurement/adjustments', area: 'scStockAdjustments' },
-      { key: 'stockTransfers', label: 'Transfers', icon: 'arrow-left-right', path: '/procurement/stock-transfers', area: 'scStockTransfers' },
-      { key: 'stockTakes', label: 'Stock take', icon: 'clipboard-check', path: '/procurement/stock-takes', area: 'scStockTakes' },
+      { key: 'stockTransfers', label: 'Stock transfers', icon: 'arrow-left-right', path: '/procurement/stock-transfers', area: 'scStockTransfers' },
+      { key: 'stockTakes', label: 'Stock takes', icon: 'clipboard-check', path: '/procurement/stock-takes', area: 'scStockTakes' },
     ] },
     // Houzs keeps credit / debit notes under Finance > Money in; finance roles only.
   ] },

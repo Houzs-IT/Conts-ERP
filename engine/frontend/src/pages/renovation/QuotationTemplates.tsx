@@ -108,7 +108,7 @@ export function QuotationTemplateEditor() {
           <Card title="Template">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <Field label="Name"><input className={inputCls} disabled={!canEdit} value={name} onChange={(e) => { setName(e.target.value); mark(); }} /></Field>
-              <Field label="Letterhead"><select className={inputCls} disabled={!canEdit} value={brandId ?? ''} onChange={(e) => { setBrandId(e.target.value ? Number(e.target.value) : null); mark(); }}><option value="">— none —</option>{(brands.data?.brands ?? []).map((b) => <option key={b.brandId} value={b.brandId}>{b.name}</option>)}</select></Field>
+              <Field label="Brand"><select className={inputCls} disabled={!canEdit} value={brandId ?? ''} onChange={(e) => { setBrandId(e.target.value ? Number(e.target.value) : null); mark(); }}><option value="">— none —</option>{(brands.data?.brands ?? []).map((b) => <option key={b.brandId} value={b.brandId}>{b.name}</option>)}</select></Field>
               <Field label="Print format"><select className={inputCls} disabled={!canEdit} value={printFormat} onChange={(e) => { setPrintFormat(e.target.value as PrintFormat); mark(); }}>{PRINT_FORMAT_LIST.map((f) => <option key={f} value={f}>{PRINT_FORMATS[f].label}</option>)}</select></Field>
               <Field label="Description" className="sm:col-span-2 lg:col-span-3"><input className={inputCls} disabled={!canEdit} value={description} onChange={(e) => { setDescription(e.target.value); mark(); }} /></Field>
               <Field label="Total discount"><MoneyInput value={docDiscountSen} disabled={!canEdit} onChange={(v) => { setDocDiscountSen(v ?? 0); mark(); }} /></Field>

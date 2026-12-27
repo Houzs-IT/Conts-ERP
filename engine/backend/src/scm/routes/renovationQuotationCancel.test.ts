@@ -1,0 +1,80 @@
+/* The status route takes Cancelled and an optional reason (owner, 26 Dec 2026: quotations are never deleted, they are
+ * cancelled). The real route runs; what it hands the quotation library is captured, and the library's own rules are
+ * pinned in lib/renovation-quotation-cancel.test.ts. */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Hono } from 'hono';
+import type { User } from '@supabase/supabase-js';
+
+import { fakeSb } from '../lib/fake-postgrest';
+import type { Env, Variables } from '../env';
+
+const h = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+
+vi.mock('../../db/supabase', () => ({ getSupabaseService: () => fakeSb({}) }));
+vi.mock('../lib/renovation-db', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/renovation-db')>()),
+  sqlFor: () => ({ unsafe: () => Promise.reject(new Error('no SQL in this test')) }),
+  inRenoTx: (_sql: unknown, fn: (db: { q: () => Promise<unknown[]> }) => Promise<unknown>) => fn({ q: () => Promise.resolve([]) }),
+}));
+vi.mock('../lib/renovation-quotation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/renovation-quotation')>()),
+  setQuotationStatus: (...args: unknown[]) => {
+    h.calls.push(args.slice(2));
+    return Promise.resolve({ status: args[3], version: 4 });
+  },
+}));
+
+const { renovation } = await import('./renovation');
+
+function as(perms: string[]) {
+  const app = new Hono<{ Bindings: Env; Variables: Variables }>();
+  app.use('*', async (c, next) => {
+    c.set('companyId', 1);
+    c.set('user', { id: 1, email: 'management@conts.test', name: 'Management', permissions: perms, permissions_set: new Set(perms) } as unknown as User);
+    await next();
+  });
+  app.route('/renovation', renovation);
+  return (json: unknown) => app.request('/renovation/quotations/QT-2612-005/status', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(json),
+  }, { DB: {} } as unknown as Env);
+}
+
+beforeEach(() => { h.calls.length = 0; });
+
+describe('POST /quotations/:id/status with Cancelled', () => {
+  it('hands the library the cancel, the version and the reason, trimmed', async () => {
+    const res = await as(['*'])({ status: 'CANCELLED', version: 3, reason: '  Customer went with another contractor ' });
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(await res.json()).toEqual({ status: 'CANCELLED', version: 4 });
+    expect(h.calls).toEqual([['QT-2612-005', 'CANCELLED', 3, 'Customer went with another contractor']]);
+  });
+
+  it('no reason, or a blank one, is kept as none', async () => {
+    await as(['*'])({ status: 'CANCELLED', version: 3 });
+    await as(['*'])({ status: 'CANCELLED', version: 3, reason: '   ' });
+    await as(['*'])({ status: 'CANCELLED', version: 3, reason: null });
+    expect(h.calls.map((c) => c[3])).toEqual([null, null, null]);
+  });
+
+  it('a reason over 500 characters, or not text, is refused before anything is written', async () => {
+    for (const reason of ['x'.repeat(501), 42]) {
+      const res = await as(['*'])({ status: 'CANCELLED', version: 3, reason });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: 'invalid_reason' });
+    }
+    expect(h.calls).toEqual([]);
+  });
+
+  it('a word that is not a quotation status is still refused; the other moves pass no reason', async () => {
+    const res = await as(['*'])({ status: 'DELETED', version: 3 });
+    expect(await res.json()).toMatchObject({ error: 'invalid_status' });
+    await as(['*'])({ status: 'SENT', version: 3 });
+    expect(h.calls).toEqual([['QT-2612-005', 'SENT', 3, null]]);
+  });
+
+  it('needs the quotation permission, as every quotation write does', async () => {
+    const res = await as(['scm.access'])({ status: 'CANCELLED', version: 3 });
+    expect(res.status).toBe(403);
+    expect(h.calls).toEqual([]);
+  });
+});

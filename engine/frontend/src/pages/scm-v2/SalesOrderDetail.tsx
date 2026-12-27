@@ -196,6 +196,7 @@ import {
 import { RevisionsTab } from './so-revisions-tab';
 import { CONTRACT_DISCOUNT_CODE, DISCOUNT_LINE_NOTE, contractDiscountSen } from '../../mobile/contractLineEdits';
 import styles from './SalesOrderDetail.module.css';
+import { DetailLoadFailure } from './DetailLoadFailure';
 import { CustomerBlock } from '../projects/renovation/CustomerBlock';
 import { soInfoApi, useSoInfoLists, useSoRooms } from '../projects/renovation/customerPropertyApi';
 import {
@@ -217,6 +218,7 @@ import { CancelRequestPanel } from "../../vendor/scm/components/CancelRequestPan
 import { ADD_LINE_LABEL } from '../../vendor/scm/lib/add-line-handoff';
 import { useAddLineHandoff } from '../../vendor/scm/lib/useAddLineHandoff';
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
+import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 
 /** `rows` in the order `keys` names; rows it does not name keep their own order, after the named ones. */
 function sortByKeys<T extends { key: string }>(rows: readonly T[], keys: readonly string[]): T[] {
@@ -312,17 +314,23 @@ const STATUS_CLASS: Record<string, string> = {
 const SO_STATUS_LABEL: Record<string, string> = {
   DRAFT:         'Draft',
   CONFIRMED:     'Submitted',
-  IN_PRODUCTION: 'In Production',
+  IN_PRODUCTION: 'In production',
   READY_TO_SHIP: 'Stock Ready',
   SHIPPED:       'Arranged',
   DELIVERED:     'Delivered',
   INVOICED:      'Invoiced',
   CLOSED:        'Closed',
-  ON_HOLD:       'On Hold',
+  ON_HOLD:       'On hold',
   CANCELLED:     'Cancelled',
 };
 
 const fmtRm = (centi: number, currency = 'MYR'): string => fmtMoneySen(centi, currency);
+
+/* What the order's latest document is, read from its number: the header said "Current TC-SI-2611-008" without saying it
+   is an invoice (experience walk W1-20). */
+const LATEST_DOC_WORD: Readonly<Record<string, string>> = { SI: 'Latest invoice', DO: 'Latest delivery order', CN: 'Latest credit note', DR: 'Latest return' };
+const latestDocWord = (docNo: string): string =>
+  LATEST_DOC_WORD[/(?:^|-)(SI|DO|CN|DR)-/.exec(docNo)?.[1] ?? ''] ?? 'Latest document';
 
 /* Task #99 (UI perf) — Local debounce hook lifted to ../lib/hooks.ts as
    useDebouncedValue so SoLineCard's product picker (Task #102) can reuse
@@ -1106,14 +1114,18 @@ export const SalesOrderDetail = () => {
       field: 'Line items',
     };
   }, [addingDrafts, items, editingDrafts, renoLines, renoRooms, renoRowRoom]);
+  /* A line just added is still being filled: it counts on the "Can't save" pill only once Save has been pressed, so
+     adding a line does not flash the pill and push Save onto a second row (walk W1-23). Save itself still refuses it. */
+  const [saveTried, setSaveTried] = useState(false);
+  useEffect(() => { if (!isEditing) setSaveTried(false); }, [isEditing]);
   const editClientExtras = useMemo<SaveProblem[]>(() => {
-    const blankAddProblem = blankStagedAddProblem('saving');
+    const blankAddProblem = saveTried ? blankStagedAddProblem('saving') : null;
     const blankLine = Object.values(editingDrafts).some((d) => !d.itemCode.trim());
     return [
       ...(blankLine ? [{ code: 'line_unpicked', message: 'Every line must have a product selected before saving.', field: 'Line items' }] : []),
       ...(blankAddProblem ? [blankAddProblem] : []),
     ];
-  }, [editingDrafts, blankStagedAddProblem]);
+  }, [editingDrafts, blankStagedAddProblem, saveTried]);
   const editBlockingProblems = useMemo(() => [...editBackendProblems, ...editClientExtras], [editBackendProblems, editClientExtras]);
   const openEditBlockingList = () => {
     void notify({ title: saveProblemsTitle(editBlockingProblems.length), body: <SaveProblemsList problems={editBlockingProblems} />, tone: 'error' });
@@ -2095,10 +2107,7 @@ export const SalesOrderDetail = () => {
   if (detail.isError || !header) {
     return (
       <div className="mx-auto max-w-lg px-4 py-16 text-center">
-        <div className="mb-2 font-display text-[18px] font-extrabold text-err">Couldn't load {docNo}</div>
-        <p className="text-[13px] text-ink-muted">
-          {detail.error instanceof Error ? detail.error.message : 'The sales order was not found.'}
-        </p>
+        <DetailLoadFailure noun="Sales order" error={detail.isError ? detail.error : null} onRetry={() => void detail.refetch()} retrying={detail.isFetching} />
         <div className="mt-4">
           <Button variant="secondary" onClick={() => void navigate(scmListReturnTo('/scm/sales-orders'))} icon={<ArrowLeft {...SM_ICON} />}>
             Back to Sales Orders
@@ -2499,7 +2508,7 @@ export const SalesOrderDetail = () => {
     `SO date ${fmtDate(header.so_date)}`,
     `${lineRows.length} line${lineRows.length === 1 ? '' : 's'}`,
     /* The "Current SO-…" echo only when the order HAS been superseded by a different doc no (owner 2026-07-16). */
-    ...(currentDocNo && currentDocNo !== header.doc_no ? [`Current ${currentDocNo}`] : []),
+    ...(currentDocNo && currentDocNo !== header.doc_no ? [`${latestDocWord(currentDocNo)} ${currentDocNo}`] : []),
     ...(customerRef !== '—' ? [<>Ref <span className="font-mono font-semibold text-ink-secondary">{customerRef}</span></>] : []),
     ...(customerCreditSen > 0 ? [`Customer credit balance: ${fmtSen(customerCreditSen)}`] : []),
   ];
@@ -2514,6 +2523,7 @@ export const SalesOrderDetail = () => {
     if (savePressRef.current) return;
     savePressRef.current = true;
     setSavePressed(true);
+    setSaveTried(true);
     void (amendmentMode ? submitAmendment : saveEdit)().finally(() => { savePressRef.current = false; setSavePressed(false); });
   };
 
@@ -2526,7 +2536,7 @@ export const SalesOrderDetail = () => {
         meta={headerMeta}
         onBack={() => { void goBack(); }}
         /* mig 0324 — the hold marker sits BESIDE the status, never instead of it. */
-        chips={<><HoldChip onHold={(header as { on_hold?: boolean | null }).on_hold} reason={(header as { hold_reason?: string | null }).hold_reason} /><ProductionOrderChips soDocNo={header.doc_no} />{header.so_kind === 'RENOVATION' && (can('scm.access') || pageAccess('scm.sales.orders') !== 'none') && <ContractQuickLinks docNo={header.doc_no} />}</>}
+        chips={<><HoldChip onHold={(header as { on_hold?: boolean | null }).on_hold} reason={(header as { hold_reason?: string | null }).hold_reason} /><ProductionOrderChips soDocNo={header.doc_no} label="Production order" />{header.so_kind === 'RENOVATION' && (can('scm.access') || pageAccess('scm.sales.orders') !== 'none') && <ContractQuickLinks docNo={header.doc_no} />}</>}
         actions={
           <>
             <Button variant="ghost" icon={<History size={14} />} onClick={() => setHistoryOpen(true)}>History</Button>
@@ -3011,7 +3021,7 @@ export const SalesOrderDetail = () => {
           {paymentRetryDrafts.length > 0 && (
             <div className={styles.bannerWarn} role="status">
               This order exists, but {paymentRetryDrafts.length} payment row{paymentRetryDrafts.length === 1 ? '' : 's'} were not confirmed saved.
-              The rows below are a temporary retry copy; save each payment to confirm it on the server.
+              The rows below are a temporary copy; save each payment to confirm it on the server.
             </div>
           )}
           <div ref={paymentsRef}>
@@ -3035,6 +3045,7 @@ export const SalesOrderDetail = () => {
               nextAmountSen={instalments.length > 0
                 ? (paid) => nextInstalmentSen(instalments, Math.max(paid - waitingRecordedSen, instalmentsQ.data?.receivedSen ?? 0))
                 : undefined}
+              title={instalmentsQ.data ? 'Payment schedule' : undefined}
               aboveRows={<>
                 {canEditInstalments && (isEditingInstalments
                   ? <SoInstalmentsEdit docNo={header.doc_no} view={instalmentsQ.data} totalSen={instalmentsQ.data.revisedContractSen}
@@ -4542,7 +4553,7 @@ const HistoryPanel = memo(({
         className={`${styles.statusPill} ${STATUS_CLASS[status as SoStatus] ?? ''}`}
         style={HISTORY_STATUS_PILL_STYLE}
       >
-        {SO_STATUS_LABEL[status] ?? status.replace(/_/g, ' ')}
+        {SO_STATUS_LABEL[status] ?? humaniseStatusKey(status)}
       </span>
     );
   }, [renderDocTag]);

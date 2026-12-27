@@ -63,7 +63,7 @@ export function MobileReopenControl({
       </button>
       {open
         ? createPortal(
-            <div
+            <div role="dialog"
               style={{ position: "fixed", inset: 0, zIndex: 60, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "flex-end" }}
               onClick={() => !busy && setOpen(false)}
             >

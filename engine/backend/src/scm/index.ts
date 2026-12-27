@@ -150,6 +150,7 @@ import { scmAreaGuard } from "./middleware/area-guard";
 import { hasPositionCapability } from "../services/positionCapabilities";
 import { scmWriteFreeze } from "./lib/write-freeze";
 import { venturePortalKick } from "./lib/venture-portal-kick";
+import { unknownStatusInWords } from "./lib/unknown-status";
 import { migratedSoReadonly, migratedSoAmendmentReadonly } from "./lib/migrated-so-readonly";
 import { writeFreezeStatus } from "./routes/write-freeze-status";
 
@@ -179,6 +180,7 @@ scm.use('/*', scmWriteFreeze());
    are the zero-loss guarantee and this is only the accelerator. Cost of an idle
    kick, and what it cannot see: lib/venture-portal-kick.ts. */
 scm.use('/*', venturePortalKick());
+scm.use('/*', unknownStatusInWords());
 scm.use('/*', irCrmKick()); // Conts: a changed SKU or price reaches the IR CRM at once (mig 0530)
 
 /* Read-only view of that value for the operator making the go/no-go call —

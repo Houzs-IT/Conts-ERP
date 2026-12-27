@@ -10,13 +10,17 @@ import { DataTable, type Column } from '../components/DataTable';
 import { cx } from '../lib/design-tokens';
 import { BUILD_ID } from '../lib/buildId';
 import { StatRow, StatTile, Segmented } from '../components/Metric';
+import { SLOW_MS, VERY_SLOW_MS, fmtMs, healthBand, needsAttention, notSetUp, notSetUpLine } from '../lib/healthBand';
+import { ACTION } from '../components/RecordHistory';
+import { feedPhrase } from '../lib/auditFeedWords';
+import { ROLE_LABEL } from '../lib/vocabulary';
 
 // System Health, laid out like the Hookka /admin/health page so the two can be moved between systems:
 // a status banner, a grid of stat cards fed by one live payload, then the audit feed with its range and
 // "sensitive only" switches. The audit feed is also the system's audit trail: a row opens to its before/after. `db`, `r2` and `counts` are the shared core; `checks` are this system's own.
 
 type Status = 'ok' | 'warning' | 'critical' | 'off';
-interface Check { key: string; label: string; value: string; status: Status; summary: string; detail?: string; link?: { label: string; path: string } }
+interface Check { key: string; label: string; value: string; status: Status; summary: string; detail?: string; link?: { label: string; path: string }; notSetUp?: boolean }
 interface LivePayload {
   ok: boolean; time: string;
   db: { ok: boolean; latency_ms: number; error?: string };
@@ -27,15 +31,20 @@ interface LivePayload {
 }
 type Detail = Record<string, unknown> | null;
 interface AuditRow { id: number; created_at: string; actor_label: string; action: string; entity_type: string; entity_id: string; before: Detail; after: Detail }
-interface AuditFeed { total: number; data: AuditRow[]; summary: { byAction: { action: string; n: number }[]; byResource: { resource: string; n: number }[] } }
+interface AuditFeed { total: number; data: AuditRow[]; names?: Record<string, string>; summary: { byAction: { action: string; n: number }[]; byResource: { resource: string; n: number }[] } }
 
 type Range = '24h' | '7d' | '30d' | '90d';
 const RANGES: Range[] = ['24h', '7d', '30d', '90d'];
-// A warm database ping is well under a second; a pooled connection that went cold takes several.
-const SLOW_MS = 2500, VERY_SLOW_MS = 6000;
 const REFRESH_MS = 60_000;
-const fmtMs = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`);
 const words = (s: string) => s.replace(/[._]/g, ' ');
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const known = (action: string): string | undefined => ACTION[action];
+
+/** A feed row's record by the name people know it by, never by its id (W8-29). */
+const nameOf = (r: AuditRow, names: Record<string, string>): string | null =>
+  names[`${r.entity_type}:${r.entity_id}`] ?? (r.entity_type === 'role_access' ? ROLE_LABEL[r.entity_id] ?? null : null);
+/** The rest of the row's sentence after the person: "invited W8 Walk Test". */
+const said = (r: AuditRow, names: Record<string, string>) => feedPhrase(r.action, nameOf(r, names), known);
 
 type CardTone = 'neutral' | 'warning' | 'critical';
 const INK: Record<CardTone, string> = { neutral: 'var(--color-ink)', warning: 'var(--color-warning-fg)', critical: 'var(--color-critical-fg)' };
@@ -132,20 +141,16 @@ export default function SystemHealthPage() {
   const d = live.data;
   const banner = useMemo<{ tone: BannerTone; label: string; detail: string }>(() => {
     if (!d) return live.error ? { tone: 'red', label: 'The health check itself could not run', detail: live.error } : { tone: 'loading', label: 'Checking…', detail: '' };
-    const detail = `DB ${fmtMs(d.db.latency_ms)} · Storage ${d.r2.bound ? fmtMs(d.r2.latency_ms) : '—'} · ${count(d.counts.users_active)} active users`;
-    if (!d.db.ok) return { tone: 'red', label: 'Database unreachable', detail: d.db.error || detail };
-    if (d.db.latency_ms >= VERY_SLOW_MS) return { tone: 'red', label: `Database very slow (${fmtMs(d.db.latency_ms)})`, detail };
-    const down = [d.r2.bound && !d.r2.ok ? 'File storage' : '', ...d.checks.filter(c => c.status === 'critical').map(c => c.label)].filter(Boolean);
-    if (down.length) return { tone: 'red', label: `${down.join(' + ')} not working`, detail: d.checks.find(c => c.status === 'critical')?.detail ?? detail };
-    const warn = d.checks.filter(c => c.status === 'warning').map(c => c.label);
-    if (d.db.latency_ms >= SLOW_MS) return { tone: 'amber', label: 'Investigate: database connection warming up', detail };
-    if (warn.length) return { tone: 'amber', label: `Needs attention: ${warn.join(', ')}`, detail };
-    return { tone: 'green', label: 'All systems normal', detail };
+    return healthBand(d);
   }, [d, live.error]);
 
   const rows = feed.data?.data ?? [];
+  const names = useMemo(() => feed.data?.names ?? {}, [feed.data]);
+  const columns = useMemo(() => auditColumns(names), [names]);
   const open = rows.find(r => r.id === openRow) ?? null;
-  const attention = d?.checks.filter(c => c.detail && (c.status === 'warning' || c.status === 'critical' || c.status === 'off')) ?? [];
+  // The same checks the band names (src/lib/healthBand.ts); integrations never set up have their own neutral line.
+  const attention = d ? needsAttention(d.checks) : [];
+  const unset = d ? notSetUp(d.checks) : [];
 
   return (
     <>
@@ -154,6 +159,9 @@ export default function SystemHealthPage() {
         actions={<Button size="sm" variant="secondary" icon={<Icon name="RefreshCw" size="sm" />} loading={live.loading && !!d} onClick={() => { reloadLive(); reloadFeed(); }}>Refresh</Button>} />
 
       <HealthBanner tone={banner.tone} label={banner.label} detail={banner.detail} />
+      {d && unset.length > 0 && (
+        <p className="m-0 text-meta text-muted-ink" title={unset.map(c => `${c.label}: ${c.detail ?? c.summary}`).join('\n')}>{notSetUpLine(d.checks)}</p>
+      )}
 
       {live.loading && !d && <div className={panel}><TableSkeleton rows={4} cols={4} /></div>}
 
@@ -165,7 +173,7 @@ export default function SystemHealthPage() {
             <Tile label="File storage" value={d.r2.bound ? fmtMs(d.r2.latency_ms) : '—'} hint={d.r2.bound ? (d.r2.ok ? 'Reachable' : 'Unreachable') : 'Not connected'}
               tone={d.r2.bound && !d.r2.ok ? 'critical' : undefined} />
             <Tile label="Active users" value={count(d.counts.users_active)}
-              hint={`${count(d.counts.users_invited)} invited · ${count(d.counts.users_disabled)} disabled${d.counts.users_locked ? ` · ${count(d.counts.users_locked)} locked` : ''}`}
+              hint={`${count(d.counts.users_invited)} invited · ${count(d.counts.users_disabled)} switched off${d.counts.users_locked ? ` · ${count(d.counts.users_locked)} locked` : ''}`}
               hintTone={d.counts.users_locked ? 'warning' : undefined} onClick={() => navigate('/system/users')} />
             <Tile label="History 24h" value={count(d.counts.audit_24h)} hint={`${count(d.counts.audit_7d)} in 7d · ${count(d.counts.sensitive_24h)} sensitive today`} />
             {d.checks.map(c => (
@@ -181,7 +189,7 @@ export default function SystemHealthPage() {
                 {attention.map(c => (
                   <div key={c.key} className="flex items-start gap-3 text-copy flex-wrap">
                     <span className="w-[170px] flex-none font-semibold" style={{ color: INK[CHECK_TONE[c.status]] }}>{c.label}</span>
-                    <span className="flex-1 min-w-[240px] text-ink-2">{c.detail}</span>
+                    <span className="flex-1 min-w-[240px] text-ink-2">{c.detail ?? c.summary}</span>
                     {c.link && <Button size="sm" variant="tertiary" onClick={() => navigate(c.link!.path)}>{c.link.label}</Button>}
                   </div>
                 ))}
@@ -209,11 +217,11 @@ export default function SystemHealthPage() {
         </>
       )}
 
-      <DataTable<AuditRow> id="health.audit" urlPrefix="audit." columns={AUDIT_COLUMNS}
+      <DataTable<AuditRow> id="health.audit" urlPrefix="audit." columns={columns}
         rows={feed.data ? rows : null} rowKey={r => String(r.id)} loading={feed.loading} error={feed.error} onRetry={reloadFeed}
         onRowClick={r => setOpenRow(openRow === r.id ? null : r.id)} rowTone={r => (r.id === openRow ? 'gold' : null)}
         noun={['event', 'events']} exportName={`audit-${range}${sensitiveOnly ? '-sensitive' : ''}`} selectionKey={`${range}|${sensitiveOnly}`}
-        renderCard={r => <AuditCard r={r} />}
+        renderCard={r => <AuditCard r={r} names={names} />}
         filtered={sensitiveOnly} onClearFilters={() => { setSensitiveOnly(false); setLimit(100); }}
         empty={{ title: `No events in the last ${range}.`, icon: 'ClipboardCheck' }}
         header={
@@ -232,7 +240,7 @@ export default function SystemHealthPage() {
             </div>
             {(feed.data?.summary.byAction.length ?? 0) > 0 && (
               <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(280px,1fr))]">
-                <Breakdown title="By action" items={feed.data!.summary.byAction.map(a => ({ label: words(a.action), count: a.n }))} />
+                <Breakdown title="By action" items={feed.data!.summary.byAction.map(a => ({ label: capital(feedPhrase(a.action, null, known)), count: a.n }))} />
                 <Breakdown title="By resource" items={feed.data!.summary.byResource.map(a => ({ label: words(a.resource), count: a.n }))} />
               </div>
             )}
@@ -242,7 +250,7 @@ export default function SystemHealthPage() {
           <div className="px-[22px] max-md:px-4 py-3 bg-page [border-bottom:1px_solid_var(--color-line-soft)]">
             <div className="flex items-center justify-between gap-3">
               <span className="text-meta text-muted-ink">
-                <span className="font-semibold text-ink">{open.actor_label} · {words(open.action)}</span> · {dateTime(open.created_at)} · record {/^[0-9a-f-]{20,}$/i.test(String(open.entity_id)) ? String(open.entity_id).slice(0, 6).toUpperCase() : String(open.entity_id).replace(/_/g, ' ').replace(/:/g, ' · ')}
+                <span className="font-semibold text-ink">{open.actor_label || 'System'} {said(open, names)}</span> · {dateTime(open.created_at)}
               </span>
               <Button size="sm" variant="tertiary" icon={<Icon name="X" size="sm" />} onClick={() => setOpenRow(null)}>Close</Button>
             </div>
@@ -251,7 +259,7 @@ export default function SystemHealthPage() {
         )}
         footer={rows.length > 0 && (
           <div className="py-3 px-[22px] max-md:px-4 flex flex-wrap items-center justify-between gap-3 text-meta text-muted-ink [border-top:1px_solid_var(--color-line-soft)]">
-            <span>{count(rows.length)} of {count(feed.data?.total ?? rows.length)} in the last {range} loaded. Click a row to see what changed.</span>
+            <span>{count(rows.length)} of {count(feed.data?.total ?? rows.length)} in the last {range} loaded.</span>
             {rows.length < (feed.data?.total ?? 0) && limit < 1000 && <Button size="sm" variant="secondary" loading={feed.loading} onClick={() => setLimit(l => Math.min(1000, l + 200))}>Show more</Button>}
           </div>
         )} />
@@ -268,19 +276,19 @@ const PROBLEM_COLUMNS: Column<Problem>[] = [
     render: p => <span className="block text-muted-ink whitespace-normal [overflow-wrap:anywhere]">{p.error ?? '—'}</span> },
 ];
 
-const AUDIT_COLUMNS: Column<AuditRow>[] = [
+const auditColumns = (names: Record<string, string>): Column<AuditRow>[] => [
   { key: 'when', label: 'When', type: 'datetime', value: r => r.created_at, width: 150,
     render: r => <span className="whitespace-nowrap" title={dateTime(r.created_at)}>{relative(r.created_at)}</span> },
   { key: 'who', label: 'Who', type: 'person', value: r => r.actor_label, width: 170 },
-  { key: 'action', label: 'Action', value: r => words(r.action), width: 200 },
+  { key: 'action', label: 'Action', value: r => said(r, names), width: 200 },
   { key: 'resource', label: 'Resource', value: r => words(r.entity_type), width: 150,
     render: r => <span className="text-muted-ink">{words(r.entity_type)}</span> },
-  { key: 'record', label: 'Record', type: 'ref', value: r => String(r.entity_id), hidden: true, width: 150 },
+  { key: 'record', label: 'Record', value: r => nameOf(r, names) ?? '—', hidden: true, width: 150 },
 ];
 
 /** Phone audit row: who did what to which record, and when. Danger actions (delete, fail, payout, password) in red. */
 const RISKY = /delete|remove|fail|payout|password|role|disable/i;
-function AuditCard({ r }: { r: AuditRow }) {
+function AuditCard({ r, names }: { r: AuditRow; names: Record<string, string> }) {
   const who = r.actor_label || 'System';
   const ini = who.split(/\s+/).map(p => p[0]).join('').slice(0, 2).toUpperCase();
   const risky = RISKY.test(r.action);
@@ -288,8 +296,8 @@ function AuditCard({ r }: { r: AuditRow }) {
     <span className="flex items-start gap-3">
       <span className={cx('w-9 h-9 flex-none rounded-full grid place-items-center text-meta font-semibold', who === 'System' ? 'bg-muted text-muted-ink' : 'bg-black text-gold')}>{ini || 'S'}</span>
       <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-        <span className="text-copy"><b className="font-semibold">{who}</b> <span className={risky ? 'text-danger' : 'text-ink'}>{words(r.action).toLowerCase()}</span></span>
-        <span className="text-meta text-muted-ink truncate">{words(r.entity_type)}{r.entity_id ? ` · ${String(r.entity_id).slice(0, 12)}` : ''}</span>
+        <span className="text-copy"><b className="font-semibold">{who}</b> <span className={risky ? 'text-danger' : 'text-ink'}>{said(r, names)}</span></span>
+        <span className="text-meta text-muted-ink truncate">{words(r.entity_type)}</span>
       </span>
       <span className="flex-none text-meta text-muted-ink whitespace-nowrap" title={dateTime(r.created_at)}>{relative(r.created_at)}</span>
     </span>

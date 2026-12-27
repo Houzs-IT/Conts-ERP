@@ -42,7 +42,7 @@ export const requestLog: MiddlewareHandler<{ Bindings: Env }> = async (c, next) 
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- unset on routes without sign-in, whatever the type says
   if (c.get("user")) c.header("x-db-read", `${reads.bytes};q=${reads.statements}`);
   const path = withoutLinkKeys(new URL(c.req.url).pathname);
-  if (path === "/health") return; // skip keep-alive noise
+  if (path === "/health" || path === "/health/db") return; // skip keep-alive noise
   const uid = c.get("user")?.id ?? "-";
   console.log(`[req] ${c.req.method} ${path} ${c.res.status} ${ms}ms id=${id} user=${uid} read=${reads.bytes} q=${reads.statements}`);
 

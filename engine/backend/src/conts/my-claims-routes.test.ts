@@ -14,7 +14,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { withPoLineProjects } from '../scm/lib/fake-po-line-projects';
 import { asCopies, fakeSb, publicTablesOnly, type Row } from '../scm/lib/fake-postgrest';
 import { myClaimsRouter } from './my-claims-routes';
-import { requestVoucherHandler, closeRequestHandler, rejectRequestHandler } from './payment-request-routes';
+import { requestVoucherHandler, closeRequestHandler, proofVouchers, rejectRequestHandler } from './payment-request-routes';
 import { claimsDeps, EDIT_KEY, FULL_KEY } from './petty-cash-routes';
 import { projectLimit } from './project-limit';
 import type { Staff } from './staff-identity';
@@ -402,6 +402,43 @@ describe('payment requests', () => {
     expect(mine).toMatchObject({ note: 'Pay before Friday', files: [{ id: fileId, fileName: 'r.png', mime: 'image/png' }] });
     expect((await get(appFor(sb, OPS), `/requests/${made.id}/files/${fileId}`)).status).toBe(200);
     expect((await get(appFor(sb, TECH), `/requests/${made.id}/files/${fileId}`)).status).toBe(404);
+  });
+  test("finance's payment proof shows once the voucher is posted, never from a draft (walk W5-7, 26 Dec 2026)", async () => {
+    const sb = world();
+    const made = await (await ask(appFor(sb, OPS, 'session'))).json() as { id: string };
+    sb.tables.payment_vouchers.push({ id: 'PV1', company_id: CO, pv_number: 'TC-Draft-2612-001', status: 'DRAFT', payment_request_id: made.id, submitted_at: null });
+    sb.tables.acc_pv_files = [{ id: 'PVF1', company_id: CO, pv_id: 'PV1', file_name: 'bank-slip.png', mime: 'image/png', file_key: 'pv-files/1/PV1/slip.png', sort_no: 1, created_at: '2026-12-26T02:00:00Z' }];
+    await env.SLIPS.put('pv-files/1/PV1/slip.png', new TextEncoder().encode('png-bytes').buffer as ArrayBuffer);
+    const proof = async () => ((await (await get(appFor(sb, OPS), `/requests/${made.id}/paid-files`)).json()) as { files: Array<{ id: string; pvNumber: string }> }).files;
+    expect(await proof()).toEqual([]);
+    expect((await get(appFor(sb, OPS), `/requests/${made.id}/paid-files/PVF1`)).status).toBe(404);
+    sb.tables.payment_vouchers[0] = { ...sb.tables.payment_vouchers[0], pv_number: 'TC-PV-2612-001', status: 'POSTED' };
+    expect(await proof()).toMatchObject([{ id: 'PVF1', pvNumber: 'TC-PV-2612-001' }]);
+    expect((await get(appFor(sb, OPS), `/requests/${made.id}/paid-files/PVF1`)).status).toBe(200);
+    expect(proofVouchers([{ status: 'DRAFT' }, { status: 'POSTED' }, { status: 'CANCELLED' }])).toEqual([{ status: 'POSTED' }]);
+  });
+  test("a voucher paying two people's requests shows each of them finance's proof, never the other's papers (QC of W5-7)", async () => {
+    const sb = world();
+    const made = await (await ask(appFor(sb, OPS, 'session'))).json() as { id: string };
+    // A second asker's request, paid on the same voucher by one of its lines, with a paper of its own.
+    sb.tables.payment_requests.push({ ...sb.tables.payment_requests[0], id: 'REQ-B', request_no: 'PRQ-2612-099', requester_user_id: 'u-someone-else' });
+    sb.tables.payment_request_files.push({ id: 'PRF-B', request_id: 'REQ-B', r2_key: 'requests/b.pdf', file_name: 'their-bill.pdf', mime: 'application/pdf' });
+    const ownPaper = sb.tables.payment_request_files.find((f) => f.request_id === made.id) as { file_name: string; mime: string };
+    sb.tables.payment_vouchers.push({ id: 'PV1', company_id: CO, pv_number: 'TC-PV-2612-001', status: 'POSTED', payment_request_id: made.id, submitted_at: null });
+    sb.tables.payment_voucher_lines = [
+      { id: 'L1', pv_id: 'PV1', company_id: CO, payment_request_id: made.id, staff_receipt_id: null, amount_sen: 100 },
+      { id: 'L2', pv_id: 'PV1', company_id: CO, payment_request_id: 'REQ-B', staff_receipt_id: null, amount_sen: 100 },
+    ];
+    sb.tables.acc_pv_files = [
+      { id: 'PVF1', company_id: CO, pv_id: 'PV1', file_name: 'bank-slip.png', mime: 'image/png', file_key: 'pv-files/1/PV1/slip.png', sort_no: 1, created_at: '2026-12-26T02:00:00Z' },
+      { id: 'PVF2', company_id: CO, pv_id: 'PV1', file_name: ownPaper.file_name, mime: ownPaper.mime, file_key: 'pv-files/1/PV1/own.png', sort_no: 2, created_at: '2026-12-26T02:00:00Z' },
+      { id: 'PVF3', company_id: CO, pv_id: 'PV1', file_name: 'their-bill.pdf', mime: 'application/pdf', file_key: 'pv-files/1/PV1/theirs.pdf', sort_no: 3, created_at: '2026-12-26T02:00:00Z' },
+    ];
+    for (const k of ['slip.png', 'own.png', 'theirs.pdf']) await env.SLIPS.put(`pv-files/1/PV1/${k}`, new TextEncoder().encode(k).buffer as ArrayBuffer);
+    const proof = ((await (await get(appFor(sb, OPS), `/requests/${made.id}/paid-files`)).json()) as { files: Array<{ id: string }> }).files;
+    expect(proof.map((f) => f.id)).toEqual(['PVF1']);
+    expect((await get(appFor(sb, OPS), `/requests/${made.id}/paid-files/PVF3`)).status).toBe(404);
+    expect((await get(appFor(sb, OPS), `/requests/${made.id}/paid-files/PVF1`)).status).toBe(200);
   });
   test('a deposit names a supplier; a PO fills it', async () => {
     const sb = world();

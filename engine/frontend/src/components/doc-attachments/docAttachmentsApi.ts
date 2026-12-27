@@ -37,6 +37,19 @@ export interface DocFile {
 
 export interface LineFiles { id: string; lineNo: number; sku: string; description: string; files: DocFile[] }
 
+const counted = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** The count beside "Photos & documents": "6 files (5 photos, 1 video)", one kind alone as itself ("5 photos"). It read
+ *  "(6, 5 photos)", which nobody could parse (experience walk W4-8). */
+export function fileCountWords(files: ReadonlyArray<Pick<DocFile, 'kind'>>): string {
+  const photos = files.filter((f) => f.kind === 'image').length;
+  const videos = files.filter((f) => f.kind === 'video').length;
+  const documents = files.length - photos - videos;
+  const kinds = [photos && counted(photos, 'photo'), videos && counted(videos, 'video'), documents && counted(documents, 'document')]
+    .filter((k): k is string => typeof k === 'string');
+  return kinds.length > 1 ? `${counted(files.length, 'file')} (${kinds.join(', ')})` : kinds[0] ?? '';
+}
+
 export interface DocFilesResponse { ready: boolean; doc?: { type: DocType; id: string; no: string }; files: DocFile[]; lines?: LineFiles[] }
 
 export const DOC_LABEL: Record<DocType, string> = {

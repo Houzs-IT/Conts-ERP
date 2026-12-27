@@ -31,6 +31,7 @@ import {
   type BookedMatch, type ClaimFile, type ClaimLine, type Me, type MyFloat, type PaymentRequest, type Receipt, type ReceiptStatus
 } from '../lib/claims';
 import { owedFileHref, owedItems, owedWords, type InvoicesOwed, type OwedItem } from '../lib/invoiceOwed';
+import { hasPaymentProof } from '../lib/paymentProof';
 import { canResubmit, fixOnUtilityBills, lineDraftOf, reasonNote, wantedOnAgain } from '../lib/requestResubmit';
 import { balanceSen, billLabel, canAskBalance, onBill, quoteTotalOfNote, updatedFromBill } from '../lib/requestApInvoice';
 import { depositSen, percentOf } from '../lib/deposit';
@@ -41,6 +42,7 @@ import { smallerPhotos } from '../lib/smallerPhoto';
 import { LinesEditor, blankLine, toLines, type LineDraft } from './claims/ClaimLines';
 import { ClaimPos, useClaimPos, useOnePo } from './claims/ClaimPos';
 import { PaidBackTo, usePaidBackTo } from './claims/PaidBackTo';
+import { fixSentence, scrollToFirstMissing } from '../lib/formMissing';
 import { ClaimSection, FORM_FOOTER, GridRow, TWO_COLUMN_GRID, RowHelp } from './claims/FormLayout';
 import { SupplierPicker, type Supplier } from './claims/SupplierPicker';
 
@@ -146,7 +148,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   /* What the bill says beyond the amount (finance, 18 Dec 2026: "cross check with a few dimensions, like company name,
      invoice no, date, items, amount ... lalamove ... the order ID"): its own number, its date and its items as read from the
      photo. Nothing to fill in (finance: requesters would not fill it); checked against papers already in before sending,
-     and handed in with the bill (migration 0498). */
+     and handed in with the bill. */
   const billRead = useRef<{ no: string | null; date: string | null; items: string | null }>({ no: null, date: null, items: null });
   const seed = editing ?? reviewing?.request ?? null;
   const [isSendingBack, setIsSendingBack] = useState(false);
@@ -169,6 +171,13 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   const [kept, setKept] = useState<ClaimFile[]>(seed?.files ?? []);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  /* Everything still missing, by field, found in one pass: each shows at its field and one sentence names them all
+     (walk W5-1: one message per press, and the receipt box off-screen above when the first one showed). */
+  const [misses, setMisses] = useState<Partial<Record<MissField, string>>>({});
+  const clearMiss = (field: MissField) => setMisses(m => (m[field] ? { ...m, [field]: undefined } : m));
+  const formRef = useRef<HTMLDivElement>(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => { if (attempt) scrollToFirstMissing(formRef.current); }, [attempt]);
   /* Claim to me */
   const [reading, setReading] = useState(false);
   const [spendDate, setSpendDate] = useState(todayMyt());
@@ -239,7 +248,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
      carries the number it started with, and only the latest one, still on Claim to me, fills anything. */
   const readNo = useRef(0);
   const dateTyped = useRef(false);
-  const switchKind = (k: Kind) => { if (k !== kind) { readNo.current++; setReading(false); setKind(k); setFiles([]); setProblem(null); } };
+  const switchKind = (k: Kind) => { if (k !== kind) { readNo.current++; setReading(false); setKind(k); setFiles([]); setProblem(null); setMisses({}); } };
   /* The form as it is NOW, for a bill read that comes back after the person changed it (a PO or supplier picked,
      a payee typed while reading): pick()'s own variables are the values from when the files were chosen. */
   const formNow = useRef({ amountSen, hasSupplierOrPo: false, payeeName, wantedOn, note, billTotalSen, depositPct });
@@ -257,6 +266,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   };
 
   async function pick(list: FileList) {
+    clearMiss('papers');
     /* Receipts add up on one claim: a receipt for each of several POs (their amounts are the POs' own), or a photo picked
        after the first for one PO. The amount is read from the first receipt only; a photo added later is kept, not read. */
     if (kind === 'claim' && (several || files.length > 0)) {
@@ -301,22 +311,32 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
     if (read.vendorName) setVendorName(v => v || read.vendorName || '');
   }
 
+  // A field the person changes is no longer reported missing; the next press checks everything again.
+  useEffect(() => { setMisses(m => (m.lines ? { ...m, lines: undefined } : m)); }, [lines]);
+  useEffect(() => { setMisses(m => (m.payee ? { ...m, payee: undefined } : m)); }, [supplier, poId, payeeName]);
+  useEffect(() => { setMisses(m => (m.pos ? { ...m, pos: undefined } : m)); }, [claimPos.totalSen]);
+  useEffect(() => { if (!paidBack.wrong) setMisses(m => (m.paidTo ? { ...m, paidTo: undefined } : m)); }, [paidBack.wrong]);
+
   async function send() {
     setProblem(null);
+    const miss: Partial<Record<MissField, string>> = {};
     const onPos = several ? claimPos.lines() : null;
-    if (onPos && !onPos.ok) return setProblem(onPos.message);
+    if (onPos && !onPos.ok) miss.pos = onPos.message;
     const askedSen = several ? claimPos.totalSen : amountSen;
-    if (!askedSen || askedSen <= 0) return setProblem(kind === 'claim' ? 'Enter the amount on the receipt.' : 'Enter the bill or quotation total.');
-    if (kind === 'claim' && files.length === 0) return setProblem(several ? 'Add the receipts.' : 'Add a photo of the receipt.');
+    if (!askedSen || askedSen <= 0) miss.amount = kind === 'claim' ? 'Enter the amount on the receipt.' : 'Enter the bill or quotation total.';
+    if (kind === 'claim' && files.length === 0) miss.papers = several ? 'Add the receipts.' : 'Add a photo of the receipt.';
     if (kind === 'direct') {
-      if (type === 'DEPOSIT' && billTotalSen != null && depositAmtSen! >= billTotalSen) return setProblem('A deposit is less than the bill: clear the deposit to pay the whole bill.');
-      if (!supplier && !poId && (type === 'DEPOSIT' || !payeeName.trim())) return setProblem(type === 'DEPOSIT' ? 'A deposit is paid to a supplier on the list.' : 'Choose the supplier, a PO, or type who is paid.');
-      if (files.length + kept.length === 0) return setProblem('Add the invoice, receipt or quotation.');
+      if (type === 'DEPOSIT' && billTotalSen != null && depositAmtSen! >= billTotalSen) miss.amount ??= 'A deposit is less than the bill: clear the deposit to pay the whole bill.';
+      if (!supplier && !poId && (type === 'DEPOSIT' || !payeeName.trim())) miss.payee = type === 'DEPOSIT' ? 'A deposit is paid to a supplier on the list.' : 'Choose the supplier, a PO, or type who is paid.';
+      if (files.length + kept.length === 0) miss.papers = 'Add the invoice, receipt or quotation.';
     }
-    const built = onPos ?? toLines(lines, askedSen);
-    if (!built.ok) return setProblem(built.message);
+    const built = onPos ?? toLines(lines, askedSen ?? 0);
+    // The lines are checked against the amount, so they are judged only once there is one.
+    if (!built.ok && !miss.amount && !miss.pos) miss.lines = built.message;
     const paidTo = transfer ? paidBack.check() : null;
-    if (paidTo && !paidTo.ok) return setProblem(paidTo.wrong === 'payee' ? 'Choose who paid.' : 'Check the bank account the money goes to.');
+    if (paidTo && !paidTo.ok) miss.paidTo = paidTo.wrong === 'payee' ? 'Choose who paid.' : 'Check the bank account the money goes to.';
+    setMisses(miss);
+    if (!askedSen || !built.ok || (paidTo && !paidTo.ok) || Object.values(miss).some(Boolean)) { setAttempt(n => n + 1); return; }
     /* Booked before? (finance, 18 Dec 2026: an AutoCount bill was paid again in the ERP.) The person decides; a reviewer
        sending someone else's request on, and a claim for several POs (each PO is its own bill), are not asked. */
     if (!reviewing && !several) {
@@ -345,7 +365,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
           { spendDate, amountSen: askedSen, note: note.trim() || undefined, lines: built.lines, ...bill,
             ...(several ? {} : { vendorName: vendorName.trim() || undefined, supplierId: supplier?.id, purchaseOrderId: poId || undefined }),
             ...(paidTo ? { payBack: 'finance', ...paidTo.send } : {}) }, await smallerPhotos(files));
-        toast({ tone: 'success', title: `Receipt ${made.receiptNo} handed in`, body: made.route === 'float' ? 'Your department\'s petty cash pays you back.' : `Finance pays ${paidTo?.name ?? 'you'} back by transfer.` });
+        toast({ tone: 'success', title: `Claim ${made.receiptNo} handed in`, body: made.route === 'float' ? 'Your department\'s petty cash pays you back.' : `Finance pays ${paidTo?.name ?? 'you'} back by transfer.` });
       } else {
         const body = {
           type, supplierId: supplier?.id, purchaseOrderId: poId || undefined, payeeName: !poId && !supplier ? payeeName.trim() || undefined : undefined,
@@ -371,6 +391,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
 
   const claim = kind === 'claim';
   const shownSen = several ? claimPos.totalSen : amountSen;
+  const missSentence = fixSentence(MISS_ORDER.map(f => misses[f] && missName(f, claim, several)));
   const keptHref = (fileId: string) => (reviewing ? renoReviewFileHref(reviewing.request.id, fileId) : requestFileHref(editing?.id ?? '', fileId));
   const papersRow = (label: string, hint: string) => (
     <>
@@ -378,6 +399,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
         busy={reading} compact />
       <ClaimPapers saved={kept} hrefOf={keptHref} picked={files} onRemoveSaved={fileId => setKept(k => k.filter(x => x.id !== fileId))}
         onRemovePicked={index => setFiles(list => removeReceipt(list, index))} />
+      <MissLine text={misses.papers} />
     </>
   );
   const summary = (
@@ -398,7 +420,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
     </Card>
   );
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] gap-4 items-start">
+    <div ref={formRef} className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] gap-4 items-start">
       {bookedDialog}
       <Card className="claim-form-compact p-4 sm:p-5 flex flex-col gap-4">
         {reviewing ? (
@@ -426,7 +448,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
                 options={[{ value: 'float', label: 'Petty cash' }, { value: 'finance', label: 'Finance, by transfer' }]} />
             </ClaimSection>
           )}
-          {several ? <ClaimPos claim={claimPos} /> : (
+          {several ? <><ClaimPos claim={claimPos} /><MissLine text={misses.pos} /></> : (
             <ClaimSection title="Supplier and PO" hint="Optional: when you paid a supplier, or for a PO">
               <div className={TWO_COLUMN_GRID}>
                 <div className="min-w-0">
@@ -446,7 +468,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
               <DateField label={several ? 'Date paid' : 'Date on the receipt'} required value={spendDate} onChange={v => { setSpendDate(v); dateTyped.current = true; }} max={todayMyt()} />
               {several ? <p className="m-0 min-w-0 text-meta text-muted-ink sm:col-span-2 sm:self-end sm:min-h-[var(--control-height)] sm:flex sm:items-center">When the receipts have different dates, use the latest.</p> : (
                 <>
-                  <MoneyInput label="Amount" required valueSen={amountSen} onChangeSen={setAmountSen} />
+                  <MoneyInput label="Amount" required valueSen={amountSen} onChangeSen={v => { setAmountSen(v); clearMiss('amount'); }} error={misses.amount} />
                   <Field label="Shop (optional)" value={vendorName} onChange={e => setVendorName(e.target.value)} maxLength={200} />
                 </>
               )}
@@ -468,11 +490,12 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
                 {!supplier && type === 'PAYMENT' && <Field label="Pay to (not on the list)" value={payeeName} onChange={e => setPayeeName(e.target.value)} maxLength={200} />}
               </div>
               {!supplier && type === 'PAYMENT' && <RowHelp>Finance checks the payee before paying.</RowHelp>}
+              <MissLine text={misses.payee} />
             </ClaimSection>
             <ClaimSection title="Money and papers">
               {papersRow(files.length ? 'Add more papers' : 'Add the invoice, receipt or quotation', `Photos or PDFs, ${MAX_REQUEST_FILES} at most. Empty fields are filled from them; check before you send.`)}
               <GridRow>
-                <MoneyInput label="Bill or quotation total" required valueSen={billTotalSen} onChangeSen={v => { setBillTotalSen(v); shareOf(v, depositPct); }} />
+                <MoneyInput label="Bill or quotation total" required valueSen={billTotalSen} onChangeSen={v => { setBillTotalSen(v); shareOf(v, depositPct); clearMiss('amount'); }} error={misses.amount} />
                 <Field label="Deposit % (optional)" numeric inputMode="decimal" value={depositPct} trailing="%" placeholder="e.g. 50"
                   onChange={e => { setDepositPct(e.target.value); setDepositAmtSen(e.target.value.trim() ? depositSen(billTotalSen, e.target.value) : null); }} />
                 <MoneyInput label="Deposit amount (optional)" valueSen={depositAmtSen} onChangeSen={v => { setDepositAmtSen(v); setDepositPct(v == null ? '' : percentOf(v, billTotalSen) ?? depositPct); }} />
@@ -492,13 +515,14 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
           <ClaimSection title="What it was for" hint={lines.length > 1 ? 'The lines must add up to the amount' : 'Finance chooses the account while checking'}>
             {onePo && lines.some(l => l.where === 'none') && <RowHelp>{poGoesTo(onePo)}</RowHelp>}
             <LinesEditor lines={lines} setLines={setLines} totalSen={amountSen} department={me.lineDepartment} recoverOn={kind === 'direct' ? 'paid' : 'checked'} />
+            <MissLine text={misses.lines} />
           </ClaimSection>
         )}
         {transfer && <PaidBackTo to={paidBack} />}
         <ClaimSection title="Note">
           <Field label="Anything finance should know (optional)" value={note} onChange={e => setNote(e.target.value)} maxLength={500} />
         </ClaimSection>
-        {problem && <div role="alert" className={cx('px-3 py-2 rounded-control text-copy', TONE.critical.bg, TONE.critical.text)}>{problem}</div>}
+        {(missSentence ?? problem) && <div role="alert" className={cx('px-3 py-2 rounded-control text-copy', TONE.critical.bg, TONE.critical.text)}>{missSentence ?? problem}</div>}
         <div className={FORM_FOOTER}>
           {reviewing && <Button variant="secondary" disabled={busy} onClick={() => setIsSendingBack(true)}>Send back</Button>}
           <Button variant="primary" loading={busy} disabled={reading} disabledReason="Reading the papers first." onClick={() => void send()}>{claim ? 'Hand in' : editing ? (editing.status === 'SUBMITTED' || editing.status === 'RENO_REVIEW' ? 'Save changes' : 'Send to finance again') : 'Send to finance'}</Button>
@@ -520,6 +544,19 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
       <div className="max-lg:order-first max-lg:hidden">{summary}</div>
     </div>
   );
+}
+
+type MissField = 'pos' | 'amount' | 'papers' | 'payee' | 'lines' | 'paidTo';
+/* In the order the form shows them, so the sentence reads as the page does. */
+const MISS_ORDER: MissField[] = ['pos', 'payee', 'papers', 'amount', 'lines', 'paidTo'];
+const missName = (f: MissField, claim: boolean, several: boolean): string => ({
+  pos: 'the purchase orders', amount: claim ? 'the amount' : 'the bill total', papers: claim ? (several ? 'the receipts' : 'the receipt photo') : 'the papers',
+  payee: 'who is paid', lines: 'the lines', paidTo: 'the bank account',
+} satisfies Record<MissField, string>)[f];
+
+/** What a field still needs, under the field. */
+function MissLine({ text }: { text?: string }) {
+  return text ? <span data-missing="true" className="text-meta text-danger">{text}</span> : null;
 }
 
 function Files({ r, hrefOf = receiptFileHref }: { r: { id: string; files: ClaimFile[] }; hrefOf?: (receiptId: string, fileId: string) => string }) {
@@ -552,7 +589,7 @@ const isPaidBack = (receipt: Receipt) => !NOT_PAID_BACK.has(receipt.status);
 function receiptsTotalRow(receipts: Receipt[]): TotalRow {
   const counted = receipts.filter(isPaidBack);
   return {
-    label: <>Total <span className="font-normal text-muted-ink">· {plural(counted.length, 'receipt')}</span></>,
+    label: <>Total <span className="font-normal text-muted-ink">· {plural(counted.length, 'claim')}</span></>,
     cells: { amount: rm(counted.reduce((sumSen, receipt) => sumSen + receipt.amountSen, 0)) },
   };
 }
@@ -620,7 +657,7 @@ function Papers({ files, hrefOf, title = 'Papers' }: { files: ClaimFile[]; hrefO
 }
 
 /** What finance attached to the payment (the bank slip, the receipt), to open or download once it is paid (staff,
- *  24 Dec 2026). Nothing shows until finance has attached something. */
+ *  24 Dec 2026). Shown once a voucher is posted (hasPaymentProof); the line below until finance has attached something. */
 function PaidPapers({ requestId }: { requestId: string }) {
   const paid = useApi<{ files: Array<{ id: string; name: string; mime: string; pvNumber: string }> }>(`/claims/requests/${requestId}/paid-files`);
   const files = paid.data?.files ?? [];
@@ -645,7 +682,7 @@ function Problem({ text }: { text: string }) {
 /** One receipt in full, for looking back at it: what was paid, what for, how it is paid back, and the photos. */
 function ReceiptDetail({ receipt, onClose, onDelete }: { receipt: Receipt; onClose: () => void; onDelete: () => void }) {
   return (
-    <Modal title={`Receipt ${receipt.receiptNo}`} eyebrow="My claims" size="md" onClose={onClose}
+    <Modal title={`Claim ${receipt.receiptNo}`} eyebrow="My claims" size="md" onClose={onClose}
       footer={<>
         {canDeleteReceipt(receipt) && <Button variant="danger" className="mr-auto" icon={<Icon name="Trash2" size="sm" />} onClick={onDelete}>Delete</Button>}
         <Button variant="secondary" onClick={onClose}>Close</Button>
@@ -662,7 +699,7 @@ function ReceiptDetail({ receipt, onClose, onDelete }: { receipt: Receipt; onClo
       {receipt.rejectReason && <Problem text={receipt.rejectReason} />}
       <DetailLines lines={receipt.lines} totalSen={receipt.amountSen} />
       {receipt.note && <NoteBlock text={receipt.note} />}
-      <Papers files={receipt.files} hrefOf={fileId => receiptFileHref(receipt.id, fileId)} />
+      <Papers files={receipt.files} hrefOf={fileId => receiptFileHref(receipt.id, fileId)} title="Receipt" />
     </Modal>
   );
 }
@@ -691,10 +728,11 @@ function RequestDetail({ request, onClose, onWithdraw, onEdit, onBalance }: { re
         { label: 'Asked on', value: date(request.createdAt) },
         { label: 'Pay by', value: request.wantedOn ? date(request.wantedOn) : 'Not set' },
         ...(request.renoReviewedBy ? [{ label: 'Reviewed by', value: request.renoReviewedBy }] : []),
-        ...(vouchers ? [{ label: 'Payment voucher', value: vouchers }] : []),
-        ...(bill ? [{ label: 'AP invoice', value: bill }] : []),
+        // Document numbers wrap: the grid cell clips one line (walk W5-7: the voucher number could not be read).
+        ...(vouchers ? [{ label: 'Payment voucher', value: <WrappedFact text={vouchers} /> }] : []),
+        ...(bill ? [{ label: 'AP invoice', value: <WrappedFact text={bill} /> }] : []),
         ...(request.parentRequestNo ? [{ label: 'Balance of', value: request.parentRequestNo }] : []),
-        ...((request.balanceRequests ?? []).length ? [{ label: 'Balance asked on', value: (request.balanceRequests ?? []).map(b => b.requestNo).join(', ') }] : []),
+        ...((request.balanceRequests ?? []).length ? [{ label: 'Balance asked on', value: <WrappedFact text={(request.balanceRequests ?? []).map(b => b.requestNo).join(', ')} /> }] : []),
       ]} />
       {reasonNote(request) && (reasonNote(request)!.now ? <Problem text={reasonNote(request)!.text} /> : <p className="m-0 text-meta text-muted-ink">{reasonNote(request)!.text}</p>)}
       {updatedFromBill(request) && <p className="m-0 text-meta text-muted-ink">Updated from the invoice: finance changed it to match the supplier's invoice.</p>}
@@ -709,7 +747,7 @@ function RequestDetail({ request, onClose, onWithdraw, onEdit, onBalance }: { re
       )}
       {request.note && <NoteBlock text={request.note} />}
       <Papers files={request.files} hrefOf={fileId => requestFileHref(request.id, fileId)} />
-      {request.vouchers.some(v => v.status !== 'CANCELLED') && <PaidPapers requestId={request.id} />}
+      {hasPaymentProof(request) && <PaidPapers requestId={request.id} />}
       {request.status === 'RENO_REVIEW' && <p className="m-0 text-meta text-muted-ink">Waiting for the renovation reviewer before finance sees it.</p>}
       {canWithdraw(request) && <p className="m-0 text-meta text-muted-ink">Finance has not started paying it, so you can still change it (Edit) or withdraw it.</p>}
       {canResubmit(request) && <p className="m-0 text-meta text-muted-ink">Change what is wrong and send it again. It keeps its number.</p>}
@@ -776,7 +814,7 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
   const [openRequest, setOpenRequest] = useState<PaymentRequest | null>(null);
   const rCols: Column<Receipt>[] = [
     { key: 'date', label: 'Date', type: 'date', value: r => r.spendDate, phone: 'meta' },
-    { key: 'no', label: 'Receipt', value: r => r.receiptNo, sub: r => r.poNumber ?? null },
+    { key: 'no', label: 'Claim', value: r => r.receiptNo, sub: r => r.poNumber ?? null },
     { key: 'shop', label: 'Shop', value: r => r.vendorName ?? '', sub: r => r.lines.map(l => l.description).filter(Boolean).join('; '), phone: 'title' },
     { key: 'amount', label: 'Amount', type: 'money', value: r => r.amountSen, struck: r => !isPaidBack(r) },
     { key: 'status', label: 'Status', type: 'status', status: receiptStatus, width: REASON_COLUMN_WIDTH_PX, alert: receiptRejectionAlert, sub: r => (receiptRejectionAlert(r) ? null : r.rejectReason ?? paybackTo(r)) },
@@ -813,7 +851,7 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
   ];
   return (
     <div className="flex flex-col gap-4">
-      <DataTable id="my-claims-receipts" toolbar={<MonthToolbar title="My receipts" count={receipts.data?.receipts.length} month={month} onMonthChange={onMonthChange} />} columns={rCols} rows={receipts.data?.receipts ?? null} rowKey={r => r.id} totalRow={receipts.data ? receiptsTotalRow(receipts.data.receipts) : undefined} loading={receipts.loading} error={receipts.error} onRetry={receipts.reload}
+      <DataTable id="my-claims-receipts" toolbar={<MonthToolbar title="My claims" count={receipts.data?.receipts.length} month={month} onMonthChange={onMonthChange} />} columns={rCols} rows={receipts.data?.receipts ?? null} rowKey={r => r.id} totalRow={receipts.data ? receiptsTotalRow(receipts.data.receipts) : undefined} loading={receipts.loading} error={receipts.error} onRetry={receipts.reload}
         onRowClick={setOpenReceipt} empty={{ title: noReceiptsIn(month), body: 'Receipts are listed by the date on the receipt.', action: { label: 'Hand in a receipt', onClick: () => onHandIn('claim') } }} />
       <DataTable id="my-claims-requests" toolbar={<TableTitle title="Asked finance to pay" count={requests.data?.requests.length} note="all months" />} columns={qCols} rows={requests.data?.requests ?? null} rowKey={q => q.id} loading={requests.loading} error={requests.error} onRetry={requests.reload}
         onRowClick={setOpenRequest} empty={{ title: 'Nothing asked yet', action: { label: 'Ask finance to pay', onClick: () => onHandIn('direct') } }} />
@@ -962,7 +1000,7 @@ function KeptFloat() {
           </Card>
         </div>
       )}
-      <DataTable id="my-claims-float" toolbar={<MonthToolbar title="Receipts on the float" count={q.data?.receipts.length} month={month} onMonthChange={setMonth} />} columns={cols} rows={q.data?.receipts ?? null} rowKey={r => r.id} loading={q.loading} error={q.error} onRetry={q.reload}
+      <DataTable id="my-claims-float" toolbar={<MonthToolbar title="Claims on the float" count={q.data?.receipts.length} month={month} onMonthChange={setMonth} />} columns={cols} rows={q.data?.receipts ?? null} rowKey={r => r.id} loading={q.loading} error={q.error} onRetry={q.reload}
         empty={{ title: noReceiptsIn(month) }} />
     </div>
   );
@@ -979,6 +1017,6 @@ function RenoReview({ onOpen }: { onOpen: (request: PaymentRequest) => void }) {
   ];
   return (
       <DataTable id="my-claims-reno-review" toolbar={<TableTitle title="Waiting for your review" count={queue.data?.requests.length} />} columns={cols} rows={queue.data?.requests ?? null} rowKey={q => q.id}
-        loading={queue.loading} error={queue.error} onRetry={queue.reload} onRowClick={onOpen} empty={{ title: 'Nothing to review', body: 'Renovation Request payment requests show here before finance.' }} />
+        loading={queue.loading} error={queue.error} onRetry={queue.reload} onRowClick={onOpen} empty={{ title: 'Nothing to review', body: 'Payment requests from your team wait here for your OK before they go to finance.' }} />
   );
 }

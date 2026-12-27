@@ -520,11 +520,9 @@ export function status(m: BoardModel, p: DesignProject): readonly [Letter, strin
   return ["E", "Done all design"];
 }
 
-/** The condition pill's words, "B - 3D amendment". */
-export const conditionText = (m: BoardModel, p: DesignProject): string => {
-  const [letter, words] = status(m, p);
-  return `${letter} - ${words}`;
-};
+/** The condition pill's words, "3D amendment". The phase letter (A to E) orders the board; it is not shown: a
+ *  letter before the words read as a code (experience walk W2-12, W2-23). */
+export const conditionText = (m: BoardModel, p: DesignProject): string => status(m, p)[1];
 
 /* ---------- deadlines ---------- */
 
@@ -647,7 +645,7 @@ export function shortLeft(l: number): string {
 
 /** The wording of one to-do row ("To book / to do"). */
 export function todoText(m: BoardModel, x: TodoItem): string {
-  if (x.k === "po") return "Fill in PO · done by itself once sent to the client";
+  if (x.k === "po") return "Send the client's buying list · marked done when it is sent";
   if (x.k === "as") return "New project · choose who does 3D, 2D and site";
   const base = `Book ${APPT_LABEL[x.k].toLowerCase()} · with ${apptWithDefault(x.p, x.k)}`;
   const cm = x.p.appts.cm?.d;

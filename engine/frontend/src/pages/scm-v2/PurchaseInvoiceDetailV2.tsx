@@ -184,7 +184,7 @@ const EFFECTIVE_TONE: Record<
 > = {
   draft: { tone: "warning", label: "Draft", blurb: "Draft · not yet submitted" },
   posted: { tone: "warning", label: "Submitted", blurb: "Submitted · awaiting payment" },
-  on_hold: { tone: "warning", label: "On Hold", blurb: "On hold · payment blocked until released" },
+  on_hold: { tone: "warning", label: "On hold", blurb: "On hold · payment blocked until released" },
   partial: { tone: "warning", label: "Partially paid", blurb: "Partially paid · balance still due" },
   paid: { tone: "success", label: "Paid", blurb: "Paid · loop closed" },
   overdue: { tone: "error", label: "Overdue", blurb: "Overdue · past due date" },

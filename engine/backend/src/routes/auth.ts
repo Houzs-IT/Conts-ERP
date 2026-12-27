@@ -404,7 +404,7 @@ app.post("/forgot-password", async (c) => {
       .bind(
         email,
         user.role_id,
-        inviteToken,
+        await storedTokenKey(inviteToken),
         inviteExpires,
         user.department_id ?? null,
         user.position_id ?? null,
@@ -499,8 +499,8 @@ app.post("/forgot-password", async (c) => {
  * <role>" and pre-fill the email + any name preset at invite time.
  */
 app.get("/invite/:token", async (c) => {
-  const token = c.req.param("token");
-  if (!token) return c.json({ error: "Bad token" }, 400);
+  const keys = await lookupKeys(c.req.param("token"));
+  if (!keys) return c.json({ error: "Invalid or expired invitation" }, 404);
   const row = await c.env.DB.prepare(
     `SELECT i.email, i.expires_at, i.accepted_at,
             r.name AS role_name,
@@ -508,9 +508,9 @@ app.get("/invite/:token", async (c) => {
        FROM invitations i
        JOIN roles r ON r.id = i.role_id
        LEFT JOIN users u ON u.email = i.email
-      WHERE i.token = ?`
+      WHERE i.token IN (?, ?)`
   )
-    .bind(token)
+    .bind(...keys)
     .first<{
       email: string;
       expires_at: string;
@@ -543,11 +543,14 @@ app.post("/accept-invite", async (c) => {
     return c.json({ error: "token and password are required" }, 400);
   }
 
+  const keys = await lookupKeys(body.token);
+  if (!keys) return c.json({ error: "Invalid or expired invitation" }, 404);
+
   const inv = await c.env.DB.prepare(
     `SELECT id, email, role_id, expires_at, accepted_at
-     FROM invitations WHERE token = ?`
+     FROM invitations WHERE token IN (?, ?)`
   )
-    .bind(body.token)
+    .bind(...keys)
     .first<{
       id: number;
       email: string;

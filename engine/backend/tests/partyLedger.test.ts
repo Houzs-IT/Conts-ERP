@@ -2,7 +2,8 @@
      · a customer's ledger shows its lines on customer controls — the contract, the payments — with a running balance;
      · the balance brought forward is everything before the from date;
      · another customer's lines, and the customer's lines on other accounts, never show;
-     · a supplier's ledger runs the other way (what is owed to them is the credit). */
+     · a supplier's ledger runs the other way (what is owed to them is the credit);
+     · a customer payment's document is its receipt number, never the payment row's id (walk W5-38). */
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb, type Row } from '../src/scm/lib/fake-postgrest';
@@ -41,6 +42,11 @@ const world = () => fakeSb({
     gl('JE-9', '2026-11-17', 'SIPAY', '301-0000', '301-M001', 0, 77_000, { reversed: true }),
     gl('JE-10', '2026-11-18', 'SIPAY_REVERSAL', '301-0000', '301-M001', 77_000, 0, { reversed_by_je: 'JE-9' }),
   ],
+  /* JE-3's payment has its receipt; JE-7's has one only in another company, which is not this one's. */
+  acc_official_receipts: [
+    { id: 1, company_id: CO, payment_source: 'SIPAY', payment_id: 'SIPAY-JE-3', or_number: 'TC-LOR-2611-001', status: 'FORMAL', amount_sen: 900_000, paid_at: '2026-11-12', doc_no: 'TC-SI-2611-003' },
+    { id: 2, company_id: 2, payment_source: 'SOPAY', payment_id: 'SOPAY-JE-7', or_number: 'XX-COR-2611-009', status: 'FORMAL', amount_sen: 10_000, paid_at: '2026-11-15', doc_no: 'XX-SO-2611-001' },
+  ],
 });
 const ask = async (q: string) => {
   const app = new Hono();
@@ -53,7 +59,7 @@ const ask = async (q: string) => {
   app.get('/party-ledger', partyLedgerHandler as never);
   return app.request(`/party-ledger?${q}`);
 };
-type Body = { party: { code: string; name: string }; openingSen: number; closingSen: number; lines: Array<{ jeNo: string; debitSen: number; creditSen: number; balanceSen: number; account: string }> };
+type Body = { party: { code: string; name: string }; openingSen: number; closingSen: number; lines: Array<{ jeNo: string; doc: string | null; debitSen: number; creditSen: number; balanceSen: number; account: string }> };
 
 describe('a ledger for one party', () => {
   test("one customer's ledger: its contract and payments with a running balance; the earlier payment brought forward", async () => {
@@ -75,6 +81,16 @@ describe('a ledger for one party', () => {
     const b = await (await ask('kind=creditor&code=400-H010&from=2026-11-01&to=2026-11-30')).json() as Body;
     expect(b.lines.map((l) => l.balanceSen)).toEqual([120_000, 50_000]);
     expect(b.closingSen).toBe(50_000);
+  });
+
+  /* Walk W5-38 (owner, 26 Dec 2026): a payment's document read "7b00a08b-...", the id of the payment row. */
+  test("a payment's document is its receipt number; one with no receipt shows none, so the screen gives the journal's", async () => {
+    const b = await (await ask('kind=debtor&code=301-M001&from=2026-11-01&to=2026-11-30')).json() as Body;
+    expect(b.lines.map((l) => [l.jeNo, l.doc])).toEqual([
+      ['JE-2', 'CONTRACT-JE-2'],
+      ['JE-3', 'TC-LOR-2611-001'],
+      ['JE-7', null],
+    ]);
   });
 
   test('an unknown party is a 404; a bad range a 400', async () => {

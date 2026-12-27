@@ -147,7 +147,7 @@ test('the last allowed wrong try locks; a right one waiting for its code is give
   const env = lockEnv(row);
   const me = () => ({ id: 'ZZ1', role: 'operations_staff', ...row });
   let t = await S.takeTry(env, from('203.0.113.7'), RULES, me());
-  await S.tryReleased(env, 'ZZ1');
+  await S.tryReleased(env, 'ZZ1', t);
   assert.equal(row.failed_attempts, 3);
   t = await S.takeTry(env, from('203.0.113.7'), RULES, me());
   assert.equal(await S.tryFailed(env, RULES, 'ZZ1', t), false);
@@ -172,4 +172,55 @@ test('without "Keep me signed in" the cookie goes with the browser and ends afte
   assert.ok(JSON.parse(atob(slid.split('.')[0])).exp <= read.iat + 36e5);
   const kept = await A.signSession('zztest-secret', who, 7 * 24, 30);
   assert.match(A.cookie(request, kept, 3600), /Max-Age=3600/);
+});
+
+test('a right password at a sign-in is stored again in the stronger form; a current one is left alone', async () => {
+  const old = oldHash('ZZTEST-Old-1');
+  const { env, ran } = envWith();
+  await A.upgradeHash(env, 'ZZ1', 'ZZTEST-Old-1', old);
+  const [write] = ran.filter(r => /SET password_hash/.test(r.sql));
+  assert.match(write.params[0], /^pbkdf2\$6x100000\$/);
+  assert.equal(await A.verifyPassword('ZZTEST-Old-1', write.params[0]), true);
+  assert.deepEqual(write.params.slice(1), ['ZZ1', old], 'only over the value that was checked');
+  ran.length = 0;
+  await A.upgradeHash(env, 'ZZ1', 'ZZTEST-Old-1', write.params[0]);
+  assert.equal(ran.length, 0);
+});
+
+test('the password sign-in stores an old form again, and only when the password is right', async () => {
+  const stored = oldHash('ZZTEST-Old-1');
+  const user = { id: 'ZZ1', email: 'zztest@example.test', full_name: 'ZZTEST', password_hash: stored, role: 'operations_staff', must_change_password: 0, failed_attempts: 0, locked_until: null, is_active: 1, totp_enabled_at: '2026-01-01' };
+  const Login = await import('../../functions/api/auth/login.ts');
+  const writes = async password => {
+    const { env, ran } = envWith([[/FROM users WHERE email/, [user]], [/failed_attempts = CASE/, [{ failed_attempts: 1, locked_until: null }]]]);
+    await Login.onRequestPost({ request: new Request('https://erp.example/api/auth/login', { method: 'POST', body: JSON.stringify({ email: user.email, password }) }), env });
+    return ran.filter(r => /SET password_hash/.test(r.sql)).length;
+  };
+  assert.equal(await writes('ZZTEST-Old-1'), 1);
+  assert.equal(await writes('ZZTEST-wrong'), 0);
+});
+
+test('a temporary password stops after its days, one with no date starts counting, a chosen password is not touched', async () => {
+  const P = await import('../../functions/_lib/tempPassword.ts');
+  const Login = await import('../../functions/api/auth/login.ts');
+  const user = { id: 'ZZ1', email: 'zztest@example.test', full_name: 'ZZTEST', password_hash: oldHash('ZZTEST-Temp-1'), role: 'operations_staff', must_change_password: 1, failed_attempts: 0, locked_until: null, is_active: 1, totp_enabled_at: '2026-01-01' };
+  const run = async (until, extra = {}) => {
+    const { env, ran } = envWith([[/SELECT temp_password_expires_at/, [{ temp_password_expires_at: until }]], [/FROM users WHERE email/, [{ ...user, ...extra }]], [/failed_attempts = CASE/, [{ failed_attempts: 1, locked_until: null }]]]);
+    const res = await Login.onRequestPost({ request: new Request('https://erp.example/api/auth/login', { method: 'POST', body: JSON.stringify({ email: user.email, password: 'ZZTEST-Temp-1' }) }), env });
+    return { body: await res.json(), ran };
+  };
+  const past = new Date(Date.now() - 1000).toISOString(), soon = new Date(Date.now() + 86400_000).toISOString();
+  assert.equal((await run(past)).body.error.message, P.TEMP_PASSWORD_OVER);
+  assert.equal((await run(soon)).body.error, undefined);
+  assert.equal((await run(past, { must_change_password: 0 })).body.error, undefined);
+  const undated = await run(null);
+  assert.equal(undated.body.error, undefined);
+  const [write] = undated.ran.filter(r => /SET temp_password_expires_at/.test(r.sql));
+  assert.ok(Math.abs(new Date(write.params[0]) - Date.now() - P.TEMP_PASSWORD_DAYS * 86400_000) < 60_000);
+});
+
+test('a new field login starts its first PIN days when it is made, not at first sign-in', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const src = await readFile(new URL('../../functions/_lib/fieldAccess.ts', import.meta.url), 'utf8');
+  assert.match(src.slice(src.indexOf("INSERT INTO users"), src.indexOf("The login takes its roster")), /await startTempPassword\(env, userId\);/);
 });

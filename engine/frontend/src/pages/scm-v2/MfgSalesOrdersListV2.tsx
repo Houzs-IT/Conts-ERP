@@ -111,6 +111,7 @@ import { capability } from "../../auth/capabilities";
 import { buildVariantSummary, fmtSen, fmtDate, orderLineIdentity } from "@2990s/shared";
 import { formatPhone } from "@2990s/shared/phone";
 import { customerRefOf } from '../../lib/customer-ref';
+import { isBlankCell } from "../../lib/phoneCard";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 // Minimal row shape the listing needs. The full SoRow (in MfgSalesOrdersList
@@ -693,7 +694,7 @@ function DetailDrawer({
             </div>
 
             {/* footer actions */}
-            <div className="flex shrink-0 items-center gap-2 border-t border-border bg-surface px-5 py-3">
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-surface px-5 py-3">
               <Button variant="ghost" icon={<Edit3 size={14} />} onClick={onEdit}>
                 Edit
               </Button>
@@ -775,7 +776,7 @@ function LocationText({ row, className }: { row: SoRow; className?: string }) {
 
 function MetaItem({ k, v, mono }: { k: string; v: ReactNode; mono?: boolean }) {
   return (
-    <div>
+    <div className={isBlankCell(v) ? "max-sm:hidden" : undefined}>
       <dt className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
         {k}
       </dt>
@@ -801,7 +802,7 @@ function SectionHeading({ children }: { children: ReactNode }) {
 
 function RowKV({ k, v }: { k: string; v: ReactNode }) {
   return (
-    <div className="flex items-start gap-3 border-b border-border-subtle px-4 py-2.5 last:border-b-0">
+    <div className={cn("flex items-start gap-3 border-b border-border-subtle px-4 py-2.5 last:border-b-0", isBlankCell(v) && "max-sm:hidden")}>
       <span className="w-20 shrink-0 font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
         {k}
       </span>
@@ -1444,7 +1445,7 @@ export function MfgSalesOrdersListV2() {
       render: (r) => <span className="text-[12.5px] text-ink-secondary">{r.project_name || "—"}</span>,
     },
     {
-      key: "project_code", group: "Basic", label: "Project Code", width: "132px", defaultHidden: true, disableSort: true,
+      key: "project_code", group: "Basic", label: "Project ID", width: "132px", defaultHidden: true, disableSort: true,
       getValue: (r) => r.project_code ?? "",
       render: (r) => <span className="font-docno text-[12.5px] text-ink-secondary">{r.project_code || "—"}</span>,
     },
@@ -1483,7 +1484,8 @@ export function MfgSalesOrdersListV2() {
     {
       key: "salesperson",
       group: "Basic",
-      label: SO_LABELS.agent,
+      label: "Salesperson",
+      exportLabel: SO_LABELS.agent,
       width: "148px",
       // Not in the backend sort whitelist — keep getValue for CSV export but
       // disable the header sort so we never send an unsupported sort key.
@@ -1529,7 +1531,8 @@ export function MfgSalesOrdersListV2() {
     {
       key: "branding",
       group: "Basic",
-      label: SO_LABELS.branding,
+      label: "Brand",
+      exportLabel: SO_LABELS.branding,
       width: "112px",
       disableSort: true,
       getValue: (r) => r.ac_branding ?? brandOf(r),
@@ -1728,7 +1731,8 @@ export function MfgSalesOrdersListV2() {
     {
       key: "balance",
       group: "Amounts",
-      label: SO_LABELS.balance,
+      label: "Balance",
+      exportLabel: SO_LABELS.balance,
       width: "110px",
       align: "right",
       defaultHidden: true,
@@ -1769,7 +1773,8 @@ export function MfgSalesOrdersListV2() {
     {
       key: "venue",
       group: "Logistics",
-      label: SO_LABELS.venue,
+      label: "Venue",
+      exportLabel: SO_LABELS.venue,
       width: "150px",
       defaultHidden: true,
       disableSort: true,

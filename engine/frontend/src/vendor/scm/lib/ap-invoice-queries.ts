@@ -32,6 +32,10 @@ export type ApListRow = {
   paidSen: number;
   outstandingSen: number;
   status: string;
+  /** Conts: false when the bill is posted as a document but no journal carries it, so the Supplier ledger and the
+      Creditor ageing do not count it; null where the question does not apply (a draft, a cancelled bill). */
+  inLedger?: boolean | null;
+  notInLedgerReason?: 'no_journal' | 'migrated' | null;
   /** Conts (chew, 15 Nov 2026): a quotation booked before its formal invoice (SOP 3.8). */
   provisional?: boolean;
   /** Conts (finance, 10 Dec 2026): the projects and units its lines are on, by name (none on a purchase invoice). */

@@ -7,6 +7,7 @@
 import { tokenStore, passStore } from "../api/client";
 import "./embed.css";
 import { isFinanceScreen } from "./financeScreens";
+import { startPhoneFiles } from "./phoneFiles";
 
 /** Pages allowed to hold this app in a frame and steer it. */
 const PARENTS = [
@@ -75,6 +76,13 @@ const tellLocation = () => {
   if (!parentOrigin) return;
   try { window.parent.postMessage({ type: "conts:location", path: here() }, parentOrigin); } catch { /* no parent */ }
 };
+
+/** Tells Property OS the record on screen was not found ({ type: "conts:missing", path }), so it forgets it as the
+ *  place its menu was left (experience walk W8-42). */
+export function tellMissing(): void {
+  if (!parentOrigin) return;
+  try { window.parent.postMessage({ type: "conts:missing", path: here() }, parentOrigin); } catch { /* no parent */ }
+}
 
 export function tellSignedOut(): void {
   if (!CONTS_EMBEDDED) return;
@@ -155,10 +163,12 @@ export function listenForContsNavigation(): void {
   window.addEventListener("message", (e: MessageEvent) => {
     if (!trusted(e.origin)) return;
     parentOrigin = e.origin;
-    const parentMessage = e.data as { type?: string; path?: string; theme?: unknown; side?: unknown } | null;
+    const parentMessage = e.data as { type?: string; path?: string; theme?: unknown; side?: unknown; app?: unknown } | null;
     // Property OS's light or dark theme: the Beta screens read it as data-beta-skin on <html> (renovationBetaTheme.ts).
     // Opened on its own this app never hears it, so it stays light.
     if (parentMessage?.type === "conts:theme") {
+      // Property OS is the phone app: files and printing go through it (phoneFiles.ts).
+      if (parentMessage.app === true) startPhoneFiles((m) => window.parent.postMessage(m, parentOrigin));
       const skin = betaSkinFor(parentMessage.theme);
       if (skin) document.documentElement.dataset.betaSkin = skin;
       const side = contsSideFor(parentMessage.side);

@@ -101,13 +101,13 @@ describe("dates", () => {
 
 describe("status words", () => {
   it("follows the mockup for each condition", () => {
-    expect(conditionText(m, get(4))).toBe("B - 3D amendment");
+    expect(conditionText(m, get(4))).toBe("3D amendment");
     // After 2D the first open work of Design work comes next (owner, 19 Nov 2026; Second payment is no longer a work).
-    expect(conditionText(m, get(5))).toBe("D - Carpentry measure booked");
-    expect(conditionText(m, get(11))).toBe("D - Site briefing booked");
-    expect(conditionText(m, get(13))).toBe("A - New · team not assigned");
-    expect(conditionText(m, get(6))).toBe("B - 3D sent · waiting client");
-    expect(conditionText(m, get(1))).toBe("C - 2D in progress");
+    expect(conditionText(m, get(5))).toBe("Carpentry measure booked");
+    expect(conditionText(m, get(11))).toBe("Site briefing booked");
+    expect(conditionText(m, get(13))).toBe("New · team not assigned");
+    expect(conditionText(m, get(6))).toBe("3D sent · waiting client");
+    expect(conditionText(m, get(1))).toBe("2D in progress");
   });
   it("says Done all design when every step is done", () => {
     const done = buildModel(board([{
@@ -186,7 +186,7 @@ describe("next step and Home", () => {
     expect(homeRow(m, get(6)).word).toBe("Waiting");
     expect(homeRow(m, get(13)).word).toBe("Pending");
     expect(homeRow(m, get(5)).word).toBe("Pending");
-    expect(homeRow(m, get(1)).cond).toBe("C - 2D in progress");
+    expect(homeRow(m, get(1)).cond).toBe("2D in progress");
   });
   it("uses the building as the tag", () => {
     expect(get(13).tag).toBe("Bukit Jalil The Park 2");

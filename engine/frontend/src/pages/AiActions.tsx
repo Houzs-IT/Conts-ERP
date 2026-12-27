@@ -11,16 +11,15 @@ import { api } from "../api/client";
 
 interface FieldChange {
   field: string;
-  before: unknown;
-  after: unknown;
+  label: string;
+  beforeText: string;
+  afterText: string;
 }
 interface Waiting {
   id: string;
   action: string;
-  actionId: string;
-  route: string;
-  target: string[];
   changes: FieldChange[];
+  also?: string[];
   proposedVia: string;
   proposedAt: string;
   expiresAt: string;
@@ -29,7 +28,6 @@ interface Waiting {
 
 const PATH = "/api/ai-actions";
 const when = (iso: string) => new Date(iso).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur", dateStyle: "medium", timeStyle: "short" });
-const show = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
 
 /** The person's waiting changes and the Approve / Reject click (one at a time; the server claims each once too). */
 function useApprovals() {
@@ -43,7 +41,7 @@ function useApprovals() {
     setBusy(id);
     try {
       await api.post(`${PATH}/${encodeURIComponent(id)}/${decision}`);
-      toast.success(decision === "approve" ? "Approved: the change was made." : "Rejected: nothing was changed.");
+      toast.success(decision === "approve" ? "Approved: the change was made." : "Rejected, nothing was changed.");
     } catch (e: unknown) {
       toast.error(e instanceof Error && e.message ? e.message : "Something went wrong. Please try again.");
     } finally {
@@ -60,11 +58,11 @@ function ApprovalCard({ w, busy, decide }: { w: Waiting; busy: string | null; de
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="text-[13px] font-semibold text-ink">{w.action}</div>
         <div className="text-[11px] text-ink-muted">
-          {w.expired ? "Expired" : `Expires ${when(w.expiresAt)}`}
+          {w.expired ? "Expired, nothing was changed" : `Expires ${when(w.expiresAt)}`}
         </div>
       </div>
       <div className="text-[11px] text-ink-muted">
-        {w.target.length ? `On ${w.target.join(", ")}. ` : ""}Proposed via {w.proposedVia} on {when(w.proposedAt)}. ({w.route})
+        Proposed via {w.proposedVia} on {when(w.proposedAt)}.
       </div>
       <table className="w-full table-fixed border-collapse text-[11px]">
         <thead>
@@ -77,13 +75,18 @@ function ApprovalCard({ w, busy, decide }: { w: Waiting; busy: string | null; de
         <tbody>
           {w.changes.map((c) => (
             <tr key={c.field} className="align-top border-t border-border">
-              <td className="py-1 pr-2 font-medium text-ink">{c.field}</td>
-              <td className="whitespace-pre-wrap break-words py-1 pr-2">{show(c.before)}</td>
-              <td className="whitespace-pre-wrap break-words py-1">{show(c.after)}</td>
+              <td className="py-1 pr-2 font-medium text-ink">{c.label}</td>
+              <td className="whitespace-pre-wrap break-words py-1 pr-2">{c.beforeText}</td>
+              <td className="whitespace-pre-wrap break-words py-1">{c.afterText}</td>
             </tr>
           ))}
         </tbody>
       </table>
+      {!w.expired && !!w.also?.length && (
+        <ul className="list-disc pl-4 text-[11px] text-ink">
+          {w.also.map((l) => <li key={l}>{l}</li>)}
+        </ul>
+      )}
       {!w.expired && (
         <div className="flex gap-2">
           <button type="button" disabled={busy !== null} onClick={() => void decide(w.id, "approve")} className="rounded-md bg-accent px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50">

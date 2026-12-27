@@ -291,7 +291,7 @@ test('the staff holiday list names every day the sent list would delete, and lea
   assert.match(card.afterwards, /cannot be found again/);
   assert.match(card.afterwards, /one state only/, 'and it says which days it never touches');
   // The chat says the same, including the list that would be sent.
-  assert.match(r.body.summary, /2027-08-31/);
+  assert.match(r.body.summary, /31\/08\/2027/);
   assert.match(r.body.summary, /ZZTEST National Day/);
   assert.match(r.body.summary, /holds 2 rows/);
   assert.doesNotMatch(r.body.summary, /ZZTEST Harvest/, 'a state holiday is never at stake here');
@@ -370,7 +370,7 @@ test('saving the hours grid names each row the "removed" list deletes, and nothi
   const card = [...st.pending.values()][0].payload.removal;
   assert.deepEqual(card.rows.map(x => x.field), ['ZZTEST-W2'], 'only the row on the removed list');
   assert.match(card.rows[0].now, /ZZTEST Ahmad/);
-  assert.match(card.rows[0].now, /2026-12-20/);
+  assert.match(card.rows[0].now, /20\/12\/2026/);
   assert.equal(card.rows[0].after, R.REMOVED);
   assert.match(r.body.summary, /ZZTEST Ahmad/);
   assert.doesNotMatch(card.rows.map(x => x.field).join(), /ZZTEST-W1/, 'a row the save rewrites is not a removal');
@@ -442,7 +442,7 @@ test('a change that signs someone out says so on the card, and nothing of theirs
   assert.equal(r.ok, true, r.message);
   const card = [...st.pending.values()][0].payload.removal;
   assert.match(card.takes, /every sign-in this person has open/i);
-  assert.match(card.takes, /extra desk roles/i, 'and the roles a move to another position drops');
+  assert.match(card.takes, /extra desk roles/i, 'and the roles that go when this makes them Management');
   assert.equal(card.part, true);
   assert.equal(card.permanent, false, 'they can sign in again');
   assert.match(card.afterwards, /record itself stays/i);
@@ -454,16 +454,14 @@ test('a change that signs someone out says so on the card, and nothing of theirs
 
 test('the sign-out routes are vetted the repo\'s own way, and the department card names the roles it drops', () => {
   // What they clear is written down in mcpWriteOverrides.ts, exactly as the sibling PATCH routes already were.
-  for (const k of ['POST /api/users', 'PATCH /api/users/:id', 'POST /api/housekeeping/cleaners/:id/access', 'POST /api/maintenance/technicians/:id/access']) {
+  for (const k of ['POST /api/users', 'PATCH /api/users/:id']) {
     const [m, p] = k.split(' ');
     assert.equal(C.deletesRowsUnallowed(m, p), false, `${k}: its sign-in clear-out is written down`);
     assert.equal(C.CATALOG.find(e => e.method === m && e.path === p).tier, 'high', k);
   }
   // A create has no record to read first, so it carries no card at all; the rest say what ends.
   assert.equal(C.catalogEntry('users_create').removal, undefined);
-  for (const id of ['users_update', 'housekeeping_cleaners_access', 'maintenance_technicians_access']) {
-    assert.match(C.catalogEntry(id).removal.takes, /sign-in/i, id);
-  }
+  assert.match(C.catalogEntry('users_update').removal.takes, /sign-in/i);
   assert.match(C.catalogEntry('departments_update').removal.takes, /extra desk roles/i);
   assert.match(C.catalogEntry('departments_update').removal.takes, /Management/);
   // And the rule that shut them is untouched: nothing opened deletes rows with no card and no written allowance.

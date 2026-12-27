@@ -43,12 +43,30 @@ export type MobileRoute =
   | { t: "production-detail"; id: string }
   /** A real destination that this user's position may not open. */
   | { t: "locked"; label: string }
-  /** No mobile screen exists for this path. The honest dead end. */
-  | { t: "desktop-only"; path: string }
+  /** No phone screen of its own: the computer page, behind its own guard, inside the phone's frame. */
+  | { t: "staff-page"; to: string }
   /** The URL exists on neither mobile nor desktop. */
   | { t: "not-found"; path: string };
 
 export type MobileDestination = { to: string; label: string };
+
+/** Views of a page that only the computer page draws, at an address the phone otherwise has a screen for. */
+const COMPUTER_VIEWS: Partial<Record<string, readonly string[]>> = {
+  "/assr": ["metrics", "settings"],
+  "/projects": ["finances", "maintenance"],
+};
+
+export function phoneScreenShows(location: string): boolean {
+  const { path, query } = splitLocation(location);
+  const asked = new URLSearchParams(query).get("view");
+  return !asked || !COMPUTER_VIEWS[path]?.includes(asked);
+}
+
+/** Two addresses of the same kind of page: the same path but for the record it names. */
+export function samePageOfAnother(a: string, b: string): boolean {
+  const kind = (path: string) => normalisePath(path).replace(/\/(\d+|[0-9a-f-]{36})$/i, "/*");
+  return kind(a) === kind(b);
+}
 
 /** Segments after /scm/sales-orders/ that are NOT a document number. Each is a
  *  desktop-only creation flow or a destination of its own, so treating one as a
@@ -113,7 +131,7 @@ function canonicalLocation(location: string): string {
  *                    permission-filtered menu + profile rows.
  * @param allKnown    Every destination the mobile app implements, gate ignored.
  *                    A path in here but not in `visible` is `locked`; a path in
- *                    neither is `desktop-only`.
+ *                    neither is a `staff-page`.
  */
 export function resolveMobileRoute(
   location: string,
@@ -130,6 +148,8 @@ export function resolveMobileRoute(
   // Ungated on purpose: the Profile tab has no permission gate in the shell
   // either (every signed-in user gets it).
   if (path === "/profile") return { t: "tab", tab: "profile" };
+
+  if (!phoneScreenShows(canonical)) return { t: "staff-page", to: canonical };
 
   const match = (list: readonly MobileDestination[]) =>
     list.find((d) => mobileDestinationMatches(canonical, d.to));
@@ -161,6 +181,6 @@ export function resolveMobileRoute(
   }
 
   return isKnownStaffLocation(path)
-    ? { t: "desktop-only", path }
+    ? { t: "staff-page", to: canonical }
     : { t: "not-found", path };
 }

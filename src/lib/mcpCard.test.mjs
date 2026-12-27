@@ -39,7 +39,7 @@ function erp(edit = () => {}) {
 test('an owner is named, with the current value, and no bank or IC detail', async () => {
   const t = erp();
   assert.equal((await t.propose('owners_update', { id: 'ZZTEST-O1' }, { displayName: 'ZZTEST New' })).ok, true);
-  assert.match(t.card().summary, /: ZZTEST Tan\n[\s\S]*displayName: ZZTEST Tan -> ZZTEST New/);
+  assert.match(t.card().summary, /owner ZZTEST Tan\n[\s\S]*Name: ZZTEST Tan -> ZZTEST New/);
   assert.equal((await t.propose('owners_delete', { id: 'ZZTEST-O1' }, {})).ok, true);
   assert.equal(t.card().payload.label, 'ZZTEST Tan');
   assert.equal(t.card().payload.before.email, 'zztest@example.invalid');
@@ -47,7 +47,7 @@ test('an owner is named, with the current value, and no bank or IC detail', asyn
 });
 
 test('a unit is named with its building, on a change, a contract and a delete', async () => {
-  for (const [action, changes] of [['units_update', { bedrooms: 2 }], ['units_delete', {}], ['units_contract_set', { contractCode: 'MANAGE' }]]) {
+  for (const [action, changes] of [['units_update', { bedrooms: 2 }], ['units_delete', {}], ['units_contract_extend', { startsOn: '2027-01-01', endsOn: '2027-12-31' }]]) {
     const t = erp(), p = await t.propose(action, { id: 'ZZTEST-U1' }, changes);
     assert.equal(p.ok, true, p.message);
     assert.equal(t.card().payload.label, 'ZZTEST Tower A-1', action);
@@ -63,7 +63,7 @@ test('assigning a clean names who has it and who gets it, and still sends the id
   const t = erp(), p = await t.propose('housekeeping_tasks_assign', { id: 'ZZTEST-T1' }, { cleanerIds: ['zz-c3'], mode: 'replace' });
   assert.equal(p.ok, true, p.message);
   assert.match(t.card().summary, /ZZTEST Tower A-1, ZZTEST clean, 2026-12-26/);
-  assert.match(t.card().summary, /cleanerIds: ZZTEST Ali -> ZZTEST Siti \(ZZTEST Clean Co, zz-c3\)/);
+  assert.match(t.card().summary, /Cleaners: ZZTEST Ali -> ZZTEST Siti \(ZZTEST Clean Co, zz-c3\)/);
   assert.equal((await X.approveChange(t.deps, 'mcpx_zztest1')).ok, true);
   assert.deepEqual(t.sent, [{ cleanerIds: ['zz-c3'], mode: 'replace' }]);
 });
@@ -71,7 +71,7 @@ test('assigning a clean names who has it and who gets it, and still sends the id
 test('taking everyone off says so; an unknown or inactive cleaner is refused', async () => {
   const t = erp();
   assert.equal((await t.propose('housekeeping_tasks_assign', { id: 'ZZTEST-T1' }, { cleanerIds: [] })).ok, true);
-  assert.match(t.card().summary, /cleanerIds: ZZTEST Ali -> nobody/);
+  assert.match(t.card().summary, /Cleaners: ZZTEST Ali -> nobody/);
   for (const changes of [{ cleanerIds: ['zz-c1', 'zz-none'] }, { cleanerId: 'zz-c4' }, { assigneeId: 'zz-c2' }, { cleanerIds: [null] }]) {
     assert.equal((await t.propose('housekeeping_tasks_assign', { id: 'ZZTEST-T1' }, changes)).status, 400, JSON.stringify(changes));
   }
@@ -81,7 +81,7 @@ test('taking everyone off says so; an unknown or inactive cleaner is refused', a
 test('moving a clean shows the time it has now, and a time changed meanwhile is refused', async () => {
   const t = erp();
   assert.equal((await t.propose('cleaning_job_update', { id: 'ZZTEST-T1' }, { scheduledFor: '14:00', dueAt: '16:00' })).ok, true);
-  assert.match(t.card().summary, /scheduledFor: 2026-12-26 11:00 -> 14:00/);
+  assert.match(t.card().summary, /Start time: 26\/12\/2026 11:00 -> 14:00/);
   t.data['/api/housekeeping/tasks/ZZTEST-T1'].scheduledFor = '2026-12-26T04:00:00.000Z';
   assert.equal((await X.approveChange(t.deps, 'mcpx_zztest1')).ok, false);
   assert.equal(t.sent.length, 0);
@@ -92,14 +92,14 @@ test('moving a clean shows the time it has now, and a time changed meanwhile is 
 test('an inventory change names the item and its unit, and shows what it is now', async () => {
   const t = erp();
   assert.equal((await t.propose('inventory_update', {}, { id: 'ZZTEST-I1', condition: 'damaged' })).ok, true);
-  assert.match(t.card().summary, /: ZZTEST TV, ZZTEST Tower A-2\n[\s\S]*condition: fair -> damaged/);
+  assert.match(t.card().summary, /: ZZTEST TV, ZZTEST Tower A-2\n[\s\S]*Condition: Fair -> Damaged/);
   assert.equal(t.card().payload.entityId, 'ZZTEST-I1');
   assert.equal(t.card().payload.watch.condition, 'fair');
   assert.equal((await t.propose('inventory_update', {}, { condition: 'damaged' })).status, 400);
   assert.equal((await t.propose('inventory_update', {}, { id: 'ZZTEST-NONE', condition: 'damaged' })).status, 404);
   const bad = await t.propose('inventory_update', {}, { id: 'ZZTEST-I1', condition: 'replaced' });
   assert.equal(bad.status, 400);
-  assert.match(bad.message, /good, fair, replace_soon, damaged/);
+  assert.match(bad.message, /Good, Fair, Replace soon or Damaged/);
 });
 
 test('the AI is told the values a field takes, and they are the ones the route takes', async () => {
@@ -109,4 +109,14 @@ test('the AI is told the values a field takes, and they are the ones the route t
   const taken = name => [...src.match(new RegExp(`const ${name} = \\[([^\\]]+)`))[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
   assert.deepEqual(values.condition, taken('CONDITIONS'));
   assert.deepEqual(list.body.actions.find(a => a.id === 'inventory_create').allowedValues.category, taken('CATEGORIES'));
+});
+
+test('switching a guest message rule names the rule and shows it going from on to off', async () => {
+  const t = erp(d => { d['/api/automations'] = { data: [{ id: 'zz-rule', name: 'ZZTEST welcome message', isActive: true }, { id: 'zz-other', name: 'ZZTEST other', isActive: false }] }; });
+  const p = await t.propose('automations_update', {}, { id: 'zz-rule', isActive: false });
+  assert.equal(p.ok, true, p.message);
+  assert.match(t.card().summary, /ZZTEST welcome message/);
+  assert.match(t.card().summary, /Yes -> No|On -> Off/i);
+  assert.equal((await t.propose('automations_update', {}, { isActive: false })).ok, false);
+  assert.equal((await t.propose('automations_update', {}, { id: 'zz-gone', isActive: false })).ok, false);
 });

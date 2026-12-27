@@ -31,7 +31,7 @@ import {
   Receipt,
 } from "lucide-react";
 import { CONTS_EMBEDDED, openInPropertyOs } from "../../conts/embed";
-import { fetchPoExportRows } from "../../vendor/scm/lib/po-list-export";
+import { fetchAllListIds, fetchPoExportRows } from "../../vendor/scm/lib/po-list-export";
 import { PO_LINE_LABELS, poStatusWord, senToRinggit, type PoListLine } from "../../vendor/scm/lib/po-line-export-columns";
 import { poLineColumns, type PoColumn, type PoGridRow } from "./po-list-line-columns";
 import {
@@ -92,6 +92,7 @@ import type { PdfAction } from "../../vendor/scm/lib/pdf-common";
 import { useStaffLookup } from "../../hooks/useStaffLookup";
 import { purchaseOrderPrintChain } from "../../lib/printChain";
 import { renoInfoFor } from "../../lib/printDocumentPdf";
+import { isBlankCell } from "../../lib/phoneCard";
 
 /** As many POs as one claim takes (backend conts/po-claims.ts). */
 const MAX_CLAIM_POS = 50;
@@ -161,7 +162,7 @@ const STATUS_TONE: Record<
   /* ON_HOLD (mig 0318, owner 2026-08-21) — the REVERSIBLE stop the purchase
      side never had. A held PO is not receivable: grns.ts filters receivable
      POs through an allow-list, so the block needs no code here. */
-  ON_HOLD:            { tone: "warning", label: "On Hold",            bucket: "on_hold" },
+  ON_HOLD:            { tone: "warning", label: "On hold",            bucket: "on_hold" },
 };
 
 const statusFor = (
@@ -647,7 +648,7 @@ function DetailDrawer({
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-2 border-t border-border bg-surface px-5 py-3">
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-surface px-5 py-3">
               <Button variant="ghost" icon={<Edit3 size={14} />} onClick={onEdit}>
                 Edit
               </Button>
@@ -693,7 +694,7 @@ function DetailDrawer({
 
 function MetaItem({ k, v, mono }: { k: string; v: ReactNode; mono?: boolean }) {
   return (
-    <div>
+    <div className={isBlankCell(v) ? "max-sm:hidden" : undefined}>
       <dt className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
         {k}
       </dt>
@@ -714,7 +715,7 @@ function SectionHeading({ children }: { children: ReactNode }) {
 
 function RowKV({ k, v }: { k: string; v: ReactNode }) {
   return (
-    <div className="flex items-start gap-3 border-b border-border-subtle px-4 py-2.5 last:border-b-0">
+    <div className={cn("flex items-start gap-3 border-b border-border-subtle px-4 py-2.5 last:border-b-0", isBlankCell(v) && "max-sm:hidden")}>
       <span className="w-20 shrink-0 font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
         {k}
       </span>
@@ -1071,6 +1072,25 @@ export function PurchaseOrdersListV2() {
       return next;
     });
   const clearSelection = () => setSelectedIds(new Set());
+  /* Ticking every row of a page stops at the page (owner, 26 Dec 2026: "can't go past 50"). Once a whole page is
+     ticked and the list holds more, "Tick all N" ticks every order the list's filters match, read page by page. */
+  const [tickingAll, setTickingAll] = useState(false);
+  const offerTickAll = rows.length > 0 && rows.every((r) => selectedIds.has(r.id)) && total > selectedIds.size;
+  const tickAll = async () => {
+    if (tickingAll) return;
+    setTickingAll(true);
+    try {
+      const all = await fetchAllListIds("/mfg-purchase-orders", { status: apiStatus, q: debouncedSearch, sort, ...serverFunnels });
+      setSelectedIds(new Set(all.ids));
+      if (all.ids.length < all.total) {
+        void notify({ title: `Ticked the first ${all.ids.length} of ${all.total}`, body: "Narrow the list (a tab, a search or a filter) to tick the rest.", tone: "info" });
+      }
+    } catch (e) {
+      void notify({ title: "Could not tick the whole list", body: e instanceof Error ? e.message : String(e), tone: "error" });
+    } finally {
+      setTickingAll(false);
+    }
+  };
   // Batch convert → the From-PO picker accepts a comma-separated poId list and
   // pre-ticks each PO's outstanding lines (honouring its one-warehouse lock).
   const convertSelectedToGrn = () => {
@@ -1509,7 +1529,7 @@ export function PurchaseOrdersListV2() {
     { value: "partial", label: `Partial · ${counts.partial}`, moneySen: tabMoney.partial },
     { value: "received", label: `Received · ${counts.received}`, moneySen: tabMoney.received },
     { value: "cancelled", label: `Cancelled · ${counts.cancelled}` },
-    { value: "on_hold", label: `On Hold · ${counts.on_hold ?? 0}` },
+    { value: "on_hold", label: `On hold · ${counts.on_hold ?? 0}` },
   ];
 
   return (
@@ -1537,7 +1557,6 @@ export function PurchaseOrdersListV2() {
           <PageHeader
             eyebrow="Procurement"
             title="Purchase orders"
-            description="Every PO raised to a supplier — Draft to Received. Click any row for the quick view; double-click to open the full page and edit or receive."
             primaryAction={
               <div className="flex items-stretch gap-2">
                 <div className="flex items-stretch">
@@ -1650,6 +1669,11 @@ export function PurchaseOrdersListV2() {
                 <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-primary/40 bg-primary/10 px-4 py-2.5">
                   <span className="text-[13px] font-semibold text-primary">
                     {selectedIds.size} selected
+                    {offerTickAll && (
+                      <button type="button" className="ml-3 font-semibold underline disabled:opacity-60" disabled={tickingAll} onClick={() => void tickAll()}>
+                        {tickingAll ? "Ticking…" : `Tick all ${total}`}
+                      </button>
+                    )}
                   </span>
                   <div className="flex items-center gap-2">
                     <Button variant="ghost" onClick={clearSelection}>

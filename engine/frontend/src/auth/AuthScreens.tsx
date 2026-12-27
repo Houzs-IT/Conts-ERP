@@ -642,7 +642,7 @@ export function AcceptInviteScreen() {
       subtitle={
         meta
           ? `You've been invited to join as ${meta.role_name}. Set your name and password to continue.`
-          : "Paste the invitation token you were given and set your password."
+          : "Paste the invitation code you were given and set your password."
       }
     >
       <form onSubmit={submit} className="space-y-4">
@@ -664,7 +664,7 @@ export function AcceptInviteScreen() {
             <TextInput
               value={token}
               onChange={(e) => setToken(e.target.value)}
-              placeholder="paste your token"
+              placeholder="paste your code"
               className="font-mono text-[11px]"
               required
               autoFocus

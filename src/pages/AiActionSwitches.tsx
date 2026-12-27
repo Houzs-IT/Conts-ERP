@@ -48,14 +48,14 @@ export function AiActionSwitches({ a, reload }: { a: ActionsState; reload: () =>
   if (!a.ready) {
     return (
       <Section title="Allow AI actions">
-        <Empty>Not available yet: its database update (migration 0380) has not been applied.</Empty>
+        <Empty>Not available yet: IT still has a system update to do.</Empty>
       </Section>
     );
   }
   return (
     <>
       <Section title="Allow AI actions"
-        sub={`The main switch. While it is off, the AI can only look things up. Off by default. Each change is shown to the person first (before and after) and needs their yes; one confirmation does one change, valid ${a.confirmMinutes} minutes. There is no limit on how many actions a person may confirm in a day. Every action is in the lookups list and in the Audit trail as AI Connector.`}
+        sub={`The main switch. While it is off, the AI can only look things up. Off by default. Each change is shown to the person first (before and after) and needs their yes; one confirmation does one change, valid ${a.confirmMinutes} minutes. There is no limit on how many actions a person may confirm in a day. Every action is listed under Recent lookups and in the Audit trail as AI Connector.`}
         right={
           <div className="flex flex-wrap items-start justify-end gap-3">
             <Switch label="Allow AI actions" checked={a.enabled} disabled={busy} onChange={enabled => void setSwitch(MAIN_SWITCH, enabled)} />
@@ -63,7 +63,7 @@ export function AiActionSwitches({ a, reload }: { a: ActionsState; reload: () =>
           </div>
         } />
       <Section title="AI write actions" sub="One switch per module. Each action still needs the person's own permission, like the same button in the ERP.">
-        {a.list.length === 0 ? <Empty>Not available yet: their database update (migration 0475) has not been applied.</Empty> : (
+        {a.list.length === 0 ? <Empty>Not available yet: IT still has a system update to do.</Empty> : (
           <ul className="m-0 p-0 list-none">
             {a.list.map(row => <ModuleRow key={row.key} row={row} isMainOn={a.enabled} disabled={busy} onSet={(key, enabled) => void setSwitch(key, enabled)} />)}
           </ul>

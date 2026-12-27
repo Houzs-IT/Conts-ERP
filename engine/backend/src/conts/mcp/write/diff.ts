@@ -1,19 +1,12 @@
 // Before -> after, per field, for the person to read before they say yes; and the fingerprint confirm_action compares
 // to refuse a change made in between ("stale"). Pure.
 import { sha256Hex } from "./permit";
+import { fieldLabel, fieldOf, shortId } from "./words";
+export { fieldOf };
 import type { CatalogEntry, IdField, ReadResult } from "./types";
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
-
-/** A field of the record "before": on the record itself, or one level down when the route wraps it
- *  ({ salesOrder: {...} }, { data: {...} }, { project: {...} }). */
-export function fieldOf(record: unknown, key: string): { found: boolean; value: unknown } {
-  if (!isObj(record)) return { found: false, value: undefined };
-  if (key in record) return { found: true, value: record[key] };
-  for (const v of Object.values(record)) if (isObj(v) && key in v) return { found: true, value: v[key] };
-  return { found: false, value: undefined };
-}
 
 /** One field, before and after, in full (security review round 2, item B: never cut; the flow refuses a value too
  *  large to show). */
@@ -59,9 +52,9 @@ export async function namedChanges(
     if (!id) { out.push({ field: c.field, before: was, after: "(none)" }); continue; }
     const one = f.from.includes("{id}");
     const r = await get(f.from.replace("{id}", encodeURIComponent(id)));
-    if (!r.ok && !(one && r.status === 404)) { out.push({ field: c.field, before: was, after: `${id} (its name could not be read)` }); continue; }
+    if (!r.ok && !(one && r.status === 404)) { out.push({ field: c.field, before: was, after: `ID ${shortId(id)} (its name could not be read)` }); continue; }
     const row = r.ok ? rowWithId(r.value, id) : null;
-    if (!row) return { ok: false, error: `No ${f.what} in use has the id ${id} (${c.field}), so nothing was proposed. Look it up first: ${one ? f.from.replace("/{id}", "") : f.from}.` };
+    if (!row) return { ok: false, error: `${fieldLabel(c.field)}: there is no such ${f.what} in use, so nothing was proposed. Look it up first and try again.` };
     out.push({ field: c.field, before: was, after: f.name.map((k) => row[k]).filter((v) => v !== null && v !== undefined && v !== "").join(" ") || id });
   }
   return { ok: true, changes: out };

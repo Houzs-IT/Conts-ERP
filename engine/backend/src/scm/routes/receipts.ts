@@ -76,7 +76,8 @@ function receiptRuleLines(bank: string, payer: string, receiptNumber: string, li
   ];
 }
 import { requireLeafAccount } from './accounting-chart';
-import { readSoRefs } from '../lib/so-ref-lookup';
+import { loadCustomerMoney } from '../../conts/customer-money';
+import { monthRange } from './accounting-receipts-check';
 
 type Row = Record<string, any>;
 
@@ -105,6 +106,11 @@ export const listReceiptsHandler = async (c: any): Promise<Response> => {
   /* No month asked for = the three reads are whole. */
   const windowed = (q: any, col: string) => (win ? q.gte(col, win.from).lt(col, win.to) : q);
 
+  /* Conts: customer money comes from the official receipts, the list finance confirms from, so the two screens show
+     the same payments with the same words (conts/customer-money.ts). It used to read sales-order payments only and
+     missed every payment recorded on an invoice. */
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json({ error: 'no_company', message: 'No active company resolves for this session.' }, 409);
   const [general, debtor, customer] = await Promise.all([
     scopeToCompany(windowed(sb.from('acc_receipts')
       .select('id, receipt_number, payer_name, receipt_date, bank_account_code, total_sen, status, notes'), 'receipt_date'), c)
@@ -112,19 +118,11 @@ export const listReceiptsHandler = async (c: any): Promise<Response> => {
     scopeToCompany(windowed(sb.from('acc_debtor_receipts')
       .select('id, receipt_number, receipt_date, bank_account_code, total_sen, status, debtor_id, debtor:acc_debtors(name)'), 'receipt_date'), c)
       .order('receipt_number'),
-    scopeToCompany(windowed(sb.from('mfg_sales_order_payments')
-      .select('id, so_doc_no, paid_at, method, amount_sen, is_deposit'), 'paid_at'), c)
-      .order('paid_at'),
+    loadCustomerMoney(sb, co.companyId, win ? monthRange(win.from.slice(0, 7)) : null, (q) => scopeToCompany(q, c)),
   ]);
   if (general.error) return c.json({ error: 'load_failed', reason: general.error.message }, 500);
   if (debtor.error) return c.json({ error: 'load_failed', reason: debtor.error.message }, 500);
-  if (customer.error) return c.json({ error: 'load_failed', reason: customer.error.message }, 500);
-
-  /* A customer receipt's number is its order's; the order's customer reference
-     rides along so the page's search finds the payment by it. */
-  const customerRows = ((customer.data ?? []) as Row[]).filter((r) => Number(r.amount_sen ?? 0) >= 0);
-  const refs = await readSoRefs(sb, customerRows.map((r) => r.so_doc_no), (q) => scopeToCompany(q, c));
-  if (refs.error) console.error('[receipts] SO reference read failed; customer rows carry no SO reference:', refs.error);
+  if (!customer.ok) return c.json({ error: 'load_failed', reason: customer.reason }, 500);
 
   const rows = [
     ...((general.data ?? []) as Row[]).map((r) => ({
@@ -137,15 +135,7 @@ export const listReceiptsHandler = async (c: any): Promise<Response> => {
       payer: (r.debtor as Row | null)?.name ?? '(debtor)', moneyAccount: r.bank_account_code,
       totalSen: Number(r.total_sen ?? 0), status: r.status, debtorId: r.debtor_id,
     })),
-    /* Money that LEFT an order (a mirror row, negative) is no receipt. */
-    ...customerRows.map((r) => ({
-      kind: 'CUSTOMER' as const, id: r.id, number: r.so_doc_no,
-      date: String(r.paid_at ?? '').slice(0, 10),
-      payer: r.is_deposit === true ? 'Customer deposit' : 'Customer payment',
-      moneyAccount: r.method ?? '—', totalSen: Number(r.amount_sen ?? 0), status: 'RECEIVED',
-      soRef: refs.byDoc.get(String(r.so_doc_no ?? ''))?.ref ?? null,
-      soCustomerSoNo: refs.byDoc.get(String(r.so_doc_no ?? ''))?.customer_so_no ?? null,
-    })),
+    ...customer.rows,
   ].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.number < b.number ? 1 : -1));
 
   return c.json({ month: win ? win.from.slice(0, 7) : null, receipts: rows });

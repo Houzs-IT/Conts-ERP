@@ -298,9 +298,9 @@ describe('the harness itself', () => {
   test('printedStatus reads the drawn word, not the expected one', async () => {
     const d = PRINTED_DOCS[0];
     const printed = await d.render('SOME_LEGACY_VALUE');
-    // An unmapped key humanises (status-pill.ts): title-cased, or upper-cased
+    // An unmapped key humanises (status-pill.ts): sentence case, or upper-cased
     // again for a chip document. Read from the drawn word, not from statusLabel.
-    expect(printed).toBe(d.uppercaseChip ? 'SOME LEGACY VALUE' : 'Some Legacy Value');
+    expect(printed).toBe(d.uppercaseChip ? 'SOME LEGACY VALUE' : 'Some legacy value');
   });
 });
 

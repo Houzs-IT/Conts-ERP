@@ -2,7 +2,7 @@
    (R2, R3 ... older revisions frozen), status, list, and package templates.
    Conversion to the sales order lives in renovation-so.ts. */
 
-import { auditEntity, mintDocNo, refuse, todayKl, yymmOf, type RenoDb } from './renovation-db';
+import { auditEntity, mintDocNo, refuse, todayKl, yymmOf, type RenoDb, type RenoError } from './renovation-db';
 import { UUID_RE } from './doc-ref';
 import {
   cloneSections, deleteStructure, insertInstalments, insertSections, readInstalments, readSections, readSectionsMany, totalsOf, type DocSectionOut,
@@ -23,14 +23,17 @@ export interface RenoActor {
   docPrefix: string;
 }
 
-export type QuotationStatus = 'DRAFT' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED';
+export type QuotationStatus = 'DRAFT' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED' | 'CANCELLED';
 
+/* Quotations are never deleted (owner, 26 Dec 2026): rejected, revised, or cancelled while draft or sent. Cancelled is
+   the end: no status, revision or edit after it; Copy as new starts again from its lines. */
 const NEXT_STATUS: Record<QuotationStatus, QuotationStatus[]> = {
-  DRAFT: ['SENT', 'REJECTED', 'EXPIRED'],
-  SENT: ['ACCEPTED', 'REJECTED', 'EXPIRED', 'DRAFT'],
+  DRAFT: ['SENT', 'REJECTED', 'EXPIRED', 'CANCELLED'],
+  SENT: ['ACCEPTED', 'REJECTED', 'EXPIRED', 'DRAFT', 'CANCELLED'],
   ACCEPTED: ['SENT'],
   REJECTED: [],
   EXPIRED: [],
+  CANCELLED: [],
 };
 
 export function quotationTransitionAllowed(from: QuotationStatus, to: QuotationStatus): boolean {
@@ -113,6 +116,12 @@ export function mergeHeader(base: Partial<RevisionHeader>, patch: DocHeaderInput
   return h;
 }
 
+/** The header a save of a draft revision writes: the edit, and Last amended set to the day of the save (experience walk
+    W1-9: it stayed "Not set" after two edits; only a new revision set it). */
+export function headerForSave(current: Partial<RevisionHeader>, patch: DocHeaderInput | undefined, today: string): RevisionHeader {
+  return { ...mergeHeader(current, patch), lastAmended: today };
+}
+
 /** Instalments copied from a customer payment-term template, or the default: the brand's own first, then the one for every brand. */
 export async function instalmentsFromTerms(db: RenoDb, companyId: number, termTemplateId: string | null, brandId: number | null = null): Promise<{ templateId: string | null; rows: NormInstalment[] }> {
   const tpl = termTemplateId
@@ -148,6 +157,20 @@ export async function projectExists(db: RenoDb, projectId: number, companyId?: n
   return rows.length > 0;
 }
 
+/** The salesperson a new quotation takes when the form names none (owner, 26 Dec 2026: "a quotation belongs to whoever
+ *  opened it"): the person opening it, by their own staff row. A project with a salesperson keeps the quotation its
+ *  salesperson's, as converting it does (renovation-so.ts), so nothing is stamped there. '' when no one is found. */
+export async function openerAsSalesperson(db: RenoDb, actor: RenoActor, projectId: number | null): Promise<string> {
+  if (actor.userId == null) return '';
+  if (projectId != null) {
+    const project = (await db.q<{ salesperson: string | null }>(
+      `select to_jsonb(p)->>'salesperson_staff_id' as salesperson from public.projects p where p.id = $1`, [projectId])).at(0);
+    if (project?.salesperson) return '';
+  }
+  const opener = (await db.q<{ id: string }>(`select id::text as id from scm.staff where user_id = $1 order by id limit 1`, [actor.userId])).at(0);
+  return opener?.id ?? '';
+}
+
 export async function createQuotation(
   db: RenoDb,
   actor: RenoActor,
@@ -179,6 +202,7 @@ export async function createQuotation(
   }
   /* A quotation for a project starts from the project's customer and property where the form left them blank. */
   const header = fillBlanksFromProject(mergeHeader(base, body.header), await readProjectParty(db, body.projectId, actor.companyId));
+  if (!header.salespersonId.trim()) header.salespersonId = await openerAsSalesperson(db, actor, body.projectId);
   if (!instalments) {
     const terms = await instalmentsFromTerms(db, actor.companyId, header.termTemplateId, brandId);
     instalments = terms.rows;
@@ -242,6 +266,29 @@ async function revisionId(db: RenoDb, quotationId: string, revNo: number): Promi
   return r.id;
 }
 
+export interface QuotationCancellation {
+  /** Who cancelled it, as the audit row names them (their name, or their email when the account has none). */
+  by: string | null;
+  /** The Malaysian calendar day it was cancelled, YYYY-MM-DD. */
+  on: string;
+  reason: string | null;
+}
+
+/** Who cancelled a quotation, on which day and why: its latest status change to Cancelled on the audit log, where
+ *  setQuotationStatus keeps the reason as the row's note. Null when the log holds none. */
+export async function readCancellation(db: RenoDb, quotationId: string): Promise<QuotationCancellation | null> {
+  const row = (await db.q<{ actor_name: string | null; on_date: string; reason: string | null }>(
+    `select actor_name_snapshot as actor_name, (created_at at time zone 'Asia/Kuala_Lumpur')::date::text as on_date, note as reason
+       from scm.entity_audit_log
+      where entity_type = 'reno_quotation' and entity_id = $1 and action = 'STATUS'
+        and field_changes @> '[{"field": "status", "to": "CANCELLED"}]'::jsonb
+      order by created_at desc limit 1`,
+    [quotationId],
+  )).at(0);
+  if (!row) return null;
+  return { by: row.actor_name?.trim() || null, on: row.on_date, reason: row.reason?.trim() || null };
+}
+
 export async function getQuotation(db: RenoDb, idOrQuoteNo: string, companyId: number, revNo?: number) {
   const matchColumn = UUID_RE.test(idOrQuoteNo) ? 'q.id' : 'q.quote_no';
   const [r] = await db.q(
@@ -262,6 +309,7 @@ export async function getQuotation(db: RenoDb, idOrQuoteNo: string, companyId: n
     revision,
     editable: head.status === 'DRAFT' && !head.lockedAt && revision.revNo === head.currentRev,
     propertyReady: await quotePropertyReady(db),
+    cancellation: head.status === 'CANCELLED' ? await readCancellation(db, head.id) : null,
   };
 }
 
@@ -278,7 +326,7 @@ export async function saveRevision(
   const revId = await revisionId(db, id, q.currentRev);
   const current = await readRevision(db, revId);
   if (current.frozenAt) throw refuse(409, 'revision_frozen', 'This revision is frozen.');
-  const header = mergeHeader(current.header, body.header);
+  const header = headerForSave(current.header, body.header, todayKl());
   await writeRevisionHeader(db, revId, header);
   if (body.header?.brandId !== undefined) await db.q(`update scm.reno_quotations set brand_id = $2 where id = $1`, [id, body.header.brandId]);
   /* A draft can still move to another project, or link one for the first time (owner, 23 Nov 2026). */
@@ -304,6 +352,7 @@ export async function newRevision(db: RenoDb, actor: RenoActor, id: string, vers
   if (q.version !== version) throw refuse(409, 'stale_version', 'Someone else saved this quotation first. Reload to see their changes.', { version: q.version });
   if (q.lockedAt || q.convertedSoDocNo) throw refuse(409, 'quotation_locked', 'This quotation has been converted to a sales order and is locked.');
   if (q.status === 'ACCEPTED') throw refuse(409, 'quotation_accepted', 'An accepted quotation cannot be revised. Set it back to Sent first.');
+  if (q.status === 'CANCELLED') throw refuse(409, 'quotation_cancelled', 'A cancelled quotation cannot be revised. Copy it as a new quotation instead.');
   const cur = await readRevision(db, await revisionId(db, id, q.currentRev));
   const revNo = q.currentRev + 1;
   const docNo = revisionDocNo(q.quoteNo, revNo);
@@ -323,21 +372,41 @@ export async function newRevision(db: RenoDb, actor: RenoActor, id: string, vers
   return { revNo, docNo, version: Number(v.version) };
 }
 
-export async function setQuotationStatus(db: RenoDb, actor: RenoActor, id: string, to: QuotationStatus, version: number): Promise<{ status: QuotationStatus; version: number }> {
+/** The database before migration 0545 holds the old status list, which refuses CANCELLED: said in words, not as a
+ *  failure. */
+function cancelNotReadyOf(err: unknown): RenoError | null {
+  const e = err as { code?: unknown; constraint_name?: unknown } | null;
+  return e?.code === '23514' && e.constraint_name === 'reno_quotations_status_check'
+    ? refuse(409, 'cancel_not_ready', 'Cancelling a quotation needs a database update that is not in yet. Nothing was changed.')
+    : null;
+}
+
+/** `reason`: why it was cancelled (or any other move), kept as the note on its audit row. */
+export async function setQuotationStatus(
+  db: RenoDb, actor: RenoActor, id: string, to: QuotationStatus, version: number, reason: string | null = null,
+): Promise<{ status: QuotationStatus; version: number }> {
   const q = await lockQuotation(db, id, actor.companyId);
   if (q.version !== version) throw refuse(409, 'stale_version', 'Someone else saved this quotation first. Reload to see their changes.', { version: q.version });
   if (q.lockedAt) throw refuse(409, 'quotation_locked', 'This quotation has been converted to a sales order and is locked.');
+  if (to === 'CANCELLED' && !quotationTransitionAllowed(q.status, to)) {
+    throw refuse(409, 'not_cancellable', 'Only a draft or sent quotation can be cancelled.');
+  }
   if (!quotationTransitionAllowed(q.status, to)) throw refuse(409, 'bad_transition', `A ${q.status.toLowerCase()} quotation cannot become ${to.toLowerCase()}.`);
   const [v] = await db.q<{ version: number }>(
     `update scm.reno_quotations set status = $2, accepted_rev = case when $2 = 'ACCEPTED' then current_rev else null end,
         version = version + 1, updated_at = now() where id = $1 returning version`,
     [id, to],
-  );
-  await auditEntity(db, { companyId: actor.companyId, entityType: 'reno_quotation', entityId: id, docNo: q.quoteNo, action: 'STATUS', actorName: actor.name, changes: [{ field: 'status', from: q.status, to }] });
+  ).catch((err: unknown) => { throw cancelNotReadyOf(err) ?? err; });
+  await auditEntity(db, {
+    companyId: actor.companyId, entityType: 'reno_quotation', entityId: id, docNo: q.quoteNo, action: 'STATUS', actorName: actor.name,
+    changes: [{ field: 'status', from: q.status, to }], note: reason ?? undefined,
+  });
   return { status: to, version: Number(v.version) };
 }
 
-export async function listQuotations(db: RenoDb, companyId: number, f: { projectId?: number | null; status?: string | null; q?: string | null; limit?: number }) {
+/** `ids`: only these quotations (lib/renovation-quotation-scope.ts, the caller's sales scope); null or absent lists every
+ *  one, an empty list none. */
+export async function listQuotations(db: RenoDb, companyId: number, f: { projectId?: number | null; status?: string | null; q?: string | null; limit?: number; ids?: readonly string[] | null }) {
   const rows = await db.q(
     `select ${Q_COLS}, p.name as project_name, p.code as project_code, b.name as brand_name, r.id as revision_id, r.doc_no, r.customer_name, r.building, r.unit_no, r.doc_date::text as doc_date,
             r.doc_discount_sen, r.print_format
@@ -350,9 +419,10 @@ export async function listQuotations(db: RenoDb, companyId: number, f: { project
         and ($3::text is null or q.status = $3)
         and ($4::text is null or q.quote_no ilike '%' || $4 || '%' or r.customer_name ilike '%' || $4 || '%' or r.building ilike '%' || $4 || '%'
              or p.name ilike '%' || $4 || '%' or p.code ilike '%' || $4 || '%')
+        and ($6::text is null or q.id::text = any(string_to_array($6, ',')))
       order by q.created_at desc
       limit $5`,
-    [companyId, f.projectId ?? null, f.status ?? null, f.q ?? null, Math.min(f.limit ?? 200, 500)],
+    [companyId, f.projectId ?? null, f.status ?? null, f.q ?? null, Math.min(f.limit ?? 200, 500), f.ids == null ? null : f.ids.join(',')],
   );
   const structures = await readSectionsMany(db, 'revision', rows.map((r) => String(r.revision_id)));
   const totals = new Map<string, number>();

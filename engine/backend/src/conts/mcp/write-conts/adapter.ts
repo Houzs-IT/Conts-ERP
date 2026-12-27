@@ -2,6 +2,7 @@
 // this engine keeps the switches (app_settings, the table the email channel toggles use), how it writes its audit trail
 // (services/audit.ts -> audit_events, the trail Settings > Activity reads), and how it re-enters itself as the person
 // (../routes.ts innerGet / innerWrite: the same in-process door the read tools use, now with a write permit).
+import { fieldLabel } from "../write/words";
 import type { Env } from "../../../types";
 import type { AuthUser } from "../../../services/auth";
 import { hasPermission } from "../../../services/permissions";
@@ -139,7 +140,7 @@ export function contsWriteAdapter(d: ContsAdapterDeps): WriteAdapter<ContsPerson
     },
     bodyRefusal: (e, body) => {
       const id = personalIdKeyIn(body);
-      if (id) return `"${id}" is a personal ID or bank number: the AI connector never sends one. Make this change in Dream Crafter ERP directly.`;
+      if (id) return `${fieldLabel(id)} is a personal ID or bank number: the AI never sends one. Make this change in Dream Crafter ERP directly.`;
       const drop = CONTS_BODY_DROP[`${e.method} ${e.path}`] as readonly string[] | undefined;
       const hit = drop?.find((k) => body !== null && k in body);
       return hit ? `"${hit}" decides who holds access or money, so it is never set through the AI connector. Leave it out, or make this change in Dream Crafter ERP directly.` : null;

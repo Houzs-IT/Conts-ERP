@@ -1,8 +1,11 @@
 import { type Env, all, one, nowIso } from './db';
 import { channexConfigured, channexListWebhooks } from './channex';
-import { CLEAN_KINDS_SQL } from './cleaning';
+import { OVERDUE_TASKS_SQL, UNREADABLE_DUE_TASKS_SQL, mytDayOf } from './taskDue';
 import { overdueCleans } from './cleanOverdue';
 import { hostplatformConfigured, hostplatformProperties } from './hostplatform';
+import { accountCounts } from '../../src/lib/accountState';
+import { hasColumn } from './auth';
+import { NOT_A_TWIN } from './auditFeed';
 
 /** Audit actions worth a second look: accounts and passwords, settings, money leaving, and anything deleted
  *  or cleared. A SQL condition on audit_log.action, shared by the health counts and the audit feed. */
@@ -12,8 +15,10 @@ export const SENSITIVE_SQL = `(action LIKE 'user.%' OR action LIKE 'account.%' O
 export const RANGES: Record<string, number> = { '24h': 1, '7d': 7, '30d': 30, '90d': 90 };
 
 export type Status = 'ok' | 'warning' | 'critical' | 'off';
-/** One stat card: `value` is the large figure, `summary` the line under it. */
-export interface Check { key: string; label: string; value: string; status: Status; summary: string; detail?: string; link?: { label: string; path: string } }
+/** One stat card: `value` is the large figure, `summary` the line under it. `notSetUp`: switched off because its keys or
+ *  connection were never set up, which is not a fault (Channex stays off on purpose until the cutover): the page lists it
+ *  on its own neutral line, never in the band or under What needs attention. */
+export interface Check { key: string; label: string; value: string; status: Status; summary: string; detail?: string; link?: { label: string; path: string }; notSetUp?: true }
 
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -42,6 +47,45 @@ export type KeyAnswer = 'accepted' | 'refused' | 'unknown';
 export const keyAnswer = (status: number): KeyAnswer =>
   status >= 200 && status < 300 ? 'accepted' : status >= 400 && status < 500 && status !== 429 ? 'refused' : 'unknown';
 
+/** Screens that could not be drawn in the last 24 hours, as the browsers reported them (migration 0544). One person
+ *  reloading a broken screen is a warning; five people, or twenty times, is an outage of that screen. */
+export async function screenCrashes(env: Env): Promise<Check> {
+  const card = (c: Omit<Check, 'key' | 'label'>): Check => ({ key: 'screens', label: 'Screen crashes (24 h)', ...c });
+  if (!(await hasColumn(env, 'client_errors', 'id'))) return card({ value: '—', status: 'off', summary: 'Not recorded yet' });
+  const s = await one<{ crashes: number; pages: number; people: number; other: number }>(env, `
+    SELECT COALESCE(sum(count) FILTER (WHERE kind = 'crash'), 0)::int AS crashes,
+           count(DISTINCT page) FILTER (WHERE kind = 'crash')::int AS pages,
+           count(DISTINCT user_label) FILTER (WHERE kind = 'crash')::int AS people,
+           COALESCE(sum(count) FILTER (WHERE kind <> 'crash'), 0)::int AS other
+    FROM client_errors WHERE happened_at >= ?`, ago(DAY));
+  const crashes = s?.crashes ?? 0;
+  const detail = (s?.other ?? 0) > 0 ? `${plural(s!.other, 'other fault')} on screens (errors, failed or slow requests) also recorded.` : undefined;
+  if (!crashes) return card({ value: '0', status: 'ok', summary: 'No screen failed to show', detail });
+  return card({
+    value: String(crashes), status: s!.people >= 5 || crashes >= 20 ? 'critical' : 'warning',
+    summary: `${plural(crashes, 'crash', 'crashes')} on ${plural(s!.pages, 'screen')} for ${plural(s!.people, 'person', 'people')}`, detail,
+  });
+}
+
+/** The size of the database, for the trend the IT Hub keeps of it. There is no agreed limit, so it never raises
+ *  anything; a size that cannot be read is "off", not a fault of the system. */
+export async function databaseSize(env: Env): Promise<Check> {
+  const card = (c: Omit<Check, 'key' | 'label'>): Check => ({ key: 'db_size', label: 'Database size', ...c });
+  const s = await one<{ bytes: number }>(env, 'SELECT pg_database_size(current_database()) AS bytes').catch(() => null);
+  if (!s?.bytes) return card({ value: '—', status: 'off', summary: 'Could not be read' });
+  return card({ value: `${(s.bytes / 1024 ** 3).toFixed(1)} GB`, status: 'ok', summary: 'Size of the whole database today' });
+}
+
+/** Email sends in the last 24 hours. A failed send keeps no time of failure, so it is dated by when it was queued. */
+export async function emails24h(env: Env): Promise<Check> {
+  const s = await one<{ sent: number; failed: number }>(env, `
+    SELECT count(*) FILTER (WHERE state = 'sent' AND sent_at >= ?)::int AS sent,
+           count(*) FILTER (WHERE state = 'failed' AND queued_at >= ?)::int AS failed
+    FROM notification_log WHERE channel = 'email'`, ago(DAY), ago(DAY));
+  const sent = s?.sent ?? 0, failed = s?.failed ?? 0;
+  return { key: 'emails_24h', label: 'Emails (24 h)', value: String(sent), status: failed > 0 ? 'warning' : 'ok', summary: `${sent} sent · ${failed} failed` };
+}
+
 /** Asks a provider for something harmless with the key; never throws. */
 async function askWithKey(url: string, headers: Record<string, string>): Promise<{ answer: KeyAnswer; status: number; name?: string }> {
   try {
@@ -54,9 +98,12 @@ async function askWithKey(url: string, headers: Record<string, string>): Promise
 }
 
 /** One card for what the channels themselves report. Their page being unreadable is not our outage, so it
- *  reads "off" rather than red, and only a channel the page names as down or having problems raises it. */
-export async function channelStatus(): Promise<Check> {
+ *  reads "off" rather than red, and only a channel the page names as down or having problems raises it. With Channex not
+ *  connected nothing of ours goes through those channels, so the card says that instead of their state (walk W8-28: it
+ *  read "All up" beside the Channex card's "Not connected"). */
+export async function channelStatus(env: Env): Promise<Check> {
   const card = (c: Omit<Check, 'key' | 'label'>): Check => ({ key: 'channels', label: 'Channel status', ...c });
+  if (!channexConfigured(env)) return card({ value: '—', status: 'off', summary: 'Not connected' });
   let states: Map<string, string>;
   try {
     const res = await fetch(CHANNEL_STATUS_URL, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8_000) });
@@ -103,19 +150,18 @@ export async function measureHealth(env: Env, origin: string) {
   })();
 
   const counts = await (async () => {
-    const u = await one<{ active: number; invited: number; disabled: number; locked: number }>(env, `
-      SELECT count(*) FILTER (WHERE is_active = 1 AND last_login_at IS NOT NULL)::int AS active,
-             count(*) FILTER (WHERE is_active = 1 AND last_login_at IS NULL)::int AS invited,
-             count(*) FILTER (WHERE is_active <> 1)::int AS disabled,
-             count(*) FILTER (WHERE locked_until IS NOT NULL AND locked_until > ?)::int AS locked
-      FROM users`, nowIso()).catch(() => null);
+    // Counted by the states Users and roles shows (src/lib/accountState.ts), so the two screens give the same numbers.
+    const people = await all<{ role: string; is_active: number; must_change_password: number; last_login_at: string | null; is_locked: boolean }>(env, `
+      SELECT role, is_active, must_change_password, last_login_at, COALESCE(locked_until::timestamptz > now(), false) AS is_locked FROM users`).catch(() => null);
+    const u = people ? accountCounts(people.map(p => ({ role: p.role, isActive: !!p.is_active, isLocked: !!p.is_locked, mustChangePassword: !!p.must_change_password, lastLoginAt: p.last_login_at }))) : null;
+    // Counted as the History feed lists them (audit-feed.ts), so the tile and the feed give the same number.
     const a = await one<{ d1: number; d7: number; s1: number; last: string | null }>(env, `
-      SELECT count(*) FILTER (WHERE occurred_at >= ?)::int AS d1, count(*)::int AS d7,
-             count(*) FILTER (WHERE occurred_at >= ? AND ${SENSITIVE_SQL})::int AS s1,
+      SELECT count(*) FILTER (WHERE a.occurred_at >= ?)::int AS d1, count(*)::int AS d7,
+             count(*) FILTER (WHERE a.occurred_at >= ? AND ${SENSITIVE_SQL})::int AS s1,
              (SELECT max(occurred_at) FROM audit_log) AS last
-      FROM audit_log WHERE occurred_at >= ?`, ago(DAY), ago(DAY), ago(7 * DAY)).catch(() => null);
+      FROM audit_log a WHERE a.occurred_at >= ? AND ${NOT_A_TWIN}`, ago(DAY), ago(DAY), ago(7 * DAY)).catch(() => null);
     return {
-      users_active: u?.active ?? 0, users_invited: u?.invited ?? 0, users_disabled: u?.disabled ?? 0, users_locked: u?.locked ?? 0,
+      users_active: u?.active ?? 0, users_invited: u?.invited ?? 0, users_disabled: u?.switchedOff ?? 0, users_locked: u?.locked ?? 0,
       audit_24h: a?.d1 ?? 0, audit_7d: a?.d7 ?? 0, sensitive_24h: a?.s1 ?? 0, last_event_at: a?.last ?? null,
     };
   })();
@@ -130,7 +176,7 @@ export async function measureHealth(env: Env, origin: string) {
       FROM notification_log WHERE channel = 'email'`, ago(7 * DAY), ago(7 * DAY));
     const week = `${s?.sent ?? 0} sent in 7 days`;
     // The bell counts these failures and links here, so they are named even when the key is missing.
-    if (!configured) return { value: 'Missing', status: 'off', summary: `Mail key not set${(s?.failed ?? 0) > 0 ? ` · ${s!.failed} failed in 7 days` : ''}`, detail: 'Owner statements, invitations and password resets cannot be emailed until a mail key is added.' };
+    if (!configured) return { value: 'Missing', status: 'off', notSetUp: true, summary: `Mail key not set${(s?.failed ?? 0) > 0 ? ` · ${s!.failed} failed in 7 days` : ''}`, detail: 'Owner statements, invitations and password resets cannot be emailed until a mail key is added.' };
     // A send-only key may not list domains: Resend answers that one 401 restricted_api_key, which still proves the key.
     const key = await askWithKey('https://api.resend.com/domains', { authorization: `Bearer ${(env as { MAIL_API_KEY?: string }).MAIL_API_KEY}` });
     if (key.answer === 'refused' && key.name !== 'restricted_api_key') return { value: 'Refused', status: 'critical', summary: `Mail key refused (${key.status})`, detail: 'Resend no longer accepts the mail key, so owner statements, invitations, password resets and these alerts are not emailed. Replace MAIL_API_KEY in Cloudflare.' };
@@ -144,7 +190,7 @@ export async function measureHealth(env: Env, origin: string) {
   const integrations = { label: 'Open Integrations', path: '/system/integrations' };
 
   const channex = guarded('channex', 'Channex', async () => {
-    if (!hooks) return { value: '—', status: 'off', summary: 'Not connected', detail: 'Prices are not sent to Airbnb, Booking.com and Agoda, and their reservations do not arrive here.' };
+    if (!hooks) return { value: '—', status: 'off', notSetUp: true, summary: 'Not connected', detail: 'Prices are not sent to Airbnb, Booking.com and Agoda, and their reservations do not arrive here.' };
     if (!hooks.r?.ok) return { value: 'Down', status: 'critical', summary: hooks.r ? `Refused (${hooks.r.status})` : 'Unreachable', detail: 'Prices, open dates and reservations are not moving until this clears.', link: integrations };
     const units = await one<{ linked: number; total: number }>(env, 'SELECT count(*) FILTER (WHERE channex_property_id IS NOT NULL)::int AS linked, count(*)::int AS total FROM units');
     return { value: `${hooks.ms} ms`, status: 'ok', summary: `${units?.linked ?? 0} of ${plural(units?.total ?? 0, 'unit')} linked`, link: integrations };
@@ -182,7 +228,7 @@ export async function measureHealth(env: Env, origin: string) {
 
   const whatsapp = guarded('whatsapp', 'WhatsApp', async () => {
     const { WHATSAPP_TOKEN: token, WHATSAPP_PHONE_ID: phoneId } = env as { WHATSAPP_TOKEN?: string; WHATSAPP_PHONE_ID?: string };
-    if (!token || !phoneId) return { value: '—', status: 'off', summary: 'Not set up', detail: 'WhatsApp messages to direct guests wait to send until the WhatsApp Business keys are added.', link: integrations };
+    if (!token || !phoneId) return { value: '—', status: 'off', notSetUp: true, summary: 'Not set up', detail: 'WhatsApp messages to direct guests wait to send until the WhatsApp Business keys are added.', link: integrations };
     const key = await askWithKey(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}?fields=display_phone_number`, { authorization: `Bearer ${token}` });
     if (key.answer === 'refused') return { value: 'Refused', status: 'critical', summary: `Key refused by Meta (${key.status})`, detail: 'WhatsApp messages to guests are not going out. Replace WHATSAPP_TOKEN (or check WHATSAPP_PHONE_ID) in Cloudflare.', link: integrations };
     if (key.answer === 'unknown') return { value: '—', status: 'warning', summary: key.status ? `Meta answered ${key.status}` : 'Meta could not be reached', detail: 'Checked again in a few minutes.' };
@@ -190,7 +236,7 @@ export async function measureHealth(env: Env, origin: string) {
   });
 
   const hostplatform = guarded('hostplatform', 'HostPlatform', async () => {
-    if (!hostplatformConfigured(env)) return { value: '—', status: 'off', summary: 'Not set up', detail: 'Reservations are not pulled from HostPlatform until its keys are added.', link: integrations };
+    if (!hostplatformConfigured(env)) return { value: '—', status: 'off', notSetUp: true, summary: 'Not set up', detail: 'Reservations are not pulled from HostPlatform until its keys are added.', link: integrations };
     const r = await hostplatformProperties(env).catch(() => null);
     if (r?.ok) return { value: 'Working', status: 'ok', summary: `Key accepted · ${plural(r.body!.length, 'building')}` };
     if (r && keyAnswer(r.status) === 'refused') return { value: 'Refused', status: 'critical', summary: `Key refused (${r.status})`, detail: 'Reservations are not being pulled from HostPlatform. Replace HOSTPLATFORM_ACCESS_TOKEN in Cloudflare.', link: integrations };
@@ -199,13 +245,16 @@ export async function measureHealth(env: Env, origin: string) {
 
   // The background worker leaves no record of running, so it is judged by the work it should have done.
   const jobs = guarded('jobs', 'Background jobs', async () => {
-    const other = await one<{ n: number }>(env, `SELECT count(*)::int AS n FROM tasks WHERE state IN ('open','assigned','in_progress') AND kind NOT IN ${CLEAN_KINDS_SQL} AND due_at IS NOT NULL AND due_at < ?`, ago(HOUR));
+    const hourAgo = ago(HOUR);
+    const other = await one<{ n: number }>(env, `SELECT count(*)::int AS n FROM tasks WHERE ${OVERDUE_TASKS_SQL}`, hourAgo, mytDayOf(hourAgo));
+    const unreadable = await one<{ n: number }>(env, `SELECT count(*)::int AS n FROM tasks WHERE ${UNREADABLE_DUE_TASKS_SQL}`);
     // A cleaning job falls due by the one overdue rule (src/lib/cleanOverdue.ts); an hour past it, the sweep should have marked it.
     const cleans = (await overdueCleans(env, Date.now() - HOUR)).filter(t => ['open', 'assigned', 'in_progress'].includes(t.state)).length;
     const tasks = { n: (other?.n ?? 0) + cleans };
     const mail = await one<{ n: number }>(env, "SELECT count(*)::int AS n FROM notification_log WHERE state = 'queued' AND channel <> 'in_app' AND queued_at < ?", ago(DAY));
     const left = [
       (tasks?.n ?? 0) > 0 ? `${plural(tasks!.n, 'job')} past due and not marked overdue` : '',
+      (unreadable?.n ?? 0) > 0 ? `${plural(unreadable!.n, 'job')} with a due date the sweep cannot read` : '',
       (mail?.n ?? 0) > 0 ? `${plural(mail!.n, 'message')} held for more than a day` : '',
     ].filter(Boolean);
     return left.length
@@ -228,7 +277,8 @@ export async function measureHealth(env: Env, origin: string) {
   const lastDay = problems.filter(p => p.at >= ago(DAY)).length;
   const errors: Check = { key: 'problems', label: 'Problems 24h', value: String(lastDay), status: lastDay > 0 ? 'warning' : 'ok', summary: `${problems.length} in 7 days` };
 
-  const checks = [...await Promise.all([email, channex, bookings, queue, whatsapp, hostplatform, jobs, channelStatus()]), errors];
+  const checks = [...await Promise.all([email, channex, bookings, queue, whatsapp, hostplatform, jobs, channelStatus(env), guarded('screens', 'Screen crashes (24 h)', () => screenCrashes(env)),
+    guarded('emails_24h', 'Emails (24 h)', () => emails24h(env)), databaseSize(env)]), errors];
   const ok = db.ok && !(r2.bound && !r2.ok) && !checks.some(c => c.status === 'critical');
   return { ok, time: nowIso(), db, r2, counts, checks, problems };
 }

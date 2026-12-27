@@ -9,10 +9,11 @@
 // sheet and its first row as headers — so an example row can never be imported
 // by mistake. Sheet 2 says what goes in each column.
 // ----------------------------------------------------------------------------
-import type { SheetData } from 'write-excel-file';
+import type { SheetData } from 'write-excel-file/browser';
 import { MFG_CATEGORY_LABELS, MFG_PRODUCT_CATEGORIES } from '../../../vendor/shared/product-categories';
 import type { BatchImportResult } from '../../../vendor/scm/lib/mfg-products-queries';
 import { RENOVATION_GROUPS, SUB_CATEGORIES, UOMS } from '../../../vendor/shared/renovation-catalog';
+import { XLSX_FONT } from '../../../vendor/scm/lib/xlsx-font';
 
 type TemplateCol = { key: string; required: boolean; note: string; width: number };
 
@@ -69,7 +70,7 @@ export function skuTemplateSheets(cols: TemplateCol[]): [SheetData, SheetData] {
       { value: c.note, type: String, wrap: true },
     ]),
     [],
-    [{ value: 'Fill sheet SKUs only. A blank cell never clears a saved value. Up to 500 SKUs per file.', type: String, span: 3 }],
+    [{ value: 'Fill sheet SKUs only. A blank cell never clears a saved value. Up to 500 SKUs per file.', type: String, columnSpan: 3 }],
   ];
   return [skus, guide];
 }
@@ -90,12 +91,10 @@ export function savedSummary(r: Pick<BatchImportResult, 'upserted' | 'created' |
 export async function downloadSkuImportTemplate(sofaSizes: string[], renovation = false): Promise<void> {
   const cols = renovation ? renovationTemplateColumns() : skuTemplateColumns(sofaSizes);
   const [skus, guide] = skuTemplateSheets(cols);
-  if (renovation) guide.push([], [{ value: 'Sub-categories by group', type: String, fontWeight: 'bold' as const, span: 3 }], ...renovationSubRows());
-  const writeXlsxFile = (await import('write-excel-file')).default;
-  await writeXlsxFile([skus, guide], {
-    fileName: 'SKU-import-template.xlsx',
-    sheets: ['SKUs', 'How to fill'],
-    columns: [cols.map((c) => ({ width: c.width })), [{ width: 16 }, { width: 20 }, { width: 80 }]],
-    stickyRowsCount: 1,
-  });
+  if (renovation) guide.push([], [{ value: 'Sub-categories by group', type: String, fontWeight: 'bold' as const, columnSpan: 3 }], ...renovationSubRows());
+  const writeXlsxFile = (await import('write-excel-file/browser')).default;
+  await writeXlsxFile([
+    { data: skus, sheet: 'SKUs', columns: cols.map((c) => ({ width: c.width })), stickyRowsCount: 1 },
+    { data: guide, sheet: 'How to fill', columns: [{ width: 16 }, { width: 20 }, { width: 80 }], stickyRowsCount: 1 },
+  ], XLSX_FONT).toFile('SKU-import-template.xlsx');
 }

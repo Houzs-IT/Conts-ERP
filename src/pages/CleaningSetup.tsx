@@ -55,7 +55,7 @@ export function PricesView({ tabs }: { tabs: ReactNode }) {
       <PageHeader title="Cleaning" sub="Prices: what each clean is charged to the owner and what it pays the cleaner" actions={tabs} />
       {table.error && <StaleBanner message={table.error} onRetry={table.reload} />}
       {!t || !service.data ? <Skeleton height={240} /> : !t.ready ? (
-        <EmptyState icon="Sparkles" title="Cleaning prices are not switched on yet." body="They need a database update (migration 0126). Until then cleaning jobs are charged at the old rates." />
+        <EmptyState icon="Sparkles" title="Cleaning prices are not switched on yet." body="Ask IT to finish the system update. Until then cleaning jobs are charged at the old rates." />
       ) : <>
         {/* By number of beds (chew, 10 Nov 2026), Basic and Deep clean as one table; it shows nothing otherwise. */}
         {service.data.ready && <CleaningPriceTable key={priceListVersion} onSaved={() => { setPriceListVersion(version => version + 1); units.reload(); }} />}
@@ -275,7 +275,7 @@ export function PayView({ tabs }: { tabs: ReactNode }) {
       </div>
       {error && <StaleBanner message={error} onRetry={reload} />}
       {loading && !data ? <Skeleton height={160} /> : data && !data.ready ? (
-        <EmptyState icon="Sparkles" title="Cleaner pay is not switched on yet." body="It needs a database update (migration 0126)." />
+        <EmptyState icon="Sparkles" title="Cleaner pay is not switched on yet." body="Ask IT to finish the system update." />
       ) : by === 'unit' ? <UnitPayTable rows={data?.units ?? []} /> : rows.length === 0 ? <EmptyState icon="Sparkles" title={`No finished cleaning jobs in ${monthLabel(`${month}-01`)}.`} /> : (
         <section className="bg-card rounded-card border border-solid border-line-soft shadow-[var(--shadow-card)] p-4 flex flex-col">
           <div className="hidden md:grid grid-cols-[minmax(0,1.4fr)_repeat(4,minmax(0,1fr))] gap-3 text-caption font-bold uppercase tracking-[0.09em] text-muted-ink pb-2">

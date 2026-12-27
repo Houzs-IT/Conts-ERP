@@ -10,6 +10,7 @@ import { cn } from '../../lib/utils';
 import { PhoneInput } from '../../vendor/scm/components/PhoneInput';
 import { isLanded, parseBedrooms, parseCount, parseSqft } from '../../vendor/shared/renovation-property';
 import type { DocHeader } from '../../lib/renovation/api';
+import { quotationAddressGap } from './deliveryAddressGap';
 import { soInfoApi, useSoInfoLists } from '../projects/renovation/customerPropertyApi';
 import type { LayoutOption, ProjectShared } from '../projects/renovation/customerPropertyModel';
 
@@ -110,6 +111,7 @@ export function QuotationCustomerCard({ header, projectId, disabled, onChange, r
   };
   const set = (patch: Partial<QuoteParty>) => push({ ...value, ...patch });
   const problems = headerFromParty(value).problems;
+  const addressGap = quotationAddressGap(header, proj.data?.project);
   const types = lists?.propertyTypes ?? [];
   const layouts = lists?.layouts ?? [];
   const picked = layoutOf(value, layouts);
@@ -128,6 +130,11 @@ export function QuotationCustomerCard({ header, projectId, disabled, onChange, r
         <Cell label="Site address" className="col-span-2" htmlFor={id('site')}>
           <textarea id={id('site')} rows={2} className={cn(input, 'h-auto py-2')} value={value.siteAddress} disabled={disabled}
             placeholder="Unit, street, area" onChange={(e) => set({ siteAddress: e.target.value })} />
+          {addressGap.length > 0 && (
+            <p className="mt-1 text-xs text-warning-text">
+              Needed for the sales order: {addressGap.join(', ')}. Set {addressGap.length === 1 ? 'it' : 'them'} on the project, picking the state and city from the lists.
+            </p>
+          )}
         </Cell>
         <Cell label="Building" className="col-span-2" htmlFor={id('building')}>
           <input id={id('building')} className={input} value={value.building} disabled={disabled} placeholder="e.g. Skyline Residence" onChange={(e) => set({ building: e.target.value })} />

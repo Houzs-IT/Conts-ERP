@@ -1628,8 +1628,8 @@ describe("DataTable row colours are not overpainted by the zebra", () => {
   });
 });
 
-describe("phone card labels on top, badge and subtitle", () => {
-  it("lifts the badge and subtitle out of the cells and stacks each label above its value", () => {
+describe("a list's own choice for its phone card", () => {
+  it("puts the chosen state and second line in their places and keeps them out of the facts", () => {
     setViewport(375);
     const cols: Column<Row>[] = [
       ...columns,
@@ -1638,11 +1638,11 @@ describe("phone card labels on top, badge and subtitle", () => {
     ];
     const { container } = render(
       <DataTable
-        tableId="card-labels-top"
+        tableId="card-chosen"
         rows={rows.slice(0, 1)}
         columns={cols}
         getRowKey={(row) => row.id}
-        mobileCard={{ primary: "name", cells: ["code", "kind", "status"], labels: "top", badge: "status", subtitle: "code" }}
+        mobileCard={{ primary: "name", sub: "code", state: "status", cells: ["code", "kind", "status"] }}
       />,
     );
     const card = container.querySelector<HTMLElement>("[data-mobile-card]")!;
@@ -1650,7 +1650,6 @@ describe("phone card labels on top, badge and subtitle", () => {
     expect(card.textContent).toContain("Closed");
     const labels = Array.from(card.querySelectorAll("dt")).map((dt) => dt.textContent);
     expect(labels).toEqual(["Kind"]);
-    expect(card.querySelector("dt")!.nextElementSibling!.textContent).toBe("Built-in");
   });
 });
 

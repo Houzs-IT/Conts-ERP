@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   departmentRows, lessLines, periodColumns, planFor, queryString, spanLabel, spanMonths, statementSheet, teamOf, tilesOf, viewOf, type PnlPart,
-} from "./profitAndLoss";
+} from "./profitAndLossData";
 import type { SubDepartment } from "./subDepartmentQueries";
 import { mergeColumns, type FlatLine } from "../vendor/scm/lib/report-monthly";
 

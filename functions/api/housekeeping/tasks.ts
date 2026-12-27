@@ -123,7 +123,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   // has no unit, and so never reaches a unit's costs or an owner statement.
   const priced = await hasCleanPrices(env);
   const external = b?.external && typeof b.external === 'object' ? b.external : null;
-  if (external && !priced) return fail('NOT_CONFIGURED', 'External cleaning jobs need a database update (migration 0126) that is not applied yet.', 501);
+  if (external && !priced) return fail('NOT_CONFIGURED', 'External cleaning jobs need a system update from IT.', 501);
   const ext = external ? {
     address: typeof external.address === 'string' ? external.address.trim().slice(0, 300) : '',
     client: typeof external.clientName === 'string' && external.clientName.trim() ? external.clientName.trim().slice(0, 120) : null,
@@ -132,7 +132,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (ext && !ext.address) return fail('VALIDATION', 'Enter the address of the external job.', 422, { address: 'Enter the address.' });
   if (b?.amount != null && (!Number.isInteger(b.amount) || b.amount < 0)) return fail('VALIDATION', 'Enter the amount, RM 0.00 or more.', 422, { amount: 'Enter the amount.' });
   if (b?.cleanerPay != null && (!Number.isInteger(b.cleanerPay) || b.cleanerPay < 0)) return fail('VALIDATION', "Enter the cleaner's pay, RM 0.00 or more.", 422, { cleanerPay: "Enter the cleaner's pay." });
-  if ((b?.amount != null || b?.cleanerPay != null) && !priced) return fail('NOT_CONFIGURED', 'Cleaning amounts need a database update (migration 0126) that is not applied yet.', 501);
+  if ((b?.amount != null || b?.cleanerPay != null) && !priced) return fail('NOT_CONFIGURED', 'Cleaning amounts need a system update from IT.', 501);
   const unit = ext ? null : await resolveUnit(env, b?.unitId ?? b?.unitNumber, b?.propertyName);
   if (unit === 'ambiguous') return fail('VALIDATION', 'More than one unit has that number. Say which building.', 422, { unitNumber: 'Pick the building too.' });
   if (!ext && !unit) return fail('NOT_FOUND', 'That unit does not exist.', 404, { unitNumber: 'Pick a unit that exists.' });

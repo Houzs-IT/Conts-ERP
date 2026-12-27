@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import qrcode from 'qrcode-generator';
 import PageHeader from '../components/PageHeader';
+import AccountRemovalCard from '../components/AccountRemovalCard';
 import { Card, CardHeader } from '../components/Card';
 import { StatusBadge } from '../components/StatusBadge';
 import { Button } from '../components/Button';
@@ -72,7 +73,7 @@ export default function AccountPage({ gate = false }: { gate?: boolean }) {
       <div className="flex flex-col gap-4">
         <PageHeader title="Set up two-step sign-in" sub="Management requires it for your role. It takes about two minutes and you need your phone." />
         {twoStep}
-        <div><Button variant="tertiary" size="md" onClick={logout}>Log out</Button></div>
+        <div><Button variant="tertiary" size="md" onClick={logout}>Sign out</Button></div>
       </div>
     );
   }
@@ -98,7 +99,7 @@ export default function AccountPage({ gate = false }: { gate?: boolean }) {
                 {d.current ? (
                   <>
                     <StatusBadge tone="success" label="This device" size="sm" />
-                    <Button variant="tertiary" size="sm" onClick={logout}>Log out</Button>
+                    <Button variant="tertiary" size="sm" onClick={logout}>Sign out</Button>
                   </>
                 ) : (
                   <Button variant="secondary" size="sm" onClick={() => setConfirm({
@@ -142,7 +143,8 @@ export default function AccountPage({ gate = false }: { gate?: boolean }) {
           </div>
         )}
       </Card>
-      <Button variant="secondary" size="touch" icon={<Icon name="LogOut" size="sm" />} onClick={logout} className="w-full">Log out</Button>
+      {user && user.role !== 'owner' && <AccountRemovalCard role={user.role} />}
+      <Button variant="secondary" size="touch" icon={<Icon name="LogOut" size="sm" />} onClick={logout} className="w-full">Sign out</Button>
       <ConfirmDialog spec={confirm} busy={busy} onClose={() => setConfirm(null)} />
     </div>
   );

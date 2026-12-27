@@ -15,6 +15,7 @@ import { EmployeeIdInput } from '../components/inputs/EmployeeIdInput';
 import { PinHelpSheet } from '../components/PinHelpSheet';
 import '../styles/login.css';
 import { go } from '../lib/go';
+import { codeStepRemember, inPhoneApp } from '../lib/signInRemember';
 
 type Screen = 'signin' | 'pin' | 'forgot' | 'change' | 'reset' | 'code';
 
@@ -64,6 +65,9 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
   const [empNo, setEmpNo] = useState('');
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(true);
+  // The Worker tab's own tick: off in a browser, where the phone may be shared, on inside the phone app.
+  const [pinRemember, setPinRemember] = useState(() => inPhoneApp(window));
+  const [codeRemember, setCodeRemember] = useState(false);
   const [busy, setBusy] = useState(false);
   const [supportPhone, setSupportPhone] = useState(SUPPORT_PHONE);
   const [pinHelp, setPinHelp] = useState(false);
@@ -149,13 +153,14 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
     try {
       if (screen === 'forgot') { await requestReset(email); setSent(true); }
       else if (screen === 'change') { await changePassword(password); }
-      else if (screen === 'code') { await verifyCode(twoStep!.challenge, code, remember); }
+      else if (screen === 'code') { await verifyCode(twoStep!.challenge, code, codeRemember); }
       else {
         const res = screen === 'reset' ? await resetPassword(resetToken!, password)
-          : screen === 'pin' ? await loginPin(`EMP-${empNo}`, password) : await login(email, password, remember);
+          : screen === 'pin' ? await loginPin(`EMP-${empNo}`, password, pinRemember) : await login(email, password, remember);
         if (screen === 'pin' || screen === 'signin') rememberSignIn(screen);
         if (isPinReset) rememberSignIn('pin');
         if (res.twoStep) {
+          setCodeRemember(codeStepRemember(screen as 'signin' | 'pin' | 'reset', remember, pinRemember));
           setTwoStep(res.twoStep); setUseBackup(res.twoStep.backupOnly); setCode(''); setPassword(''); setScreen('code');
         }
       }
@@ -277,6 +282,14 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
               <EmployeeIdInput required value={empNo} onChange={setEmpNo} />
             )}
 
+            {screen === 'pin' && (
+              // Above the PIN: the sixth digit signs in, so the choice has to come first.
+              <label className="flex items-center gap-2 min-h-10 cursor-pointer text-meta text-muted-ink">
+                <input type="checkbox" checked={pinRemember} onChange={e => setPinRemember(e.target.checked)} className="accent-success w-4 h-4" />
+                Keep me signed in
+              </label>
+            )}
+
             {screen !== 'change' && screen !== 'reset' && screen !== 'code' && screen !== 'pin' && (
               <Field label="Email" type="email" required autoComplete="email" value={email}
                 onChange={e => setEmail(e.target.value)} placeholder="you@theconts.com" />
@@ -351,7 +364,7 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
 
           {forceChangePassword && (
             <Button type="button" variant="tertiary" size="touch" className="self-center" onClick={() => { void logout(); }}>
-              Log out
+              Sign out
             </Button>
           )}
 
@@ -365,6 +378,7 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
 
         <div className="flex items-center justify-between gap-4 flex-wrap text-caption text-faint">
           <span>The Conts Sdn Bhd · 202301027399</span>
+          <a href="https://houzs-it.github.io/houzs-mobile/privacy/conts-erp.html" target="_blank" rel="noopener noreferrer" className="underline">Privacy policy</a>
           <span>{supportPhone}</span>
         </div>
       </div>

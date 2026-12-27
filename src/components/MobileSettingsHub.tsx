@@ -100,15 +100,15 @@ export default function MobileSettingsHub({ navigate }: { navigate: (p: string) 
 
       {!confirm ? (
         <button type="button" onClick={() => setConfirm(true)} style={{ height: 52, borderRadius: 14, border: `1px solid ${color.border}`, background: color.card, color: 'var(--color-critical-fg)', fontSize: 15, fontWeight: 600, cursor: 'pointer' }}>
-          Log out
+          Sign out
         </button>
       ) : (
-        <div role="alertdialog" aria-label="Log out" style={{ ...card, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <span style={{ fontSize: 15, fontWeight: 600 }}>Log out of The Conts?</span>
+        <div role="alertdialog" aria-label="Sign out" style={{ ...card, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <span style={{ fontSize: 15, fontWeight: 600 }}>Sign out of The Conts?</span>
           <span style={{ fontSize: 13, color: color.textMuted }}>You will need your password and 2-step code to sign in again.</span>
           <div style={{ display: 'flex', gap: 10 }}>
             <button type="button" onClick={() => setConfirm(false)} style={{ flex: 1, height: 44, borderRadius: radius.control, border: `1px solid ${color.border}`, background: color.card, color: color.ink, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
-            <button type="button" onClick={() => logout()} style={{ flex: 1, height: 44, borderRadius: radius.control, border: 'none', background: 'var(--color-critical-solid)', color: 'white', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Log out</button>
+            <button type="button" onClick={() => logout()} style={{ flex: 1, height: 44, borderRadius: radius.control, border: 'none', background: 'var(--color-critical-solid)', color: 'white', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Sign out</button>
           </div>
         </div>
       )}

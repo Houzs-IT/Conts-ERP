@@ -23,7 +23,7 @@
 // unaffected. This does not paper over a leak — unmounting RUNS the effect
 // cleanups, which is exactly where the timers are cleared.
 
-import { afterEach } from "vitest";
+import { afterEach, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
 import { forgetListMemory } from "./hooks/useListMemory";
 
@@ -44,4 +44,11 @@ afterEach(() => {
     for (const k of stale) url.searchParams.delete(k);
     window.history.replaceState(window.history.state, "", url);
   }
+});
+
+// A test's page changes apply at once, as they do under AppRouter.
+vi.mock("react-router-dom", async (importOriginal) => {
+  const m = await importOriginal<typeof import("react-router-dom")>();
+  const MemoryRouter: typeof m.MemoryRouter = (props) => m.MemoryRouter({ useTransitions: false, ...props });
+  return { ...m, MemoryRouter };
 });

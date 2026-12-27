@@ -21,6 +21,7 @@
  * placeholders, so the same work twice gives the same key.
  */
 import { columnRm } from './mcpMoney';
+import { fieldLabel, idEnding, tableWord, valueWords } from './mcpWords';
 import { type Env, all, transaction } from './db';
 import { maskSecrets } from './auditMask';
 import { isDeleteAction } from './mcpCatalog';
@@ -266,16 +267,15 @@ export function planRefusal(changes: PlanChange[]): string | null {
   return null;
 }
 
-const show = (v: unknown) => (v === undefined || v === null || v === '' ? '(empty)' : typeof v === 'string' ? v : JSON.stringify(v));
 
 /** The plan as the card's lines: one heading per record, then each field before -> after. */
 export function planLines(changes: PlanChange[]): string[] {
   const lines: string[] = [];
   normalPlan(changes).forEach((c, i) => {
     const kind = c.action.split('.').pop();
-    lines.push(`${i + 1}. ${c.table} ${c.id} (${kind === 'insert' ? 'new' : kind === 'delete' ? 'deleted' : kind === 'update' ? 'changed' : 'written'})`);
+    lines.push(`${i + 1}. ${tableWord(c.table)} ${idEnding(String(c.id))} (${kind === 'insert' ? 'new' : kind === 'delete' ? 'deleted' : kind === 'update' ? 'changed' : 'written'})`);
     const keys = [...new Set([...Object.keys(c.before ?? {}), ...Object.keys(c.after ?? {})])];
-    for (const k of keys) lines.push(`   ${k}: ${c.before ? show(columnRm(k, c.before[k])) : 'none'} -> ${c.after ? show(columnRm(k, c.after[k])) : '(deleted)'}`);
+    for (const k of keys) lines.push(`   ${fieldLabel(k)}: ${c.before ? valueWords(k, columnRm(k, c.before[k])) : '(new)'} -> ${c.after ? valueWords(k, columnRm(k, c.after[k])) : '(deleted)'}`);
   });
   return lines;
 }
@@ -285,12 +285,14 @@ export function planLines(changes: PlanChange[]): string[] {
 export const planDeletes = (changes: PlanChange[]): boolean =>
   changes.some(c => /\.delete$/.test(c.action) || (/\.update$/.test(c.action) && isDeleteAction(c.after)));
 
-/** The plan as the approval page's rows: one per field, named by its record, now and after. */
+/** The plan as the approval page's rows: one per field, named by its record, now and after, in words. */
 export function planFields(changes: PlanChange[]): { field: string; now: unknown; after: unknown }[] {
   return normalPlan(changes).flatMap(c => {
     const isNew = /\.insert$/.test(c.action);
     return [...new Set([...Object.keys(c.before ?? {}), ...Object.keys(c.after ?? {})])].map(k => ({
-      field: `${c.table} ${c.id}: ${k}`, now: isNew ? '(new record)' : c.before ? columnRm(k, c.before[k]) ?? null : '(not shown)', after: c.after ? columnRm(k, c.after[k]) ?? null : '(deleted)',
+      field: `${tableWord(c.table)} ${idEnding(String(c.id))}: ${fieldLabel(k)}`,
+      now: isNew ? '(new record)' : c.before ? valueWords(k, columnRm(k, c.before[k]) ?? null) : '(not shown)',
+      after: c.after ? valueWords(k, columnRm(k, c.after[k]) ?? null) : '(deleted)',
     }));
   });
 }

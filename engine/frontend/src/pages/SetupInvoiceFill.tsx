@@ -10,6 +10,7 @@ import { rmFromText } from "../lib/money";
 import { useMemo, useState } from "react";
 import { api } from "../api/client";
 import { formatCurrency } from "../lib/utils";
+import { fmtDate } from "../vendor/shared/format";
 
 type Item = { description: string; amountRM: number };
 type Proj = { id: number; code: string; name: string; startDate: string | null };
@@ -91,7 +92,7 @@ export function SetupInvoiceFill() {
               <select value={projectId} onChange={(e) => setProjectId(e.target.value)}
                 style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid var(--border,#ccc)", fontSize: 13, minWidth: 240 }}>
                 <option value="">— pick a project —</option>
-                {projects.map((p) => <option key={p.id} value={p.id}>{p.code} · {p.name}{p.startDate ? ` (${p.startDate})` : ""}</option>)}
+                {projects.map((p) => <option key={p.id} value={p.id}>{p.code} · {p.name}{p.startDate ? ` (${fmtDate(p.startDate)})` : ""}</option>)}
               </select>
             </label>
             <button onClick={apply} disabled={applying}

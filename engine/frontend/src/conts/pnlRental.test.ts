@@ -4,7 +4,7 @@ import {
   COMPARISON_COLUMN, addSplits, ledgerComparison, recordsLines, recordsNotes, splitColumns, splitTilesOf, typeLines, typeNotes,
   type ColumnFigures, type RentalLedger, type RentalSplit,
 } from "./pnlRental";
-import { cellOf, sideSheet, statementSheet } from "./profitAndLoss";
+import { cellOf, sideSheet, statementSheet } from "./profitAndLossData";
 
 // Rental by contract type, from the records and from the ledger (finance, 18 Dec 2026; chew, 22 Dec 2026). A month in
 // round figures, in sen.

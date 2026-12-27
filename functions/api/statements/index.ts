@@ -65,7 +65,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       LIMIT ? OFFSET ?`, ...args, pageSize, (page - 1) * pageSize),
     all<any>(env, `
       SELECT COUNT(*) AS n, COALESCE(SUM(s.gross_booking_value), 0) AS gross, COALESCE(SUM(s.management_fee), 0) AS fee,
-             COALESCE(SUM(s.expenses_total), 0) AS expenses, COALESCE(SUM(s.net_payout), 0) AS net,
+             COALESCE(SUM(s.expenses_total), 0) AS expenses, COALESCE(SUM(s.adjustments_total), 0) AS adjustments, COALESCE(SUM(s.net_payout), 0) AS net,
              COUNT(*) FILTER (WHERE s.state = 'finalised') AS not_sent
       FROM owner_statements s JOIN owners o ON o.id = s.owner_id ${whereSql}`, ...args),
   ]);
@@ -77,7 +77,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     period: period ?? null,
     filtersApplied: { period: period ?? 'all', state: state ?? 'all', q: q ?? '' },
     page, pageSize, total: Number(t.n ?? 0),
-    totals: { gross: Number(t.gross ?? 0), fee: Number(t.fee ?? 0), expenses: Number(t.expenses ?? 0), net: Number(t.net ?? 0) },
+    totals: { gross: Number(t.gross ?? 0), fee: Number(t.fee ?? 0), expenses: Number(t.expenses ?? 0), adjustments: Number(t.adjustments ?? 0), net: Number(t.net ?? 0) },
     summary: { notSent: Number(t.not_sent ?? 0) },
     periods: periods.map(p => ({
       period: p.period, count: Number(p.n), net: Number(p.net),
@@ -87,7 +87,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       id: r.id, period: String(r.period_start).slice(0, 7), ownerId: r.owner_id, ownerName: r.display_name, unitsLabel: r.units_label,
       periodStart: r.period_start, periodEnd: r.period_end, state: r.state,
       grossBookingValue: r.gross_booking_value, managementFee: r.management_fee,
-      expensesTotal: r.expenses_total, netPayout: r.net_payout, currency: r.currency,
+      // Owner Adjustments, signed: net = gross − fee − expenses + adjustments (statements/generate.ts).
+      expensesTotal: r.expenses_total, adjustmentsTotal: Number(r.adjustments_total ?? 0), netPayout: r.net_payout, currency: r.currency,
       sentAt: r.sent_at, finalisedAt: r.finalised_at, source: r.source ?? 'generated',
     })),
   });

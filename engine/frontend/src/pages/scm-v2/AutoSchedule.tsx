@@ -61,7 +61,7 @@ import { useLorries } from '../../vendor/scm/lib/lorries-queries';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { DateField } from "../../vendor/scm/components/DateField";
-import { fmtSen } from "../../vendor/shared/format";
+import { fmtSen, fmtDate } from "../../vendor/shared/format";
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -355,7 +355,7 @@ export const AutoSchedule = () => {
           )}
           <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
             <span style={{ fontSize: 'var(--fs-13)' }}>
-              {result.proposals.length} order(s) proposed across {proposalDays.length} day-group(s), from {result.startDate}
+              {result.proposals.length} order(s) proposed across {proposalDays.length} day-group(s), from {fmtDate(result.startDate)}
             </span>
             <Button variant="primary" size="md" onClick={applyAll} disabled={applying || result.proposals.length === 0}>
               <CalendarCheck {...ICON} />
@@ -454,7 +454,7 @@ const ProposalDayCard = ({ day, locked, onToggleLock, lockBusy }: {
 }) => (
   <div style={{ borderRadius: 10, border: `1px solid ${locked ? 'rgba(37,99,235,0.4)' : 'var(--border, rgba(0,0,0,0.12))'}`, overflow: 'hidden' }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', background: locked ? 'rgba(37,99,235,0.08)' : 'var(--bg-subtle, rgba(0,0,0,0.03))' }}>
-      <strong style={{ fontSize: 'var(--fs-14)' }}>{day.date}</strong>
+      <strong style={{ fontSize: 'var(--fs-14)' }}>{fmtDate(day.date)}</strong>
       <span style={{ fontSize: 'var(--fs-12)', padding: '2px 8px', borderRadius: 999, background: 'var(--bg, rgba(0,0,0,0.06))' }}>{groupLabel(day.group)}</span>
       <span style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>
         {day.orders.length} order(s) · {day.sets} sets · {rm(day.revenueSen)}

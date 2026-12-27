@@ -15,6 +15,7 @@ const X = await import('../../functions/_lib/mcpChange.ts');
 const A = await import('../../functions/_lib/mcpActions.ts');
 const O = await import('../../functions/_lib/mcpOpenActions.ts');
 const { build } = await import('../../scripts/gen-api-routes.mjs');
+const { bodyKeysRead } = await import('../../scripts/mcp-body-keys.mjs');
 
 const NOW = Date.parse('2026-12-13T02:00:00Z');
 
@@ -44,6 +45,96 @@ test('ratchet: every write route under functions/api has exactly one catalog ent
   const routes = new Set(writes.map(key));
   const stale = C.CATALOG.filter(e => !routes.has(key(e)) && !catchAll.some(p => e.path.startsWith(p))).map(key);
   assert.deepEqual(stale, [], 'catalog entries whose route is gone');
+});
+
+/* ---------- the ratchet, field by field ---------- */
+
+// Fields a route reads that the AI Connector may not send: [entry id, the fields, why]. This list only shrinks.
+const PAY = 'Pay record: payroll stays closed to AI apps.';
+const BANK = 'Owner IC and bank details are typed by staff in the ERP, never sent by an AI app.';
+const UNIT_OWNER = 'The route refuses it: owner name, IC and bank are edited on the owner\'s page.';
+const RIGHTS = 'Department and position decide what a person may do: role rights stay closed.';
+const FIELDS_KEPT_OUT = [
+  ['employees_set', ['name', 'phone', 'email', 'nationality', 'status', 'joinDate', 'resignedAt', 'department', 'position', 'brandId', 'renovatorId', 'annualLeaveDays', 'medicalLeaveDays', 'workingDaysPerMonth', 'workingHoursPerDay'], 'Part of one whole-record save that also sets pay, bank details and position.'],
+  ['employees_set', ['payBasis', 'basicSalarySen', 'dailyRateSen', 'paymentMethod', 'bankName', 'bankAccount', 'otMultiplier', 'efficiencyAllowanceSen', 'efficiencyThresholdPct', 'leaderAllowanceSen', 'epfEnabled', 'socsoEnabled', 'eisEnabled', 'pcbEnabled', 'taxCategory', 'taxChildReliefSen', 'taxResidency'], PAY],
+  ['penalties_create', ['date', 'jobKind', 'jobId', 'remarks'], 'A penalty is taken out of pay: payroll stays closed to AI apps.'],
+  ['penalties_set', ['date', 'jobKind', 'jobId', 'remarks', 'lines'], 'A penalty is taken out of pay: payroll stays closed to AI apps.'],
+  ['owners_create', ['ic', 'bankName', 'bankAccount', 'accountHolder'], BANK],
+  ['owners_update', ['ic', 'bankName', 'bankAccount', 'accountHolder'], BANK],
+  ['owners_update', ['email'], 'The owner\'s portal sign-in follows this email (NEVER_FIELDS in mcpOpenActions.ts).'],
+  ['users_update', ['email'], 'The sign-in email receives the reset link (NEVER_FIELDS in mcpOpenActions.ts).'],
+  ['users_create', ['departmentId', 'positionId'], RIGHTS],
+  ['departments_create', ['side'], 'Sets which side of the business the department\'s people work on: role rights stay closed.'],
+  ['departments_delete', ['moveTo'], 'Moves people to another department and position while deleting one: deletes and role rights stay closed.'],
+  ['access_credentials_update', ['unitId'], 'Moves a door code to another unit: passwords and codes stay closed.'],
+  ['units_create', ['ownerName', 'ic', 'bankName', 'bankAccount', 'accountHolder'], UNIT_OWNER],
+  ['units_update', ['ownerName', 'ic', 'bankName', 'bankAccount', 'accountHolder'], UNIT_OWNER],
+  ['units_create', ['id'], 'An id the Add unit screen makes up for the new record; the server makes one when it is absent.'],
+  ['maintenance_issues_create', ['blocksUnit', 'blockedFrom', 'blockedTo'], 'Also takes the unit out of service, a change to the unit that a new-job card does not show.'],
+  ['contract_types_create', ['isDefaultForModel'], 'Also takes the default away from another contract type, which the card does not show.'],
+  ['contract_types_update', ['isDefaultForModel'], 'Also takes the default away from another contract type, which the card does not show.'],
+  ['contract_types_update', ['code'], 'The code cannot be changed: the route only refuses a different one.'],
+  ['inventory_update', ['quantity'], 'Kept out by an earlier security review (the re-review test below pins it).'],
+  ['airbnb_recon_income_types_create', ['id'], 'Turns "add a type" into changing an existing one; the entry has no read of the old row for the card.'],
+  ['integrations_update', ['id'], 'The state it saves is not shown on any screen: the Integrations page works the state out by itself.'],
+];
+
+// Handlers with a place the check cannot follow, so a new field added there would not be seen. Also only shrinks.
+const HUB = 'Passed on to the Meetings hub (functions/api/meetings/[[path]].ts): the fields are read there, not here.';
+const UNREADABLE = {
+  meetings_links: HUB, meetings_links_update: HUB, meetings_meet_link: HUB, meeting_book: HUB, meetings_meetings_update: HUB,
+  meetings_meetings_cancel: HUB, meetings_meetings_end: HUB, meetings_meetings_start: HUB, meetings_notifications_read: HUB,
+  meetings_rooms: HUB, meetings_rooms_update: HUB,
+  it_support_tickets_create: 'Copies every form field on to the IT Hub (itHub.ts), so no list of names exists here.',
+  it_support_tickets_replies: 'Copies every form field on to the IT Hub (itHub.ts), so no list of names exists here.',
+  it_support_tickets_edit: 'Copies every form field on to the IT Hub (itHub.ts), so no list of names exists here.',
+  maintenance_job_update: 'Looks up fields by a name worked out while running (Object.keys and a key list).',
+  operations_service_prices_update: 'Hands the whole body, spread into a new object, to checkItem.',
+  owners_update: 'Reads the detail fields through key tables built in the handler.',
+  reservation_details: 'Reads the two time fields through a list of [key, column] pairs.',
+  lettings_create: 'Copies the whole body into the new record ({ ...b }).',
+  lettings_update: 'Merges whatever columns COLS names, a table of [key, column] pairs.',
+  residence_rules_create: 'The time checks read fields through a list of [key, label] pairs (residence-rules.ts).',
+  units_contract_create: 'Copies the whole body into a draft contract (a worked example; nothing is saved).',
+};
+
+const HOW = 'Fix in functions/_lib/mcpCatalogData.ts: add the field name to that entry\'s body list (and a label in LABELS, '
+  + 'functions/_lib/mcpWords.ts, if the name reads badly). If an AI app must not send it, add it to FIELDS_KEPT_OUT in '
+  + 'src/lib/mcpCatalog.test.mjs with the reason.';
+
+test('ratchet: every body field a write route reads is in its catalog entry, or kept out with a reason', () => {
+  const routes = new Map(build().writes.map(w => [`${w.method} ${w.path}`, w]));
+  const keptOut = new Set(FIELDS_KEPT_OUT.flatMap(([id, fields]) => fields.map(f => `${id}.${f}`)));
+  const read = new Set(), unread = new Map(), missing = [];
+  for (const e of C.CATALOG) {
+    if (e.tier === 'excluded' || !Array.isArray(e.body)) continue;
+    const r = routes.get(`${e.method} ${e.path}`);
+    if (!r) { unread.set(e.id, 'no handler file of its own'); continue; }
+    const got = bodyKeysRead(r.file, r.handler);
+    if (got.unread.length) unread.set(e.id, got.unread.join('; '));
+    else if (e.body.length && !got.keys.length) unread.set(e.id, 'no read of the body found');
+    for (const k of got.keys) {
+      if (e.body.includes(k)) continue;
+      read.add(`${e.id}.${k}`);
+      if (!keptOut.has(`${e.id}.${k}`)) missing.push(`${e.id}: "${k}" (read by functions/${r.file})`);
+    }
+  }
+  assert.deepEqual(missing, [], `A route reads a field the AI Connector does not know about.\n${missing.join('\n')}\n${HOW}`);
+  assert.deepEqual([...keptOut].filter(k => !read.has(k)), [],
+    'These are in FIELDS_KEPT_OUT (src/lib/mcpCatalog.test.mjs) but are no longer needed: delete them from that list.');
+  const unlisted = [...unread].filter(([id]) => !UNREADABLE[id]).map(([id, why]) => `${id}: ${why}`);
+  assert.deepEqual(unlisted, [], `The check cannot read every field of these handlers.\n${unlisted.join('\n')}\n`
+    + 'Fix: in the handler, read each field by name (body.fieldName). Or add the entry id to UNREADABLE in src/lib/mcpCatalog.test.mjs with the reason.');
+  assert.deepEqual(Object.keys(UNREADABLE).filter(id => !unread.has(id)), [],
+    'These are in UNREADABLE (src/lib/mcpCatalog.test.mjs) but can be read now: delete them from that list.');
+});
+
+test('the field check reads what it claims to (a check that reads nothing would pass everything)', () => {
+  const keys = (file, handler) => bodyKeysRead(file, handler).keys;
+  // Plain body.x, a zod schema, and a helper that takes the field name as an argument.
+  assert.deepEqual(keys('api/reservations/[id].ts', 'onRequestPatch'), ['reason', 'state', 'status']);
+  assert.ok(keys('api/leaves/[id]/decide.ts', 'onRequestPost').includes('decision'));
+  assert.ok(keys('api/suppliers/[id].ts', 'onRequestPatch').includes('whatsappNumber'));
 });
 
 test('catalog entries are well formed', () => {
@@ -144,7 +235,7 @@ test('owner 22 Dec 2026: accounts, access, PINs, bank details and money are OPEN
   const tierOf = (m, p) => C.CATALOG.find(e => e.method === m && e.path === p)?.tier;
   // Opened: each is high, so it is never done from the chat and waits for the person's own Approve in the ERP.
   for (const [m, p] of [
-    ['POST', '/api/users/:id/reset-link'], ['POST', '/api/users/:id/resend-invite'], ['PUT', '/api/users/org-chart'],
+    ['POST', '/api/users/:id/resend-invite'], ['PUT', '/api/users/org-chart'],
     ['PUT', '/api/maintenance/approval-rules'],
     ['POST', '/api/departments'], ['DELETE', '/api/departments/:id'],
     ['POST', '/api/access-credentials'], ['PATCH', '/api/access-credentials/:id'],
@@ -212,7 +303,7 @@ test('owner 22 Dec 2026: accounts, access, PINs, bank details and money are OPEN
 
 test('round 2, item B: values in full, a value too large or binary refused with the reason', async () => {
   assert.equal(C.valueRefusal({ note: 'x'.repeat(C.MAX_VALUE_CHARS) }), null);
-  assert.match(C.valueRefusal({ note: 'x'.repeat(C.MAX_VALUE_CHARS + 1) }), /note is 4001 characters long: over the 4000/);
+  assert.match(C.valueRefusal({ note: 'x'.repeat(C.MAX_VALUE_CHARS + 1) }), /Note is 4001 characters long: over the 4000/);
   assert.match(C.valueRefusal({ note: 'ZZTEST\u0000bin' }), /hidden or control character \(U\+0000\)/);
   assert.equal(C.MAX_VALUE_CHARS, 4000);
   const long = 'ZZTEST reason '.repeat(60); // 840 characters: was cut at 200
@@ -223,7 +314,7 @@ test('round 2, item B: values in full, a value too large or binary refused with 
   assert.doesNotMatch(p.body.summary, /…/);
   const big = await propose(erp().deps, { state: 'cancelled', reason: 'y'.repeat(4001) });
   assert.equal(big.ok, false);
-  assert.match(big.message, /Not proposed: reason is 4001 characters long/);
+  assert.match(big.message, /Not proposed: Reason is 4001 characters long/);
 });
 
 test('the fence admits exactly the entry the permit names, its address, its body keys and query keys', () => {
@@ -338,7 +429,7 @@ test('normal: propose writes nothing; confirm runs once; a second confirm is ref
   const p = await propose(deps, { state: 'checked_in' });
   assert.equal(p.ok, true);
   assert.equal(p.body.tier, 'normal');
-  assert.match(p.body.summary, /state: confirmed -> checked_in/);
+  assert.match(p.body.summary, /Status: Confirmed -> Checked in/);
   assert.equal(st.writes.length, 0, 'propose writes no business data');
   assert.equal(st.reservations['ZZTEST-R1'].state, 'confirmed');
   const c = await X.confirmChange(deps, p.body.confirmationId);
@@ -400,7 +491,7 @@ test('another company\'s record and a person without the permission are refused'
 test('fields the entry does not take are refused at propose', async () => {
   const r = await propose(erp().deps, { state: 'checked_in', checkOut: '2026-12-31' });
   assert.equal(r.ok, false);
-  assert.match(r.message, /only these fields: state, status, reason/);
+  assert.match(r.message, /cannot take \(Checkout date\)\. It can change: Status, Reason\./);
   const ex = await X.proposeChange(erp().deps, { action_id: 'supply_chain_engine_session' });
   assert.equal(ex.ok, false);
   assert.match(ex.message, /Not available through the AI Connector/);
@@ -420,7 +511,7 @@ test('high (round 2, item A): confirm in the chat writes nothing, returns no sec
   assert.equal(st.writes.length, 0, 'nothing written');
   assert.equal(st.reservations['ZZTEST-R1'].state, 'confirmed');
   const reply = JSON.stringify([p, c]);
-  assert.doesNotMatch(reply, /phrase|second_confirmation|CANCEL RESERVATION/i, 'no code or phrase ever reaches the model');
+  assert.doesNotMatch(reply, /phrase|second_confirmation|CANCEL_RESERVATION|CANCEL RESERVATION/, 'no code or phrase ever reaches the model');
   assert.equal(Object.keys(c.body).sort().join(), 'awaitingApproval,done,expiresAt,message');
   const again = await X.confirmChange(deps, p.body.confirmationId);
   assert.equal(again.ok, false, 'confirming again in the chat does nothing more');
@@ -763,7 +854,7 @@ test('independent review item 4: hidden, direction and control characters are re
   assert.match(C.valueRefusal({ ['a\u202Eb']: 'x' }) ?? '', /hidden/, 'in a field name too');
   // Emails, invitations and replies: the same, and the one-line fields carry no line break.
   assert.equal(C.payloadTextRefusal({ to: ['a@theconts.com'], subject: 'ZZTEST', text: 'Hi\nthere' }), null);
-  assert.match(C.payloadTextRefusal({ to: ['a@theconts.com'], subject: 'ZZTEST\nApproved: yes', text: 'Hi' }) ?? '', /subject must be on one line/);
+  assert.match(C.payloadTextRefusal({ to: ['a@theconts.com'], subject: 'ZZTEST\nApproved: yes', text: 'Hi' }) ?? '', /Subject must be on one line/);
   assert.match(C.payloadTextRefusal({ guestEmails: ['a@theconts.com\u200B'] }) ?? '', /hidden/);
   assert.match(C.payloadTextRefusal({ title: 'ZZTEST', notes: 'ok\u2028Approve' }) ?? '', /hidden/);
 });
@@ -776,7 +867,7 @@ test('independent review item 4: the approval card is built from the stored fiel
   assert.match(page, /<pre /, 'values in their own preformatted, bordered block');
   assert.match(page, /\{!a\.unsafe && \(/, 'an unsafe row has no Approve button');
   assert.match(page, /disabled=\{!!busy \|\| !!notReady\}/, 'Approve waits for the password, PIN or code to fit');
-  assert.match(page, /This takes away: \{a\.removal\.takes\}/, 'a removal says what it takes away');
+  assert.match(page, /'This takes away' [\s\S]{0,120}\{a\.removal\.takes\}/, 'a removal says what it takes away');
   assert.match(page, /onClick=\{\(\) => void decide\(a, 'reject'\)\}>Reject/, 'Reject is always there');
   // The DELETE card and the change rows (stand-alone helpers of the list API).
   const { changeFields, namedMessage } = await import('../../functions/api/ai-connector/approvals/index.ts');
@@ -1030,7 +1121,8 @@ test('security review (14 Dec 2026): where a connector request may land, on the 
     ['POST', '/api/auth/login'], ['PATCH', '/api/reservations/R1;x'], ['DELETE', '/api/reservations/R1']])
     assert.equal(C.connectorLandingOk(m, p), false, `${m} ${p}`);
   // Opened routes land (owner, 22 Dec 2026); the red line never does, whatever the catalog or an override says.
-  assert.equal(C.connectorLandingOk('POST', '/api/users/1/reset-link'), true);
+  assert.equal(C.connectorLandingOk('POST', '/api/users/1/resend-invite'), true);
+  assert.equal(C.connectorLandingOk('POST', '/api/users/1/reset-link'), false);
   assert.equal(C.connectorLandingOk('DELETE', '/api/expenses/E1'), true);
   for (const [m, p] of [['POST', '/api/auth/login'], ['POST', '/api/account/2fa'], ['POST', '/api/mcp/consent'], ['POST', '/api/ai-connector/approvals/1'],
     ['POST', '/api/public/anything'], ['POST', '/api/integrations/channex-webhook'], ['POST', '/api/guests/1/reveal']])
@@ -1042,7 +1134,7 @@ test('independent review of #1714 (S4): a code with a space is refused plainly, 
   assert.equal(o.ok, false);
   assert.match(JSON.stringify(o), /this code contains a space; change it in The Conts directly/);
   const bad = await X.proposeChange(erp().deps, { action_id: 'contract_types_update', target: { code: 'PS%20GRR' }, changes: { label: 'ZZTEST' } });
-  assert.match(JSON.stringify(bad), /not a valid reference/);
+  assert.match(JSON.stringify(bad), /record number cannot be used/);
 });
 
 /* ---------- no delete, ever (owner rule, 15 Dec 2026) ---------- */

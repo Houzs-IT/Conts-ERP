@@ -411,3 +411,26 @@ describe('THE PROPERTY, asserted directly', () => {
     }
   });
 });
+
+/* Experience walk W3-21: an in-house PO with a production order is received by completing that order. The server leaves
+   its lines out and marks it inHouse; the empty picker says so instead of reading as "received in full". */
+describe('scoped to an in-house PO', () => {
+  test('says it is received by completing its production order', () => {
+    const m = outstandingEmptyReason(at({
+      poScopeActive: true,
+      scope: scope({ requestedPoIds: ['p1'], pos: [po({ poDocNo: 'TC-PO-2612-004', receivable: false, inHouse: true, outstandingLines: 1 })] }),
+    }));
+    expect(m).toBe('TC-PO-2612-004 is an in-house PO. It is received by completing its production order, not by a goods receipt.');
+  });
+
+  test('two of them are named together', () => {
+    const m = outstandingEmptyReason(at({
+      poScopeActive: true,
+      scope: scope({ requestedPoIds: ['p1', 'p2'], pos: [
+        po({ poId: 'p1', poDocNo: 'TC-PO-1', receivable: false, inHouse: true }),
+        po({ poId: 'p2', poDocNo: 'TC-PO-2', receivable: false, inHouse: true }),
+      ] }),
+    }));
+    expect(m).toBe('TC-PO-1 and TC-PO-2 are in-house POs. They are received by completing their production order, not by a goods receipt.');
+  });
+});

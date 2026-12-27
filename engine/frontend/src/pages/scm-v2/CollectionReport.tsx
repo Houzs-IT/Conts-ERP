@@ -106,7 +106,7 @@ export const CollectionTab = () => {
         <span style={soft}>to</span><DateField value={to} onChange={setTo} aria-label="Collection to" />
         <label style={{ ...soft, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           Below
-          <NumberInput sign="unsigned" decimal={false} value={threshold} aria-label="Deposit threshold percent"
+          <NumberInput sign="unsigned" decimal={false} value={threshold} aria-label="Deposit limit percent"
             onValueChange={(n) => { if (n != null && n > 0 && n <= 100) setThreshold(n); }}
             style={{ width: 56, padding: '4px 6px', fontSize: 'var(--fs-12)' }} />
           %
@@ -131,7 +131,7 @@ export const CollectionTab = () => {
         </div>
         {view === 'deposit' && (
           <label style={{ ...soft, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <input type="checkbox" checked={onlyBelow} onChange={(e) => setOnlyBelow(e.target.checked)} aria-label="Only orders below the threshold" />
+            <input type="checkbox" checked={onlyBelow} onChange={(e) => setOnlyBelow(e.target.checked)} aria-label="Only orders below the limit" />
             only orders below {threshold}%
           </label>
         )}
@@ -143,7 +143,7 @@ export const CollectionTab = () => {
       </div>
 
       {q.isLoading && <div style={soft}>Working the period out…</div>}
-      {q.isError && <div style={{ fontSize: 'var(--fs-13)', color: danger }}>The report did not load — adjust the dates to retry.</div>}
+      {q.isError && <div style={{ fontSize: 'var(--fs-13)', color: danger }}>The report did not load — adjust the dates to try again.</div>}
       {r && r.rows.length === 0 && <div style={soft}>No order was opened in this period.</div>}
       {r && r.rows.length > 0 && (
         <div style={{ ...card, padding: 0, overflowX: 'auto' }}>

@@ -457,7 +457,7 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
               // BUTTONS §2: Notification settings have no screen yet, so they are not offered. My account holds the
               // person's own password, two-step sign-in, recent sign-ins and other devices.
               { label: 'My account', icon: 'ShieldCheck', go: () => { setProfileOpen(false); navigate('/account'); } },
-              { label: 'Log out', icon: 'LogOut', danger: true, go: logout },
+              { label: 'Sign out', icon: 'LogOut', danger: true, go: logout },
             ].map(m => (
               <button key={m.label} onClick={m.go}
                 style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px', width: '100%', border: 'none', borderBottom: `1px solid ${color.borderMuted}`, background: 'none', cursor: 'pointer', font: 'inherit', textAlign: 'left', color: m.danger ? 'var(--color-critical-fg)' : color.ink }}>

@@ -17,6 +17,7 @@ on:
       - 'engine/backend/**'
       - 'engine/frontend/**'
       - 'scripts/engine-production.mjs'
+      - 'scripts/checks/engine-settings.mjs'
       - '.github/workflows/deploy-engine-production.yml'
   workflow_dispatch:
     inputs:
@@ -28,10 +29,31 @@ on:
         options: [both, screens, server]
 concurrency: deploy-engine-production
 jobs:
+  # Did the pull request already pass these checks on the very same files?
+  proved:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      passed: ${{ steps.look.outputs.passed }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: look
+        run: node scripts/ci-already-passed.mjs engine-ci.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   tests:
+    needs: proved
+    if: ${{ !cancelled() && needs.proved.outputs.passed != 'true' }}
     uses: ./.github/workflows/engine-ci.yml
   deploy:
-    needs: tests
+    needs: [proved, tests]
+    # Publishes only on a pass: the checks just run, or the pull request's on these files.
+    if: ${{ !cancelled() && (needs.tests.result == 'success' || (needs.tests.result == 'skipped' && needs.proved.outputs.passed == 'true')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -40,8 +62,8 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: 3a9ff01edda85702f9e2649fb340f1cc
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Decide what to publish

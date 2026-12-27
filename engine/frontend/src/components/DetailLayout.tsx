@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { cn } from "../lib/utils";
 import { useSetBreadcrumbs } from "../hooks/useBreadcrumbs";
+import { useFrameHead } from "../mobile/phoneFrame";
 
 export interface DetailBreadcrumb {
   label: string;
@@ -88,6 +89,8 @@ export function DetailLayout({
     navigate(parent || "/");
   }
 
+  const framed = useFrameHead(title, goBack);
+
   return (
     // The page wrapper in Layout.tsx already constrains us to max-w-1400 +
     // px-10. We pull the sticky bar to the edges with negative margins so
@@ -99,6 +102,7 @@ export function DetailLayout({
           (Archive / Stage transition / etc.). Mobile still sees the
           breadcrumb inline so nothing gets lost below lg.
       */}
+      {(!framed || actions) && (
       <div
         className={cn(
           // lg:top-[52px] = the single 2b top-chrome bar (see Layout.tsx
@@ -108,6 +112,7 @@ export function DetailLayout({
         )}
       >
         <div className="flex h-10 w-full items-center gap-3 px-4 max-sm:h-auto max-sm:min-h-10 max-sm:flex-wrap max-sm:py-1 sm:px-6 lg:px-10 xl:px-12 2xl:px-16">
+          {!framed && (
           <button
             onClick={goBack}
             className="group flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-ink-muted transition-[color,border-color,transform] motion-safe:hover:-translate-x-0.5 hover:border-accent/50 hover:text-accent"
@@ -116,9 +121,11 @@ export function DetailLayout({
           >
             <ArrowLeft size={14} strokeWidth={2.2} />
           </button>
+          )}
 
           {/* Mobile-only breadcrumb trail: the TopNavbar is lg-only,
               so without this the breadcrumb would disappear on phones. */}
+          {!framed && (
           <nav
             aria-label="Breadcrumb"
             className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-[11px] text-ink-muted lg:hidden"
@@ -139,15 +146,16 @@ export function DetailLayout({
               );
             })}
           </nav>
+          )}
 
           {/* Spacer on desktop so the action buttons stay right-aligned. */}
-          <div className="hidden flex-1 lg:block" />
+          <div className={cn("hidden flex-1 lg:block", framed && "!block")} />
 
           {actions && (
             <div className="flex shrink-0 flex-wrap items-center gap-1.5 max-sm:shrink">{actions}</div>
           )}
         </div>
-        {stickyTitle && (
+        {stickyTitle && !framed && (
           <div className="px-4 pb-3 sm:px-6 lg:px-10 xl:px-12 2xl:px-16">
             {eyebrow && (
               <div className="mb-1 flex items-center gap-2">
@@ -171,9 +179,14 @@ export function DetailLayout({
           </div>
         )}
       </div>
+      )}
+
+      {framed && description && (
+        <p className="mb-4 text-[12px] leading-snug text-ink-secondary">{description}</p>
+      )}
 
       {/* ── Title block (normal flow unless stickyTitle pinned it above) ── */}
-      {!stickyTitle && (
+      {!stickyTitle && !framed && (
       <header className="mb-4">
         {eyebrow && (
           <div className="mb-1.5 flex items-center gap-2">

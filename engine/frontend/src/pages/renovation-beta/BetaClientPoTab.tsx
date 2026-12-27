@@ -92,7 +92,7 @@ export function BetaClientPoTab(p: BetaTabProps): ReactElement {
       <WsNarrowStyle />
       <WsPageHead
         title="Client PO"
-        sub={`What the client buys: ${items.length} item${items.length === 1 ? "" : "s"}, ${dated} with both dates set. A line comes here once MRP opens its PO to the supplier "Customer"; its dates are set in the SO tab.`}
+        sub={`What the client buys: ${items.length} item${items.length === 1 ? "" : "s"}, ${dated} with both dates set. Items the client buys himself show here once they are ordered; their dates are set in the SO tab.`}
       />
       {q.data.categoryRestricted && <p style={{ margin: 0, fontSize: 13, color: BETA.muted }}>Some categories are hidden for your role.</p>}
       {q.data.categoryRestricted

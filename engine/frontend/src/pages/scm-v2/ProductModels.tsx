@@ -366,7 +366,7 @@ export const ProductModels = () => {
               onClick={async () => {
                 if (!(await askConfirm({
                   title: `Delete ${selectedIds.size} Model${selectedIds.size === 1 ? '' : 's'}?`,
-                  body: 'Any SKUs underneath stay in mfg_products but lose their model_id link.',
+                  body: 'Any SKUs underneath stay in the product list but are no longer under this model.',
                   confirmLabel: 'Delete',
                   danger: true,
                 }))) return;
@@ -405,6 +405,7 @@ export const ProductModels = () => {
         rows={filtered}
         columns={gridColumns}
         storageKey={PM_GRID_KEY}
+        mobileCard={{ lead: 'sel', primary: 'name', sub: 'code', state: 'active', cells: ['category', 'sku_count', 'description'] }}
         exportName="Product Models"
         rowKey={(m) => m.id}
         searchPlaceholder="Search code, name, category…"
@@ -2199,7 +2200,7 @@ export function ModularAssignSupplierDialog({
         <footer className={styles.modalFooter} style={{ justifyContent: 'space-between' }}>
           <span style={{ color: '#767b6e', fontSize: 'var(--fs-12)' }}>
             {totalSkus > 0
-              ? `Will POST ${totalSkus} binding${totalSkus === 1 ? '' : 's'} across ` +
+              ? `Will add ${totalSkus} binding${totalSkus === 1 ? '' : 's'} across ` +
                 `${new Set(draftRows.filter((d) => d.supplierCode.trim()).map((d) => d.supplierId)).size} supplier${
                   new Set(draftRows.filter((d) => d.supplierCode.trim()).map((d) => d.supplierId)).size === 1 ? '' : 's'} ` +
                 `(server skips already-bound rows).`

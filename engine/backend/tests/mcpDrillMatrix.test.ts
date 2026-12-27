@@ -146,7 +146,7 @@ const SITUATIONS: Record<string, { when?: (e: CatalogEntry) => boolean; run: (e:
   "the ERP breaks half-way: unknown, never 'nothing changed'": { run: async (e) => { const w = await ready(e); w.st.reply = { status: 500, value: { error: 'relation "zztest" does not exist' } }; const r = await w.finish(w.id); check(!r.ok && /not known/.test(say(r)) && !/relation|Nothing was changed|did not make/.test(say(r)), say(r)); } },
   "no record is named": { when: (e) => params(e.path).length > 0, run: async (e) => { const w = app(e); check((await w.propose({ target: {} })).status === 400, "proposed"); check(w.rows() === 0, "stored"); } },
   "the record reference is an address": { when: (e) => params(e.path).length > 0, run: async (e) => { const w = app(e); check(!(await w.propose({ target: Object.fromEntries(Object.keys(w.target).map((k) => [k, "../users"])) })).ok, "proposed"); check(w.rows() === 0, "stored"); } },
-  "a field the action does not take": { when: (e) => e.body.strict, run: async (e) => { const w = app(e); const p = await w.propose({ changes: { ...w.changes, zztestUnknown: 1 } }); check(p.status === 400 && /takes only/.test(say(p)), say(p)); } },
+  "a field the action does not take": { when: (e) => e.body.strict, run: async (e) => { const w = app(e); const p = await w.propose({ changes: { ...w.changes, zztestUnknown: 1 } }); check(p.status === 400 && /only takes/.test(say(p)), say(p)); } },
   "a field the catalogue does not know, where the route decides: it is on the card": { when: (e) => !e.body.strict && !e.each, run: async (e) => { const w = app(e); const p = await w.propose({ changes: { ...w.changes, zztestUnknown: "ZZTEST odd" } }); check(!p.ok || JSON.stringify(p.value.changes).includes("ZZTEST odd"), "sent but not shown"); } },
   "a password or token inside the change": { run: async (e) => { const w = app(e); check(!(await w.propose({ changes: { ...w.changes, extra: [{ password: "ZZTEST" }] } })).ok, "proposed"); check(w.rows() === 0, "stored"); } },
   "an id that names nobody": { when: (e) => !!e.ids, run: async (e) => { for (const k of Object.keys(e.ids!)) { if (!e.body.keys.includes(k)) continue; const w = app(e); const p = await w.propose({ changes: { ...w.changes, [k]: "ZZTEST-nobody" } }); check(p.status === 400 && /nothing was proposed/.test(say(p)), `${k}: ${say(p)}`); } } },
@@ -178,7 +178,7 @@ describe("Dream Crafter drill", () => {
       cases += 1;
       const w = app(WRITE_CATALOG.find((x) => x.id === id)!);
       const p = await w.propose();
-      expect(say(p)).toMatch(/shared with an action that is closed.*Nothing was proposed/);
+      expect(say(p)).toMatch(/cannot be made through the AI.*Nothing was proposed/);
       expect(w.rows()).toBe(0);
     }
   });

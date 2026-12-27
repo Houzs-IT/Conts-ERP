@@ -38,7 +38,7 @@ const CASES = [
   ['owners_delete', { id: 'ZZTEST-O1' }, {}],
   ['units_update', { id: 'ZZTEST-U1' }, { bedrooms: 2 }],
   ['units_delete', { id: 'ZZTEST-U1' }, {}],
-  ['units_contract_set', { id: 'ZZTEST-U1' }, { contractCode: 'MANAGE' }],
+  ['units_contract_extend', { id: 'ZZTEST-U1' }, { startsOn: '2027-01-01', endsOn: '2027-12-31' }],
 ];
 
 for (const [action_id, target, changes] of CASES) {
@@ -53,7 +53,7 @@ for (const [action_id, target, changes] of CASES) {
 }
 
 for (const [action_id, target, changes, edit] of [
-  ['units_contract_set', { id: 'ZZTEST-U1' }, { contractCode: 'MANAGE' }, d => { d['/api/units/ZZTEST-U1/contract'].current.feePct = 22; }],
+  ['units_contract_extend', { id: 'ZZTEST-U1' }, { startsOn: '2027-01-01', endsOn: '2027-12-31' }, d => { d['/api/units/ZZTEST-U1/contract'].current.feePct = 22; }],
   ['units_update', { id: 'ZZTEST-U1' }, { bedrooms: 2 }, d => { d['/api/units/detail'].unit.readiness = 'dirty'; }],
   ['owners_update', { id: 'ZZTEST-O1' }, { displayName: 'ZZTEST New' }, d => { d['/api/owners'].data[0].email = 'other@example.invalid'; }],
 ]) {

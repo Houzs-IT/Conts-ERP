@@ -134,6 +134,7 @@ import { ByProjectsMode, RenovationProjectRoute } from "./projects/renovation/Re
 import { CreateRenovationPanel } from "./projects/renovation/CreateRenovationPanel";
 import { RenovationListAside, RenovationProjectCard, RenovationStepTiles, renovationColumns, useRenovationBoard } from "./projects/renovation/renovationListParts";
 import { RenovationStepBoard } from "./projects/renovation/RenovationStepBoard";
+import { fmtDate } from "../vendor/shared/format";
 
 /** The board loads every filtered project in one page: the list endpoint's largest page. */
 const BOARD_MAX = 200;
@@ -489,7 +490,7 @@ export function Projects() {
         { key: "list", label: "Project List", description: "All projects — status, brand, dates, PIC, budget.", icon: ClipboardList, v: "list" },
         { key: "calendar", label: "Calendar", description: "Projects & tasks on a month timeline.", icon: Calendar, v: "calendar" },
         { key: "finances", label: "Finances", description: "Revenue, spend and margin across projects.", icon: DollarSign, v: "finances" },
-        { key: "maintenance", label: "Project Maintenance", description: "Templates, checklists and defaults.", icon: Wrench, v: "maintenance" },
+        { key: "maintenance", label: "Project settings", description: "Templates, checklists and defaults.", icon: Wrench, v: "maintenance" },
       ] as const
     ).filter(
       (c) =>
@@ -1688,6 +1689,7 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
             },
           }}
           columns={columns}
+          mobileCard={{ primary: "name", state: "stage", sub: "pic_name", cells: ["start_date", "end_date", "state", "booth_no"] }}
           rows={rows}
           loading={list.loading || searchTransition.isSearching}
           error={list.error}
@@ -2580,7 +2582,7 @@ function ProjectsAnalyticsView() {
         </span>
         {d && (
           <span className="ml-auto text-[10px] font-medium text-ink-muted">
-            {d.totals.projects.toLocaleString()} projects in scope
+            {d.totals.projects.toLocaleString()} projects shown here
           </span>
         )}
       </div>
@@ -3960,7 +3962,7 @@ function ProjectTeamSection({
               {p.pic_id != null && p.pic_name &&
                 !picUsers.some((u) => u.id === p.pic_id) && (
                   <option value={p.pic_id}>
-                    {p.pic_name} (out of scope)
+                    {p.pic_name} (not included)
                   </option>
                 )}
               {picUsers.map((u) => (
@@ -4353,7 +4355,7 @@ function ProjectSpecStrip({
               className={SPEC_INPUT_CLASS}
             />
           ) : (
-            <SpecValue mono>{p.start_date ?? "—"}</SpecValue>
+            <SpecValue mono>{fmtDate(p.start_date)}</SpecValue>
           )}
         </SpecCell>
         <SpecCell label="End">
@@ -4377,7 +4379,7 @@ function ProjectSpecStrip({
               className={SPEC_INPUT_CLASS}
             />
           ) : (
-            <SpecValue mono>{p.end_date ?? "—"}</SpecValue>
+            <SpecValue mono>{fmtDate(p.end_date)}</SpecValue>
           )}
         </SpecCell>
         {editing && (<>

@@ -13,6 +13,7 @@ import {
   useSaveAlertSettings, type CostAlert, type CostLogRow,
 } from "./renoCostReviewQueries";
 import type { RenoProjectRow } from "./renoProjectsQueries";
+import { fmtDate } from "../vendor/shared/format";
 
 const BAD = "var(--c-error, #b3261e)";
 const MUTED = "var(--fg-muted)";
@@ -156,7 +157,7 @@ export function NeedsReview({ rows }: { rows: RenoProjectRow[] }) {
 }
 
 const LOG_COLUMNS: Column<CostLogRow>[] = [
-  { key: "date", label: "Date", render: (r) => r.date, getValue: (r) => r.date },
+  { key: "date", label: "Date", render: (r) => fmtDate(r.date), getValue: (r) => r.date },
   { key: "project", label: "Project", render: (r) => <span style={{ fontWeight: 600 }}>{r.projectName}</span>, getValue: (r) => `${r.projectName} ${r.soDocNo}` },
   { key: "outcome", label: "Outcome", render: (r) => r.outcome, getValue: (r) => r.outcome },
   money<CostLogRow>("old", "Old (RM)", (r) => r.oldSen),

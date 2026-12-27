@@ -16,6 +16,7 @@
  * Pure: unit-tested in src/lib/mcpOpenActions.test.mjs.
  */
 import type { RemovalRule } from './mcpOpenActions';
+import { fieldLabel, valueWords } from './mcpWords';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -32,6 +33,8 @@ export interface RemovalCard {
   readonly afterwards: string;
   /** The row as it is now, and what each field becomes: removed, staying, or the value this action sends. */
   readonly rows: readonly { readonly field: string; readonly now: unknown; readonly after: unknown }[];
+  /** A whole-set replace: its rows are already in words, one per row that goes. */
+  readonly set?: true;
   /** A whole-set replace: what the same write saves, beside what it takes away. */
   readonly saves?: readonly { readonly field: string; readonly now: unknown; readonly after: unknown }[];
 }
@@ -48,6 +51,32 @@ export function removalFields(before: Obj): { field: string; now: unknown }[] {
   return Object.entries(before)
     .filter(([, v]) => v === null || typeof v !== 'object')
     .map(([field, now]) => ({ field, now }));
+}
+
+/** What helps a person recognise a row, in the order it is read: its number, names, dates, amounts, status. */
+const KINDS: readonly RegExp[] = [
+  /^(number|code|reference)$|(No|Number|Code|Ref|Reference)$|_(no|number|code|ref)$/,
+  /name$|title$|^label$/i,
+  /date|^check_?(in|out)$|(On|At)$|_(on|at)$|^(from|to|day)$/i,
+  /amount|total|price|value|fee|cost|balance|salary|sen$/i,
+  /(state|status)$|^is_?active$/i,
+];
+const NOT_NAMED = /^(created|updated)|^id$|Id$|_id$/;
+const empty = (v: unknown) => v === null || v === undefined || v === '';
+
+/** The row's fields a person reads: empty ones left out, none twice. A row with none of those kinds is shown whole
+ *  (ids and the system's own stamps aside), so there is always something to recognise it by. */
+export function readableFields(before: Obj): { field: string; now: unknown }[] {
+  const all = removalFields(before).filter(f => !empty(f.now) && !NOT_NAMED.test(f.field));
+  const kind = (field: string) => KINDS.findIndex(re => re.test(field));
+  const known = all.filter(f => kind(f.field) >= 0).sort((a, b) => kind(a.field) - kind(b.field));
+  const seen = new Set<string>();
+  return (known.length ? known : all).filter(f => {
+    const key = `${fieldLabel(f.field)}: ${valueWords(f.field, f.now)}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /** Null when a removal may be proposed; else why not. It needs a read, and that read must have found the row with at
@@ -72,7 +101,6 @@ export function removalRefusal(x: { removal?: RemovalRule; read?: string | null;
  * removal. A field the body sets shows that value, not "(removed)": the reason written on an attendance record, the
  * guest that is kept. A field the body does not set is removed, or stays where only part of the record goes.
  */
-const show = (v: unknown) => (v === undefined ? '(not shown)' : v === null || v === '' ? '(empty)' : typeof v === 'string' ? v : JSON.stringify(v));
 
 /**
  * The card for a whole-set replace: the rows of the read that the sent list leaves out are the ones that go, each
@@ -81,7 +109,7 @@ const show = (v: unknown) => (v === undefined ? '(not shown)' : v === null || v 
 export function removalSetCard(removal: RemovalRule, goes: readonly Record<string, unknown>[], saves: RemovalCard['saves'] = []): RemovalCard {
   const rows = goes.map(r => ({
     field: String(r[removal.set!.key] ?? '(no ' + removal.set!.key + ')'),
-    now: removalFields(r).filter(f => f.field !== removal.set!.key).map(f => `${f.field}: ${show(f.now)}`).join(', ') || '(no other field)',
+    now: removalFields(r).filter(f => f.field !== removal.set!.key).map(f => `${fieldLabel(f.field)}: ${valueWords(f.field, f.now)}`).join(', ') || '(no other field)',
     after: REMOVED,
   }));
   const none = rows.length === 0;
@@ -92,24 +120,28 @@ export function removalSetCard(removal: RemovalRule, goes: readonly Record<strin
     afterwards: none
       ? `Nothing is taken away from ${removal.set!.label}: the list that would be sent holds every row it has now.`
       : [
-        `These ${rows.length} row${rows.length === 1 ? '' : 's'} of ${removal.set!.label} are not in the list that would be sent, so they go.`,
-        removal.permanent ? 'They cannot be found again in the ERP.' : 'They can be found again in the ERP.',
+        rows.length === 1 ? `This 1 row of ${removal.set!.label} is not in the list that would be saved, so it goes.` : `These ${rows.length} rows of ${removal.set!.label} are not in the list that would be saved, so they go.`,
+        removal.permanent ? 'What goes cannot be found again in the ERP.' : 'What goes can be found again in the ERP.',
         removal.set!.scopeNote ? `Not touched: ${removal.set!.scopeNote}` : '',
       ].filter(Boolean).join(' '),
     rows,
+    set: true,
     ...(saves.length ? { saves } : {}),
   };
 }
 
 export function removalCard(removal: RemovalRule | undefined, before: unknown, body?: unknown): RemovalCard | null {
-  if (!removal) return null;
+  if (!removal || (removal.when && !removal.when(body))) return null;
   const part = !!removal.part;
   const sent = isObj(body) ? body : {};
-  const rows = (isObj(before) ? removalFields(before) : []).map(r => ({
-    field: r.field, now: r.now, after: r.field in sent ? show(sent[r.field]) : part ? STAYS : REMOVED,
+  // A field this action sends is always shown with what it becomes, whatever its kind and even when it is empty now.
+  const read = isObj(before) ? readableFields(before) : [];
+  const changed = (isObj(before) ? removalFields(before) : []).filter(r => r.field in sent && !read.some(x => x.field === r.field));
+  const rows = [...read, ...changed].map(r => ({
+    field: r.field, now: r.now, after: r.field in sent ? sent[r.field] : part ? STAYS : REMOVED,
   }));
   // What the action sends on top of the row: the guest kept on a merge, the reason on a clock-out.
-  const extra = Object.keys(sent).filter(k => !rows.some(r => r.field === k)).map(k => ({ field: k, now: '(not on this record)', after: show(sent[k]) }));
+  const extra = Object.keys(sent).filter(k => !rows.some(r => r.field === k)).map(k => ({ field: k, now: '(not on this record)', after: sent[k] }));
   return {
     takes: removal.takes,
     permanent: removal.permanent,
@@ -124,8 +156,10 @@ export function removalSummaryLines(card: RemovalCard, label: string): string[] 
   return [
     `This takes away: ${card.takes} (${label}).`,
     card.afterwards,
-    ...card.rows.map(r => `${r.field}: ${show(r.now)} -> ${show(r.after)}`),
-    ...(card.saves?.length ? ['And this saves:', ...card.saves.map(r => `${r.field}: ${show(r.now)} -> ${show(r.after)}`)] : []),
+    // "Stays" is said once, above the lines it is true of.
+    ...(card.rows.some(r => r.after === STAYS) ? ['What it holds now (all of it stays, apart from the part named above):'] : []),
+    ...card.rows.map(r => `${card.set ? valueWords('row', r.field) : fieldLabel(r.field)}: ${valueWords(card.set ? 'row' : r.field, r.now)}${r.after === STAYS ? '' : ` -> ${valueWords(r.field, r.after)}`}`),
+    ...(card.saves?.length ? ['And this saves:', ...card.saves.map(r => `${card.set ? r.field : fieldLabel(r.field)}: ${valueWords(r.field, r.now)} -> ${valueWords(r.field, r.after)}`)] : []),
   ];
 }
 

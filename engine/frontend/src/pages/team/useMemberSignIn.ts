@@ -1,4 +1,5 @@
 import { api } from "../../api/client";
+import { copyInviteLink } from "../../lib/invitations";
 import { useDialog } from "../../hooks/useDialog";
 import { useToast } from "../../hooks/useToast";
 import type { TeamMember } from "../../types";
@@ -18,8 +19,10 @@ export function useMemberSignIn(onChanged: () => void) {
     try {
       const res = await api.post<{ invite_url?: string; email_sent?: boolean; email_status?: string }>(`/api/users/${u.id}/resend-invite`, {});
       if (res.email_sent) return toast.success(`Invitation emailed to ${u.email}`);
-      const copied = res.invite_url ? await navigator.clipboard.writeText(res.invite_url).then(() => true, () => false) : false;
-      toast.error(`Email not sent (${res.email_status || "check Settings, Email"}).${copied ? " The invite link is copied: send it to them yourself." : ""}`);
+      const why = `Email not sent (${res.email_status || "check Settings, Email"}).`;
+      if (!res.invite_url) return toast.error(why);
+      if (await copyInviteLink(res.invite_url)) return toast.error(`${why} The invite link is copied: send it to them yourself.`);
+      await dialog.prompt({ title: "Invite link", message: `${why} Copy this link and send it to them yourself.`, defaultValue: res.invite_url });
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : "Could not resend the invitation");
     }

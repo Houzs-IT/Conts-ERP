@@ -562,7 +562,7 @@ export const ProductionOrderFromSo = () => {
         back={targetPoId ? `/scm/production-orders/${targetPoId}?edit=1`
           : cameFromNewPage ? '/scm/production-orders/new'
           : '/scm/production-orders'}
-        eyebrow="Procurement"
+        eyebrow="Production"
         title={`Pick Sales Orders for this Production Order${targetPoNumber ? ` · ${targetPoNumber}` : ''}`}
         actions={
           <div className={styles.actions}>

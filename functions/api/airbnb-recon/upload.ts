@@ -28,7 +28,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUnti
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!can(session, 'airbnbRecon', 'edit')) return fail('FORBIDDEN', 'Only people who can edit Airbnb reconciliation upload Airbnb files.', 403);
-  if (!(await hasAirbnbRecon(env))) return fail('NOT_READY', 'Airbnb reconciliation is not set up on this database yet (migration 0258).', 503);
+  if (!(await hasAirbnbRecon(env))) return fail('NOT_READY', 'Airbnb reconciliation is not set up on this system yet.', 503);
 
   const b = await request.json<any>().catch(() => null);
   const month = typeof b?.month === 'string' ? b.month : '';

@@ -8,7 +8,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!session.manage) return fail('FORBIDDEN', 'Only management can see a full ID number.', 403);
-  if (!(await hasGuestColumns(env))) return fail('NOT_READY', 'Guest details are not set up on this database yet (migration 0091).', 503);
+  if (!(await hasGuestColumns(env))) return fail('NOT_READY', 'Guest details are not set up on this system yet.', 503);
   const g = await one<{ id: string; id_number: string | null }>(env, 'SELECT id, id_number FROM guests WHERE id = ?', String(params.id));
   if (!g) return fail('NOT_FOUND', 'That guest does not exist.', 404);
   if (!g.id_number) return fail('NOT_FOUND', 'No ID number is on file for this guest.', 404);

@@ -6,6 +6,7 @@ const { get, post, success } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), 
 vi.mock("../api/client", () => ({ api: { get, post } }));
 vi.mock("../hooks/useToast", () => ({ useToast: () => ({ success, error: vi.fn() }) }));
 
+import { AiActions } from "../pages/AiActions";
 import { MobileAiActions } from "./MobileAiActions";
 
 const waiting = { id: "a1", action: "Cancel sales order", actionId: "x", route: "POST /x", target: ["SO-1"], changes: [{ field: "status", before: "open", after: "cancelled" }], proposedVia: "Claude", proposedAt: "2026-12-25T01:00:00Z", expiresAt: "2099-12-26T01:00:00Z", expired: false };
@@ -44,3 +45,19 @@ test("Back leaves the page", () => {
   fireEvent.click(screen.getByRole("button", { name: /Back/ }));
   expect(back).toHaveBeenCalled();
 });
+
+// The computer page and the phone draw the same card (AiApprovalsSection and AiActions share ApprovalCard).
+test.each([["computer", () => <AiActions />], ["phone", () => <MobileAiActions onBack={vi.fn()} />]])(
+  "%s: what else happens is listed; an expired card says so and offers nothing", async (_name, page) => {
+    get.mockImplementation(async (path: string) =>
+      path === "/api/ai-actions/apps" ? { items: [] } : { items: [
+        { ...waiting, also: ["The stock moves back."] },
+        { ...waiting, id: "a2", action: "Cancel sales order SO-2", also: ["An old line."], expired: true },
+      ] });
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{page()}</QueryClientProvider>);
+    expect(await screen.findByText("The stock moves back.")).toBeTruthy();
+    expect(screen.getByText("Expired, nothing was changed")).toBeTruthy();
+    expect(screen.queryByText("An old line.")).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Approve" })).toHaveLength(1);
+    expect(screen.getAllByText(/^Expires /)).toHaveLength(1);
+  });

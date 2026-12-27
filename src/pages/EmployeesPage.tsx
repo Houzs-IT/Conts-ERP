@@ -108,19 +108,19 @@ export default function EmployeesPage() {
   else if (tab === 'standard-times') body = <StandardTimesTab />;
   else {
     body = <EmptyState icon="Activity" title="Production time is not decided yet"
-      body={`${UNDECIDED[tab] ?? ''} On Hookka this comes from factory job cards. It stays empty until The Conts decides what counts as production time for cleaning and repair jobs.`} />;
+      body={`${UNDECIDED[tab] ?? ''} It stays empty until The Conts decides what counts as production time for cleaning and repair jobs.`} />;
   }
 
   return (
     <>
-      <PageHeader title="Employees & Attendance"
+      <PageHeader title="Employees"
         sub={workers === undefined ? 'Worker attendance, production hours, and efficiency tracking'
           : `${workers} ${workers === 1 ? 'worker' : 'workers'}${!today.data ? '' : ` · ${present} clocked in today`} · attendance, production hours and efficiency`} />
       <PinRequestsCard reloadKey={pinResetCount} />
       {/* The two lists are for finding a person on a phone: today's attendance figures would push them off the screen. */}
       <div className={tab === 'employee-master' || tab === 'outside' ? 'hidden md:block' : undefined}>
         <StatRow cols={4}>
-          <StatTile label="Total Workers" value={workers === undefined ? undefined : String(workers)} loading={workersLoading} />
+          <StatTile label="Total employees" value={workers === undefined ? undefined : String(workers)} loading={workersLoading} />
           <StatTile label="Present" value={today.data ? `${present} / ${lines.length}` : undefined} hint="Clocked in today" loading={today.loading && !today.data} />
           <StatTile label="Working Hours" value={today.data ? `${(minutes / 60).toFixed(1)} h` : undefined} hint="Today so far" loading={today.loading && !today.data} />
           <StatTile label="Avg Efficiency" value="—" hint="Production time not decided" />

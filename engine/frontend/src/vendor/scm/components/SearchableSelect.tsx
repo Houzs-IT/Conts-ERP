@@ -11,7 +11,7 @@
 // shows when closed (a saved value never blanks); an empty search shows every
 // option, so a short list still just opens-and-picks.
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useAnchoredPanel, anchoredPanelStyle } from "../../../lib/anchoredPanel";
 
@@ -53,6 +53,7 @@ export function SearchableSelect({
   clearable = false,
   onSearchChange,
   searching = false,
+  noMatch,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -72,6 +73,8 @@ export function SearchableSelect({
   onSearchChange?: (term: string) => void;
   /** Server search in flight: the menu says so instead of "No match". */
   searching?: boolean;
+  /** What the menu says when nothing matches the typed text, in place of "No match" (the City picker: NotOnList). */
+  noMatch?: (typed: string) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -211,7 +214,7 @@ export function SearchableSelect({
               })
             ) : (
               <li style={{ padding: "6px 10px", color: "var(--fg-muted, #888)", fontSize: "var(--fs-13, 13px)" }}>
-                {searching ? "Searching…" : <>No match{search.trim() ? ` for "${search.trim()}"` : ""}.</>}
+                {searching ? "Searching…" : noMatch ? noMatch(search) : <>No match{search.trim() ? ` for "${search.trim()}"` : ""}.</>}
               </li>
             )}
             {hiddenCount > 0 && (

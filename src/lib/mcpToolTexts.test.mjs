@@ -36,7 +36,7 @@ test('the checkout time can be changed, with before and after', async () => {
   assert.ok(tool('propose_reservation_details').inputSchema.properties.checkOutTime);
   const p = await X.proposeChange(deps(rows), { action_id: 'reservation_details', target: { id: 'ZZTEST-R1' }, changes: { checkOutTime: '14:00' } });
   assert.equal(p.ok, true, p.message);
-  assert.match(rows[0].summary, /checkOutTime: 12:00 -> 14:00/);
+  assert.match(rows[0].summary, /Checkout time: 12:00 -> 14:00/);
   assert.match(catalogEntry('reservation_details').summary, /free of charge/);
   assert.match(tool('propose_reservation_details').inputSchema.properties.checkOutTime.description, /reservations_late_checkout_create/);
 });

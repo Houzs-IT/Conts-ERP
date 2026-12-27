@@ -35,6 +35,8 @@ export type EntityHistoryPanelProps = {
   entityId: string;
   /* Human document number, shown in the drawer title. */
   recordLabel: string;
+  /* The drawer heading before the number; "History" unless the log keeps less (AuditHistoryPanel). */
+  title?: string;
   /* Entity name for the dialog's accessible label, e.g. "Payment voucher". */
   entityName: string;
   labels: AuditLabelDictionary;
@@ -47,6 +49,7 @@ export const EntityHistoryPanel = memo(({
   entityType,
   entityId,
   recordLabel,
+  title,
   entityName,
   labels,
   statusDocType,
@@ -73,6 +76,7 @@ export const EntityHistoryPanel = memo(({
   return (
     <AuditHistoryPanel
       recordLabel={recordLabel}
+      title={title}
       entityName={entityName}
       entries={entries}
       isLoading={q.isLoading}

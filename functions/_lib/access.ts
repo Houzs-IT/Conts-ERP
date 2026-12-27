@@ -1,4 +1,5 @@
 import { type Env, all } from './db';
+import { sideKey } from './reviewSide';
 
 export type Level = 'none' | 'view' | 'edit' | 'full';
 export const LEVELS: Level[] = ['none', 'view', 'edit', 'full'];
@@ -49,15 +50,16 @@ export const sideWithRolesSql = (u: string, d: string): string =>
      WHERE ur.user_id = ${u}.id AND ${sideSql(u, 'rd')} <> ${sideSql(u, d)}) THEN 'both' ELSE ${sideSql(u, d)} END`;
 
 // hasColumn's cache, kept here because auth.ts imports this file.
-let userRolesSeen: true | number | undefined;
+const userRolesSeen: { real?: true | number; review?: true | number } = {};
 /** Migration 0349: extra roles. Before it runs everyone has their one department and position. */
 export async function userRolesReady(env: Env): Promise<boolean> {
-  if (userRolesSeen === true) return true;
-  if (typeof userRolesSeen === 'number' && Date.now() - userRolesSeen < 60_000) return false;
+  const side = sideKey(env), seen = userRolesSeen[side];
+  if (seen === true) return true;
+  if (typeof seen === 'number' && Date.now() - seen < 60_000) return false;
   const [row] = await all<{ n: number }>(env,
     `SELECT count(*) AS n FROM information_schema.tables WHERE table_schema = 'pos' AND table_name = 'user_roles'`);
   const found = Number(row?.n ?? 0) > 0;
-  userRolesSeen = found ? true : Date.now();
+  userRolesSeen[side] = found ? true : Date.now();
   return found;
 }
 /** Whether a person may be put on `side` in a department on `departmentSide`: only a Both department leaves the choice. */
@@ -417,7 +419,7 @@ export function forgetRules(): void { rulesCache.clear(); }
 /** `rulesFor`, remembered for CACHE_MS per person, so the session middleware, the
  *  handler's requireSession and every levelsFor in one request share a single read. */
 function rulesCached(env: Env, who: Who): Promise<Rules> {
-  const key = `${who.userId}|${who.departmentId}|${who.positionId}`;
+  const key = `${sideKey(env)}|${who.userId}|${who.departmentId}|${who.positionId}`;
   const hit = rulesCache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.rules;
   if (rulesCache.size >= RULES_CACHE_MAX) rulesCache.clear();
@@ -427,6 +429,13 @@ function rulesCached(env: Env, who: Who): Promise<Rules> {
   rules.catch(() => { if (rulesCache.get(key)?.rules === rules) rulesCache.delete(key); });
   return rules;
 }
+
+/** Closed to the store reviewer (functions/_lib/review.ts), whatever their role: Dream Crafter's side, which runs on
+ *  the supply chain engine, and the screens whose only job is another system. Their menu follows (levelsFor), and
+ *  review.ts refuses their addresses. */
+const REVIEW_CLOSED_GROUPS = ['Supply chain', 'Service cases', 'Projects', 'Mail'];
+const REVIEW_CLOSED_KEYS = ['ledger', 'renoClaimReview', 'meetingRooms', 'integrations', 'health'];
+export const reviewClosed = (a: Area): boolean => REVIEW_CLOSED_GROUPS.includes(a.group) || REVIEW_CLOSED_KEYS.includes(a.key);
 
 export function areaForPath(path: string): Area | null {
   const seg = /^\/api\/([^/]+)/.exec(path)?.[1];
@@ -496,7 +505,8 @@ export function refusalFor(a: Access, method: string): string | null {
 export async function levelsFor(env: Env, who: Actor): Promise<Record<string, Level>> {
   const w = whoOf(who);
   const rules = isStaff(who) ? await rulesCached(env, w) : noRules;
-  return Object.fromEntries(AREAS.map(a => [a.key, hasNoDeskAreas(who.role) ? 'none' : resolveFor(rules, w, a).level]));
+  return Object.fromEntries(AREAS.map(a => [a.key,
+    hasNoDeskAreas(who.role) || (env.REVIEW && reviewClosed(a)) ? 'none' : resolveFor(rules, w, a).level]));
 }
 
 /** One area's level for the person, for a handler whose action belongs to a different area than the request's path

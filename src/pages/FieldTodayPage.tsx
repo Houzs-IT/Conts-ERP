@@ -23,6 +23,7 @@ import { cleanRowTone } from '../lib/cleanRowTone';
 import { usePortalText, usePortalDates, wordFor, type PortalStrings } from '../lib/portalI18n';
 import { useFieldRefresh, useFreshIds } from '../lib/fieldLive';
 import { buildingName } from '../lib/format';
+import { PhoneFilters } from '../components/ops/PhoneFilters';
 
 /** Days a job is past its day, 0 when it is today's or later. */
 const daysLate = (day: string) => daysPast(day, Date.now());
@@ -215,6 +216,7 @@ export default function FieldTodayPage({ linkTask, onLinked }: { linkTask?: stri
             onChange={e => setUnitSearch(e.target.value)} placeholder={t.repairs.unitSearchPh} maxLength={40} />
         </FormRow>
       )}
+      <PhoneFilters label={t.common.filter} on={[buildingOptions.length > 1 && building, cleanType].filter(Boolean).length}>
       {buildingOptions.length > 1 && (
         <FormRow label={t.repairs.building}>
           <select className={cx(INPUT, 'h-11 text-[16px]')} value={building} onChange={e => setBuilding(e.target.value)}>
@@ -231,6 +233,7 @@ export default function FieldTodayPage({ linkTask, onLinked }: { linkTask?: stri
           </select>
         </FormRow>
       )}
+      </PhoneFilters>
       {error && <StaleBanner message={error} onRetry={reload} />}
       {loading && !data ? <><Skeleton height={84} /><Skeleton height={84} /></>
         : isListEmpty ? emptyState

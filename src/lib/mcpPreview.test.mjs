@@ -41,10 +41,10 @@ test('normal form: the ids the run made and the times it stamped are placeholder
 
 test('the card shows every record and every field before -> after', () => {
   const lines = P.planLines(plan('0b1c2d3e-0000-4000-8000-000000000001', 't'));
-  assert.ok(lines.some(l => /^1\. payouts new#1 \(new\)$/.test(l)), lines.join('\n'));
-  assert.ok(lines.some(l => /amount: none -> RM 120\.00 \(12000 sen\)$/.test(l)), 'money is RM in a trial run too');
-  assert.ok(lines.some(l => /^2\. owner_statements ZZTEST-ST1 \(changed\)$/.test(l)));
-  assert.ok(lines.some(l => /state: finalised -> paying/.test(l)));
+  assert.ok(lines.some(l => /^1\. Payout new#1 \(new\)$/.test(l)), lines.join('\n'));
+  assert.ok(lines.some(l => /Amount: \(new\) -> RM 120\.00$/.test(l)), 'money is RM in a trial run too');
+  assert.ok(lines.some(l => /^2\. Owner statement ZZTEST-ST1 \(changed\)$/.test(l)));
+  assert.ok(lines.some(l => /Status: Finalised -> Paying/.test(l)));
 });
 
 test('refusals: nothing to do, too many records to check one by one, too long to show, any delete', () => {
@@ -156,12 +156,12 @@ test('propose: the dry run lists what it changes on the card, stores its key, an
   assert.deepEqual(st.previews[0], { entryId: 'payouts_create', method: 'POST', path: '/api/payouts', body: RUN.changes });
   const card = p.body.summary;
   assert.match(card, /What it changes .* 2 records/);
-  assert.match(card, /payouts new#1 \(new\)/);
-  assert.match(card, /state: finalised -> paying/);
+  assert.match(card, /Payout new#1 \(new\)/);
+  assert.match(card, /Status: Finalised -> Paying/);
   assert.match(card, /worked out again/);
   const stored = [...st.pending.values()][0].payload;
   assert.equal(stored.planKey, await P.planKey(plan('x', 't')));
-  assert.ok(stored.planFields.some(r => / state$/.test(r.field) && r.now === 'finalised' && r.after === 'paying'), 'the approval page gets the same records');
+  assert.ok(stored.planFields.some(r => /: Status$/.test(r.field) && r.now === 'Finalised' && r.after === 'Paying'), 'the approval page gets the same records');
 });
 
 test('approve: one real run as the person, committed only when it does what was shown; else stale, nothing kept', async () => {
@@ -244,7 +244,7 @@ test('where no list can be made the card says why and works as before: approval 
     assert.equal(p.ok, true, p.message);
     assert.match(p.body.summary, /could not be listed beforehand/);
     assert.match(p.body.summary, why);
-    assert.match(p.body.summary, /statementIds: none -> /, 'what is sent is still shown');
+    assert.match(p.body.summary, /Statement: \(new\) -> /, 'what is sent is still shown');
     const stored = [...x.st.pending.values()][0].payload;
     assert.equal(stored.planKey, undefined);
     assert.match(stored.planNote, why);

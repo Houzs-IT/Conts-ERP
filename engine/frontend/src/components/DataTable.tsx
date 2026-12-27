@@ -103,7 +103,7 @@ import { DataTableConditionSection } from "./DataTableConditionSection";
 import { DataTableGroupBanner } from "./DataTableGroupBanner";
 import { gridLayoutToTableLayout, readLegacyGridLayout } from "./dataTableLegacyGridLayout";
 import { buildSearchBlob, conditionToken, isConditionToken, looksLikeDateColumn, parseCondition } from "./dataTableConditionFilters";
-import { MobileVirtualList } from "../mobile/MobileVirtualList";
+import { DataTablePhoneCards } from "./DataTablePhoneCards";
 import { reorderKeys } from "../lib/reorder";
 import { useDragAutoScroll } from "./useDragAutoScroll";
 import { Pagination } from "./Pagination";
@@ -901,41 +901,6 @@ function DataTableInner<T, L>({
     () => allColumns.filter((c) => c.alwaysVisible || !effectiveHidden.has(c.key)),
     [allColumns, effectiveHidden]
   );
-
-  const mobileColumns = useMemo(() => {
-    const byKey = new Map(visibleColumns.map((column) => [column.key, column]));
-    let primary = visibleColumns[0];
-    if (mobileCard?.primary) primary = byKey.get(mobileCard.primary) ?? primary;
-    const badge = mobileCard?.badge ? byKey.get(mobileCard.badge) : undefined;
-    const subtitle = mobileCard?.subtitle ? byKey.get(mobileCard.subtitle) : undefined;
-    const notInCells = (column: Column<T>) =>
-      column.key !== badge?.key && column.key !== subtitle?.key;
-
-    const cells = mobileCard?.cells
-      ? mobileCard.cells
-          .map((key) => byKey.get(key))
-          .filter((column): column is Column<T> => !!column && notInCells(column))
-      : visibleColumns.filter((column) => column.key !== primary?.key && notInCells(column));
-
-    const layout = mobileCard?.layout ?? "stack";
-    const labelsTop = layout === "stack" && mobileCard?.labels === "top";
-    const head = subtitle ? 76 : 58;
-    return {
-      primary,
-      badge,
-      subtitle,
-      cells,
-      layout,
-      labelsTop,
-      hideLabels: mobileCard?.hideLabels ?? layout === "grid-2",
-      estimateHeight:
-        layout === "grid-2"
-          ? Math.max(88, head + Math.ceil(cells.length / 2) * 24)
-          : labelsTop
-            ? Math.max(88, head + Math.ceil(cells.length / 2) * 42)
-            : Math.max(88, head + cells.length * 24),
-    };
-  }, [mobileCard, visibleColumns]);
 
   // Render order with pinned columns hoisted to the front. alwaysVisible
   // columns keep their existing front position; pinned-but-not-always
@@ -3215,186 +3180,30 @@ function DataTableInner<T, L>({
         </div>
       )}
 
-      {/* ── Mobile card list (<sm) ─────────────────────────────
-          Same data, stacked-card layout. The first visible column
-          becomes the card title; subsequent columns render as
-          label/value rows. Skips the row entirely if the user
-          intentionally hid the first column. */}
       {showMobileCards && (
         <div className="space-y-2 sm:hidden">
-        {effectiveLoading && (
-          <>
-            {[0, 1, 2, 3, 4].map((i) => (
-              <div
-                key={i}
-                className="rounded-lg border border-border bg-surface p-3 shadow-stone"
-              >
-                <div className="mb-2 h-4 w-2/3 animate-pulse rounded bg-bg/80" />
-                <div className="space-y-1.5">
-                  <div className="h-3 w-full animate-pulse rounded bg-bg/60" />
-                  <div className="h-3 w-5/6 animate-pulse rounded bg-bg/60" />
-                </div>
-              </div>
-            ))}
-          </>
-        )}
-        {!effectiveLoading && error && (
-          <div className="rounded-lg border border-err/40 bg-err/5 p-4 text-center text-sm text-err">
-            <TableLoadError error={String(error)} />
-          </div>
-        )}
-        {!effectiveLoading && !error && sortedRows && sortedRows.length === 0 && (
-          <div className="rounded-lg border border-dashed border-border bg-surface px-4 py-12 text-center text-sm text-ink-muted">
-            {emptyLabel}
-          </div>
-        )}
-        {!effectiveLoading && !error && sortedRows && sortedRows.length > 0 && (
-          <MobileVirtualList
-            items={sortedRows}
-            getKey={getRowKey}
-            estimateHeight={mobileColumns.estimateHeight}
-            gap={8}
-            ariaLabel={`${sortedRows.length} loaded records. Only visible records are mounted; scroll to browse this loaded set.`}
-            renderItem={(row) => {
-              const customClass = getRowClassName?.(row);
-              const {
-                primary: primaryCol,
-                badge: badgeCol,
-                subtitle: subtitleCol,
-                cells: cellCols,
-                layout,
-                labelsTop,
-                hideLabels,
-              } = mobileColumns;
-              return (
-                <div
-                  key={getRowKey(row)}
-                  data-mobile-card=""
-                  style={{
-                    contentVisibility: "auto",
-                    containIntrinsicSize: `auto ${mobileColumns.estimateHeight}px`,
-                  }}
-                  onClick={onRowClick ? () => onRowClick(row) : undefined}
-                  role={onRowClick ? "button" : undefined}
-                  tabIndex={onRowClick ? 0 : undefined}
-                  onKeyDown={
-                    onRowClick
-                      ? (e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            onRowClick(row);
-                          }
-                        }
-                      : undefined
-                  }
-                  className={cn(
-                    "relative overflow-hidden rounded-lg border border-border shadow-stone transition-colors",
-                    // Same rule as the table row: a card's own background replaces the default.
-                    !(customClass && /(^|\s)!?bg-/.test(customClass)) && "bg-surface",
-                    onRowClick &&
-                      "cursor-pointer active:bg-primary/15 [@media(hover:hover)]:hover:border-primary/40",
-                    customClass,
-                  )}
-                >
-                {/* Petrol accent rail — subtle anchor on the left edge of a
-                    clickable row card, matches the IdeaList card pattern. */}
-                <span className="pointer-events-none absolute left-0 top-0 h-full w-[2px] bg-gradient-to-b from-primary/0 via-primary/55 to-primary/0" />
-                <div className="p-3">
-                  {primaryCol && (
-                    <div className="mb-1.5 flex items-start gap-3">
-                      <div className="min-w-0 flex-1">
-                        <div className="font-display text-[14.5px] font-extrabold leading-snug tracking-tight text-ink">
-                          {primaryCol.render(row)}
-                        </div>
-                        {subtitleCol && (
-                          <div className="mt-0.5 text-[12px] text-ink-muted">{subtitleCol.render(row)}</div>
-                        )}
-                      </div>
-                      {badgeCol && <div className="shrink-0 text-[12px]">{badgeCol.render(row)}</div>}
-                      {onRowClick && (
-                        <ChevronRight
-                          size={14}
-                          className="mt-1 shrink-0 text-ink-muted"
-                          aria-hidden
-                        />
-                      )}
-                    </div>
-                  )}
-                  {cellCols.length > 0 && layout === "grid-2" && (
-                    <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
-                      {cellCols.map((c) => (
-                        <dd
-                          key={c.key}
-                          className={cn(
-                            // Always left-align in card view so cells
-                            // don't zig-zag between the left and right
-                            // edges of their column. `tabular-nums`
-                            // still keeps numeric digits in lockstep.
-                            "min-w-0 break-words text-left text-ink-secondary",
-                            c.align === "right" && "tabular-nums font-semibold",
-                            c.className,
-                          )}
-                        >
-                          {c.render(row)}
-                        </dd>
-                      ))}
-                    </dl>
-                  )}
-                  {cellCols.length > 0 && layout === "stack" && labelsTop && (
-                    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-t border-border-subtle pt-2">
-                      {cellCols.map((c) => (
-                        <div key={c.key} className="min-w-0">
-                          <dt className="text-[11px] font-medium text-ink-muted">
-                            {c.label}
-                          </dt>
-                          <dd className={cn("mt-0.5 min-w-0 break-words text-left text-[13px] font-semibold text-ink", c.align === "right" && "tabular-nums", c.className)}>
-                            {c.render(row)}
-                          </dd>
-                        </div>
-                      ))}
-                    </dl>
-                  )}
-                  {cellCols.length > 0 && layout === "stack" && !labelsTop && (
-                    <dl
-                      className={cn(
-                        "grid gap-x-3 gap-y-1 border-t border-border-subtle pt-2 text-[12.5px]",
-                        hideLabels ? "grid-cols-1" : "grid-cols-[5.5rem_1fr]",
-                      )}
-                    >
-                      {cellCols.map((c) => (
-                        <Fragment key={c.key}>
-                          {!hideLabels && (
-                            <dt className="self-start pt-px font-mono text-[10.5px] font-semibold uppercase tracking-brand text-ink-muted sm:text-[9.5px]">
-                              {c.label}
-                            </dt>
-                          )}
-                          <dd
-                            className={cn(
-                              // Always left-align in card view. The
-                              // desktop column's `align: "right"` only
-                              // gets us tabular-nums + a heavier weight
-                              // here — flipping the entire cell to the
-                              // right edge creates a jagged value
-                              // column when stacked with left-aligned
-                              // siblings.
-                              "min-w-0 break-words text-left font-medium text-ink",
-                              c.align === "right" &&
-                                "tabular-nums font-semibold",
-                              c.className,
-                            )}
-                          >
-                            {c.render(row)}
-                          </dd>
-                        </Fragment>
-                      ))}
-                    </dl>
-                  )}
-                </div>
-                </div>
-              );
-            }}
+          <DataTablePhoneCards
+            rows={sortedRows}
+            columns={visibleColumns}
+            allColumns={allColumns}
+            mobileCard={mobileCard}
+            getRowKey={getRowKey}
+            getRowClassName={getRowClassName}
+            getRowStyle={getRowStyle}
+            loading={effectiveLoading}
+            error={error}
+            emptyContent={emptyLabel}
+            onRowClick={onRowClick}
+            onRowDoubleClick={onRowDoubleClick}
+            selection={selection}
+            contextMenu={contextMenu}
+            onMenu={setRowMenu}
+            expandable={expandable}
+            expansionId={expansionId}
+            expandedIds={expandedRowsEffective}
+            onToggleExpand={toggleExpand}
+            footerTotals={footerTotals}
           />
-        )}
         </div>
       )}
 
@@ -3754,7 +3563,7 @@ function DataTableInner<T, L>({
                   key={`item-${i}-${it.label}`}
                   type="button"
                   className={cn(
-                    "flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12.5px] transition-colors",
+                    "flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12.5px] transition-colors max-sm:min-h-[44px]",
                     it.danger
                       ? "text-err hover:bg-err/10"
                       : "text-ink hover:bg-surface-dim"

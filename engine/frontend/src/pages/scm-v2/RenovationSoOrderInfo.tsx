@@ -32,7 +32,8 @@ export function RenovationSoOrderInfo({ docNo, payment, splitProject = false }: 
 export function RenovationOrderInfoCells({ info, project, payment, splitProject = false, brand }: {
   info: Pick<CustomerPropertyValue, "building" | "unitNo" | "propertyType" | "layoutLabel" | "bedrooms" | "bathrooms" | "builtUpSqft" | "landAreaSqft" | "landSize">;
   project: ProjectShared | null;
-  payment: string | null;
+  /** Absent on a quotation, which takes no payment: no Payment cell (experience walk W1-9: an empty "Payment -"). */
+  payment?: string | null;
   /** Project ID and name in two cells, as the PO prints them. */
   splitProject?: boolean;
   /** The order's brand, shown when the order has one (owner, 10 Nov 2026). */
@@ -68,7 +69,7 @@ export function RenovationOrderInfoCells({ info, project, payment, splitProject 
       <Cell label="Built-up" value={info.builtUpSqft ? `${Number(info.builtUpSqft).toLocaleString("en-MY")} sq ft` : "—"} muted={!info.builtUpSqft} />
       {isLanded(info.propertyType) && <Cell label="Land area" value={info.landAreaSqft ? `${Number(info.landAreaSqft).toLocaleString("en-MY")} sq ft` : "—"} muted={!info.landAreaSqft} />}
       {isLanded(info.propertyType) && <Cell label="Land size" value={info.landSize || "—"} muted={!info.landSize} />}
-      <Cell label="Payment" value={payment || "—"} muted={!payment} />
+      {payment !== undefined && <Cell label="Payment" value={payment || "—"} muted={!payment} />}
     </div>
   );
 }

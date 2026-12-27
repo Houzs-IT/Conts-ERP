@@ -50,7 +50,7 @@ async function preflight(c: Ctx, sb: Db, companyId: number, pv: Voucher): Promis
       if (!(letter.data as { letter?: string } | null)?.letter) {
         return c.json({
           error: "bank_letter_missing",
-          message: `${code} has no series letter yet — set one on the Voucher numbering card (Reconciliation setup), then post again.`,
+          message: `${code} has no voucher letter yet, so nothing was posted. Set its letter on Bank and voucher numbering, then post again.`,
         }, 409);
       }
     }

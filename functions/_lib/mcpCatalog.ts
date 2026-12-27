@@ -41,6 +41,7 @@ import { DELETE_SCAN } from './mcpDeleteScanData';
 import { WRITE_OVERRIDES, type OwnLines } from './mcpWriteOverrides';
 import { ANY_FIELDS_REASON, NO_RECORD_PAGE_REASON, UNCARDED_DELETE_REASON, isAccountRule, mustNeverOpen, neverFields, openRuleFor, type RemovalRule, type SecretRule } from './mcpOpenActions';
 import { classifyPath, pathIsCanonical } from './mcpAccess';
+import { fieldLabel } from './mcpWords';
 
 export type Tier = 'normal' | 'high' | 'excluded';
 export type WriteMethod = 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -481,9 +482,11 @@ export function normaliseBreaks<T>(v: T): T {
 export const hasUnsafeText = (t: string) => UNSAFE_TEXT.test(t);
 /** The first unsafe character's code (for the reason), as U+XXXX. */
 const unsafeCode = (t: string) => { const m = UNSAFE_TEXT.exec(t); return m ? `U+${m[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}` : ''; };
+/** A field's path as words; a phrase ("The value") stays as it is. */
+const keyWords = (key: string) => (/\s/.test(key) ? key : fieldLabel(key));
 /** Null when a text can be shown as it is; else why not. */
 export function textRefusal(t: string, key: string): string | null {
-  return hasUnsafeText(t) ? `${key} contains a hidden or control character (${unsafeCode(t)}) that could make it look like something else. Write it without one.` : null;
+  return hasUnsafeText(t) ? `${keyWords(key)} contains a hidden or control character (${unsafeCode(t)}) that could make it look like something else. Write it without one.` : null;
 }
 
 /** Null when no text anywhere in a named action's payload (email, meeting, reply) carries a hidden or control
@@ -491,10 +494,10 @@ export function textRefusal(t: string, key: string): string | null {
 export function payloadTextRefusal(payload: unknown): string | null {
   const ONE_LINE = new Set(['subject', 'title', 'to', 'cc', 'bcc', 'guestEmails', 'recipients', 'fromAddress', 'mailbox', 'organizer', 'attendees', 'videoUrl', 'roomId']);
   const walk = (v: unknown, key: string, line: boolean, depth: number): string | null => {
-    if (depth > 20) return `${key} is nested too deeply to show.`;
+    if (depth > 20) return `${keyWords(key)} is nested too deeply to show.`;
     if (typeof v === 'string') {
       if (hasUnsafeText(v)) return textRefusal(v, key);
-      if (line && /[\r\n\t]/.test(v)) return `${key} must be on one line.`;
+      if (line && /[\r\n\t]/.test(v)) return `${keyWords(key)} must be on one line.`;
       return null;
     }
     if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) { const r = walk(v[i], key, line, depth + 1); if (r) return r; } return null; }
@@ -513,7 +516,7 @@ export function payloadTextRefusal(payload: unknown): string | null {
 export function valueRefusal(values: Record<string, unknown> | unknown[] | unknown): string | null {
   const walk = (v: unknown, key: string, depth: number): string | null => {
     if (v === null || v === undefined || typeof v === 'number' || typeof v === 'boolean') return null;
-    if (depth > 20) return `${key} is nested too deeply to show. Do it in the ERP.`;
+    if (depth > 20) return `${keyWords(key)} is nested too deeply to show. Do it in the ERP.`;
     if (typeof v === 'string') {
       if (hasUnsafeText(v)) return textRefusal(v, key);
     } else if (Array.isArray(v)) {
@@ -525,7 +528,7 @@ export function valueRefusal(values: Record<string, unknown> | unknown[] | unkno
       }
     }
     const t = typeof v === 'string' ? v : JSON.stringify(v);
-    if (t.length > MAX_VALUE_CHARS) return `${key} is ${t.length} characters long: over the ${MAX_VALUE_CHARS} a proposal can show in full. Do it in the ERP, or split it into smaller changes.`;
+    if (t.length > MAX_VALUE_CHARS) return `${keyWords(key)} is ${t.length} characters long: over the ${MAX_VALUE_CHARS} that can be shown in full. Do it in the ERP, or split it into smaller changes.`;
     return null;
   };
   if (Array.isArray(values)) return walk(values, 'The list', 0);

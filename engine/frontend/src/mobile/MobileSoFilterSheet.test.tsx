@@ -26,7 +26,7 @@ const STATUS_OPTIONS = [
   { key: "all", label: "All" },
   { key: "draft", label: "Draft" },
   { key: "confirmed", label: "Submitted" },
-  { key: "in_production", label: "In Production" },
+  { key: "in_production", label: "In production" },
   { key: "shipped", label: "Shipped" },
   { key: "delivered", label: "Delivered" },
 ];

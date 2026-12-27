@@ -2,6 +2,8 @@ import { type Env, all, one, run, fail, nowIso } from './db';
 import { accessFor, canManage, levelsFor, isSide, sideSql, sideWithRolesSql, userRolesReady, isKind, type DepartmentKind, type Level, type Side } from './access';
 import { notify } from './notify';
 import { legacyRolesIncludeOwners, parseList } from './twoStepLegacy';
+import { takeCount } from './tries';
+import { sideKey } from './reviewSide';
 
 export interface SecuritySettings { staffTtlHours: number; ownerTtlHours: number; absoluteDays: number; maxAttempts: number; lockoutMinutes: number; require2faRoles: string[];
   /** Department ids that must use two-step sign-in; null until management has saved the new setting, when require2faRoles still answers. */
@@ -44,7 +46,7 @@ function parseSecurity(rows: { key: string; value: string }[]): SecuritySettings
  *  worker; a missing one is looked for again after a minute, so applying the migration takes effect soon. */
 const columnSeen = new Map<string, true | number>();
 export async function hasColumn(env: Env, table: string, column: string): Promise<boolean> {
-  const key = `${table}.${column}`;
+  const key = `${sideKey(env)}:${table}.${column}`;
   const seen = columnSeen.get(key);
   if (seen === true) return true;
   if (typeof seen === 'number' && Date.now() - seen < 60_000) return false;
@@ -153,14 +155,14 @@ async function endAiConnections(env: Env, userId: string): Promise<void> {
 }
 
 /** After someone changed their own password, or asked to sign out everywhere else: every other session and AI app ends,
- *  and the browser asking carries on with the cookie this returns (signed after the stamp). Null when the database has
- *  neither migration 0055 nor 0106. */
+ *  and the browser asking carries on with the cookie this returns (signed after the stamp, ending when it would have
+ *  before). Null when the database has neither migration 0055 nor 0106. */
 export async function keepOnlyThisSession(env: Env, request: Request, session: Session): Promise<string | null> {
   if (!(await revokeSessions(env, session.userId, session.sid))) return null;
   await new Promise(r => setTimeout(r, 2));
   const { ttlHours, absoluteDays } = sessionLimits(await securitySettings(env), session.role);
   const { userId, email, role, side, departmentId, positionId, kind, fullName, sid, short } = session;
-  const token = await signSession(env.SESSION_SECRET, { userId, email, role, side, departmentId, positionId, kind, fullName, sid, short }, ttlHours, absoluteDays);
+  const token = await signSession(env.SESSION_SECRET, { userId, email, role, side, departmentId, positionId, kind, fullName, sid, short, signedInAt: session.signedInAt ?? session.iat }, ttlHours, absoluteDays);
   return cookie(request, token, ttlHours * 3600);
 }
 
@@ -176,7 +178,9 @@ const RESET_LINK_WINDOW_MS = 15 * 60_000;
 export async function hasReachedResetLinkLimit(env: Env, userId: string): Promise<boolean> {
   const recent = await one<{ n: number }>(env,
     'SELECT COUNT(*) AS n FROM password_reset_tokens WHERE user_id = ? AND created_at > ?', userId, new Date(Date.now() - RESET_LINK_WINDOW_MS).toISOString());
-  return Number(recent?.n ?? 0) >= RESET_LINKS_PER_WINDOW;
+  if (Number(recent?.n ?? 0) >= RESET_LINKS_PER_WINDOW) return true;
+  // The links above are counted before this one is written; this count is taken now, so requests sent together stop too.
+  return (await takeCount(env, `reset-link:${userId}`) ?? 0) > RESET_LINKS_PER_WINDOW;
 }
 
 async function resetMailText(env: Env, userId: string, link: string): Promise<{ subject: string; body: string }> {
@@ -237,12 +241,15 @@ export function sessionLimits(settings: SecuritySettings, role: string) {
 export interface Session { userId: string; email: string; role: string; side?: Side; departmentId?: string | null; positionId?: string | null; kind?: DepartmentKind | null; fullName: string; iat: number; sid?: string;
   /** Signed in without "Keep me signed in": the cookie goes when the browser closes, and ends after 12 hours. */
   short?: boolean; manage?: boolean; picked?: Level | null;
+  /** When this person signed in, on a cookie signed again since (keepOnlyThisSession); absent means `iat`. The longest
+   *  a session lasts counts from here; the sign-out cut-off compares `iat`. */
+  signedInAt?: number;
   /** Every area's level for this person (levelsFor), set by requireSession and never stored in the cookie. */
   levels?: Record<string, Level> }
 
 const ENC = new TextEncoder();
 
-async function hmac(secret: string, data: string) {
+export async function hmac(secret: string, data: string) {
   const key = await crypto.subtle.importKey('raw', ENC.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const sig = await crypto.subtle.sign('HMAC', key, ENC.encode(data));
   return btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -255,10 +262,10 @@ const SHORT_SESSION_DAYS = 0.5;
  *  `iat` back in when it slides an existing session's idle deadline forward, so the
  *  absolute cap always counts from first login, never from the latest request. */
 export async function signSession(
-  secret: string, s: { userId: string; email: string; role: string; side?: Side; departmentId?: string | null; positionId?: string | null; kind?: DepartmentKind | null; fullName: string; sid?: string; short?: boolean },
+  secret: string, s: { userId: string; email: string; role: string; side?: Side; departmentId?: string | null; positionId?: string | null; kind?: DepartmentKind | null; fullName: string; sid?: string; short?: boolean; signedInAt?: number },
   ttlHours: number, absoluteDays: number, iat = Date.now(),
 ) {
-  const exp = Math.min(Date.now() + ttlHours * 36e5, iat + (s.short ? SHORT_SESSION_DAYS : absoluteDays) * 864e5);
+  const exp = Math.min(Date.now() + ttlHours * 36e5, (s.signedInAt ?? iat) + (s.short ? SHORT_SESSION_DAYS : absoluteDays) * 864e5);
   const body = btoa(JSON.stringify({ ...s, iat, exp })).replace(/=+$/, '');
   return `${body}.${await hmac(secret, body)}`;
 }
@@ -282,7 +289,7 @@ export async function readSession(secret: string, token: string | null): Promise
   try {
     const p = JSON.parse(atob(body));
     if (!p.exp || p.exp < Date.now()) return null;
-    return { userId: p.userId, email: p.email, role: p.role, fullName: p.fullName, iat: p.iat ?? Date.now(), ...(p.short === true ? { short: true } : {}), ...(typeof p.sid === 'string' ? { sid: p.sid } : {}), ...(isSide(p.side) ? { side: p.side } : {}),
+    return { userId: p.userId, email: p.email, role: p.role, fullName: p.fullName, iat: p.iat ?? Date.now(), ...(p.short === true ? { short: true } : {}), ...(typeof p.signedInAt === 'number' ? { signedInAt: p.signedInAt } : {}), ...(typeof p.sid === 'string' ? { sid: p.sid } : {}), ...(isSide(p.side) ? { side: p.side } : {}),
       ...(typeof p.departmentId === 'string' ? { departmentId: p.departmentId } : {}), ...(typeof p.positionId === 'string' ? { positionId: p.positionId } : {}), ...(isKind(p.kind) ? { kind: p.kind } : {}) };
   } catch { return null; }
 }
@@ -325,8 +332,7 @@ export function readCookie(req: Request) {
  * work is done in rounds, each round's result being the next one's key. Two stored forms, both accepted:
  *   pbkdf2$100000$<salt>$<hash>     one round: what every account had until 26 Dec 2026, and what the scripts still write
  *   pbkdf2$6x100000$<salt>$<hash>   six rounds: every password and PIN set since
- * An old one stays as it is until its owner next changes it (rewriting it at sign-in would lock those people out if this
- * release had to be taken back).
+ * A right password or PIN typed at a sign-in is stored again in the six-round form (upgradeHash).
  */
 const ROUND_ITERATIONS = 100000;
 const ROUNDS = 6;
@@ -361,6 +367,17 @@ export async function verifyPassword(password: string, stored: string | null | u
   const { first, last } = await stretch(password, salt);
   const right = timingSafeEqualStr(m?.[1] === OLD_FORM ? first : last, m?.[3] ?? '0'.repeat(64));
   return !!m && right;
+}
+
+/** After a right password or PIN at a sign-in: one still stored the one-round way is stored again in the current form.
+ *  Only over the value that was checked, so a change made meanwhile stands, and it never fails the sign-in. */
+export async function upgradeHash(env: Env, userId: string, password: string, stored: string): Promise<void> {
+  if (!stored.startsWith(`${OLD_FORM}$`)) return;
+  try {
+    await run(env, 'UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?', await hashPassword(password), userId, stored);
+  } catch (e) {
+    console.error('upgradeHash failed', e);
+  }
 }
 
 /** Guard for every non-public endpoint. 401 unauthenticated, 403 not permitted. */

@@ -61,7 +61,7 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
     return json({ ok: true });
   }
   if (b.holidayRate !== undefined || b.holidayEve !== undefined || b.rule !== undefined) {
-    if (!(await pricingReady(env))) return fail('NOT_MIGRATED', 'Holiday prices and % or fixed channel prices need a database update (migration 0202) first.', 503);
+    if (!(await pricingReady(env))) return fail('NOT_MIGRATED', 'Holiday prices and % or fixed channel prices need a system update from IT first.', 503);
     const today = mytToday();
     const before = settingsOf((await loadPricing(env, [unit.id], today, today)).get(unit.id)!);
     const ops: Op[] = [];

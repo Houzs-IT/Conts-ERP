@@ -66,9 +66,9 @@ export function parsePositionMove(body: unknown): Parsed<MoveToPosition | null> 
 /** Extra roles a person holds besides their own department and position (migration 0349), as position ids. */
 export const MAX_EXTRA_ROLES = 10;
 export function parseExtraPositions(v: unknown): Parsed<string[]> {
-  if (!Array.isArray(v) || !v.every((id): id is string => typeof id === 'string' && id.length > 0)) return { ok: false, message: 'Choose extra roles from the list.' };
+  if (!Array.isArray(v) || !v.every((id): id is string => typeof id === 'string' && id.length > 0)) return { ok: false, message: 'Choose extra positions from the list.' };
   const ids = [...new Set(v)];
-  if (ids.length > MAX_EXTRA_ROLES) return { ok: false, message: `A person can hold at most ${MAX_EXTRA_ROLES} extra roles.` };
+  if (ids.length > MAX_EXTRA_ROLES) return { ok: false, message: `A person can hold at most ${MAX_EXTRA_ROLES} extra positions.` };
   return { ok: true, value: ids };
 }
 
@@ -171,6 +171,16 @@ const NOT_TEST_ACCOUNT = `email NOT LIKE '%@staging.invalid'`;
 export async function managersIn(env: Env, departmentId: string): Promise<number> {
   const r = await one<{ n: number }>(env,
     `SELECT count(*) AS n FROM users WHERE role = 'management' AND is_active = 1 AND ${NOT_TEST_ACCOUNT} AND ${IN_DEPARTMENT}`, departmentId, departmentId);
+  return Number(r?.n ?? 0);
+}
+
+/** A management account's department, position and role are changed only by the person themselves. */
+export const THEIR_OWN_PLACE = 'Only they can change their own department and position. You can still switch their account off.';
+
+/** Active management accounts, other than `userId`, in this department or position. */
+export async function otherManagersHere(env: Env, column: 'department_id' | 'position_id', id: string, userId: string): Promise<number> {
+  const r = await one<{ n: number }>(env,
+    `SELECT count(*) AS n FROM users WHERE role = 'management' AND is_active = 1 AND ${NOT_TEST_ACCOUNT} AND ${column} = ? AND id <> ?`, id, userId);
   return Number(r?.n ?? 0);
 }
 

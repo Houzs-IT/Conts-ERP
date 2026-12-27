@@ -17,7 +17,7 @@ import { CalendarCheck } from 'lucide-react';
 import { Button } from '../../components/Button';
 import type { AssignedTrip, OverflowGroup, ThreePlCarrier } from '../../vendor/scm/lib/delivery-zones-queries';
 import { findCrewLeave, crewLeaveLabel, type CrewLeaveRow } from '../../vendor/shared/crew-leave';
-import { fmtSen } from '../../vendor/shared/format';
+import { fmtSen, fmtDate } from '../../vendor/shared/format';
 
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
 
@@ -118,7 +118,7 @@ export const AssignTripCard = ({ trip, eff, lorries, drivers, helpers, leaveRows
   return (
     <div style={{ borderRadius: 10, border: '1px solid var(--border, rgba(0,0,0,0.12))', overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 14px', background: 'var(--bg-subtle, rgba(0,0,0,0.03))' }}>
-        <strong style={{ fontSize: 'var(--fs-13)' }}>{trip.date}</strong>
+        <strong style={{ fontSize: 'var(--fs-13)' }}>{fmtDate(trip.date)}</strong>
         <span style={{ fontSize: 'var(--fs-11)', padding: '2px 8px', borderRadius: 999, background: 'var(--bg, rgba(0,0,0,0.06))' }}>
           {trip.group === 'KLANG_VALLEY' ? 'Klang Valley (mixed)' : trip.group}
         </span>
@@ -221,7 +221,7 @@ export const OverflowSection = ({ overflow, carriers, pick, onPick, onAssign, as
         return (
           <div key={o.key} style={{ padding: '10px 14px', borderTop: '1px solid var(--border, rgba(0,0,0,0.08))' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              <strong style={{ fontSize: 'var(--fs-13)' }}>{o.date}</strong>
+              <strong style={{ fontSize: 'var(--fs-13)' }}>{fmtDate(o.date)}</strong>
               <span style={{ fontSize: 'var(--fs-11)', padding: '2px 8px', borderRadius: 999, background: 'var(--bg, rgba(0,0,0,0.06))' }}>
                 {o.group === 'KLANG_VALLEY' ? 'Klang Valley (mixed)' : o.group}
               </span>

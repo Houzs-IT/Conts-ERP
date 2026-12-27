@@ -25,7 +25,7 @@
 //   • react-router → react-router-dom.
 //   • flow-queries hooks → the vendored sales-order-queries slice.
 //   • The dead `supabase` import is dropped; flushPendingPhotos reads the
-import { isMeasuredUom, qtySaveFields } from '../../vendor/scm/lib/so-line-measure';
+import { isMeasuredUom, qtySaveFields, wholeQtyProblems } from '../../vendor/scm/lib/so-line-measure';
 import { cascadeLineDeliveryDate } from '../../vendor/scm/lib/line-delivery-date-cascade';
 import { postScanLearningSample, reportScanLearningSkipped } from '../../vendor/scm/lib/scan-learning';
 import {
@@ -46,7 +46,8 @@ import { useRenovationDraft } from '../../lib/renovation/renovationFormDraft';
 import { useFormDraft } from '../../lib/formDraft';
 import { FormDraftBar } from '../../components/FormDraftBar';
 import { RenovationDraftBanner } from '../renovation/renovationDraftBanner';
-import { useQuery as useTanstackQuery } from '@tanstack/react-query';
+import { useQuery as useTanstackQuery, useQueryClient } from '@tanstack/react-query';
+import { useToastOptional } from '../../hooks/useToast';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Camera, ChevronDown, Package, Save, X } from 'lucide-react';
 import { AddLineButton } from '../../vendor/scm/components/AddLineButton';
@@ -136,7 +137,7 @@ import { CustomerBlock } from '../projects/renovation/CustomerBlock';
 import { RenovationSoRooms, roomLayoutKey, roomLayoutOf } from './RenovationSoRooms';
 import { autoRoomsPlan, moveKeyNear, placeRows } from '../renovation/roomSections';
 import {
-  instalmentsForSave, refusalOf, renoSend, saveSoInstalments, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTemplates,
+  instalmentsForSave, prefetchQuotation, refusalOf, renoSend, saveSoInstalments, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTemplates,
   type DocHeader, type DocSection, type Instalment,
 } from '../../lib/renovation/api';
 import { useStartingTerms } from '../../lib/renovation/paymentTerms';
@@ -145,7 +146,7 @@ import { parseBedrooms } from '../../vendor/shared/renovation-property';
 import { IrQuoteNotice, NoSkuNote } from '../../conts/IrQuoteNotice';
 import { blockWith, irQuoteApi, keepQuotedPrice, seedFromIrQuote, unmatchedProblems } from '../../conts/irQuote';
 import { headerFromParty } from '../renovation/QuotationCustomerCard';
-import { QuotationCards, QuotationNotices } from './renovationQuotationChrome';
+import { QuotationCards, QuotationFormTotals, QuotationNotices } from './renovationQuotationChrome';
 import { QUOTE_DISCOUNT_CODE, blockFromQuote, discountIntoForm, discountLinesToHeader, grossSen, marksAfterRoomChange, newPageFor, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, withoutPackageRows, type QuoteSources } from './renovationQuotationForm';
 import { PaymentTermPicker } from './renovationSoInstalments';
 import { PackageConfirmDialog, PackagePickerDialog, type PackageAdd } from '../renovation/renovationPackagePick';
@@ -204,6 +205,8 @@ function quoteCardsMoney(sections: DocSection[], header: DocHeader): { sections:
 export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean } = {}) => {
   const navigate = useNavigate();
   const notify = useNotify();
+  const queryClient = useQueryClient();
+  const toast = useToastOptional();
   /* Copy-to-new-SO: ?copyFrom=<docNo> seeds this form from an existing SO
      (customer + line items only — dates, payments, customer SO ref, doc no
      and status are intentionally left blank so the operator starts fresh). */
@@ -1664,9 +1667,15 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       ? [{ code: 'slip_date_out_of_window', message: problems[0]!, field: 'Payment date' }]
       : [];
   }, [paymentDrafts, can]);
+  /* A decimal typed on a line counted in whole units stays as typed, red on the line (owner, 26 Dec 2026), and the save
+     waits for it: the same rule the line's box uses (decimalQty below). */
+  const wholeQtyExtras = useMemo<SaveProblem[]>(
+    () => wholeQtyProblems(lines, (l) => isMeasuredUom(l.uom) || (asQuotation && !l.uom.trim())),
+    [lines, asQuotation],
+  );
   const blockingProblems = useMemo(
-    () => [...backendLiveProblems, ...scannedExtras, ...slipDateExtras, ...irQuoteExtras],
-    [backendLiveProblems, scannedExtras, slipDateExtras, irQuoteExtras],
+    () => [...backendLiveProblems, ...scannedExtras, ...slipDateExtras, ...irQuoteExtras, ...wholeQtyExtras],
+    [backendLiveProblems, scannedExtras, slipDateExtras, irQuoteExtras, wholeQtyExtras],
   );
   const openBlockingList = () => {
     void notify({ title: saveProblemsTitle(blockingProblems.length), body: <SaveProblemsList problems={blockingProblems} />, tone: 'error' });
@@ -1686,6 +1695,10 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const saveSavedQuotation = async (): Promise<number | null> => {
     const { header, problems } = quoteHeaderNow();
     if (!quoteView || !header) return null;
+    if (wholeQtyExtras.length > 0) {
+      void notify({ title: saveProblemsTitle(wholeQtyExtras.length), body: <SaveProblemsList problems={wholeQtyExtras} />, tone: 'error' });
+      return null;
+    }
     if (problems.length) { void notify({ title: 'The quotation did not save', body: problems.join(' '), tone: 'error' }); return null; }
     /* The lines carry the total discount (discountIntoForm): no Discount line left means no discount. */
     const discounted = discountLinesToHeader(quoteSections, { docDiscountSen: 0, docDiscountLabel: '' });
@@ -1703,6 +1716,10 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   };
 
   const saveQuotation = async () => {
+    if (wholeQtyExtras.length > 0) {
+      void notify({ title: saveProblemsTitle(wholeQtyExtras.length), body: <SaveProblemsList problems={wholeQtyExtras} />, tone: 'error' });
+      return;
+    }
     if (!quoteBrandId) {
       void notify({ title: 'Choose the letterhead', body: 'A quotation prints under one brand.', tone: 'error' });
       return;
@@ -1714,7 +1731,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       const sections = discounted?.sections;
       const num = (t: string) => (t.trim() === '' || Number.isNaN(Number(t.replace(/,/g, ''))) ? null : Number(t.replace(/,/g, '')));
       const bedrooms = parseBedrooms(renoInfo.bedrooms);
-      const r = await renoSend<{ id: string }>('/quotations', 'POST', {
+      const r = await renoSend<{ id: string; quoteNo?: string }>('/quotations', 'POST', {
         projectId: renoInfo.projectId, brandId: quoteBrandId, templateId: quoteTemplateId || null,
         header: {
           customerName: debtorName, customerPhone: phone, customerEmail: email, building: renoInfo.building, unitNo: renoInfo.unitNo,
@@ -1725,6 +1742,9 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
         },
         ...(sections ? { sections: sectionsForSave(sections) } : {}),
       });
+      // The saved quotation is read while this form still shows, so its page opens drawn; a failed read leaves that page to load it.
+      await prefetchQuotation(queryClient, r.id).catch(() => undefined);
+      toast?.success(`${r.quoteNo ?? 'The quotation'} saved as a draft.`);
       navigate(`/scm/renovation/quotations/${r.id}`);
     } catch (e) {
       void notify({ title: 'The quotation did not save', body: refusalOf(e).message, tone: 'error' });
@@ -1761,7 +1781,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       if (!writePaymentRetryHandoff('so', createdDocNo, intents)) {
         void notify({
           title: `Sales order ${createdDocNo} already exists; payments were not sent.`,
-          body: 'Browser storage is still unavailable. This page is keeping the payment rows; retry Save after storage is available.',
+          body: 'Browser storage is still unavailable. This page is keeping the payment rows; press Save again after storage is available.',
           tone: 'error',
         });
         return false;
@@ -1793,7 +1813,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       // failure must not block the operator, and the create call below is the
       // authoritative gate that surfaces any real refusal.
     }
-    const problems = [...serverProblems, ...scannedExtras, ...slipDateExtras, ...irQuoteExtras];
+    const problems = [...serverProblems, ...scannedExtras, ...slipDateExtras, ...irQuoteExtras, ...wholeQtyExtras];
     if (problems.length > 0) {
       void notify({ title: saveProblemsTitle(problems.length), body: <SaveProblemsList problems={problems} />, tone: 'error' });
       return false;
@@ -1994,8 +2014,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
               title: `Sales order ${res.docNo} was created, but ${failed} ` +
                 `payment row${failed === 1 ? '' : 's'} ${staged ? 'failed to save' : 'was not sent'}.`,
               body: staged
-                ? 'The failed rows will be available to retry on the Detail page.'
-                : 'Browser storage was unavailable, so no payment request was attempted. The rows are carried to the Detail page for a safe retry.',
+                ? 'The failed rows will be ready to save again on the Detail page.'
+                : 'Browser storage was unavailable, so no payment request was attempted. The rows are carried to the Detail page so you can safely save them there.',
               tone: 'error',
             });
           }
@@ -2204,6 +2224,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
                   /* Only a SKU sold by length or area takes a decimal qty (20.5 FT, owner 2 Dec 2026), on a quotation as on
                      an order: the server refuses 2.5 of a UNIT (CONTS-0149). A quotation line with no unit yet saves as FT. */
                   decimalQty={isMeasuredUom(line.uom) || (asQuotation && !line.uom.trim())}
+                  keepTypedQty
                   followSkuUnit
                   quotationPhotos={asQuotation}
                   actions={reno ? move : undefined}
@@ -2694,7 +2715,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
               navigate(`/scm/renovation/quotations/${quoteId}`);
             }}><X {...ICON} /> Cancel</Button>
             {quoteEditable && (
-              <Button disabled={quoteSave.isPending} onClick={() => { void saveSavedQuotation().then((v) => { if (v !== null) navigate(`/scm/renovation/quotations/${quoteId}`); }); }}>
+              <Button disabled={quoteSave.isPending} onClick={() => { void saveSavedQuotation().then((v) => { if (v !== null) { toast?.success(`${quoteView.revision.docNo} saved.`); navigate(`/scm/renovation/quotations/${quoteId}`); } }); }}>
                 <Save {...ICON} /> {quoteSave.isPending ? 'Saving…' : 'Save'}
               </Button>
             )}
@@ -2796,6 +2817,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
           missing={renoMissing}
           isNew
           isProjectRequired={!asQuotation}
+          orderInfoTitle={asQuotation ? 'Quotation information' : undefined}
           isCustomerRequired={!asQuotation}
           isAddressRequired={!asQuotation}
           canChangeSalesperson={canChangeSalesperson}
@@ -2885,7 +2907,12 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
             money={(sen) => fmtRm(sen)}
             compact
           />
-          {!quoteView && (
+          {!quoteView && asQuotation && (
+            <div className="ml-auto w-full max-w-xs">
+              <QuotationFormTotals sections={sectionsFromForm(renoRooms, lines, renoLineRoom, quoteSources.current, renoPageBreaks)} />
+            </div>
+          )}
+          {!quoteView && !asQuotation && (
           <section className={styles.card}>
             <div className={styles.cardBody}>
               <dl className="ml-auto flex w-full max-w-xs items-center justify-between gap-4 rounded-md border border-border bg-primary-soft px-4 py-3">

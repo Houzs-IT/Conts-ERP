@@ -182,7 +182,7 @@ const mintFormalPvNo = async (
       status: 409,
       body: {
         error: 'bank_letter_missing',
-        message: `${creditAccountCode} has no series letter yet — set one on the Voucher numbering card (Reconciliation setup), then check again.`,
+        message: `${creditAccountCode} has no voucher letter yet, so the voucher was not checked. Set its letter on Bank and voucher numbering, then check again.`,
       },
     };
   }

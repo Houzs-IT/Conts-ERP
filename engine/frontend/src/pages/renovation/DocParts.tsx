@@ -3,29 +3,34 @@
 
 import { Plus, Trash2 } from 'lucide-react';
 import { RENO_STAGES, STAGE_LABEL } from '../../vendor/shared/renovation-stages';
-import { docTotals, instalmentPreview, parseMeasureMilli } from '../../vendor/shared/renovation-money';
+import { docTotals, instalmentPreview, lineAmounts, parseMeasureMilli, type TotalsSection } from '../../vendor/shared/renovation-money';
 import type { BrandProfile, DocHeader, DocSection, Instalment, TermTemplate } from '../../lib/renovation/api';
 import { PRINT_FORMAT_LIST, PRINT_FORMATS, type PrintFormat } from '../../lib/renovation/print-formats';
 import { BAND_COLOURS } from './DocEditor';
-import { Card, Field, inputCls, MoneyInput, PercentInput, pctLabel, rm } from './shared';
+import { Card, Field, fmtDate, inputCls, MoneyInput, PercentInput, pctLabel, rm } from './shared';
 import { cn } from '../../lib/utils';
 
+const moneySections = (sections: DocSection[]): TotalsSection[] => sections.map((s) => ({
+  lumpSumSen: s.lumpSumSen,
+  lines: s.lines.filter((l) => !l.omittedByVoId && !l.soItemCancelled).map((l) => {
+    const m = l.measure ? parseMeasureMilli(l.measure) : null;
+    return {
+      kind: l.kind, qty: l.qty, measureMilli: m !== null && !Number.isNaN(m) ? m : null, measureUom: l.measureUom, uom: l.uom,
+      unitPriceSen: l.unitPriceSen, discountBp: l.discountBp, amountOverrideSen: l.amountOverrideSen, isFoc: l.isFoc,
+    };
+  }),
+}));
+
 export function totalsOfSections(sections: DocSection[], docDiscountSen: number) {
-  return docTotals(sections.map((s) => ({
-    lumpSumSen: s.lumpSumSen,
-    lines: s.lines.filter((l) => !l.omittedByVoId && !l.soItemCancelled).map((l) => {
-      const m = l.measure ? parseMeasureMilli(l.measure) : null;
-      return {
-        kind: l.kind, qty: l.qty, measureMilli: m !== null && !Number.isNaN(m) ? m : null, measureUom: l.measureUom, uom: l.uom,
-        unitPriceSen: l.unitPriceSen, discountBp: l.discountBp, amountOverrideSen: l.amountOverrideSen, isFoc: l.isFoc,
-      };
-    }),
-  })), docDiscountSen);
+  return docTotals(moneySections(sections), docDiscountSen);
 }
 
-export function HeaderForm({ header, onChange, disabled, brands, brandId, onBrand, hideCustomer, priceLocked, partyElsewhere, discountAsLine }: {
+export function HeaderForm({ header, onChange, disabled, brands, brandId, onBrand, hideCustomer, priceLocked, partyElsewhere, discountAsLine, quotation }: {
   header: DocHeader; onChange: (p: Partial<DocHeader>) => void; disabled?: boolean; brands: BrandProfile[]; brandId: number | null;
   onBrand?: (id: number | null) => void; hideCustomer?: boolean; priceLocked?: boolean;
+  /** A quotation: it has a Valid until, and its Last amended is the day it was last saved (the server sets it), so that
+   *  box is not typed (experience walk W1-9: both rows showed "Not set" with no way to fill them). */
+  quotation?: boolean;
   /** The customer, building and unit are edited in the quotation's Customer and property card (mig 0116). */
   partyElsewhere?: boolean;
   /** The quotation editor types the total discount as a Discount line, so it has no field of its own here. */
@@ -40,9 +45,12 @@ export function HeaderForm({ header, onChange, disabled, brands, brandId, onBran
       {!hideCustomer && !partyElsewhere && <Field label="Unit No."><input className={inputCls} disabled={disabled} value={header.unitNo} onChange={set('unitNo')} placeholder="B31-09" /></Field>}
       {!hideCustomer && <Field label="Prepared by"><input className={inputCls} disabled={disabled} value={header.preparedBy} onChange={set('preparedBy')} /></Field>}
       {!hideCustomer && <Field label="Date"><input type="date" className={inputCls} disabled={disabled} value={header.docDate ?? '' /* eslint-disable-line @typescript-eslint/no-unnecessary-condition -- doc_date from the server may be null on a fresh draft */} onChange={set('docDate')} /></Field>}
-      {!hideCustomer && <Field label="Last amended"><input type="date" className={inputCls} disabled={disabled} value={header.lastAmended ?? ''} onChange={(e) => onChange({ lastAmended: e.target.value || null })} /></Field>}
+      {!hideCustomer && quotation && <Field label="Valid until"><input type="date" className={inputCls} disabled={disabled} value={header.validUntil ?? ''} onChange={(e) => onChange({ validUntil: e.target.value || null })} /></Field>}
+      {!hideCustomer && (quotation
+        ? <Field label="Last amended" hint="Filled in each time the quotation is saved"><input className={inputCls} readOnly disabled value={header.lastAmended ? fmtDate(header.lastAmended) : 'Not set'} /></Field>
+        : <Field label="Last amended"><input type="date" className={inputCls} disabled={disabled} value={header.lastAmended ?? ''} onChange={(e) => onChange({ lastAmended: e.target.value || null })} /></Field>)}
       {onBrand && (
-        <Field label="Letterhead">
+        <Field label="Brand">
           <select className={inputCls} disabled={disabled} value={brandId ?? ''} onChange={(e) => onBrand(e.target.value ? Number(e.target.value) : null)}>
             <option value="">— choose —</option>
             {brands.map((b) => <option key={b.brandId} value={b.brandId}>{b.name}</option>)}
@@ -151,15 +159,32 @@ export function InstalmentEditor({ rows, onChange, disabled, terms, totalSen }: 
   );
 }
 
+/** A quotation's totals as every screen shows them and its PDF prints them (owner's words, 25 Dec 2026, PR #1986):
+    Subtotal = the lines after their own discounts, Total discount = the whole-quotation discount, Total = Subtotal -
+    Total discount. The lines' own discounts are inside Subtotal; lineDiscountSen says how much, for the note under it
+    (experience walk W1-3: RM 175 off a line read as no discount at all). Counted per line as the PDF's Discount column
+    counts it: FOC is a discount, a line typed above its list amount is not a negative one. */
+export function quotationTotals(sections: DocSection[], docDiscountSen: number) {
+  const money = moneySections(sections);
+  const t = docTotals(money, docDiscountSen);
+  const lineDiscountSen = money.reduce((sum, s) => (s.lumpSumSen != null ? sum
+    : s.lines.reduce((inSection, l) => inSection + Math.max(0, lineAmounts(l).discountSen), sum)), 0);
+  return { subtotalSen: t.netSen, lineDiscountSen, totalDiscountSen: t.docDiscountSen, totalSen: t.finalSen, overriddenLines: t.overriddenLines };
+}
+
+/** The muted line under Subtotal, when the lines carry discounts of their own. */
+export const lineDiscountNote = (sen: number): string | null => (sen > 0 ? `Includes line discounts of ${rm(sen)}` : null);
+
 export function TotalsCard({ sections, docDiscountSen, extra }: { sections: DocSection[]; docDiscountSen: number; extra?: React.ReactNode }) {
-  const t = totalsOfSections(sections, docDiscountSen);
+  const t = quotationTotals(sections, docDiscountSen);
+  const note = lineDiscountNote(t.lineDiscountSen);
   return (
     <Card title="Totals">
       <dl className="space-y-1.5 text-[13px]">
-        <div className="flex justify-between"><dt className="text-ink-secondary">List total</dt><dd className="tabular-nums">{rm(t.listSen)}</dd></div>
-        <div className="flex justify-between"><dt className="text-ink-secondary">Line discounts / FOC</dt><dd className="tabular-nums">{rm(t.listSen - t.netSen)}</dd></div>
-        {t.docDiscountSen > 0 && <div className="flex justify-between"><dt className="text-ink-secondary">Total discount</dt><dd className="tabular-nums">- {rm(t.docDiscountSen)}</dd></div>}
-        <div className="flex justify-between border-t border-border-subtle pt-1.5 text-[15px] font-semibold"><dt>Total</dt><dd className="tabular-nums">{rm(t.finalSen)}</dd></div>
+        <div className="flex justify-between"><dt className="text-ink-secondary">Subtotal</dt><dd className="tabular-nums">{rm(t.subtotalSen)}</dd></div>
+        {note && <div className="-mt-1 text-[12px] text-ink-muted">{note}</div>}
+        <div className="flex justify-between"><dt className="text-ink-secondary">Total discount</dt><dd className="tabular-nums">{rm(t.totalDiscountSen)}</dd></div>
+        <div className="flex justify-between border-t border-border-subtle pt-1.5 text-[15px] font-semibold"><dt>Total</dt><dd className="tabular-nums">{rm(t.totalSen)}</dd></div>
         {t.overriddenLines > 0 && <div className="rounded bg-warning-bg px-2 py-1 text-[12px] text-warning-text">{t.overriddenLines} line(s) carry a typed amount that differs from measure x rate (marked *).</div>}
         {extra}
       </dl>

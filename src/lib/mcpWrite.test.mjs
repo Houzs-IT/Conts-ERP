@@ -208,7 +208,7 @@ test('notes: bad input, maintenance, a note that would not fit, a reservation no
 /* ---------- switches ---------- */
 
 test('switched off: main switch, the action\'s own switch, not set up; a switch turned off after the proposal refuses the yes without using it up', async () => {
-  for (const [cfg, re] of [[{ main: false }, /AI actions are switched off/], [{ switches: { mail_reply: true, note: false } }, /"Add notes to reservations and cleaning jobs" is switched off/], [{ ready: false }, /migration 0396/]]) {
+  for (const [cfg, re] of [[{ main: false }, /AI actions are switched off/], [{ switches: { mail_reply: true, note: false } }, /"Add notes to reservations and cleaning jobs" is switched off/], [{ ready: false }, /system update to do/]]) {
     const { st, deps } = erp(cfg);
     const o = await W.proposeWrite(deps, 'propose_note', note());
     assert.equal(o.ok, false);

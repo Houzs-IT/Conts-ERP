@@ -83,7 +83,7 @@ export function RenovationSkuMaster({
       onError: (cause) => void notify({ title: 'Status not changed', body: cause instanceof Error ? cause.message : 'Could not save.', tone: 'error' }),
     });
   };
-  /* Edit and Deactivate on the row itself: behind the row click the owner could not find them (5 Nov 2026). */
+  /* Edit and Make inactive on the row itself: behind the row click the owner could not find them (5 Nov 2026). */
   const columns = useMemo(() => [
     ...renovationSkuColumns({ showCost, subLabel, uomPrint }),
     {
@@ -93,8 +93,8 @@ export function RenovationSkuMaster({
         return (
           <span className="inline-flex items-center gap-3 whitespace-nowrap text-[12.5px] font-semibold" onClick={(e) => e.stopPropagation()}>
             <button type="button" aria-label={`Edit ${r.code}`} className="text-primary hover:underline" onClick={() => setOpenId(r.id)}>Edit</button>
-            <button type="button" aria-label={`${active ? 'Deactivate' : 'Activate'} ${r.code}`} className={active ? 'text-err hover:underline' : 'text-primary hover:underline'}
-              onClick={() => void setStatus(r, active ? 'INACTIVE' : 'ACTIVE')}>{active ? 'Deactivate' : 'Activate'}</button>
+            <button type="button" aria-label={`${active ? 'Make inactive' : 'Make active'} ${r.code}`} className={active ? 'text-err hover:underline' : 'text-primary hover:underline'}
+              onClick={() => void setStatus(r, active ? 'INACTIVE' : 'ACTIVE')}>{active ? 'Make inactive' : 'Make active'}</button>
           </span>
         );
       },
@@ -179,7 +179,7 @@ export function RenovationSkuMaster({
       <DataTable<MfgProductRow>
         tableId="renovation-sku-master"
         persistFilters={false}
-        mobileCard={{ primary: 'name', cells: ['code', 'group', 'sub', 'uom', 'main', 'status'], labels: 'top', badge: 'status', subtitle: 'code' }}
+        mobileCard={{ primary: 'name', sub: 'code', state: 'status', cells: ['group', 'sub', 'uom', 'main'] }}
         exportName="sku-master"
         rows={rows}
         loading={q.isLoading || q.isPlaceholderData}
@@ -321,7 +321,7 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
               <Button variant="secondary" onClick={() => void toggleActive()} disabled={save.isPending}>
                 {row.status === 'ACTIVE' ? 'Make inactive' : 'Make active'}
               </Button>
-              <Button variant="secondary" onClick={() => setIsHistoryOpen(true)}><History size={14} strokeWidth={1.75} /> Status history</Button>
+              <Button variant="secondary" onClick={() => setIsHistoryOpen(true)}><History size={14} strokeWidth={1.75} /> Active / inactive history</Button>
             </div>
           </section>
         </div>
@@ -336,6 +336,7 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
             entityType="MFG_PRODUCT"
             entityId={row.id}
             recordLabel={row.code}
+            title="Active / inactive history"
             entityName="SKU"
             labels={SKU_AUDIT_LABELS}
             statusDocType="sku"

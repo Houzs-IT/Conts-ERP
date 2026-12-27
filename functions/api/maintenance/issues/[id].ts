@@ -62,7 +62,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   // The kind from Maintenance > Job list (0461): read first, as it decides who may do the job.
   let kind: { id: string; name: string; direct_outsource: number } | null = null;
   if (b?.taskTypeId !== undefined) {
-    if (!(await hasJobKind(env))) return fail('NOT_CONFIGURED', 'A job from the job list needs a database update (migration 0461) that is not applied yet.', 501);
+    if (!(await hasJobKind(env))) return fail('NOT_CONFIGURED', 'A job from the job list needs a system update from IT.', 501);
     if (cur.job_type === 'pass_key' || b.jobType === 'pass_key') return fail('VALIDATION', 'A Pass key job has its own form: the key, the day and time.', 422, { taskTypeId: 'Pick another job.' });
     const row = typeof b.taskTypeId === 'string' ? await one<{ id: string; code: string | null; name: string; active: number; needs_check_target: number; needs_free_text: number; direct_outsource: number }>(env,
       'SELECT id, code, name, active, needs_check_target, needs_free_text, direct_outsource FROM maintenance_task_types WHERE id = ?', b.taskTypeId) : null;
@@ -131,7 +131,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (b?.urgentByHand !== undefined) {
     if (typeof b.urgentByHand !== 'boolean') return fail('VALIDATION', 'Normal or urgent.', 422, { urgentByHand: 'Normal or urgent.' });
     if (nextJobType !== 'pass_key') return fail('VALIDATION', 'Only a Pass key job has its own urgency.', 422, { urgentByHand: 'Only for Pass key.' });
-    if (!(await hasUrgentByHand(env))) return fail('NOT_CONFIGURED', 'Urgency on a Pass key job needs a database update (migration 0301) that is not applied yet.', 501);
+    if (!(await hasUrgentByHand(env))) return fail('NOT_CONFIGURED', 'Urgency on a Pass key job needs a system update from IT.', 501);
     put('urgent_by_hand', 'urgentByHand', b.urgentByHand);
   } else if (nextJobType !== 'pass_key' && cur.urgent_by_hand === true) {
     put('urgent_by_hand', 'urgentByHand', false);
@@ -147,7 +147,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     if (cols && cur.job_type !== 'pass_key' && (b.urgency === 'urgent' || cur.job_type === 'urgent')) put('job_type', 'jobType', b.urgency === 'urgent' ? 'urgent' : 'normal');
   }
   if (b?.severity !== undefined || b?.needsParts !== undefined || b?.partsArrived !== undefined || b?.dueOn !== undefined) {
-    if (!cols) return fail('NOT_CONFIGURED', 'Severity, parts and due dates need a database update (migration 0126) that is not applied yet.', 501);
+    if (!cols) return fail('NOT_CONFIGURED', 'Severity, parts and due dates need a system update from IT.', 501);
     if (b.severity !== undefined) {
       if (!SEVERITIES.includes(b.severity)) return fail('VALIDATION', 'Minor or major.', 422, { severity: 'Minor or major.' });
       put('severity', 'severity', b.severity);
@@ -200,7 +200,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
     // What we pay a contractor follows the contractor job's rule; the dates stay with finance view.
     if (b?.contractorAmount !== undefined && contractorJob && !mayPrice) return fail('FORBIDDEN', OUTSOURCE_MONEY_ONLY, 403);
     if (!moneyRole && !(contractorJob && money.every(k => k === 'contractorAmount'))) return fail('FORBIDDEN', 'Only operations managers, finance and management can record billing and payments.', 403);
-    if (!(await hasBilling(env))) return fail('NOT_CONFIGURED', 'Billing dates and payments need a database update (migration 0108) that is not applied yet.', 501);
+    if (!(await hasBilling(env))) return fail('NOT_CONFIGURED', 'Billing dates and payments need a system update from IT.', 501);
     for (const [key, col, label] of [['billingDate', 'billing_date', 'the billing date'], ['collectedAt', 'collected_at', 'the day the money came in'], ['contractorPaidAt', 'contractor_paid_at', 'the day the contractor was paid']] as const) {
       if (b?.[key] === undefined) continue;
       if (b[key] !== null && (typeof b[key] !== 'string' || !DAY.test(b[key]))) return fail('VALIDATION', `Pick ${label}.`, 422, { [key]: `Pick ${label}.` });

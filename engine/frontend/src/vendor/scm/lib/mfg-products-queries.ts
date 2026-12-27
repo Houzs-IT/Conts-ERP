@@ -212,7 +212,7 @@ export type MfgProductRow = {
      (teal ok / amber suppliers-differ / red gap / service). Present ONLY when the
      list was fetched with anchorState (the SKU Master screen); undefined for the
      SO/PO catalogue pickers that don't ask. */
-  costAnchorState?: 'ok' | 'conflict' | 'empty' | 'service';
+  costAnchorState?: ProductCostAnchorState;
 };
 
 /** Sofa-only seat-height price row off the SKU's seat_height_prices JSONB.
@@ -764,7 +764,8 @@ export type ProductSupplierRow = {
    which supplier the Product Maintenance cost is anchored to and in what state,
    so the drawer / SKU-master column can show it and flag a missing-price gap.
    costSen is null when the caller cannot view SKU cost (finance-gated server-side). */
-export type ProductCostAnchorState = 'ok' | 'conflict' | 'empty' | 'service';
+/** 'customer': customer-supplied (main supplier CUSTOMER), cost 0 by design, so never a gap. */
+export type ProductCostAnchorState = 'ok' | 'conflict' | 'empty' | 'service' | 'customer';
 export type ProductCostAnchor = {
   state: ProductCostAnchorState;
   /** For state 'empty': 'no_supplier_binding' | 'no_supplier_with_cost'. null otherwise. */
