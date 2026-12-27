@@ -68,6 +68,8 @@ const RENOVATION_ALLOWED: [string, RegExp][] = [
   ['POST', /^\/api\/auth\/change-password$/],
   ['GET', /^\/api\/account$/],
   ['POST', /^\/api\/account\/[a-z0-9/-]+$/],
+  // Whether their account removal request is open (functions/_lib/accountRemoval.ts).
+  ['GET', /^\/api\/account\/removal-request$/],
   ['GET', /^\/api\/notifications(\/count)?$/],
   ['PATCH', /^\/api\/notifications$/],
   // A fault seen on their own screen (src/lib/errorReporter.ts).
