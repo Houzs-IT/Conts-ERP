@@ -129,6 +129,8 @@ const PUBLIC = new Set([
   'GET /api/mcp', 'POST /api/mcp', 'POST /api/mcp/oauth/register', 'GET /api/mcp/oauth/authorize', 'POST /api/mcp/oauth/token',
   // AI Connector round 4d: the cron worker's 15-minute tick (Conts's IT Hub key is the credential, checked by the handler).
   'POST /api/mcp/proactive/tick',
+  // The IT Hub asking whether the database answers (functions/api/health/db.ts): ok and a time, nothing else.
+  'GET /api/health/db',
 ]);
 
 /** What someone still on a temporary password (an invite, or management's Reset password) can reach: replacing it,

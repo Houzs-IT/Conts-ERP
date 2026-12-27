@@ -140,6 +140,7 @@ import assistant from "./routes/assistant";
 import { caseTrack } from "./middleware/caseTrack";
 import { supplierTrack } from "./middleware/supplierTrack";
 import { dbInject, withPgDb } from "./middleware/db";
+import { healthDb } from "./services/healthDb";
 import { companyContext } from "./middleware/companyContext";
 import { publicDoScan } from "./routes/publicDoScan";
 import { publicContractorCalendar } from "./routes/publicContractorCalendar";
@@ -301,6 +302,7 @@ app.get("/", (c) => c.json({ ok: true, service: "autocount-sync-api" }));
 // This answers anyone, so it says only that the Worker is up and which commit it runs. What the database key is moved
 // to GET /api/admin/health/rest-key (signed in, `*` only).
 app.get("/health", (c) => c.json({ ok: true, sha: resolveBuildSha(GIT_SHA, c.env.GIT_SHA) }));
+app.get("/health/db", healthDb);
 
 // /api/auth/* is unauthenticated (login, bootstrap, accept-invite, status,
 // me, logout). It must be mounted BEFORE the auth middleware below.
