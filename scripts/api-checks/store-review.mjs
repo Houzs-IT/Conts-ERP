@@ -213,6 +213,20 @@ try {
     const res = await call('GET', path, { cookie });
     check(`the invented data is on ${path}`, res.status === 200 && res.text.includes(mark), `${res.status} ${res.text.slice(0, 200)}`);
   }
+  // The two steps of the store note that need more than the lists: the cleaner's payslip, and an owner statement.
+  const lastMonth = new Date(Date.parse(`${today.slice(0, 7)}-01T00:00:00Z`) - 864e5).toISOString().slice(0, 7);
+  const pay = await call('GET', `/api/field/pay?month=${lastMonth}`, { cookie: cleaner.cookie });
+  check('the reviewer cleaner has last month\'s payslip', pay.status === 200 && pay.json?.payslip?.status === 'paid' && pay.json.payslip.netSen === 159065
+    && pay.json.months.includes(lastMonth), `${pay.status} ${pay.text.slice(0, 300)}`);
+  const made = await call('POST', '/api/statements/generate', { cookie: office.cookie, body: { period: lastMonth, ownerIds: ['rv-owner-1'] } });
+  const statementId = made.json?.statements?.find((x) => x.ownerId === 'rv-owner-1')?.id;
+  check('the reviewer generates an owner statement for last month', made.status < 300 && !!statementId, `${made.status} ${made.text.slice(0, 300)}`);
+  const statement = await call('GET', `/api/statements/${statementId}`, { cookie: office.cookie });
+  check('...which has lines and money in it', statement.status === 200 && /rv-res-/.test(statement.text), `${statement.status} ${statement.text.slice(0, 600)}`);
+  const [terms] = await sql`select count(*) filter (where terms_source = 'contract')::int as contract, count(*)::int as units, sum(deductions)::int as deductions
+    from review.statement_units where statement_id = ${statementId ?? ''}`;
+  check('...on each unit\'s own contract, with that month\'s bills taken off', terms.units > 0 && terms.contract === terms.units && terms.deductions > 0, JSON.stringify(terms));
+
   const byId = await call('GET', '/api/units/zzr-unit', { cookie: office.cookie });
   check('a real unit asked by id is not found', byId.status === 404, `${byId.status} ${byId.text.slice(0, 150)}`);
   const engine = await call('GET', '/api/supply-chain/engine', { cookie: office.cookie });

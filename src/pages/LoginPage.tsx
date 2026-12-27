@@ -15,6 +15,7 @@ import { EmployeeIdInput } from '../components/inputs/EmployeeIdInput';
 import { PinHelpSheet } from '../components/PinHelpSheet';
 import '../styles/login.css';
 import { go } from '../lib/go';
+import { PRIVACY_URL } from '../lib/privacy';
 import { codeStepRemember, inPhoneApp } from '../lib/signInRemember';
 
 type Screen = 'signin' | 'pin' | 'forgot' | 'change' | 'reset' | 'code';
@@ -378,7 +379,7 @@ export default function LoginPage({ forceChangePassword = false, resetToken = nu
 
         <div className="flex items-center justify-between gap-4 flex-wrap text-caption text-faint">
           <span>The Conts Sdn Bhd · 202301027399</span>
-          <a href="https://houzs-it.github.io/houzs-mobile/privacy/conts-erp.html" target="_blank" rel="noopener noreferrer" className="underline">Privacy policy</a>
+          <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="underline">Privacy policy</a>
           <span>{supportPhone}</span>
         </div>
       </div>
