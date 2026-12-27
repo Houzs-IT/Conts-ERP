@@ -157,6 +157,10 @@ if (!(poisonedChunk instanceof Response) || poisonedChunk.status !== 504) {
 }
 
 // API and cross-origin reads belong to the page/browser, never this cache.
+if (await dispatch(new Request("https://erp.houzscentury.com/version.json?_=1")) !== undefined) {
+  console.error("[service-worker] the new-version check must reach the server.");
+  process.exit(1);
+}
 if (await dispatch(new Request("https://erp.houzscentury.com/api/orders")) !== undefined) {
   console.error("[service-worker] a same-origin API read was intercepted.");
   process.exit(1);
