@@ -24,6 +24,7 @@ import { supabaseAuth } from '../middleware/auth';
 import { companyDocPrefix, requireActiveCompanyId, scopeToCompany } from '../lib/companyScope';
 import { docMonthTag, mintMonthlyDocNo } from '../lib/doc-no';
 import { dateOrNull } from '../lib/date-coerce';
+import { paginateAll } from '../lib/paginate-all';
 import { todayMyt } from '../lib/my-time';
 import { postJournal, reverseJournal } from '../../acc/engine';
 import { DEFAULT_DEPARTMENT, isDepartment, splitByDepartment, type Department, type RuleLine } from '../../acc/rules';
@@ -103,7 +104,7 @@ export const listReceiptsHandler = async (c: any): Promise<Response> => {
   const win = monthWindow(c.req.query('month'));
   if (win === 'bad') return c.json({ error: 'bad_month', message: 'month must look like 2026-09, or be left out for every month.' }, 400);
   const sb = c.get('supabase');
-  /* No month asked for = the three reads are whole. */
+  /* No month asked for = the three reads are whole, a thousand rows at a time: one read stops at a thousand unasked. */
   const windowed = (q: any, col: string) => (win ? q.gte(col, win.from).lt(col, win.to) : q);
 
   /* Conts: customer money comes from the official receipts, the list finance confirms from, so the two screens show
@@ -112,12 +113,12 @@ export const listReceiptsHandler = async (c: any): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json({ error: 'no_company', message: 'No active company resolves for this session.' }, 409);
   const [general, debtor, customer] = await Promise.all([
-    scopeToCompany(windowed(sb.from('acc_receipts')
+    paginateAll<Row>((from, to) => scopeToCompany(windowed(sb.from('acc_receipts')
       .select('id, receipt_number, payer_name, receipt_date, bank_account_code, total_sen, status, notes'), 'receipt_date'), c)
-      .order('receipt_number'),
-    scopeToCompany(windowed(sb.from('acc_debtor_receipts')
+      .order('receipt_number').order('id').range(from, to)),
+    paginateAll<Row>((from, to) => scopeToCompany(windowed(sb.from('acc_debtor_receipts')
       .select('id, receipt_number, receipt_date, bank_account_code, total_sen, status, debtor_id, debtor:acc_debtors(name)'), 'receipt_date'), c)
-      .order('receipt_number'),
+      .order('receipt_number').order('id').range(from, to)),
     loadCustomerMoney(sb, co.companyId, win ? monthRange(win.from.slice(0, 7)) : null, (q) => scopeToCompany(q, c)),
   ]);
   if (general.error) return c.json({ error: 'load_failed', reason: general.error.message }, 500);

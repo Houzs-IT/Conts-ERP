@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DocHeader, QuotationListRow, QuotationStatus, QuotationView } from '../../lib/renovation/api';
 
 const h = vi.hoisted(() => ({
-  sent: [] as Array<{ path: string; method: string; body: unknown }>, rows: [] as unknown[], view: undefined as unknown,
+  sent: [] as Array<{ path: string; method: string; body: unknown }>, rows: [] as unknown[], cutAt: null as number | null, view: undefined as unknown,
   asked: [] as Array<{ title: string; body?: unknown; confirmLabel?: string }>, answer: true,
 }));
 
@@ -22,7 +22,7 @@ vi.mock('../../lib/renovation/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/renovation/api')>()),
   renoSend: (path: string, method: string, body: unknown) => { h.sent.push({ path, method, body }); return Promise.resolve({ status: 'CANCELLED', version: 4 }); },
   useBrands: () => ({ data: { brands: [] } }),
-  useQuotations: () => ({ data: { quotations: h.rows }, error: null, isLoading: false, refetch: vi.fn() }),
+  useQuotations: () => ({ data: { quotations: h.rows, cutAt: h.cutAt }, error: null, isLoading: false, refetch: vi.fn() }),
   useQuotation: () => ({ data: h.view, error: null, isLoading: h.view === undefined }),
 }));
 vi.mock('../../auth/AuthContext', () => ({ useAuth: () => ({ can: () => true, pageAccess: () => 'full', user: { id: 1 } }) }));
@@ -217,5 +217,16 @@ describe('the quotation list', () => {
     fireEvent.click(pill);
     expect(screen.queryByText('QT-1')).toBeNull();
     expect(screen.getAllByText('QT-3').length).toBeGreaterThan(0);
+  });
+
+  it('says so when older quotations are left out, and only then', () => {
+    h.rows = [row('QT-1', 'DRAFT', 10_000)];
+    wrap(<QuotationsList />);
+    expect(screen.queryByText(/Only the newest/)).toBeNull();
+    cleanup();
+    h.cutAt = 2000;
+    wrap(<QuotationsList />);
+    expect(screen.getByText(/Only the newest 2,000 quotations/)).toBeTruthy();
+    h.cutAt = null;
   });
 });

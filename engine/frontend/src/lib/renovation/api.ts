@@ -321,7 +321,7 @@ export function useQuotations(f: { projectId?: number | null; status?: string | 
   if (f.projectId) params.set('projectId', String(f.projectId));
   if (f.status) params.set('status', f.status);
   if (f.q) params.set('q', f.q);
-  return useQuery({ queryKey: qk.quotations(f), queryFn: () => renoGet<{ quotations: QuotationListRow[] }>(`/quotations?${params}`), staleTime: 15_000 });
+  return useQuery({ queryKey: qk.quotations(f), queryFn: () => renoGet<{ quotations: QuotationListRow[]; cutAt?: number | null }>(`/quotations?${params}`), staleTime: 15_000 });
 }
 
 const quotationRef = (rev: number | undefined): DocRefSpec<QuotationView> => ({
