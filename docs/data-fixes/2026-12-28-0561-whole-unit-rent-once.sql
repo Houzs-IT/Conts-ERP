@@ -1,3 +1,10 @@
+-- APPLIED to production on 28 Dec 2026 (21:23 Malaysian time) as migration 0561_whole_unit_rent_once (migrate-production.yml,
+-- --only=0561_whole_unit_rent_once, the dry run first), after #2150 was merged. Kept here, not in migrations-pg: a one-off
+-- change of production rows; public.pos_migrations keeps its row. The run ended green: the whole unit's contract ends on
+-- 31 Oct 2026, the final statement is without its line and its row, its six November locks are gone, and eight history lines
+-- keep what was there. November was recorded in the books again at 21:25: the invoice has the same number and day, without
+-- the line. Checked the same evening (read only): December's ledger is lower by that rent alone, October and November are as
+-- they were, and the Unit report has the halves alone.
 -- 0561_whole_unit_rent_once: a unit let in two halves has its rent counted twice for its owner from November 2026: on each
 -- half, by the half's own contract, and again on the whole unit, which still has its own contract for the same rent.
 -- chew, 28 Dec 2026, on the whole unit's rent: "拿掉" (take it away). The halves stay as they are.

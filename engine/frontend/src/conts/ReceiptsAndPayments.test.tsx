@@ -17,6 +17,12 @@ const stay = (jeNo: string, entryDate: string, unit: string, note: string, amoun
 const TILES: MoneyEntry = { jeNo: "JE-1", entryDate: "2026-11-05", sourceType: "PV", sourceDocNo: "PV-1", reference: "PV-1", names: ["HOUSE SEVEN"], who: "SUPPLIER ONE", place: "HOUSE SEVEN", note: "Floor tiles", bank: "BANK ONE", amountSen: -30_000 };
 const paidTo = (jeNo: string, who: string, place: string, paidSen: number): MoneyEntry =>
   ({ ...TILES, jeNo, entryDate: "2026-10-07", sourceType: "ACJ", sourceDocNo: jeNo, reference: jeNo, names: [who, place], who: null, place, note: null, amountSen: -paidSen });
+/* The months asked for, out of what the made-up company has. */
+const over = (d: MoneyInOut, url: string): MoneyInOut => {
+  const asked = new URLSearchParams(url.split("?")[1]);
+  const within = (month: string) => month >= asked.get("from")!.slice(0, 7) && month <= asked.get("to")!.slice(0, 7);
+  return { ...d, from: asked.get("from")!, to: asked.get("to")!, months: d.months.filter(within), figures: d.figures.filter((f) => within(f.month)), autocount: d.autocount.filter(within) };
+};
 /* By the account they are asked for. */
 const ENTRIES: Record<string, MoneyEntry[]> = {
   "income/550-0010": [stay("JE-9", "2026-11-04", "TOWER A-2", "STAY-3", 20_000)],
@@ -30,7 +36,7 @@ vi.mock("../vendor/scm/lib/authed-fetch", () => ({
     if (url === "/accounting/settings/ledger") return { ledgerStartDate: "2026-10-01", fiscalYearEndMonth: 8 };
     if (url.startsWith("/accounting/reports/money-in-out/entries")) { if (entriesDown) throw new Error("The ledger is busy."); return { entries: ENTRIES[new URLSearchParams(url.split("?")[1]).get("row")!] ?? [] }; }
     if (down) throw new Error("The ledger is busy.");
-    return url.endsWith("&view=rental") ? rental : answer;
+    return over(url.endsWith("&view=rental") ? rental : answer, url);
   }),
 }));
 const saved = vi.hoisted(() => ({ sheets: [] as unknown[] }));
@@ -69,21 +75,17 @@ describe("the Receipts and payments page", () => {
   it("opens on the whole company last month: what came in less what went out, and what the bank holds", async () => {
     draw();
     const table = await screen.findByRole("table", { name: "Receipts and payments · Overall (whole company)" });
-    // The month before is beside it, with what changed: more received is good, more paid is not. Money out is in parentheses.
-    expect(heads(table)).toEqual(["Overall", "Nov 2026", "Oct 2026", "+/-", "% of revenue"]);
+    // The month alone, compared with no other. Money out is in parentheses.
+    expect(heads(table)).toEqual(["Overall", "Nov 2026", "% of revenue"]);
     const row = (label: string) => within(table).getByText(label).closest("tr")!;
-    expect(texts(row("Airbnb income"))).toEqual(["Airbnb income", "1,000.00", "800.00", "+200.00", "66.7%"]);
-    expect(texts(row("400-0000 · TRADE CREDITORS"))).toEqual(["400-0000 · TRADE CREDITORS", "", "(600.00)", "+600.00", ""]);
-    expect(texts(row("Less: Cost of sales"))).toEqual(["Less: Cost of sales", "(470.00)", "(600.00)", "+130.00", "-31.3%"]);
-    expect(texts(row("Gross profit"))).toEqual(["Gross profit", "1,030.00", "200.00", "+830.00", "68.7%"]);
-    expect(texts(row("Receipts less payments"))).toEqual(["Receipts less payments", "950.00", "2,200.00", "(1,250.00)", "63.3%"]);
-    expect(texts(row("Payments"))).toEqual(["Payments", "(550.00)", "(600.00)", "+50.00", ""]);
-    expect(texts(row("Bank and cash at the start"))).toEqual(["Bank and cash at the start", "2,300.00", "100.00", "+2,200.00", ""]);
-    const colour = (label: string) => within(row(label)).getAllByRole("cell")[3]!.style.color;
-    expect(["Airbnb income", "Receipts less payments", "Payments", "Cleaning cost"].map(colour)).toEqual(["var(--c-success)", "var(--c-error)", "var(--c-success)", "var(--c-error)"]);
+    expect(texts(row("Airbnb income"))).toEqual(["Airbnb income", "1,000.00", "66.7%"]);
+    expect(texts(row("Less: Cost of sales"))).toEqual(["Less: Cost of sales", "(470.00)", "-31.3%"]);
+    expect(texts(row("Gross profit"))).toEqual(["Gross profit", "1,030.00", "68.7%"]);
+    expect(texts(row("Receipts less payments"))).toEqual(["Receipts less payments", "950.00", "63.3%"]);
+    expect(texts(row("Payments"))).toEqual(["Payments", "(550.00)", ""]);
+    expect(texts(row("Bank and cash at the start"))).toEqual(["Bank and cash at the start", "2,300.00", ""]);
     // A subtotal is on a band, a running total on a darker one, and an account on neither.
     expect(["Revenue", "Fixture", "Gross profit", "601-0010 · TILES"].map((label) => row(label).style.background)).toEqual(["surface-2", "surface-2", "surface-dim", "surface"].map((name) => `rgb(var(--eng-${name}))`));
-    // The figures on top and the tables beside it are the month's alone.
     expect([tile("Receipts less payments"), tile("Receipts"), tile("Payments"), tile("Bank and cash at the end")]).toEqual(["RM 950.00", "RM 1,500.00", "RM 550.00", "RM 3,250.00"]);
     expect(cells(screen.getByRole("table", { name: "By department" }))).toEqual([
       ["Rental", "1,000.00", "0.00", "1,000.00", "1,000.00"],
@@ -94,13 +96,13 @@ describe("the Receipts and payments page", () => {
     ]);
     expect(within(screen.getByRole("table", { name: "By department" })).getByRole("link", { name: "Cleaning" }).getAttribute("href")).toBe("/scm/receipts-and-payments?view=cleaning");
     expect(within(screen.getByRole("table", { name: "Bank and cash accounts" })).getByRole("link", { name: "310-0010 · BANK ONE" }).getAttribute("href")).toBe("/scm/accounting?tab=gl&accounts=310-0010&from=2026-11-01&to=2026-11-30");
-    expect(screen.getByText(/AutoCount's payments to suppliers \(to Oct 2026\) do not say which bill they paid\./)).toBeTruthy();
     expect(screen.getByText(/Card and online payments of RM 123\.45 had not reached the bank/)).toBeTruthy();
-    expect(fetched).toEqual(["/accounting/settings/ledger", "/accounting/reports/money-in-out?from=2026-10-01&to=2026-11-30"]);
+    // It has no payment of AutoCount's, so nothing is said of them.
+    expect(screen.queryByText(/AutoCount/)).toBeNull();
+    expect(fetched).toEqual(["/accounting/settings/ledger", "/accounting/reports/money-in-out?from=2026-11-01&to=2026-11-30"]);
   });
 
   it("shows a department on the same figures when it is picked, a missing team being no choice", async () => {
-    answer = { ...MONEY, autocount: [] };
     draw();
     await screen.findByRole("table", { name: "By department" });
     const switcher = within(screen.getByRole("group", { name: "Department" }));
@@ -108,14 +110,12 @@ describe("the Receipts and payments page", () => {
     fireEvent.click(switcher.getByRole("button", { name: "Cleaning" }));
     const table = await screen.findByRole("table", { name: "Receipts and payments · Airbnb › Cleaning" });
     // It only spends, so there is no share of its revenue.
-    expect(heads(table)).toEqual(["Cleaning", "Nov 2026", "Oct 2026", "+/-"]);
-    expect(within(within(table).getByText("Receipts less payments").closest("tr")!).getAllByText("(200.00)")).toHaveLength(2);
+    expect(heads(table)).toEqual(["Cleaning", "Nov 2026"]);
+    expect(texts(within(table).getByText("Receipts less payments").closest("tr")!)).toEqual(["Receipts less payments", "(200.00)"]);
     expect(within(table).queryByText("Bank and cash at the end")).toBeNull();
     expect(tile("Before loans")).toBe("RM (200.00)");
     expect(screen.queryByRole("table", { name: "By department" })).toBeNull();
     expect(screen.queryByRole("table", { name: "Bank and cash accounts" })).toBeNull();
-    // None of these months has a payment of AutoCount's, so its note is not there either.
-    expect(screen.queryByText(/AutoCount/)).toBeNull();
     expect(screen.queryByText(/had not reached the bank/)).toBeNull();
     expect(fetched.filter((u) => u.startsWith("/accounting/reports/"))).toHaveLength(1);
   });
@@ -133,6 +133,7 @@ describe("the Receipts and payments page", () => {
     await waitFor(() => expect(heads(table).slice(1)).toEqual(["Total Oct–Nov 2026", "Nov 2026", "Oct 2026"]));
     expect(screen.getByRole("note").textContent).toBe("The books start in Oct 2026, so earlier months are not shown.");
     expect(texts(within(table).getByText("Less: Cost of sales").closest("tr")!)).toEqual(["Less: Cost of sales", "(950.00)", "(350.00)", "(600.00)"]);
+    expect(screen.getByText(/AutoCount's payments to suppliers \(to Oct 2026\) do not say which bill they paid\./)).toBeTruthy();
     expect(fetched).toContain("/accounting/reports/money-in-out?from=2026-10-01&to=2026-11-30");
   });
 
@@ -141,12 +142,12 @@ describe("the Receipts and payments page", () => {
     await screen.findByRole("table", { name: "By department" });
     fireEvent.click(screen.getByRole("button", { name: "Rental" }));
     const table = await screen.findByRole("table", { name: "Receipts and payments · Airbnb › Rental" });
-    expect(fetched.filter((u) => u.startsWith("/accounting/reports/"))).toEqual(["/accounting/reports/money-in-out?from=2026-10-01&to=2026-11-30", "/accounting/reports/money-in-out?from=2026-10-01&to=2026-11-30&view=rental"]);
-    expect(heads(table)).toEqual(["Rental", "PSProfit sharing\u00a0· Pkg A, B, D", "LTLong term\u00a0· Pkg C", "LMListing management", "R2RRent to rent", "Total rentalNov 2026", "Oct 2026", "+/-"]);
+    expect(fetched.filter((u) => u.startsWith("/accounting/reports/"))).toEqual(["/accounting/reports/money-in-out?from=2026-11-01&to=2026-11-30", "/accounting/reports/money-in-out?from=2026-11-01&to=2026-11-30&view=rental"]);
+    expect(heads(table)).toEqual(["Rental", "PSProfit sharing\u00a0· Pkg A, B, D", "LTLong term\u00a0· Pkg C", "LMListing management", "R2RRent to rent", "Total rentalNov 2026"]);
     const { row, click } = lines(table);
-    expect(texts(row("Income"))).toEqual(["Income", "500.00", "", "", "", "900.00", "750.00", "+150.00"]);
-    expect(texts(row("Less: Owners' part"))).toEqual(["Less: Owners' part", "(350.00)", "", "", "", "(350.00)", "(450.00)", "+100.00"]);
-    expect(texts(within(table).getByText("Operator income").closest("tr")!)).toEqual(["Operator income", "90.00", "0.00", "0.00", "0.00", "490.00", "300.00", "+190.00"]);
+    expect(texts(row("Income"))).toEqual(["Income", "500.00", "", "", "", "900.00"]);
+    expect(texts(row("Less: Owners' part"))).toEqual(["Less: Owners' part", "(350.00)", "", "", "", "(350.00)"]);
+    expect(texts(within(table).getByText("Operator income").closest("tr")!)).toEqual(["Operator income", "90.00", "0.00", "0.00", "0.00", "490.00"]);
     expect([tile("Receipts less payments"), tile("Receipts"), tile("Payments")]).toEqual(["RM 450.00", "RM 900.00", "RM 450.00"]);
     // What is in no type's column is said, and that these are not the Profit and loss's own figures.
     expect(screen.getByText(/In Total rental alone: payments of RM 40\.00 with no unit;/).textContent).toContain("so its totals are not the same as there.");
@@ -161,13 +162,13 @@ describe("the Receipts and payments page", () => {
     rental = { ...RENTAL_MONEY, untyped: "The Unit report could not be reached." };
     draw("rental");
     const table = await screen.findByRole("table", { name: "Receipts and payments · Airbnb › Rental" });
-    expect(heads(table)).toEqual(["Rental", "Nov 2026", "Oct 2026", "+/-", "% of income"]);
-    expect(texts(lines(table).row("Income"))).toEqual(["Income", "900.00", "750.00", "+150.00", "100.0%"]);
+    expect(heads(table)).toEqual(["Rental", "Nov 2026", "% of income"]);
+    expect(texts(lines(table).row("Income"))).toEqual(["Income", "900.00", "100.0%"]);
     expect(screen.getByRole("alert").textContent).toContain("The contract types for Nov 2026 did not load (The Unit report could not be reached.), so this is Rental's statement without them.");
     expect(screen.queryByText(/In Total rental alone/)).toBeNull();
     rental = RENTAL_MONEY;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(heads(screen.getByRole("table", { name: "Receipts and payments · Airbnb › Rental" }))).toHaveLength(8));
+    await waitFor(() => expect(heads(screen.getByRole("table", { name: "Receipts and payments · Airbnb › Rental" }))).toHaveLength(6));
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -177,7 +178,7 @@ describe("the Receipts and payments page", () => {
     const { line, row, click, isOpen } = lines(table);
     expect([isOpen("Airbnb income"), isOpen("550-0010 · AIRBNB")]).toEqual(["true", "false"]);
     click("550-0010 · AIRBNB");
-    expect(texts(row("TOWER 2 units"))).toEqual(["TOWER 2 units", "900.00", "750.00", "+150.00", ""]);
+    expect(texts(row("TOWER 2 units"))).toEqual(["TOWER 2 units", "900.00", ""]);
     expect([isOpen("TOWER 2 units"), isOpen("GARDEN 1-2"), line("A-2")]).toEqual(["false", "false", null]);
     click("TOWER 2 units");
     expect(entriesAsked()).toEqual([]);
@@ -192,7 +193,7 @@ describe("the Receipts and payments page", () => {
       ["2 entries", "50.00", "650.00"],
     ]);
     expect(within(ledger).getByRole("link", { name: "PAYOUT-JE-6" }).getAttribute("href")).toContain("entry=JE-6");
-    // The next unit is out of the same read, beside the one that is open; it is the month's, not the one before's.
+    // The next unit is out of the same read, beside the one that is open.
     click("A-1");
     expect(cells(await within(table).findByRole("table", { name: "550-0010 · AIRBNB · TOWER A-1 · Nov 2026" })).at(-1)).toEqual(["1 entry", "", "300.00"]);
     expect(entriesAsked()).toEqual(["/accounting/reports/money-in-out/entries?from=2026-11-01&to=2026-11-30&view=overall&row=revenue%2Fairbnb%2F550-0010"]);
@@ -253,11 +254,11 @@ describe("the Receipts and payments page", () => {
     const kept = () => within(table).getAllByRole("columnheader").map((h) => h.classList.contains("sticky"));
     const measure = () => act(() => told.forEach((tell) => tell()));
     measure();
-    expect(kept()).toEqual([true, true, true, true, true]);
+    expect(kept()).toEqual([true, true, true]);
     expect(table.parentElement!.style.overflowX).toBe("clip");
     wide.mockReturnValue(1200);
     measure();
-    expect(kept()).toEqual([false, false, false, false, false]);
+    expect(kept()).toEqual([false, false, false]);
     expect(table.parentElement!.style.overflowX).toBe("auto");
   });
 
@@ -285,7 +286,7 @@ describe("the Receipts and payments page", () => {
     expect(first.fileName).toBe("receipts-and-payments-overall-2026-11-to-2026-11.xlsx");
     expect([first.sheet.title, first.sheet.subtitle]).toEqual(["Receipts and payments · Overall (whole company)", "Nov 2026 · level 1"]);
     expect(first.sheet.tables.map((t) => t.title)).toEqual([undefined, "By department", "Bank and cash accounts"]);
-    expect(first.sheet.tables[0]!.columns.map((c) => c.label)).toEqual(["Nov 2026", "Oct 2026", "+/-", "% of revenue"]);
+    expect(first.sheet.tables[0]!.columns.map((c) => c.label)).toEqual(["Nov 2026", "% of revenue"]);
     expect(labels(first)).not.toContain("550-0010 · AIRBNB");
     expect(first.sheet.notes!.at(-1)).toContain("had not reached the bank");
     // Every name at once, whatever the level was, but no entries until a name is clicked.

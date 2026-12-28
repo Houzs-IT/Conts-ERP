@@ -23,7 +23,7 @@ import { LEVELS, MONTH_NAMES, SPANS, cellOf, monthWords, periodColumns, spanLabe
 /* The design's look, on the engine's own colours, so night mode follows. */
 export const C = {
   ink: "rgb(var(--eng-ink))", muted: "rgb(var(--eng-ink-muted))", surface: "rgb(var(--eng-surface))", band: "rgb(var(--eng-surface-2))",
-  shade: "rgb(var(--eng-surface-dim))", border: "rgb(var(--eng-border))", rule: "rgb(var(--eng-border-subtle))", bad: "var(--c-error)", good: "var(--c-success)",
+  shade: "rgb(var(--eng-surface-dim))", border: "rgb(var(--eng-border))", rule: "rgb(var(--eng-border-subtle))", bad: "var(--c-error)",
 };
 const box: CSSProperties = { display: "flex", alignItems: "center", border: `1px solid ${C.border}`, borderRadius: 8, background: C.surface };
 const seg = (on: boolean): CSSProperties => ({
@@ -233,9 +233,10 @@ export function SideTable({ title, columns, rows }: { title: string; columns: re
   );
 }
 
-/** A column of the statement. `beside`: what stands beside a month alone: the month before it, what changed from that one, or
-    each line's share. */
-export type StatementColumn = MonthColumn & { sub?: string; beside?: "before" | "change" | "share" };
+const percent = (pct: number | null): string => (pct === null ? "" : `${pct.toFixed(1)}%`);
+
+/** A column of the statement. `share`: each line's share, beside a month alone. */
+export type StatementColumn = MonthColumn & { sub?: string; share?: true };
 /** A line of the statement. `hint`: a word after its name, on a subtotal among the names. */
 export type StatementLine = MonthlyLine & { hint?: string };
 
@@ -256,16 +257,6 @@ function LineName({ line, click }: { line: StatementLine; click: NameClick | nul
       <span>{name}</span>
     </button>
   );
-}
-
-/** What a column beside a month alone says of a line, and in which colour: more is better, money spent being below zero. */
-function besideText(l: StatementLine, c: StatementColumn): { shown: string; color: string } {
-  const own = l.cells[c.key];
-  if (!own) return { shown: "", color: C.muted };
-  if (c.beside === "share") return { shown: own.pct === null ? "" : `${own.pct.toFixed(1)}%`, color: C.muted };
-  const up = own.amountSen > 0;
-  if (c.beside === "before" || own.amountSen === 0) return { shown: fmtSenPlain(own.amountSen), color: C.muted };
-  return { shown: `${up ? "+" : ""}${fmtSenPlain(own.amountSen)}`, color: up ? C.good : C.bad };
 }
 
 /** Whether a table is no wider than the box it is in, so that the box needs no sideways scroll. */
@@ -324,12 +315,12 @@ export function StatementTable<L extends StatementLine>({ title, heading, column
                   <td style={{ ...td, textAlign: "left", padding: indent(l.depth, layered), fontWeight: look.weight, position: "sticky", left: 0, zIndex: 1, background: look.bg, boxShadow: `1px 0 0 ${C.rule}`, whiteSpace: "normal", minWidth: NAMES_WIDTH }}><LineName line={l} click={names?.(l) ?? null} /></td>
                   {columns.map((c) => {
                     const own: CSSProperties = { ...td, ...(closer ? { padding: 8 } : withPct ? {} : { paddingRight: 12 }), borderLeft: `1px solid ${C.rule}` };
-                    if (c.beside) { const { shown, color } = besideText(l, c); return <td key={c.key} style={{ ...own, color }}>{shown}</td>; }
+                    if (c.share) return <td key={c.key} style={{ ...own, color: C.muted }}>{percent(l.cells[c.key]?.pct ?? null)}</td>;
                     const { amountSen, text, pct } = cellOf(l, c.key);
                     const band = c.cumulative && l.kind !== "net" && l.kind !== "total" ? { background: C.band } : {};
                     return [
                       <td key={`${c.key}-v`} style={{ ...own, ...band, fontWeight: look.weight, color: (amountSen ?? 0) < 0 && l.kind === "net" ? C.bad : "inherit" }}>{amountSen === null ? text : fmtSenPlain(amountSen)}</td>,
-                      ...(withPct ? [<td key={`${c.key}-p`} style={{ ...pctTd, ...band }}>{pct === null ? "" : `${pct.toFixed(1)}%`}</td>] : []),
+                      ...(withPct ? [<td key={`${c.key}-p`} style={{ ...pctTd, ...band }}>{percent(pct)}</td>] : []),
                     ];
                   })}
                 </tr>

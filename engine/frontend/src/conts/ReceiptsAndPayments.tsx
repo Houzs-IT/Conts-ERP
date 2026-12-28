@@ -6,7 +6,7 @@
 // Rental has the categories and the columns of its Profit and loss (owner, 28 Dec 2026), and a request of its own.
 // Every line opens where it is (owner, 28 Dec 2026, from a drawing): a heading to its accounts, an account to the buildings,
 // customers, suppliers or projects its money goes by, a building to its units, and the last name to its entries, right under
-// it. A month alone has the one before it beside it, and what changed.
+// it. It opens on one month, compared with no other (owner, 28 Dec 2026); several months are a column each.
 import { useState, type CSSProperties } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -18,7 +18,7 @@ import type { ReportSheet } from "../vendor/scm/lib/report-sheet";
 import { EntryDocument } from "../pages/scm/bank-entry-doc";
 import { C, Choice, SideTable, StatTiles, StatementHead, StatementTable, useStatementPeriod, type NameClick, type Stat } from "./statementParts";
 import { LEVELS, PNL_VIEWS, monthWords, sideSheet, viewInfo, viewName, viewOf, type PnlView } from "./profitAndLossData";
-import { accountRows, closingOf, ledgerOf, moneyColumns, moneyLines, moneySheet, moneyTypeNotes, monthBeside, openRows, partRows, sidesOf, totalsOf, type MoneyEntry, type MoneyInOut, type MoneyLine } from "./receiptsAndPaymentsData";
+import { accountRows, closingOf, ledgerOf, moneyColumns, moneyLines, moneySheet, moneyTypeNotes, openRows, partRows, sidesOf, totalsOf, type MoneyEntry, type MoneyInOut, type MoneyLine } from "./receiptsAndPaymentsData";
 
 const why = (e: unknown): string => (e instanceof Error ? e.message : "no answer");
 
@@ -83,8 +83,7 @@ export function ReceiptsAndPayments() {
   const period = useStatementPeriod();
   const { settings, months, latest, level, setLevel, columns, words } = period;
   const whole = columns[0]!;
-  const before = monthBeside(columns, settings.data?.ledgerStartDate ?? null);
-  const { from, to } = { from: before?.from ?? whole.from, to: whole.to };
+  const { from, to } = whole;
   const asked = viewOf(params.get("view"));
   const read = useQuery({
     queryKey: ["conts-money-in-out", from, to, asked === "rental"],
@@ -103,7 +102,7 @@ export function ReceiptsAndPayments() {
   const [folds, setFolds] = useState<{ every: boolean; clicked: Record<string, boolean> }>({ every: false, clicked: {} });
   const showLevel = (to: number, every = false): void => { setLevel(to); setFolds({ every, clicked: {} }); };
 
-  const shownColumns = d ? moneyColumns(d, view, columns, before) : [];
+  const shownColumns = d ? moneyColumns(d, view, columns) : [];
   const lines = d ? moneyLines(d, view, shownColumns) : [];
   const open = openRows(lines, folds.every, folds.clicked);
   const shown = linesVisible(lines, level, open);
