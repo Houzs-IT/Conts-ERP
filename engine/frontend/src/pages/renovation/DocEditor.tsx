@@ -3,11 +3,12 @@
    drawer; phone: one card per line. Amounts come from the shared money module,
    so the screen and the server agree to the sen. */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, LayoutGrid, Plus, Search, Trash2 } from 'lucide-react';
 import { formatRm, lineAmounts, parseMeasureMilli, type RenoLineKind } from '../../vendor/shared/renovation-money';
 import { RENO_STAGES, STAGE_LABEL } from '../../vendor/shared/renovation-stages';
+import { cleanNumericText, hasFraction } from '../../vendor/scm/components/NumberInput';
 import { useSuppliers } from '../../vendor/scm/lib/suppliers-queries';
 import { useRenovationCatalog } from '../../vendor/scm/lib/renovation-catalog-queries';
 import { searchProducts, type DocLine, type DocSection, type ProductPick } from '../../lib/renovation/api';
@@ -358,7 +359,7 @@ function LineCard(p: LineProps) {
         <div className="mt-2 grid grid-cols-2 gap-2">
           <div className="col-span-2"><ProductPicker value={line.itemCode} onPick={pick} disabled={disabled} onPickPackage={p.onPickPackage} /></div>
           <label className="flex flex-col gap-0.5 text-[11px] text-ink-muted">Qty
-            <span className="flex items-stretch gap-1">
+            <span className="flex flex-wrap items-stretch gap-1">
               <button type="button" aria-label="Decrease qty" className="w-8 flex-none rounded border border-border text-base font-bold disabled:opacity-40"
                 disabled={disabled || Boolean(line.measure) || line.qty <= 1}
                 onClick={() => p.onChange({ qty: Math.max(1, line.qty - 1) })}>{'−'}</button>
@@ -545,29 +546,37 @@ export function DocEditor({ sections, onChange, disabled, showCost: showCostAske
   );
 }
 
-/** Whole-piece qty box. It keeps its own typed text so a cleared box stays empty instead of
- *  showing a 0 that cannot be deleted, and it stops at a dot so "2.5" is never read as 25
- *  (CONTS-0149). A measured size goes in the Measure box, not here. */
 function WholeQtyInput(props: { value: number; onChange: (qty: number) => void; className: string; disabled?: boolean; arrows?: boolean }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const [refused, setRefused] = useState(false);
+  const [qtyKeptFromDecimal, setQtyKeptFromDecimal] = useState<number | null>(null);
+  const wholeOnlyId = useId();
+  const shouldShowWholeOnly = qtyKeptFromDecimal === props.value;
   return (
-    <input aria-label="Qty" inputMode="numeric" className={props.className} disabled={props.disabled}
+    <>
+    <input aria-label="Qty" inputMode="numeric" className={props.className} style={shouldShowWholeOnly ? { borderColor: 'var(--c-festive-b)' } : undefined}
+      aria-invalid={shouldShowWholeOnly || undefined} aria-describedby={shouldShowWholeOnly ? wholeOnlyId : undefined} disabled={props.disabled}
       value={draft ?? String(props.value)} onFocus={selectAllOnFocus}
-      title={refused ? 'Whole numbers only. For a size like 2.5 FT, type it in the Measure box.' : undefined}
       onKeyDown={(e) => {
         if (!props.arrows || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
         e.preventDefault();
         setDraft(null);
+        setQtyKeptFromDecimal(null);
         props.onChange(e.key === 'ArrowUp' ? props.value + 1 : Math.max(1, props.value - 1));
       }}
       onChange={(e) => {
-        const raw = e.target.value;
-        setRefused(raw.includes('.'));
-        const text = raw.split('.')[0].replace(/\D/g, '');
-        setDraft(text);
-        if (text !== '') props.onChange(Number(text));
+        const typedText = cleanNumericText(e.target.value, 'unsigned', true);
+        const wholeText = cleanNumericText(typedText, 'unsigned', false);
+        setDraft(typedText);
+        const wholeQty = wholeText === '' ? props.value : Number(wholeText);
+        setQtyKeptFromDecimal(hasFraction(typedText) ? wholeQty : null);
+        if (wholeText !== '') props.onChange(wholeQty);
       }}
-      onBlur={() => { setDraft(null); setRefused(false); }} />
+      onBlur={() => setDraft(null)} />
+    {shouldShowWholeOnly && (
+      <span id={wholeOnlyId} role="alert" className="order-last block w-0 min-w-full text-left text-[11px] leading-tight text-err">
+        Whole numbers only. Using {props.value}.{!props.arrows && ' For a size like 2.5 FT, use Measure.'}
+      </span>
+    )}
+    </>
   );
 }

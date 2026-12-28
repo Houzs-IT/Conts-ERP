@@ -51,6 +51,8 @@ export const parseNumericText = (text: string): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
+export const hasFraction = (text: string): boolean => /\.\d*[1-9]/.test(text);
+
 const fmt = (value: number | null): string => (value == null ? '' : String(value));
 
 export type NumberInputProps = {
@@ -87,7 +89,12 @@ export const NumberInput = ({
   const [draft, setDraft] = useState(() => fmt(value));
   const focused = useRef(false);
   const unitId = useId();
+  const wholeOnlyId = useId();
+  const [wasDecimalTyped, setWasDecimalTyped] = useState(false);
   const hasUnit = unit !== undefined;
+  const shouldShowWholeOnly = wasDecimalTyped && !decimal && !onDecimalRefused;
+  const describedBy = [unit ? unitId : '', shouldShowWholeOnly ? wholeOnlyId : ''].filter(Boolean).join(' ') || undefined;
+  const fieldStyle = shouldShowWholeOnly ? { ...style, borderColor: 'var(--c-festive-b)' } : style;
 
   // Sets the draft too: while focused the value -> draft sync is paused.
   const stepBy = (dir: 1 | -1) => {
@@ -95,6 +102,7 @@ export const NumberInput = ({
     let next = (value ?? 0) + dir * step;
     if (min != null && next < min) next = min;
     setDraft(fmt(next));
+    setWasDecimalTyped(false);
     onValueChange(next);
   };
 
@@ -102,7 +110,9 @@ export const NumberInput = ({
   // leading zero survives while focused, and an external change (e.g. a lot pick
   // capping a decrease) still updates the box when it is not.
   useEffect(() => {
-    if (!focused.current) setDraft(fmt(value));
+    if (focused.current) return;
+    setDraft(fmt(value));
+    setWasDecimalTyped(false);
   }, [value]);
 
   const input = (
@@ -110,8 +120,9 @@ export const NumberInput = ({
       type="text"
       inputMode={decimal ? 'decimal' : 'numeric'}
       className={hasUnit ? styles.unitField : className}
-      style={hasUnit ? undefined : style}
-      aria-describedby={unit ? unitId : undefined}
+      style={hasUnit ? undefined : fieldStyle}
+      aria-describedby={describedBy}
+      aria-invalid={shouldShowWholeOnly || undefined}
       value={draft}
       placeholder={placeholder}
       disabled={disabled}
@@ -119,10 +130,12 @@ export const NumberInput = ({
       aria-label={ariaLabel}
       onFocus={() => { focused.current = true; }}
       onChange={(e) => {
-        if (!decimal && e.target.value.includes('.')) onDecimalRefused?.();
-        const text = cleanNumericText(e.target.value, sign, decimal);
-        setDraft(text);
-        onValueChange(parseNumericText(text));
+        const typedText = cleanNumericText(e.target.value, sign, true);
+        const isDecimalTyped = !decimal && hasFraction(typedText);
+        if (isDecimalTyped && !wasDecimalTyped) onDecimalRefused?.();
+        setWasDecimalTyped(isDecimalTyped);
+        setDraft(typedText);
+        onValueChange(parseNumericText(decimal ? typedText : cleanNumericText(typedText, sign, false)));
       }}
       onBlur={() => { focused.current = false; setDraft(fmt(value)); onBlur?.(); }}
       onKeyDown={(e) => {
@@ -136,16 +149,26 @@ export const NumberInput = ({
     />
   );
 
+  const wholeOnlyNote = shouldShowWholeOnly && (
+    <span id={wholeOnlyId} role="alert" className={styles.wholeOnly}>
+      Whole numbers only.{value != null && ` Using ${value}.`}
+    </span>
+  );
+
   if (hasUnit) {
     return (
-      <label className={className ? `${styles.unitBox} ${className}` : styles.unitBox} style={style} data-unit-box="">
+      <>
+      <label className={className ? `${styles.unitBox} ${className}` : styles.unitBox} style={fieldStyle} data-unit-box="">
         {input}
         <span id={unitId} className={styles.unitText} title={unit}>{unit}</span>
       </label>
+      {wholeOnlyNote}
+      </>
     );
   }
-  if (!step) return input;
+  if (!step) return <>{input}{wholeOnlyNote}</>;
   return (
+    <>
     <span className={styles.stepWrap}>
       {input}
       <span className={styles.stepBtns}>
@@ -160,5 +183,7 @@ export const NumberInput = ({
         </button>
       </span>
     </span>
+    {wholeOnlyNote}
+    </>
   );
 };

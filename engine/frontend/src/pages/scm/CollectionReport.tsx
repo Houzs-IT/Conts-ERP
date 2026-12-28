@@ -104,7 +104,7 @@ export const CollectionTab = () => {
       <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'center', flexWrap: 'wrap' }}>
         <span style={soft}>SO date from</span><DateField value={from} onChange={setFrom} aria-label="Collection from" />
         <span style={soft}>to</span><DateField value={to} onChange={setTo} aria-label="Collection to" />
-        <label style={{ ...soft, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <label style={{ ...soft, display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
           Below
           <NumberInput sign="unsigned" decimal={false} value={threshold} aria-label="Deposit limit percent"
             onValueChange={(n) => { if (n != null && n > 0 && n <= 100) setThreshold(n); }}
