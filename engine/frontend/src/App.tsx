@@ -156,6 +156,7 @@ const ContsCommission = lazy(() => import("./conts/Commission").then((m) => ({ d
 const ContsRentalUnitCosts = lazy(() => import("./conts/RentalUnitCosts").then((m) => ({ default: m.RentalUnitCosts })));
 const ContsDepartmentSpend = lazy(() => import("./conts/DepartmentSpend").then((m) => ({ default: m.DepartmentSpend })));
 const ContsProfitAndLoss = lazy(() => import("./conts/ProfitAndLoss").then((m) => ({ default: m.ProfitAndLoss })));
+const ContsReceiptsAndPayments = lazy(() => import("./conts/ReceiptsAndPayments").then((m) => ({ default: m.ReceiptsAndPayments })));
 const ContsMaintenanceSpend = lazy(() => import("./conts/MaintenanceSpend").then((m) => ({ default: m.MaintenanceSpend })));
 const ContsAiUsage = lazy(() => import("./conts/AiUsage").then((m) => ({ default: m.AiUsage })));
 const ScmOtherDebtors = lazy(() => import("./pages/scm/OtherDebtors").then((page) => ({ default: page.OtherDebtors })));
@@ -882,6 +883,8 @@ export function StaffRoutes() {
         <Route path="/scm/cleaning-pnl" element={<Navigate to="/scm/pnl?view=cleaning" replace />} />
         {/* Profit and loss by department (finance, 18 Dec 2026): ?view=overall|rental|cleaning|maintenance|renovation. */}
         <Route path="/scm/pnl" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsProfitAndLoss /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
+        {/* Receipts and payments, in the Profit and loss's format (owner, 28 Dec 2026): the same ?view=, picked on the page. */}
+        <Route path="/scm/receipts-and-payments" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsReceiptsAndPayments /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/maintenance-spend" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsMaintenanceSpend /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/ai-usage" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsAiUsage /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/other-debtors" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmOtherDebtors /></Scm2990Shell></ScmGuard>} />
