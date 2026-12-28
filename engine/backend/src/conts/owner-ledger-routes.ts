@@ -1,13 +1,14 @@
 // ----------------------------------------------------------------------------
 // What owners are owed, from Property OS to the ledger (forwarded calls only; office staff). Property OS knows the owners'
 // statements and bills, the engine the books, so Property OS sends them whole and the engine works out what to write:
-//   POST /owner-ledger/bills  { credits: [{ id, unitId, amountSen, on, text, bill }], check? } -> { booked, takenBack, left }
+//   POST /owner-ledger/bills  { credits: [{ id, unitId, amountSen, on, text, bill, tenantPays? }], check? } -> { booked, takenBack, left }
 //        every bill an owner paid for us, from November 2026 (owner-bills.ts); asked again while `left` is not 0
 //   POST /owner-ledger/month  { month, lines: [{ kind: PS | LT, statementId, unitId, payoutSen, o2: [{ id, amountSen, text,
-//        bill, late, carried }] }], rents: [{ unitId, amountSen }], waitingStatements, waitingUnits, check? }
+//        bill, late, carried }] }], managed: [{ unitId, feeSen, bills: [{ kind, amountSen, text }], tenantPays, o2 }],
+//        rents: [{ unitId, amountSen }], waitingStatements, waitingUnits, check? }
 //        -> { month, kinds: Standing[] }
-//        a month's two AP invoices to owners (owner-invoices.ts), and the rent of the units we rent to let on, income in
-//        the month (month-entries.ts)
+//        a month's two AP invoices to owners (owner-invoices.ts), our part of the units we only manage, and the rent of the
+//        units we rent to let on, income in the month (month-entries.ts)
 // With `check` nothing is written: `left` is how many bills are still to record, `kinds` how the invoices stand, and a
 // month says too which banks its owners can be paid from (`banks`, for Paid: owner-payments.ts).
 // ----------------------------------------------------------------------------
@@ -16,7 +17,7 @@ import { loadLedgerSettings } from '../acc/ledger-settings';
 import { companyDocPrefix, requireActiveCompanyId } from '../scm/lib/companyScope';
 import { todayMyt } from '../scm/lib/my-time';
 import { runScmPgCommand } from '../scm/lib/pg-supabase-transaction';
-import { entryStanding, planRents, saveEntry, type EntryPlan } from './month-entries';
+import { entryStanding, planManaged, planRents, saveEntry, type EntryPlan } from './month-entries';
 import { plannedBills, saveOwnerBills, type OwnerCredit } from './owner-bills';
 import { OWNERS_OWED_FROM, planOwnerMonth, saveOwnerMonth, standingOf, type KindPlan, type OwnerKind, type OwnerMonth } from './owner-invoices';
 import type { O2Item } from './owner-o2';
@@ -39,13 +40,17 @@ export const id = (v: unknown, what: string): string => { if (typeof v === 'stri
 export const list = (v: unknown, what: string): Raw[] => { if (Array.isArray(v) && v.length <= MAX_ROWS) return v as Raw[]; throw new BadCall(`${what}: a list of up to ${MAX_ROWS} is expected.`); };
 export const sen = (v: unknown): number => { if (Number.isSafeInteger(v)) return v as number; throw new BadCall('An amount is not in whole sen.'); };
 const words = (v: unknown, max: number): string | null => (typeof v === 'string' && v.trim() ? v.trim().replace(/\s+/g, ' ').slice(0, max) : null);
+const billKinds = (v: unknown): string[] => list(v, 'Bills').map((k) => id(k, 'A bill'));
+const o2Of = (v: unknown, unitId: string, more: Partial<O2Item> = {}): O2Item[] => list(v, 'O2').map((x) => ({
+  id: x.id == null ? null : id(x.id, 'An O2'), unitId, amount: sen(x.amountSen), text: words(x.text, 300), bill: words(x.bill, 40), late: x.late === true, carried: x.carried === true, ...more,
+}));
 
 function creditsOf(b: Raw): OwnerCredit[] {
   const credits = list(b.credits, 'Credits').map((x) => {
     const on = String(x.on ?? ''), amount = sen(x.amountSen);
     if (!DAY.test(on)) throw new BadCall('A credit has no day.');
     if (amount <= 0) throw new BadCall('A credit is above zero.');
-    return { id: id(x.id, 'A credit'), unitId: id(x.unitId, "A credit's unit"), amount, on, text: words(x.text, 300), bill: words(x.bill, 40) };
+    return { id: id(x.id, 'A credit'), unitId: id(x.unitId, "A credit's unit"), amount, on, text: words(x.text, 300), bill: words(x.bill, 40), ...(x.tenantPays == null ? {} : { tenantPays: billKinds(x.tenantPays) }) };
   });
   if (new Set(credits.map((c) => c.id)).size !== credits.length) throw new BadCall('A credit is sent twice.');
   return credits;
@@ -58,16 +63,20 @@ function monthOf(b: Raw): OwnerMonth {
     const unitId = id(l.unitId, 'A unit'), payoutSen = sen(l.payoutSen);
     if (l.kind !== 'PS' && l.kind !== 'LT') throw new BadCall('A unit is a share or a rent.');
     if (payoutSen < 0) throw new BadCall('An owner is not paid less than nothing.');
-    const o2 = list(l.o2, 'O2').map((x): O2Item => ({
-      id: x.id == null ? null : id(x.id, 'An O2'), unitId, amount: sen(x.amountSen), text: words(x.text, 300), bill: words(x.bill, 40), late: x.late === true, carried: x.carried === true,
-    }));
-    return { kind: l.kind as OwnerKind, statementId: l.statementId == null ? null : id(l.statementId, 'A statement'), unitId, payoutSen, o2 };
+    return { kind: l.kind as OwnerKind, statementId: l.statementId == null ? null : id(l.statementId, 'A statement'), unitId, payoutSen, o2: o2Of(l.o2, unitId) };
   });
   if (new Set(lines.map((l) => `${l.statementId ?? ''}|${l.unitId}`)).size !== lines.length) throw new BadCall('A unit is sent twice.');
+  const managed = b.managed === undefined ? null : list(b.managed, 'Managed units').map((u) => {
+    const unitId = id(u.unitId, 'A unit'), feeSen = sen(u.feeSen), tenantPays = billKinds(u.tenantPays);
+    const bills = list(u.bills, 'Bills').map((x): O2Item => ({ id: null, unitId, amount: -sen(x.amountSen), text: words(x.text, 300), bill: id(x.kind, 'A bill'), tenantPays }));
+    if (feeSen < 0 || bills.some((x) => x.amount > 0)) throw new BadCall('A fee or a bill is not less than nothing.');
+    return { unitId, feeSen, items: [...bills, ...o2Of(u.o2, unitId, { tenantPays })] };
+  });
+  if (new Set(managed?.map((u) => u.unitId)).size !== (managed ?? []).length) throw new BadCall('A unit is sent twice.');
   const rents = b.rents === undefined ? null : list(b.rents, 'Rents').map((r) => ({ unitId: id(r.unitId, 'A unit'), amountSen: sen(r.amountSen) }));
   if (rents?.some((r) => r.amountSen < 0)) throw new BadCall('A rent is not less than nothing.');
   if (new Set(rents?.map((r) => r.unitId)).size !== (rents ?? []).length) throw new BadCall('A rent is sent twice.');
-  return { month, lines, rents, waitingStatements: list(b.waitingStatements, 'Waiting').map((v) => id(v, 'A statement')), waitingUnits: list(b.waitingUnits, 'Waiting').map((v) => id(v, 'A unit')) };
+  return { month, lines, managed, rents, waitingStatements: list(b.waitingStatements, 'Waiting').map((v) => id(v, 'A statement')), waitingUnits: list(b.waitingUnits, 'Waiting').map((v) => id(v, 'A unit')) };
 }
 
 /** Reads the call, or says what is wrong with it; field staff keep no books. */
@@ -116,7 +125,10 @@ export async function ownerMonthHandler(c: Ctx): Promise<Response> {
   const got = await readCall(c, monthOf);
   if ('no' in got) return got.no;
   const { call, companyId } = got;
-  const entriesOf = async (db: any): Promise<EntryPlan[]> => (call.rents ? [await planRents(db, companyId, call.month, call.rents, call.waitingUnits)] : []);
+  const entriesOf = async (db: any): Promise<EntryPlan[]> => [
+    ...(call.managed ? [await planManaged(db, companyId, call.month, call.managed, call.waitingUnits)] : []),
+    ...(call.rents ? [await planRents(db, companyId, call.month, call.rents, call.waitingUnits)] : []),
+  ];
   const answer = (bills: KindPlan[], entries: EntryPlan[]) => ({ month: call.month, kinds: [...bills.map(standingOf), ...entries.map(entryStanding)] });
   if (got.raw.check === true) {
     const sb = c.get('supabase');

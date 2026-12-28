@@ -21,7 +21,7 @@ import { overallFigures, overallTotals, occupancyLabel, reportWords, GROUP_NAME,
 import { GainLoss, LEVELS, OwnerOverallDetail, money, unitStatus, type Level, type ReportRow } from './OwnerOverallDetail';
 import { listingsNote } from '../lib/listingFold';
 import { STAGES, STAGE_LABEL, type Stage } from '../lib/lockStages';
-import { OWNERS_OWED_FROM, paidText, payProblem, rowLines, unpaidLines, type OwedUnit } from '../lib/ownersInBooks';
+import { OWNERS_OWED_FROM, ownVoucher, paidText, payProblem, rowLines, unpaidLines, type OwedUnit } from '../lib/ownersInBooks';
 import { PickBox, useBulkPick } from './bulkPaymentPick';
 import { PaidCell, usePaidPick } from './ownerPaidPick';
 import { OwnersInBooksBar, useOwnersInBooks } from './OwnersInBooksBar';
@@ -229,11 +229,12 @@ export default function OwnerOverallReportPage() {
   }, [all, rangeKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Export Bulk Payment and Paid: tick boxes beside the units while one is on (bulkPaymentPick.tsx, ownerPaidPick.tsx); a
-  // new month starts again. A unit already paid goes in neither.
-  const file = useBulkPick(month, all, id => (linesOf(id).some(l => l.paidBy) ? paidText(linesOf(id)) : null));
+  // new month starts again. A unit already paid goes in neither, nor one whose owner has a voucher of its own.
+  const ownVoucherOf = (id: string) => { const r = all.find(x => x.unitId === id); return r ? ownVoucher(r) : null; };
+  const file = useBulkPick(month, all, id => (linesOf(id).some(l => l.paidBy) ? paidText(linesOf(id)) : ownVoucherOf(id)));
   const paid = usePaidPick({ month, units: all, books, linesOf, ask, reload: inBooks.reload, problem: id => {
     const r = all.find(x => x.unitId === id);
-    return payProblem(linesOf(id), { final: !!r?.ownerId && owners[r.ownerId]?.state === 'final', leftOff: books?.leftOff.find(l => (r?.unitIds ?? [id]).includes(l.unitId))?.why });
+    return payProblem(linesOf(id), { final: !!r?.ownerId && owners[r.ownerId]?.state === 'final', ownVoucher: ownVoucherOf(id) });
   } });
   const pick = paid.picking ? paid : file;
   useEffect(() => { file.stop(); paid.stop(); }, [month]); // eslint-disable-line react-hooks/exhaustive-deps

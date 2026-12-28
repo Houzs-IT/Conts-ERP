@@ -66,7 +66,7 @@ export interface UnitRow {
   revenue_model?: string | null; tenant_name?: string | null; agent_fee_pct?: number | null;
   /** PS YGRR (0125): the guarantee for each contract year, sen. */
   minimum_guarantee_annual?: number | null;
-  /** The staff's code for the current contract (0125), null on older rows. */
+  /** The staff's code for the contract (0125), null on older rows. */
   contract_code?: string | null;
   /** 0450c: 1 when the contract ended for good on its end date (not renewed), so no rent runs on after it. */
   not_renewed?: number | null;
@@ -101,7 +101,7 @@ export interface ContractRow {
   id: string; unit_id: string; revenue_model: string | null; model: string | null; management_fee_pct: number | null; grr_amount: number | null;
   starts_on: string | null; ends_on: string | null; minimum_guarantee: number | null; guarantee_starts_on: string | null; guarantee_ends_on: string | null;
   misc_charges: number | null; tenant_name: string | null; agent_fee_pct: number | null; minimum_guarantee_annual?: number | null;
-  not_renewed?: number | null; rent_collected_by?: string | null; tenant_pays?: string | null;
+  not_renewed?: number | null; rent_collected_by?: string | null; tenant_pays?: string | null; contract_code?: string | null;
 }
 export interface StayRow {
   id: string; unit_id: string; check_in: string; check_out: string; collected_revenue: number; channel: string; external_ref: string | null; guest_name: string | null;
@@ -258,7 +258,7 @@ function underContractOf(u: UnitRow, month: string): UnitRow {
     starts_on: c.starts_on, ends_on: c.ends_on, minimum_guarantee: c.minimum_guarantee, guarantee_starts_on: c.guarantee_starts_on,
     guarantee_ends_on: c.guarantee_ends_on, contract_misc: c.misc_charges, tenant_name: c.tenant_name, agent_fee_pct: c.agent_fee_pct,
     minimum_guarantee_annual: c.minimum_guarantee_annual ?? null, not_renewed: c.not_renewed ?? null,
-    rent_collected_by: c.rent_collected_by ?? null, tenant_pays: c.tenant_pays ?? null,
+    rent_collected_by: c.rent_collected_by ?? null, tenant_pays: c.tenant_pays ?? null, contract_code: c.contract_code ?? null,
   };
 }
 
@@ -800,7 +800,7 @@ export const UNIT_SQL = `
 
 /** A contract as a unit's history keeps it (ContractRow). */
 const CONTRACT_COLS = `c.id, c.unit_id, c.revenue_model, c.model, c.management_fee_pct, c.grr_amount, c.starts_on, c.ends_on, c.minimum_guarantee,
-               c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual,
+               c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual, c.contract_code,
                (to_jsonb(c)->>'not_renewed')::int AS not_renewed, to_jsonb(c)->>'rent_collected_by' AS rent_collected_by, to_jsonb(c)->>'tenant_pays' AS tenant_pays`;
 /** Rows by their unit, each unit's in the order they came. */
 const byUnit = <T extends { unit_id: string }>(rows: readonly T[]): Map<string, T[]> => {

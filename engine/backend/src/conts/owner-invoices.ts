@@ -29,7 +29,7 @@ import { docMonthTag, mintMonthlyDocNo } from '../scm/lib/doc-no';
 import { findDuplicateSupplierBill } from '../scm/lib/duplicate-supplier-bill';
 import { chunkIn } from '../scm/lib/paginate-all';
 import { fmtSen } from '../scm/shared/format';
-import type { MonthRent } from './month-entries';
+import type { ManagedUnit, MonthRent } from './month-entries';
 import { OWED_FOR_BILLS } from './owner-bills';
 import { bookedAtEntry, RENT_ACCOUNT, SHARE_ACCOUNT, sortO2, type O2Item, type O2Part, type SortedO2 } from './owner-o2';
 import { ownerLineKey, unitsPaid } from './owner-vouchers';
@@ -41,12 +41,13 @@ export const OWNER_O2_SOURCE = 'OWO';
 export const OWNERS_OWED_FROM = '2026-11';
 export type OwnerKind = 'PS' | 'LT';
 /** A month as Property OS sends it. `lines`: each unit on a final statement (or on a rent with no statement), with what
- *  its owner is paid and the O2 in that. `rents`: what the tenants of the units we rent to let on owe for it
- *  (month-entries.ts); null in a call from before it was sent, which leaves them as they are. Waiting: statements that
- *  are drafts, and units with nothing final. */
+ *  its owner is paid and the O2 in that. `managed`: each unit we only manage on a final statement, and `rents`: what the
+ *  tenants of the units we rent to let on owe for it (month-entries.ts); null in a call from before either was sent, which
+ *  leaves them as they are. Waiting: statements that are drafts, and units with nothing final. */
 export type OwnerMonth = {
   month: string;
   lines: Array<{ kind: OwnerKind; statementId: string | null; unitId: string; payoutSen: number; o2: O2Item[] }>;
+  managed: ManagedUnit[] | null;
   rents: MonthRent[] | null;
   waitingStatements: string[];
   waitingUnits: string[];
@@ -57,7 +58,7 @@ const KINDS: Record<OwnerKind, { supplier: string; account: string; what: string
   LT: { supplier: '400-L002', account: RENT_ACCOUNT, what: "Owners' rent", day: (month) => `${addMonths(month, 1)}-01` },
 };
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-/** "PS NOV26", "LT DEC26": the bill's name, as finance writes it on the bank transfer; "R2R NOV26" for an entry beside them. */
+/** "PS NOV26", "LT DEC26": the bill's name, as finance writes it on the bank transfer; "LM NOV26" for an entry beside them. */
 export const refOf = (kind: Standing['kind'], day: string): string => `${kind} ${MONTHS[Number(day.slice(5, 7)) - 1]}${day.slice(2, 4)}`;
 /** The same, of a report month: its rents are the next month's. */
 export const ownersRef = (kind: OwnerKind, month: string): string => refOf(kind, KINDS[kind].day(month));
@@ -79,8 +80,9 @@ const total = (lines: ReadonlyArray<{ amountSen: number }>): number => lines.red
 const keyOf = (l: InvoiceLine): string => `${ownerLineKey(l)}|${l.amountSen}`;
 const sameLines = (a: readonly InvoiceLine[], b: readonly InvoiceLine[]): boolean => a.map(keyOf).sort().join() === b.map(keyOf).sort().join();
 
-/** One unit's O2 moved off the share or the rent (`account`) it is in: a line each, and the unit's own on that account. */
-function movedO2(account: string, unitId: string, o2: ReadonlyArray<{ item: O2Item; parts: O2Part[] }>, chart: SortedO2['chart']): RuleLine[] {
+/** One unit's O2 moved off the account it is in, the share or the rent (`account`): a line each, and the unit's own on that
+ *  account, with these words. */
+export function movedO2(account: string, unitId: string, o2: ReadonlyArray<{ item: O2Item; parts: O2Part[] }>, chart: SortedO2['chart'], notes = 'O2'): RuleLine[] {
   const lines: RuleLine[] = [];
   let moved = 0;
   for (const { item, parts } of o2) for (const p of parts) {
@@ -90,7 +92,7 @@ function movedO2(account: string, unitId: string, o2: ReadonlyArray<{ item: O2It
     lines.push({ ...to, unitId, notes: item.text ?? null, debitSen: Math.max(p.amount, 0), creditSen: Math.max(-p.amount, 0) });
     moved += p.amount;
   }
-  return moved === 0 ? lines : [{ accountCode: account, department: 'rental', unitId, notes: 'O2', debitSen: Math.max(-moved, 0), creditSen: Math.max(moved, 0) }, ...lines];
+  return moved === 0 ? lines : [{ accountCode: account, department: 'rental', unitId, notes, debitSen: Math.max(-moved, 0), creditSen: Math.max(moved, 0) }, ...lines];
 }
 
 /** The invoice a month and kind has, with its lines. */
@@ -235,9 +237,10 @@ async function saveInvoice(tx: any, companyId: number, p: KindPlan, names: Reado
   return { id: id!, no, paidSen: paid, lines };
 }
 
-/** R2R: the month's rent from the tenants of the units we rent to let on, an entry and no bill (month-entries.ts). */
+/** LM and R2R are entries and no bills (month-entries.ts): our fee on the units we only manage, and the rent from the
+ *  tenants of the units we rent to let on. */
 export type Standing = {
-  kind: OwnerKind | 'R2R'; ref: string; day: string;
+  kind: OwnerKind | 'LM' | 'R2R'; ref: string; day: string;
   /** none: nothing is owed; missing: not in the ledger yet; changed: the Unit report says otherwise now. */
   state: 'none' | 'missing' | 'changed' | 'recorded' | 'refused';
   invoice: { id: string; no: string; totalSen: number; paidSen: number; units: number } | null;

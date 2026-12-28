@@ -6,6 +6,7 @@
      · what a unit is short is owed by its owner on 305-0001 until it is deducted, and nobody is paid less than nothing;
      · made final again, the invoice keeps its number and the month moves by the difference; what waits keeps its line;
      · the rent of the units we rent to let on is income in the month, from what their tenants paid ahead (471-0000);
+     · of a unit we only manage, our fee is income and the bills we paid come back, from what we hold for its owner (405-0004);
      · refused: a total below what is paid, the same bill keyed by hand, field staff, two calls at once. */
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
@@ -28,7 +29,7 @@ const unit = (n: number): Row => ({ id: `u-${n}`, building: 'TOWER', unit_code: 
 function world(over: Record<string, Row[]> = {}) {
   const sb = publicTablesOnly(fakeSb({
     accounts: [
-      acct('400-0000', 'LIABILITY'), acct('405-0005', 'LIABILITY'), acct('570-0010', 'INCOME'), acct('310-0010', 'ASSET'), acct('305-0001', 'ASSET'), acct('471-0000', 'LIABILITY'), acct('550-0060', 'INCOME'),
+      acct('400-0000', 'LIABILITY'), acct('405-0005', 'LIABILITY'), acct('570-0010', 'INCOME'), acct('310-0010', 'ASSET'), acct('305-0001', 'ASSET'), acct('471-0000', 'LIABILITY'), acct('550-0060', 'INCOME'), acct('405-0004', 'LIABILITY'), acct('550-0100', 'INCOME'),
       ...['650-0010', '650-0020', '650-0030', '650-0120', '650-0130', '651-0000', '652-0000', '900-P006'].map((c) => acct(c)),
     ],
     suppliers: [{ id: 's-ps', company_id: CO, code: '400-P002', name: 'PROFIT SHARING', control_account: '400-0000' }, { id: 's-lt', company_id: CO, code: '400-L002', name: 'LONG TERM RENTAL', control_account: '400-0000' }],
@@ -306,6 +307,83 @@ describe("a month's Make final", () => {
       expect((await call(sb, 'month', { ...RENTS, rents: [rent(3, -1)] })).status).toBe(400);
       expect((await call(sb, 'month', { ...RENTS, rents: [rent(3, 1), rent(3, 2)] })).status).toBe(400);
       expect(await json(call(sb, 'month', { ...RENTS, rents: [rent(9, 5_000)] }))).toMatchObject({ status: 409, message: expect.stringContaining('a unit the system does not hold') });
+    });
+  });
+
+  /* chew agreed, 22 Dec 2026: the rent of a unit we only manage is its owner's money, held on 405-0004, and only our fee on
+     it is income. A-01: we collect 1,000.00 at 5%; the wifi is its owner's to pay, the electricity its tenant's. A-02: the
+     owner collects the rent, and pays us our fee and back what we paid. */
+  describe('the units we only manage', () => {
+    const bill = (kind: string, amountSen: number, text: string) => ({ kind, amountSen, text });
+    const managed = (n: number, feeSen: number, over: Row = {}) => ({ unitId: `u-${n}`, feeSen, tenantPays: [], bills: [], o2: [], ...over });
+    const [A1, A2] = [
+      managed(1, 5_000, { tenantPays: ['electricity'], bills: [bill('internet', 8_100, 'WIFI NOV 26'), bill('electricity', 21_300, 'TNB NOV 26')] }),
+      managed(2, 30_700, { bills: [bill('water', 1_100, 'WATER NOV 26'), bill('cleaning', 14_000, 'DEEP CLEAN'), bill('additional', 6_600, 'TAP')] }),
+    ];
+    const LM = { ...NOV, lines: [], managed: [A1, A2] };
+    const held = (sb: World, unitId: string) => sb.tables.journal_entry_lines.filter((l) => l.account_code === '405-0004' && l.unit_id === unitId).reduce((n, l) => n + l.credit_sen - l.debit_sen, 0);
+
+    test('one entry on the last day: our fee is income, and each bill comes off the account it was paid on', async () => {
+      const sb = world();
+      expect((await json(call(sb, 'month', LM))).kinds).toMatchObject([{ kind: 'PS', state: 'none' }, { kind: 'LT', state: 'none' }, { kind: 'LM', ref: 'LM NOV26', day: '2026-11-30', state: 'recorded', invoice: null, units: 2, totalSen: 35_700 }]);
+      expect(sb.tables.ap_invoices).toHaveLength(0);
+      expect(books(sb)).toEqual([{ doc: 'OWM-2026-11', day: '2026-11-30', lines: [
+        '405-0004 dr 5000 u-1', '550-0100 cr 5000 u-1', '405-0004 dr 29400 u-1', '650-0030 cr 8100 u-1', '650-0020 cr 21300 u-1',
+        '405-0004 dr 30700 u-2', '550-0100 cr 30700 u-2', '405-0004 dr 21700 u-2', '650-0010 cr 1100 u-2', '570-0010 cr 14000 u-2 sub-clean', '650-0120 cr 6600 u-2',
+      ] }]);
+      expect(sb.tables.journal_entry_lines.filter((l) => l.unit_id === 'u-1').map((l) => l.notes)).toEqual(['TOWER A-01, LM NOV26', 'TOWER A-01, LM NOV26', 'Bills and O2', 'WIFI NOV 26', 'TNB NOV 26']);
+      /* The rent came in and the owner was paid theirs, less the fee and the wifi: what is short is the tenant's electricity.
+         The owner of the other has paid nothing yet: the fee and the bills. */
+      expect(100_000 - (100_000 - 5_000 - 8_100) + held(sb, 'u-1')).toBe(-21_300);
+      expect(held(sb, 'u-2')).toBe(-(30_700 + 21_700));
+    });
+
+    test("its O2: the tenant's money passed on moves nothing, a bill the owner paid clears what we owed them, what names nothing goes with our fee", async () => {
+      const sb = world();
+      const own = [
+        o2('passed', 4_700, 'TNB NOV'), o2('paid', 3_300, 'WATER NOV', { bill: 'water' }), o2('job', -2_900, 'CHANGE SMART LOCK'), o2('late', -1_300, 'TNB OCT', { late: true }),
+        o2(null, 12_000, 'Balance carried to December 2026', { carried: true }),
+      ];
+      await call(sb, 'month', { ...LM, managed: [managed(1, 5_000, { tenantPays: ['electricity'], o2: own })] });
+      expect(books(sb)[0]!.lines).toEqual([
+        '405-0004 dr 5000 u-1', '550-0100 cr 5000 u-1',
+        '405-0004 cr 11100 u-1', '405-0005 dr 3300 u-1', '550-0100 cr 2900 u-1', '550-0100 cr 1300 u-1', '305-0001 dr 12000 u-1',
+      ]);
+    });
+
+    test("entered, the tenant's money passed on is no bill of ours; the same words are where the tenant does not pay it", async () => {
+      const sb = world();
+      const credit = (id: string, over: Row = {}) => ({ id, unitId: 'u-1', amountSen: 4_700, on: '2026-11-12', text: 'TNB NOV', bill: null, ...over });
+      const credits = [credit('passed', { tenantPays: ['electricity'] }), credit('nothing', { tenantPays: [], text: 'CHANGE SMART LOCK' }), credit('ours', { tenantPays: ['water'] }), credit('share'), credit('bill', { tenantPays: ['electricity'], bill: 'electricity' })];
+      expect(await json(call(sb, 'bills', { credits }))).toMatchObject({ status: 200, booked: 3, left: 0 });
+      expect(moved(sb, '2026-11')).toEqual({ '405-0005': -14_100, '650-0020': 14_100 });
+    });
+
+    test('sent again, nothing; changed, the month moves by the difference; a unit that waits keeps its lines, one that is gone loses them', async () => {
+      const sb = world();
+      expect((await json(call(sb, 'month', { ...LM, check: true }))).kinds[2]).toMatchObject({ state: 'missing', units: 2, totalSen: 35_700 });
+      expect(sb.tables.journal_entries).toHaveLength(0);
+      await call(sb, 'month', LM);
+      expect((await json(call(sb, 'month', { ...LM, managed: [A2, A1] }))).kinds[2]).toMatchObject({ state: 'recorded' });
+      expect(sb.tables.journal_entries).toHaveLength(1);
+      const after = { ...LM, managed: [{ ...A1, feeSen: 6_000, bills: [] }], waitingUnits: ['u-2'] };
+      expect((await json(call(sb, 'month', { ...after, check: true }))).kinds[2]).toMatchObject({ state: 'changed', totalSen: 36_700 });
+      expect((await json(call(sb, 'month', after))).kinds[2]).toMatchObject({ state: 'recorded', totalSen: 36_700 });
+      expect(moved(sb, '2026-11')).toEqual({ '405-0004': 6_000 + 52_400, '550-0100': -36_700, '570-0010': -14_000, '650-0010': -1_100, '650-0120': -6_600 });
+      await call(sb, 'month', { ...after, waitingUnits: [] });
+      expect(moved(sb, '2026-11')).toEqual({ '405-0004': 6_000, '550-0100': -6_000 });
+      expect(moved(sb, '2026-12')).toEqual({});
+    });
+
+    test('a call that does not say them leaves them as they are; a fee or a bill below nothing, or a unit twice, is refused', async () => {
+      const sb = world();
+      await call(sb, 'month', LM);
+      const { managed: _, ...without } = LM;
+      expect((await json(call(sb, 'month', without))).kinds.map((k: Row) => k.kind)).toEqual(['PS', 'LT']);
+      expect(books(sb, 'OWM')).toHaveLength(1);
+      for (const wrong of [[managed(1, -1)], [managed(1, 1, { bills: [bill('water', -1, 'WATER')] })], [managed(1, 1), managed(1, 2)], [managed(1, 1, { tenantPays: 'water' })]]) {
+        expect((await call(sb, 'month', { ...LM, managed: wrong })).status).toBe(400);
+      }
     });
   });
 

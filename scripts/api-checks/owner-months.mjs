@@ -172,7 +172,7 @@ async function sixQueries(from, toExclusive, scope = {}) {
     FROM owner_adjustments a WHERE a.state <> 'held' AND a.occurred_on < ? AND a.owner_id IN (SELECT DISTINCT owner_id FROM units WHERE id IN ${list})
     ORDER BY a.occurred_on, a.id`, toExclusive, ids);
   const history = await q(`SELECT c.id, c.unit_id, c.revenue_model, c.model, c.management_fee_pct, c.grr_amount, c.starts_on, c.ends_on, c.minimum_guarantee,
-    c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual, c.not_renewed, c.rent_collected_by, c.tenant_pays
+    c.guarantee_starts_on, c.guarantee_ends_on, c.misc_charges, c.tenant_name, c.agent_fee_pct, c.minimum_guarantee_annual, c.contract_code, c.not_renewed, c.rent_collected_by, c.tenant_pays
     FROM owner_contracts c WHERE c.unit_id IN ${list} ORDER BY c.starts_on DESC, c.created_at DESC`, ids);
   const pieces = stays.length ? await q(`SELECT reservation_id, amount, status, kind, source, note FROM booking_payments WHERE reservation_id IN ${list}`, JSON.stringify(stays.map(s => s.id))) : [];
   const of = (rows, key) => rows.reduce((m, r) => m.set(r[key], [...(m.get(r[key]) ?? []), { ...r }]), new Map());
