@@ -1,3 +1,9 @@
+-- APPLIED to production on 28 Dec 2026 (21:37 Malaysian time) as migration 0562_salaries_sep_oct
+-- (migrate-production.yml, --only=0562_salaries_sep_oct, the dry run first), after #2151 was merged. Kept here, not in
+-- migrations-pg: a one-off change of production rows; public.pos_migrations keeps its row. The run ended green: 2 salary
+-- journals taken back; 15 cost lines of payments are on what is owed, 9 of them August's, owed from the opening day.
+-- Checked the same evening (read only): every entry in the ledger balances, no line on a bank or cash account changed, and
+-- what was there before is in backup.salaries_0562.
 -- 0562_salaries_sep_oct: September's and October's salaries are put right from HR's Excel, as November's are (chew agreed on
 -- it, 28 Dec 2026: 要，也整理). Both months were kept in AutoCount. Its month-end salary journal leaves out the foreign workers
 -- and HRDF, so those are a cost of the month they were paid in, the one after; and it has renovation's and Cleaning's pay on
