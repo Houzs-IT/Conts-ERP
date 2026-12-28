@@ -31,6 +31,7 @@
 // bill here as it does on a voucher.
 // ----------------------------------------------------------------------------
 
+import { openTrail, trailOf } from '../../conts/books-history';
 import { checkProjectsFit, resolveLinesSub } from '../../conts/sub-departments';
 import { Hono, type Context } from 'hono';
 import type { Env, Variables } from '../env';
@@ -39,6 +40,7 @@ import { ledgerEditSide } from '../../acc/ledger-settings';
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { activeCompanyId, companyDocPrefix, requireActiveCompanyId, scopeToCompany } from '../lib/companyScope';
 import { docMonthTag, mintMonthlyDocNo } from '../lib/doc-no';
+import { fieldChange } from '../lib/entity-audit';
 import { dateOrNull } from '../lib/date-coerce';
 import { todayMyt } from '../lib/my-time';
 import { escapeForOr } from '../lib/postgrest-search';
@@ -580,8 +582,10 @@ async function createSplitBills(c: Ctx, sb: Db, companyId: number, requestId: st
     if (res.status !== 201) {
       /* The second was refused (a bill number used before, an account): the first, still a draft nothing names, goes. */
       for (const m of made) {
+        const trail = await trailOf(c, 'AP_INVOICE', companyId, m.id);
         await sb.from('ap_invoice_lines').delete().eq('company_id', companyId).eq('invoice_id', m.id);
         await sb.from('ap_invoices').delete().eq('company_id', companyId).eq('id', m.id).eq('status', 'DRAFT');
+        await trail.keep('DELETE', { note: 'The other invoice of the split was not saved' });
       }
       const why = (await res.json()) as { message?: string; error?: string };
       return c.json({ ...why, message: `Invoice ${i + 1}: ${why.message ?? why.error ?? 'not saved'}` }, res.status as 400);
@@ -591,8 +595,10 @@ async function createSplitBills(c: Ctx, sb: Db, companyId: number, requestId: st
   const [first, second] = made as [(typeof made)[number], (typeof made)[number]];
   const refused = await linkBillToRequest(c, sb, companyId, got.r, first, fileIdsOf(bills[0]?.fileIds));
   if (refused) {
+    const trail = await trailOf(c, 'AP_INVOICE', companyId, second.id);
     await sb.from('ap_invoices').update({ status: 'CANCELLED', cancelled_at: new Date().toISOString(), updated_at: new Date().toISOString() })
       .eq('company_id', companyId).eq('id', second.id).eq('status', 'DRAFT');
+    await trail.keep('CANCEL', { note: 'The payment request already had an AP invoice' });
     return refused;
   }
   await copyPapers(c, sb, companyId, { requestIds: [requestId], fileIds: fileIdsOf(bills[1]?.fileIds) }, toBill(second.id));
@@ -646,6 +652,8 @@ export async function createApInvoiceCore(c: any, body: any, from: { paymentRequ
     const leafErr = await requireLeafAccount(c, co.companyId, code);
     if (leafErr) return leafErr;
   }
+  const trail = await openTrail(c, 'AP_INVOICE', 'CREATE', co.companyId);
+  if ('resp' in trail) return trail.resp;
 
   const sb = c.get('supabase');
   /* One supplier bill is owed once (ported from Houzs): a live bill of this supplier with the same bill number refuses,
@@ -697,6 +705,7 @@ export async function createApInvoiceCore(c: any, body: any, from: { paymentRequ
     await sb.from('ap_invoices').delete().eq('company_id', co.companyId).eq('id', (inv as Row).id);
     return c.json({ error: 'save_failed', reason: lineErr.message }, 500);
   }
+  await trail.keep('CREATE', { id: String((inv as Row).id), note: from.paymentRequestId ? 'Made from a payment request' : undefined });
   /* The habit this bill teaches: the supplier's name → the first line's
      account, so the OCR's next reading of the same vendor's bill pre-fills
      it. A voucher paying a supplier has nothing to teach (its line is the AP
@@ -806,7 +815,9 @@ export const updateApInvoice = async (c: Parameters<typeof updateApInvoiceHandle
   /* D4 (#1126): the lines, the header and the ledger re-post commit together or not at all. Before, the old lines
      were deleted and the new ones inserted, then the header, then contra and re-post, each on its own: a failure
      part-way left a bill whose lines, total and journal disagreed, and nothing put it right. */
-  return runScmPgCommand(c, async (tx) => {
+  const trail = await openTrail(c, 'AP_INVOICE', 'UPDATE', co.companyId, String(inv.id));
+  if ('resp' in trail) return trail.resp;
+  const saved = await runScmPgCommand(c, async (tx) => {
     if (rebuilt) {
       await tx.from('ap_invoice_lines').delete().eq('company_id', co.companyId).eq('invoice_id', inv.id);
       await tx.from('ap_invoice_lines').insert(rebuilt.lines.map((l, i) => ({
@@ -863,6 +874,8 @@ export const updateApInvoice = async (c: Parameters<typeof updateApInvoiceHandle
     if (!je.ok) return c.json({ error: 'post_failed', status: je.status, reason: (je as { reason?: string }).reason ?? je.status }, 500);
     return c.json({ ok: true, invoice: after, reposted: true, jeNo: je.jeNo });
   });
+  if (saved.ok) await trail.keep('UPDATE', { changes: [fieldChange('jeNo', null, ((await saved.clone().json()) as Row).jeNo)] });
+  return saved;
 };
 
 /* ── POST /:id/post — into the ledger, once ──────────────────────────────── */
@@ -883,6 +896,8 @@ export const postApInvoiceHandler = async (c: any): Promise<Response> => {
   if (lines.length === 0) return c.json({ error: 'lines_required', message: 'This bill has no lines to post.' }, 400);
   const sup = await loadSupplier(c, String(inv.supplier_id));
   if ('resp' in sup) return sup.resp;
+  const trail = await openTrail(c, 'AP_INVOICE', 'POST', co.companyId, String(inv.id));
+  if ('resp' in trail) return trail.resp;
 
   const je = await postJournal(sb, {
     companyId: co.companyId,
@@ -893,13 +908,18 @@ export const postApInvoiceHandler = async (c: any): Promise<Response> => {
     lines: await billEntry(sb, co.companyId, String(inv.invoice_number), sup.supplier, lines),
   });
   if (!je.ok) return c.json({ error: 'post_failed', status: je.status, reason: (je as { reason?: string }).reason ?? je.status }, 500);
+  const booked = { changes: [je.status === 'posted' ? fieldChange('jeNo', null, je.jeNo) : null] };
 
   if (inv.status === 'DRAFT') {
     const { error: upErr } = await sb.from('ap_invoices').update({
       status: 'POSTED', posted_at: new Date().toISOString(), posted_by: String(c.get('houzsUser')?.name ?? c.get('user')?.id ?? ''), updated_at: new Date().toISOString(),
     }).eq('company_id', co.companyId).eq('id', inv.id);
-    if (upErr) return c.json({ error: 'save_failed', reason: upErr.message }, 500);
+    if (upErr) {
+      await trail.keep('POST', booked); // its entry is in the ledger all the same
+      return c.json({ error: 'save_failed', reason: upErr.message }, 500);
+    }
   }
+  await trail.keep('POST', booked);
   return c.json({ ok: true, jeNo: je.jeNo, status: je.status });
 };
 
@@ -918,6 +938,9 @@ export const cancelApInvoiceHandler = async (c: any): Promise<Response> => {
     return c.json({ error: 'has_payments', message: `${inv.invoice_number} has ${fmtSen(Number(inv.paid_sen))} paid against it — cancel the payment first.` }, 409);
   }
   const sb = c.get('supabase');
+  const trail = await openTrail(c, 'AP_INVOICE', 'CANCEL', co.companyId, String(inv.id));
+  if ('resp' in trail) return trail.resp;
+  let reversal: string | null = null;
   if (inv.status !== 'DRAFT') {
     const rev = await reverseJournal(sb, {
       sourceType: 'API',
@@ -927,10 +950,13 @@ export const cancelApInvoiceHandler = async (c: any): Promise<Response> => {
       entryDate: todayMyt(),
     });
     if (!rev.ok) return c.json({ error: 'reverse_failed', status: rev.status, reason: (rev as { reason?: string }).reason ?? rev.status }, 500);
+    if (rev.status === 'reversed') reversal = rev.jeNo;
   }
   const { error: upErr } = await sb.from('ap_invoices').update({
     status: 'CANCELLED', cancelled_at: new Date().toISOString(), cancelled_by: String(c.get('houzsUser')?.name ?? c.get('user')?.id ?? ''), updated_at: new Date().toISOString(),
   }).eq('company_id', co.companyId).eq('id', inv.id);
+  /* When only the bill's own status could not be saved, its entry is reversed all the same. */
+  await trail.keep(upErr ? 'REVERSE' : 'CANCEL', { changes: [fieldChange('reversalJeNo', null, reversal)] });
   if (upErr) return c.json({ error: 'save_failed', reason: upErr.message }, 500);
   /* The requests paid through it are let go: they are paid by their own vouchers again, or get a new bill. */
   await releaseRequestsOfBillBestEffort(sb, inv.id);

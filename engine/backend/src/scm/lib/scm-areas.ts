@@ -87,6 +87,8 @@ export const SCM_AREA_MOUNTS: ReadonlyArray<readonly [string, string]> = [
   ["/credit-notes/*", "scm.finance.accounting"],
   ["/deposit-invoices/*", "scm.finance.accounting"],
   ["/payment-audit-log/*", "scm.finance.accounting"],
+  ["/entity-audit-log/AP_INVOICE/*", "scm.finance.accounting"],
+  ["/entity-audit-log/JOURNAL_ENTRY/*", "scm.finance.accounting"],
   ["/mrp/*", "scm.procurement.mrp"],
   ["/hinlim-stock/*", "scm.procurement.hinlim_stock"],
   ["/mrp-lead-times/*", "scm.procurement.mrp"],

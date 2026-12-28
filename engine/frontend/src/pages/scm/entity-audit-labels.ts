@@ -56,6 +56,61 @@ export const PAYMENT_VOUCHER_AUDIT_LABELS: AuditLabelDictionary = {
   moneyFields: new Set(['totalSen', 'allocatedSen', 'postedTotalSen', 'appliedSen']),
 };
 
+/* ── Conts: AP Invoice and hand-written journal — backend conts/books-history.ts ── */
+
+/* Both keep a change per line, keyed "line3.amountSen": the words are the page's own, after the line's number. */
+const lineFieldLabel = (words: Record<string, string>) => (field: string): string | undefined => {
+  const [, no, key] = /^line(\d+)\.(\w+)$/.exec(field) ?? [];
+  return no && key ? `Line ${no} ${words[key] ?? key}` : undefined;
+};
+const LINE_WORDS: Record<string, string> = {
+  account: 'account', party: 'party', stockGroup: 'stock group', amountSen: 'amount', debitSen: 'debit', creditSen: 'credit',
+  department: 'department', project: 'project', unit: 'unit',
+};
+
+const AP_INVOICE_ACTIONS: Record<string, string> = {
+  CREATE:  'entered this invoice',
+  UPDATE:  'changed the details',
+  POST:    'posted this invoice to the books',
+  CANCEL:  'cancelled this invoice',
+  REVERSE: 'reversed its entry in the books',
+  DELETE:  'deleted this invoice',
+};
+
+const AP_INVOICE_FIELDS: Record<string, string> = {
+  status: 'Status', supplier: 'Supplier', supplierInvoiceRef: "Supplier's invoice no.", kind: 'Kind',
+  invoiceDate: 'Invoice date', dueDate: 'Due date', notes: 'Description', totalSen: 'Total', lineCount: 'Lines',
+  jeNo: 'GL entry no', reversalJeNo: 'Reversal GL entry no',
+};
+
+export const AP_INVOICE_AUDIT_LABELS: AuditLabelDictionary = {
+  actions: AP_INVOICE_ACTIONS,
+  fields: AP_INVOICE_FIELDS,
+  moneyFields: new Set(['totalSen', 'amountSen']),
+  fallbackFieldLabel: lineFieldLabel({ ...LINE_WORDS, description: 'description' }),
+};
+
+const JOURNAL_ACTIONS: Record<string, string> = {
+  CREATE:  'entered this journal',
+  UPDATE:  'changed the details',
+  POST:    'posted this journal to the books',
+  CANCEL:  'cancelled this journal',
+  REVERSE: 'reversed this journal',
+  DELETE:  'deleted this journal',
+};
+
+const JOURNAL_FIELDS: Record<string, string> = {
+  status: 'Status', entryDate: 'Date', sourceDocNo: 'Reference', narration: 'Narration', totalSen: 'Total', lineCount: 'Lines',
+  reversalJeNo: 'Reversal GL entry no',
+};
+
+export const JOURNAL_ENTRY_AUDIT_LABELS: AuditLabelDictionary = {
+  actions: JOURNAL_ACTIONS,
+  fields: JOURNAL_FIELDS,
+  moneyFields: new Set(['totalSen', 'debitSen', 'creditSen']),
+  fallbackFieldLabel: lineFieldLabel({ ...LINE_WORDS, description: 'note' }),
+};
+
 /* ── GRN — routes/grns.ts ─────────────────────────────────────────────────── */
 
 /* Only POST and CANCEL are written today: the GRN create path records nothing,

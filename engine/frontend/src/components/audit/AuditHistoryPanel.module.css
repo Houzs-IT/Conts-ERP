@@ -12,7 +12,7 @@
   background: #fff;
   border-left: 1px solid rgb(var(--eng-border));
   box-shadow: var(--shadow-3);
-  z-index: 60;
+  z-index: 1010; /* over the pop-out it may be opened from (Modal, 1000), under the "are you sure?" (3001) */
   display: flex;
   flex-direction: column;
 }
@@ -165,7 +165,7 @@
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.20);
-  z-index: 59;
+  z-index: 1009;
 }
 
 /* Loading line — matches the .fieldLabel the SO drawer used inline. */
@@ -183,6 +183,15 @@
 .historyEmpty {
   color: #767b6e;
   padding: var(--space-3);
+}
+
+/* What a record from before its log says of itself, under the rows and in the size of a row's sentence. */
+.historyOlder {
+  font-family: var(--font-sans);
+  font-size: var(--fs-12);
+  line-height: 1.4;
+  color: var(--input-fg-muted);
+  padding: var(--space-2);
 }
 
 /* The read FAILED. Deliberately louder than .historyEmpty: the two states look

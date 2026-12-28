@@ -22,8 +22,11 @@
    union — an entry appears when a page needs it, and the compiler refuses a
    `doc` this file cannot render. */
 
-import { memo } from 'react';
+import { memo, useCallback, useState, type CSSProperties } from 'react';
+import { Button } from '@2990s/design-system';
+import { History } from 'lucide-react';
 import { EntityHistoryPanel } from './EntityHistoryPanel';
+import type { RecordStamps } from '../../conts/beforeHistory';
 import type { AuditLabelDictionary } from '../../components/audit/audit-labels';
 import type { AuditEntityType } from '../../vendor/scm/lib/entity-audit-queries';
 import type { StatusDocType } from '../../vendor/scm/lib/status-pill';
@@ -35,7 +38,9 @@ import {
   DELIVERY_ORDER_AUDIT_LABELS,
 } from './document-audit-labels';
 import {
+  AP_INVOICE_AUDIT_LABELS,
   GRN_AUDIT_LABELS,
+  JOURNAL_ENTRY_AUDIT_LABELS,
   PAYMENT_VOUCHER_AUDIT_LABELS,
   STOCK_TAKE_AUDIT_LABELS,
   STOCK_TRANSFER_AUDIT_LABELS,
@@ -52,7 +57,7 @@ type DocSpec = {
 export type HistoryDocType = Extract<
   AuditEntityType,
   'PURCHASE_ORDER' | 'PRODUCTION_ORDER' | 'PURCHASE_INVOICE' | 'SALES_INVOICE' | 'DELIVERY_ORDER'
-  | 'GRN' | 'PAYMENT_VOUCHER' | 'STOCK_TAKE' | 'STOCK_TRANSFER'
+  | 'GRN' | 'PAYMENT_VOUCHER' | 'STOCK_TAKE' | 'STOCK_TRANSFER' | 'AP_INVOICE' | 'JOURNAL_ENTRY'
 >;
 
 export const DOCS: Record<HistoryDocType, DocSpec> = {
@@ -65,6 +70,8 @@ export const DOCS: Record<HistoryDocType, DocSpec> = {
   PAYMENT_VOUCHER:  { entityName: 'Payment voucher',  labels: PAYMENT_VOUCHER_AUDIT_LABELS,  statusDocType: 'pv' },
   STOCK_TAKE:       { entityName: 'Stock take',       labels: STOCK_TAKE_AUDIT_LABELS,       statusDocType: 'stockTake' },
   STOCK_TRANSFER:   { entityName: 'Stock transfer',   labels: STOCK_TRANSFER_AUDIT_LABELS,   statusDocType: 'stockTransfer' },
+  AP_INVOICE:       { entityName: 'AP invoice',       labels: AP_INVOICE_AUDIT_LABELS,       statusDocType: 'apInvoice' },
+  JOURNAL_ENTRY:    { entityName: 'Journal',          labels: JOURNAL_ENTRY_AUDIT_LABELS,    statusDocType: 'journal' },
 };
 
 export type DocumentHistoryDrawerProps = {
@@ -74,10 +81,12 @@ export type DocumentHistoryDrawerProps = {
   id: string;
   /* Human document number, shown in the drawer title. */
   label: string;
+  /* Conts: the record itself, for a document that may be older than its history (conts/beforeHistory.ts). */
+  record?: RecordStamps;
   onClose: () => void;
 };
 
-export const DocumentHistoryDrawer = memo(({ doc, id, label, onClose }: DocumentHistoryDrawerProps) => {
+export const DocumentHistoryDrawer = memo(({ doc, id, label, record, onClose }: DocumentHistoryDrawerProps) => {
   const spec = DOCS[doc];
   return (
     <EntityHistoryPanel
@@ -87,8 +96,25 @@ export const DocumentHistoryDrawer = memo(({ doc, id, label, onClose }: Document
       entityName={spec.entityName}
       labels={spec.labels}
       statusDocType={spec.statusDocType}
+      record={record}
       onClose={onClose}
     />
   );
 });
 DocumentHistoryDrawer.displayName = 'DocumentHistoryDrawer';
+
+/** Conts: the History button with its drawer, for a record that opens inside its list (an AP invoice's pop-out, a
+    journal's card). `style`: the dress of a card whose buttons are its own. */
+export const DocumentHistoryButton = ({ style, ...drawer }: Omit<DocumentHistoryDrawerProps, 'onClose'> & { style?: CSSProperties }) => {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const open = () => setOpenId(drawer.id);
+  const close = useCallback(() => setOpenId(null), []);
+  return (
+    <>
+      {style
+        ? <button type="button" style={style} onClick={open}>History</button>
+        : <Button variant="ghost" size="sm" onClick={open}><History size={16} strokeWidth={1.75} /> History</Button>}
+      {openId === drawer.id && <DocumentHistoryDrawer {...drawer} onClose={close} />}
+    </>
+  );
+};

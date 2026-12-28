@@ -8,7 +8,8 @@
      · the rent of the units we rent to let on is income in the month, from what their tenants paid ahead (471-0000);
      · of a unit we only manage, our fee is income and the bills we paid come back, from what we hold for its owner (405-0004);
      · of a unit a renovation team uses, all of it is that team's, and what was moved to the team since stays where it is;
-     · refused: a total below what is paid, the same bill keyed by hand, field staff, two calls at once. */
+     · refused: a total below what is paid, the same bill keyed by hand, field staff, two calls at once;
+     · each invoice keeps who had it recorded, changed or cancelled. */
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { fakeRunScmPgCommand } from '../../tests/lib/fake-scm-command';
@@ -36,7 +37,7 @@ function world(over: Record<string, Row[]> = {}) {
     suppliers: [{ id: 's-ps', company_id: CO, code: '400-P002', name: 'PROFIT SHARING', control_account: '400-0000' }, { id: 's-lt', company_id: CO, code: '400-L002', name: 'LONG TERM RENTAL', control_account: '400-0000' }],
     acc_sub_departments: [sub('sub-general', 'Rental (general)', 0, 'rental_general'), sub('sub-clean', 'Cleaning', 1), sub('sub-maint', 'Maintenance', 2)],
     conts_units: [1, 2, 3, 4, 5].map(unit),
-    ap_invoices: [], ap_invoice_lines: [], journal_entries: [], journal_entry_lines: [], acc_account_roles: [],
+    ap_invoices: [], ap_invoice_lines: [], journal_entries: [], journal_entry_lines: [], acc_account_roles: [], entity_audit_log: [],
     acc_company_settings: [{ company_id: CO, ledger_start_date: '2026-09-01', fiscal_year_end_month: 8 }],
     v_gl_entries: [{ line_id: 'l-1', company_id: CO, account_code: '650-0120', debit_sen: 30_000, credit_sen: 0, department: 'rental', sub_department_id: 'sub-general', project_id: null }],
     ledger_owner_charges: [{ line_id: 'l-1', unit_id: 'u-1', adjustment_id: 'fee' }], payment_request_recoveries: [], payment_request_lines: [], staff_receipt_recoveries: [], staff_receipt_lines: [],
@@ -262,6 +263,33 @@ describe("a month's Make final", () => {
     expect(out.kinds[0]).toMatchObject({ state: 'refused', message: expect.stringContaining('RM 1,210.00 paid already') });
     expect(out.kinds[1]).toMatchObject({ state: 'recorded', totalSen: 171_000 });
     expect(inv(sb, 'PS')[0]!.total_sen).toBe(121_000);
+  });
+
+  test('each invoice keeps who had it recorded, changed or cancelled; asked how it stands, or sent again, nothing', async () => {
+    const sb = world();
+    const AI_LING: Staff = { ...FIN, userId: 'u-fin2', name: 'Ai Ling' };
+    const kept = () => sb.tables.entity_audit_log.map((r) => [r.actor_name_snapshot, r.action, String(r.entity_doc_no).slice(-8), r.note]);
+    const why = 'Follows the Unit report of 2026-11';
+    await call(sb, 'month', { ...NOV, check: true });
+    expect(kept()).toEqual([]);
+    await call(sb, 'month', NOV);
+    await call(sb, 'month', NOV, AI_LING);
+    expect(kept()).toEqual([['Mei', 'CREATE', '2611-001', why], ['Mei', 'CREATE', '2612-001', why]]);
+    await call(sb, 'month', { ...NOV, lines: [line(1, 80_000), line(4, 25_000)] }, AI_LING);
+    expect(kept().slice(2)).toEqual([['Ai Ling', 'UPDATE', '2611-001', why], ['Ai Ling', 'CANCEL', '2612-001', why]]);
+    const changed = sb.tables.entity_audit_log[2]!.field_changes as Array<{ field: string; from: unknown; to: unknown }>;
+    expect(changed.map((f) => [f.field, f.from, f.to])).toEqual(expect.arrayContaining([['totalSen', 147_370, 105_000], ['lineCount', 3, 2], ['line1.amountSen', 70_000, 80_000]]));
+  });
+
+  test('when who it was cannot be kept, or the month is refused whole, nothing is recorded', async () => {
+    const sb = world();
+    sb.rpcHandlers.entity_audit_writable = () => false;
+    expect((await call(sb, 'month', NOV)).status).toBe(409);
+    expect([sb.tables.ap_invoices, sb.tables.journal_entries].map((t) => t.length)).toEqual([0, 0]);
+    sb.rpcHandlers.entity_audit_writable = () => true;
+    sb.tables.accounts.find((a) => a.account_code === '651-0000')!.is_active = false; // the second invoice's, after the first is made
+    expect((await call(sb, 'month', NOV)).status).toBe(409);
+    expect([sb.tables.ap_invoices, sb.tables.entity_audit_log].map((t) => t.length)).toEqual([0, 0]);
   });
 
   test('the same bill keyed by hand: refused, so the month is owed once', async () => {

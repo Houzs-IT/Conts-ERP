@@ -13,6 +13,7 @@ import { hasHouzsPerm } from '../scm/lib/houzs-perms';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { docMonthTag, insertWithDocNoRetry, mintMonthlyDocNo } from '../scm/lib/doc-no';
 import { todayMyt } from '../scm/lib/my-time';
+import { trailOf } from './books-history';
 import { decodeFiles, removeFiles, storeFiles } from './claims-files';
 import { settleRequest, settleRequestsOfBillBestEffort } from './claims-voucher-hooks';
 import { spreadSen } from './payment-requests';
@@ -261,7 +262,9 @@ export async function linkBillToRequest(c: Ctx, sb: Db, companyId: number, r: Bi
   const claim = sb.from('payment_requests').update(patch).eq('id', r.id);
   const { data: linked } = await (r.ap_invoice_id ? claim.eq('ap_invoice_id', r.ap_invoice_id) : claim.is('ap_invoice_id', null)).select('id').maybeSingle();
   if (!linked) {
+    const trail = await trailOf(c, 'AP_INVOICE', companyId, inv.id);
     await sb.from('ap_invoices').update({ status: 'CANCELLED', cancelled_at: now(), updated_at: now() }).eq('id', inv.id).eq('status', 'DRAFT');
+    await trail.keep('CANCEL', { note: 'The payment request already had an AP invoice' });
     return c.json({ error: 'bill_exists', message: `${r.request_no} was just given an AP invoice. Open it again.` }, 409);
   }
   await copyPapers(c, sb, companyId, { requestIds: [r.id], fileIds }, toBill(inv.id));

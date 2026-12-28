@@ -15,6 +15,7 @@ import { createPortal } from 'react-dom';
 import { History, X, ChevronDown, ChevronRight } from 'lucide-react';
 import { fmtSen, fmtDate, fmtDateTime } from '@2990s/shared';
 import { Button } from '../Button';
+import { useEscapeLayer } from '../../lib/escapeStack';
 import {
   auditActionSentence,
   auditFieldLabel,
@@ -29,7 +30,8 @@ const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
 
 const fmtValue = (field: string, val: unknown, dict: AuditLabelDictionary): string => {
   if (val === null || val === undefined || val === '') return '—';
-  if (dict.moneyFields?.has(field) && typeof val === 'number') return fmtSen(val);
+  /* A line's own field is named after its line ("line3.amountSen"). */
+  if (dict.moneyFields?.has(field.slice(field.lastIndexOf('.') + 1)) && typeof val === 'number') return fmtSen(val);
   if (typeof val === 'object') return JSON.stringify(val);
   return String(val).replace(/_/g, ' ');
 };
@@ -101,6 +103,8 @@ export type AuditHistoryPanelProps = {
   /* Optional per-entry badge, e.g. the SO status pill on a status change.
      Returning null renders nothing. */
   renderBadge?: (entry: AuditLogEntry, changes: AuditFieldChange[]) => ReactNode;
+  /* What a record from before its log was kept says of itself, newest first, under the rows (conts/beforeHistory.ts). */
+  older?: readonly string[];
 };
 
 /* Memoized: once opened, expanding an entry changes internal state that would
@@ -116,7 +120,10 @@ export const AuditHistoryPanel = memo(({
   labelsFor,
   onClose,
   renderBadge,
+  older = [],
 }: AuditHistoryPanelProps) => {
+  /* Esc closes the drawer, not the pop-out it was opened from. */
+  useEscapeLayer(onClose);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const rows = useMemo(() => historyRows(entries), [entries]);
 
@@ -158,9 +165,11 @@ export const AuditHistoryPanel = memo(({
           ) : isLoading ? (
             <p className={styles.historyLoading}>Loading…</p>
           ) : rows.length === 0 ? (
-            <p className={styles.historyEmpty}>
-              No history yet.
-            </p>
+            older.length === 0 && (
+              <p className={styles.historyEmpty}>
+                No history yet.
+              </p>
+            )
           ) : (
             rows.map((e) => {
               const name = e.actor_name_snapshot ?? 'Someone';
@@ -234,6 +243,7 @@ export const AuditHistoryPanel = memo(({
               );
             })
           )}
+          {!error && !isLoading && older.map((line) => <p key={line} className={styles.historyOlder}>{line}</p>)}
         </div>
       </aside>
     </>,

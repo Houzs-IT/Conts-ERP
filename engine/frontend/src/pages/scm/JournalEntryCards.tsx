@@ -27,6 +27,7 @@ import {
   type JournalEntry, type JournalEntryLine, type JeLineIn,
 } from '../../vendor/scm/lib/accounting-queries';
 import { useEditJournalEntry, useReverseJournalEntry } from './accounting-phase1-queries';
+import { DocumentHistoryButton } from './DocumentHistoryDrawer';
 import { journalBalanceWord, journalPostQuestion } from './journalPostText';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { useToastOptional } from '../../hooks/useToast';
@@ -396,6 +397,8 @@ export const JeDetailCard = ({ id, onClose, onCopy, onEdit }: { id: string; onCl
             <span>{jeSourceWord(je.source_type)}{je.source_doc_no ? ` · ${je.source_doc_no}` : ''}</span>
             <span className={`${styles.statusPill} ${je.posted ? styles.statusActive : styles.statusInactive}`}>{jeStatus(je)}</span>
             <span style={{ flex: 1 }} />
+            {/* Who entered it (owner, 28 Dec 2026). A document's entry is made by the document, whose history says who. */}
+            {je.source_type === 'MANUAL' && <DocumentHistoryButton doc="JOURNAL_ENTRY" id={je.id} label={je.je_no} record={je} style={btnStyle()} />}
             {je.source_type === 'MANUAL' && !je.posted && !je.reversed && (
               <button type="button" style={btnStyle(true)} disabled={postM.isPending}
                 onClick={() => void post(je)}>
