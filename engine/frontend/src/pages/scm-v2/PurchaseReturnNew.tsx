@@ -411,7 +411,7 @@ export const PurchaseReturnNew = () => {
 
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Reason</span>
-              <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. defective, wrong colour, over-supply" className={styles.fieldInput} />
+              <GrowingTextarea value={reason} onChange={(event) => setReason(event.target.value)} placeholder="e.g. defective, wrong colour, over-supply" className={styles.fieldInput} />
             </label>
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Remarks</span>
@@ -670,8 +670,8 @@ export const PurchaseReturnNew = () => {
                     </label>
                     <label className={styles.field}>
                       <span className={styles.fieldLabel}>Reason</span>
-                      <input type="text" value={l.reason}
-                        onChange={(e) => setLine(l.rid, { reason: e.target.value })}
+                      <GrowingTextarea value={l.reason}
+                        onChange={(event) => setLine(l.rid, { reason: event.target.value })}
                         placeholder="Optional"
                         className={styles.fieldInput} />
                     </label>

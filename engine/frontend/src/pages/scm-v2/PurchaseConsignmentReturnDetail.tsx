@@ -87,6 +87,7 @@ type PrItemRow = Record<string, unknown> & {
   qty_returned: number;
   unit_price_sen: number;
   line_refund_sen?: number;
+  reason?: string | null;
   item_group?: string | null;
   material_kind?: string | null;
   description?: string | null;
@@ -190,7 +191,7 @@ export const PurchaseConsignmentReturnDetail = () => {
       qty_returned: it.qty_returned,
       unit_price_sen: it.unit_price_sen,
       line_refund_sen: it.line_refund_sen ?? (it.qty_returned * it.unit_price_sen),
-      reason: null,
+      reason: it.reason ?? null,
     }));
     return import('../../vendor/scm/lib/purchase-return-pdf')
       .then(({ generatePurchaseReturnPdf }) =>
@@ -605,8 +606,8 @@ const SupplierCard = ({
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
             <span className={styles.fieldLabel}>Reason</span>
-            <input className={styles.fieldInput} value={draft.reason} disabled={locked}
-              onChange={(e) => onField('reason', e.target.value)} />
+            <GrowingTextarea className={styles.fieldInput} value={draft.reason} disabled={locked}
+              onChange={(event) => onField('reason', event.target.value)} />
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
             <span className={styles.fieldLabel}>Notes</span>
@@ -654,7 +655,7 @@ const SupplierCard = ({
 
 function InfoCell({ label, value }: { label: string; value: string | null | undefined }) {
   return (
-    <div className={value ? undefined : "max-md:!hidden"}>
+    <div className={value ? "whitespace-pre-wrap break-words" : "max-md:!hidden"}>
       <div style={{
         fontSize: "var(--fs-11)",
         textTransform: "uppercase",

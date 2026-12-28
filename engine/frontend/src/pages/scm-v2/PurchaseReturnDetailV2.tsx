@@ -568,7 +568,7 @@ function PurchaseReturnDetailV2ReadOnly() {
             {purchaseReturn.reason && (
               <div className="mb-4 rounded-lg border-l-4 border-primary bg-primary-soft px-4 py-3">
                 <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">Return reason</div>
-                <div className="mt-1 text-[14px] font-semibold italic text-ink">“{purchaseReturn.reason}”</div>
+                <div className="mt-1 text-[14px] font-semibold italic text-ink whitespace-pre-wrap break-words">“{purchaseReturn.reason}”</div>
               </div>
             )}
 

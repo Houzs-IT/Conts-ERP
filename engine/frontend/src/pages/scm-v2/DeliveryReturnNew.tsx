@@ -426,7 +426,7 @@ export const DeliveryReturnNew = () => {
             </label>
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Reason</span>
-              <input className={styles.fieldInput} value={reason} onChange={(e) => setReason(e.target.value)}
+              <GrowingTextarea className={styles.fieldInput} value={reason} onChange={(event) => setReason(event.target.value)}
                 placeholder="Why is this being returned?" />
             </label>
             <label className={styles.field} style={{ gridColumn: 'span 2' }}>

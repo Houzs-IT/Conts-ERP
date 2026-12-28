@@ -501,9 +501,9 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
             </label>
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Reason</span>
-              <input className={styles.fieldInput} value={form.reason}
+              <GrowingTextarea className={styles.fieldInput} value={form.reason}
                 placeholder="Why is this being returned?" disabled={inputsDisabled}
-                onChange={(e) => set('reason', e.target.value)} />
+                onChange={(event) => set('reason', event.target.value)} />
             </label>
             <label className={styles.field} style={{ gridColumn: 'span 2' }}>
               <span className={styles.fieldLabel}>Note</span>

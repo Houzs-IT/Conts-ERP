@@ -174,7 +174,7 @@ function StatusPill({ status, statusDoc }: { status: unknown; statusDoc: StatusD
  *  a `.pkv-v` value (money-monospaced when `mono`). Verbatim SO-detail idiom. */
 function Kv({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
-    <div>
+    <div style={{ whiteSpace: "pre-wrap" }}>
       <div className="pkv-l">{label}</div>
       <div className={mono ? "pkv-v money" : "pkv-v"} style={{ wordBreak: "break-word" }}>{value || "—"}</div>
     </div>

@@ -983,7 +983,7 @@ function DeliveryReturnDetailV2ReadOnly() {
                 <div className="font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted">
                   Return reason
                 </div>
-                <div className="mt-1 text-[14px] font-semibold italic text-ink">
+                <div className="mt-1 text-[14px] font-semibold italic text-ink whitespace-pre-wrap break-words">
                   “{deliveryReturn.reason}”
                 </div>
               </div>

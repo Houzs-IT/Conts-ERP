@@ -686,8 +686,8 @@ const SupplierCard = ({
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
             <span className={styles.fieldLabel}>Reason</span>
-            <input className={styles.fieldInput} value={draft.reason} disabled={locked}
-              onChange={(e) => onField('reason', e.target.value)} />
+            <GrowingTextarea className={styles.fieldInput} value={draft.reason} disabled={locked}
+              onChange={(event) => onField('reason', event.target.value)} />
           </label>
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
             <span className={styles.fieldLabel}>Remarks</span>
