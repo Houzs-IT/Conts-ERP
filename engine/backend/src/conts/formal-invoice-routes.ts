@@ -27,6 +27,7 @@ import {
   DEAD_RECEIPT, DEAD_REQUEST, OFFICIAL_DOC_COLS, formalInvoiceOpen, markedFormalInvoice, noteOf, requestFormalInvoice,
   type FormalInvoice, type OfficialDoc, type OfficialDocRow,
 } from './formal-invoice';
+import { keptReads } from './formal-invoice-check';
 import type { Staff } from './staff-identity';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Hono context and PostgREST client, untyped as in the routes they sit beside */
@@ -141,7 +142,11 @@ async function floatDepartments(sb: Db, ids: string[]): Promise<Map<string, stri
 export const financeFormalInvoicesHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
-  return c.json(await openItems(c.get('supabase'), co.companyId));
+  const sb = c.get('supabase');
+  const { requests, receipts } = await openItems(sb, co.companyId);
+  /* What was read on an invoice sent for a quotation, for the Check button (formal-invoice-check.ts). */
+  const reads = await keptReads(sb, requests.filter(r => r.formalInvoice?.state === 'RECEIVED' && r.apInvoice?.provisional).map(r => r.id));
+  return c.json({ requests: requests.map(r => ({ ...r, formalRead: reads.get(r.id) ?? null })), receipts });
 };
 
 /** POST /accounting/payment-requests/:id/formal-invoice and /accounting/petty-cash/receipts/:id/formal-invoice
@@ -182,6 +187,8 @@ const financeHandler = (kind: Kind) => async (c: Ctx): Promise<Response> => {
     next = null;
   }
   if (!(await setState(sb, kind, it, patch))) return changed(c, it);
+  /* Asked for again: what was sent is not it, so only what comes next counts as the formal invoice. */
+  if (action === 'owed') await sb.from(TABLE[kind].files).update({ official_doc: false }).eq(TABLE[kind].fileKey, it.id).eq('official_doc', true);
   return c.json({ ok: true, formalInvoice: next });
 };
 export const requestFormalInvoiceHandler = financeHandler('request');
