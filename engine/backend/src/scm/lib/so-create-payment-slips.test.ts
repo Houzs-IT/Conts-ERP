@@ -148,7 +148,7 @@ describe('a slip that is CLAIMED but not real is still refused', () => {
       [{ uploadSessionId: 'sess-a' }, { uploadSessionId: 'sess-a' }],
       new Map([['sess-a', uploaded('key-a')]]),
     );
-    expect(plan).toEqual({ ok: false, reason: 'Each payment needs its own slip.' });
+    expect(plan).toEqual({ ok: false, reason: 'Payment 2: same slip as payment 1. Each payment needs its own.' });
   });
 
   it('refuses the WHOLE create, not just the bad row', () => {

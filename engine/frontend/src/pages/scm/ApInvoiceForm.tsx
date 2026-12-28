@@ -10,7 +10,8 @@
 // bill that exists keeps the bill's own paper.
 // ----------------------------------------------------------------------------
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { type Department } from '../../conts/department';
 import { nextLineSub, SubDepartmentSelect } from '../../conts/SubDepartmentSelect';
 import { ProjectPicker, UnitPicker } from '../../conts/Pickers';
@@ -70,6 +71,21 @@ export const toSubmit = (v: ApFormValues): ApFormSubmit => ({
       ...(l.sourceRequestLineId ? { sourceRequestLineId: l.sourceRequestLineId } : {}),
     })),
 });
+
+const isLineFilled = (line: ApFormLine): boolean =>
+  line.description.trim() !== '' || line.debitAccountCode !== '' || line.amountSen > 0 || !!line.unitId;
+
+export const lineProblemsOf = (lines: readonly ApFormLine[]): Array<{ rid: number; field: 'account' | 'amount' | 'department'; message: string }> =>
+  lines.flatMap((line, lineIndex) => {
+    if (!isLineFilled(line)) return [];
+    const checks = [
+      { field: 'account' as const, isMissing: !line.debitAccountCode, ask: 'choose an account' },
+      { field: 'amount' as const, isMissing: !(line.amountSen > 0), ask: 'enter an amount above 0' },
+      { field: 'department' as const, isMissing: !line.department, ask: 'choose a department' },
+    ];
+    return checks.filter((check) => check.isMissing)
+      .map((check) => ({ rid: line.rid, field: check.field, message: `Line ${lineIndex + 1}: ${check.ask}.` }));
+  });
 
 /** The project every line shares, for the bill's own Project box: null when they differ or name none. */
 export const sharedProject = (lines: readonly ApFormLine[]): number | null => {
@@ -156,7 +172,7 @@ export const ApInvoiceForm = ({
   /** One of the two invoices a payment request is split into (conts/SplitApInvoiceForm.tsx): the supplier, the scan and
       the buttons are the split's own; every change is handed up. `restSen`: what the first leaves of the request, given
       to this one's only line until its amount is typed. */
-  half?: { index: number; onChange: (index: number, values: ApFormValues, submit: ApFormSubmit, ready: boolean) => void; restSen: number | null };
+  half?: { index: number; onChange: (index: number, values: ApFormValues, submit: ApFormSubmit, ready: boolean) => void; restSen: number | null; hasTriedToSave: boolean };
 }) => {
   const [v, setV] = useState<ApFormValues>(initial);
   const set = (patch: Partial<ApFormValues>) => setV((prev) => ({ ...prev, ...patch }));
@@ -225,8 +241,24 @@ export const ApInvoiceForm = ({
   const total = v.lines.reduce((s, l) => s + (l.amountSen > 0 ? l.amountSen : 0), 0);
   const belowPaid = posted && total < paidSen;
   const supplierLocked = posted && paidSen > 0;
-  const ready = (!!half || !!v.supplierId) && !!v.invoiceDate && total > 0 && !belowPaid
-    && v.lines.filter((l) => l.amountSen > 0).every((l) => !!l.debitAccountCode && !!l.department);
+  const lineProblems = lineProblemsOf(v.lines);
+  const [hasTriedToSave, setHasTriedToSave] = useState(false);
+  const shownProblems = hasTriedToSave || half?.hasTriedToSave ? lineProblems : [];
+  const problemsId = useId();
+  const ready = (!!half || !!v.supplierId) && !!v.invoiceDate && !belowPaid && (total > 0 || lineProblems.length > 0);
+  const markWrongBox = (rid: number, field: 'account' | 'amount' | 'department') => (cellBox: HTMLDivElement | null) => {
+    const control = cellBox?.querySelector<HTMLElement>('input, select');
+    if (!control) return;
+    const isWrong = shownProblems.some((problem) => problem.rid === rid && problem.field === field);
+    if (isWrong) {
+      control.setAttribute('aria-invalid', 'true');
+      control.setAttribute('aria-describedby', problemsId);
+    } else {
+      control.removeAttribute('aria-invalid');
+      control.removeAttribute('aria-describedby');
+    }
+    control.style.borderColor = isWrong ? 'var(--c-festive-b)' : '';
+  };
 
   const amountTyped = useRef(false);
   const halfIndex = half?.index, halfChange = half?.onChange, restSen = half?.restSen ?? null;
@@ -247,7 +279,18 @@ export const ApInvoiceForm = ({
   const [dragOver, setDragOver] = useState(false);
   /* F3 / Ctrl+S = the save button (owner 2026-09-08: 像 autocount 按 f3);
      a form that is not ready ignores it, as the button would. */
-  useSaveHotkey(() => { if (ready) void onSubmit(toSubmit(v), pendingFiles); }, !saving && !half);
+  const save = () => {
+    if (!ready) return;
+    if (lineProblems.length > 0) {
+      flushSync(() => setHasTriedToSave(true));
+      tableRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+      return;
+    }
+    /* The server numbers the lines it is sent, so blank rows leave the screen too. */
+    set({ lines: v.lines.filter(isLineFilled) });
+    void onSubmit(toSubmit(v), pendingFiles);
+  };
+  useSaveHotkey(save, !saving && !half);
   const applyExtraction = (ex: BillExtraction, match: { id: string } | null, memory: VendorMemory | null) => {
     setV((prev) => ({ ...prev, ...formFromExtraction(ex, match, memory) }));
   };
@@ -379,33 +422,34 @@ export const ApInvoiceForm = ({
         onKeyDown={(e) => { if (e.key === 'Insert') { e.preventDefault(); addLine(true, lineOfFocus(e.target)); } }}>
         <LineTableHead columns={cols} thStyle={th} extra={ACTIONS_W} />
         <tbody>
-          {v.lines.map((l) => {
+          {v.lines.map((l, lineIndex) => {
+            const position = lineIndex + 1;
             const note = noteOf({ account: l.debitAccountCode, words: l.description, unitId: l.unitId ?? null }, v.invoiceDate);
             const cell: Record<string, React.ReactNode> = {
-              account: <><AccountSelect accounts={lineAccounts} value={l.debitAccountCode} className={styles.fieldInput}
-                onChange={(code) => patchLine(l.rid, { debitAccountCode: code })} placeholder="— account this line charges —" /><LineNote words={note} /></>,
-              description: <input className={styles.fieldInput} style={{ width: '100%' }} placeholder="Description" value={l.description} aria-label={`line ${l.rid} description`}
+              account: <><div ref={markWrongBox(l.rid, 'account')} style={{ display: 'contents' }}><AccountSelect accounts={lineAccounts} value={l.debitAccountCode} className={styles.fieldInput}
+                onChange={(code) => patchLine(l.rid, { debitAccountCode: code })} placeholder="— account this line charges —" /></div><LineNote words={note} /></>,
+              description: <input className={styles.fieldInput} style={{ width: '100%' }} placeholder="Description" value={l.description} aria-label={`line ${position} description`}
                 onChange={(e) => patchLine(l.rid, { description: e.target.value })} />,
-              amount: <MoneyInput bare valueSen={l.amountSen} inputClassName={styles.fieldInput} selectOnFocus aria-label={`line ${l.rid} amount`}
+              amount: <div ref={markWrongBox(l.rid, 'amount')} style={{ display: 'contents' }}><MoneyInput bare valueSen={l.amountSen} inputClassName={styles.fieldInput} selectOnFocus aria-label={`line ${position} amount`}
                 placeholder="0.00" style={{ width: '100%' }}
                 onCommit={(sen) => { if ((sen ?? 0) !== l.amountSen) amountTyped.current = true; patchLine(l.rid, { amountSen: sen ?? 0 }); }}
-                onKeyDown={(e) => { if (e.key === 'Enter') hopFrom(l.rid); }} />,
-              department: <SubDepartmentSelect className={styles.fieldInput} style={{ width: '100%' }} label={`line ${l.rid} department`}
-                value={{ department: l.department, subDepartmentId: l.subDepartmentId ?? null }} onChange={(v) => patchLine(l.rid, v)} />,
-              project: <ProjectPicker inputClass={styles.fieldInput} ariaLabel={`line ${l.rid} project`} placeholder="No project"
+                onKeyDown={(e) => { if (e.key === 'Enter') hopFrom(l.rid); }} /></div>,
+              department: <div ref={markWrongBox(l.rid, 'department')} style={{ display: 'contents' }}><SubDepartmentSelect className={styles.fieldInput} style={{ width: '100%' }} label={`line ${position} department`}
+                value={{ department: l.department, subDepartmentId: l.subDepartmentId ?? null }} onChange={(v) => patchLine(l.rid, v)} /></div>,
+              project: <ProjectPicker inputClass={styles.fieldInput} ariaLabel={`line ${position} project`} placeholder="No project"
                 value={l.projectId ?? null} onChange={(id) => patchLine(l.rid, { projectId: id })} />,
-              unit: <UnitPicker inputClass={styles.fieldInput} ariaLabel={`line ${l.rid} unit`} placeholder="No unit"
+              unit: <UnitPicker inputClass={styles.fieldInput} ariaLabel={`line ${position} unit`} placeholder="No unit"
                 value={l.unitId ?? null} onChange={(id) => patchLine(l.rid, { unitId: id })} />,
             };
             return (
               <tr key={l.rid} data-line={l.rid}>
                 {cols.cols.map((c) => <td key={c.key} style={note ? { ...td, verticalAlign: 'top' } : td}>{cell[c.key]}</td>)}
                 <td style={{ ...td, whiteSpace: 'nowrap' }}>
-                  <button type="button" aria-label={`add a line below line ${l.rid}`} title="Add a line below" onClick={() => addLine(true, l.rid)} style={iconBtn}>
+                  <button type="button" aria-label={`add a line below line ${position}`} title="Add a line below" onClick={() => addLine(true, l.rid)} style={iconBtn}>
                     <Plus size={14} strokeWidth={1.75} />
                   </button>
                   {v.lines.length > 1 && (
-                    <button type="button" aria-label={`remove line ${l.rid}`} onClick={() => removeLine(l.rid)} style={iconBtn}>
+                    <button type="button" aria-label={`remove line ${position}`} onClick={() => removeLine(l.rid)} style={iconBtn}>
                       <X size={14} strokeWidth={1.75} />
                     </button>
                   )}
@@ -432,10 +476,13 @@ export const ApInvoiceForm = ({
         {belowPaid && <span style={{ fontSize: 'var(--fs-12)', color: 'var(--c-festive-b, #B8331F)' }}>The total cannot fall below the {fmtSen(paidSen)} already paid.</span>}
         <span style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>{SAVE_HOTKEY_HINT}</span>
         <Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" size="sm" onClick={() => void onSubmit(toSubmit(v), pendingFiles)} disabled={saving || !ready}>
+        <Button variant="primary" size="sm" onClick={save} disabled={saving || !ready}>
           {saving ? 'Saving…' : saveLabel}
         </Button>
       </div>}
+      <div id={problemsId} role="alert" style={{ fontSize: 'var(--fs-12)', color: 'var(--c-festive-b)' }}>
+        {shownProblems.map((problem) => <div key={`${problem.rid}-${problem.field}`}>{problem.message}</div>)}
+      </div>
     </div>
   );
 };

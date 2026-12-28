@@ -55,12 +55,13 @@ export function useLineTargets(): LineTargets {
 /** The lines as the engine takes them (no department, no account: the engine and finance set those); a message when something is missing. */
 export function toLines(lines: LineDraft[], totalSen: number): { ok: true; lines: NewLine[] } | { ok: false; message: string } {
   const out: NewLine[] = [];
-  for (const l of lines) {
+  for (const [lineIndex, l] of lines.entries()) {
+    const refuse = (message: string): { ok: false; message: string } => ({ ok: false, message: lines.length === 1 ? message : `Line ${lineIndex + 1}: ${message}` });
     const amountSen = lines.length === 1 ? totalSen : l.amountSen ?? 0;
-    if (amountSen <= 0) return { ok: false, message: 'Every line needs an amount.' };
-    if (l.where === 'unit' && !l.unitId) return { ok: false, message: 'Choose the unit.' };
-    if (l.where === 'job' && !l.jobId) return { ok: false, message: 'Choose the maintenance job.' };
-    if (l.where === 'project' && !l.projectId) return { ok: false, message: 'Choose the project.' };
+    if (amountSen <= 0) return refuse('Enter an amount.');
+    if (l.where === 'unit' && !l.unitId) return refuse('Choose the unit.');
+    if (l.where === 'job' && !l.jobId) return refuse('Choose the maintenance job.');
+    if (l.where === 'project' && !l.projectId) return refuse('Choose the project.');
     out.push({
       amountSen, description: l.description.trim() || undefined,
       ...(l.where === 'unit' ? { unitId: l.unitId } : {}), ...(l.where === 'job' ? { maintenanceIssueId: l.jobId } : {}),
@@ -69,7 +70,7 @@ export function toLines(lines: LineDraft[], totalSen: number): { ok: true; lines
       ...(l.where === 'unit' && l.recover ? { recoverSen: l.recoverSen ?? amountSen } : {}),
     });
     const back = out.at(-1)!.recoverSen;
-    if (back != null && (back <= 0 || back > amountSen)) return { ok: false, message: 'What the owner pays back is more than RM 0.00 and no more than the line.' };
+    if (back != null && (back <= 0 || back > amountSen)) return refuse('What the owner pays back must be more than RM 0.00 and no more than the line.');
   }
   if (out.reduce((n, l) => n + l.amountSen, 0) !== totalSen) return { ok: false, message: 'The lines must add up to the amount.' };
   return { ok: true, lines: out };

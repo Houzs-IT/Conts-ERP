@@ -10,7 +10,7 @@
 // 有一些我只想放 description 罢了): it prints on the invoice and books nothing.
 // ----------------------------------------------------------------------------
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { type Department } from '../../conts/department';
 import { nextLineSub, SubDepartmentSelect } from '../../conts/SubDepartmentSelect';
 import { X } from 'lucide-react';
@@ -50,6 +50,45 @@ export const toBillSubmit = (v: BillFormValues): BillFormSubmit => ({
         ...(l.subDepartmentId ? { subDepartmentId: l.subDepartmentId } : {}),
       })),
 });
+
+type MoneyLineEntry = Pick<BillFormLine, 'rid' | 'description' | 'creditAccountCode' | 'amountSen' | 'department'>;
+export type LineProblem = { rid: number; field: 'account' | 'amount' | 'department'; message: string };
+const WRONG_BOX_BORDER = 'var(--c-festive-b)';
+
+export const isBlankMoneyLine = (line: MoneyLineEntry): boolean => !line.description.trim() && !line.creditAccountCode && line.amountSen <= 0;
+
+export const lineProblemsOf = <Line extends MoneyLineEntry>(lines: readonly Line[], isIgnored: (line: Line) => boolean): LineProblem[] => lines.flatMap((line, lineIndex) => {
+  if (isIgnored(line)) return [];
+  const problemOf = (field: LineProblem['field'], fix: string): LineProblem => ({ rid: line.rid, field, message: `Line ${lineIndex + 1}: ${fix}.` });
+  return [
+    ...(line.creditAccountCode ? [] : [problemOf('account', 'choose an account')]),
+    ...(line.amountSen > 0 ? [] : [problemOf('amount', 'enter an amount above 0')]),
+    ...(line.department ? [] : [problemOf('department', 'choose a department')]),
+  ];
+});
+
+export const lineBoxOf = (form: HTMLElement | null, { rid, field }: LineProblem): HTMLElement | null => {
+  const cell = `[data-line="${rid}"] [data-field="${field}"]`;
+  return form?.querySelector<HTMLElement>(`${cell} input, ${cell} select`) ?? null;
+};
+
+export const useMarkedLineBoxes = (formRef: RefObject<HTMLElement | null>, problems: readonly LineProblem[], problemsId: string): void => {
+  useEffect(() => {
+    const wrongBoxes = problems.flatMap((problem) => lineBoxOf(formRef.current, problem) ?? []);
+    for (const box of wrongBoxes) {
+      box.setAttribute('aria-invalid', 'true');
+      box.setAttribute('aria-describedby', problemsId);
+      box.style.borderColor = WRONG_BOX_BORDER;
+    }
+    return () => {
+      for (const box of wrongBoxes) {
+        box.removeAttribute('aria-invalid');
+        box.removeAttribute('aria-describedby');
+        box.style.borderColor = '';
+      }
+    };
+  });
+};
 
 const soft: React.CSSProperties = { fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' };
 const th: React.CSSProperties = {
@@ -98,11 +137,24 @@ export const DebtorBillForm = ({ mode, initial, accounts, receivedSen = 0, savin
 
   const total = v.lines.reduce((s, l) => s + (l.amountSen > 0 ? l.amountSen : 0), 0);
   const belowReceived = mode === 'edit' && total < receivedSen;
-  const ready = !!v.billDate && total > 0 && !belowReceived && v.lines.filter((l) => l.amountSen > 0).every((l) => !!l.creditAccountCode && !!l.department);
+  const [hasTriedToSave, setHasTriedToSave] = useState(false);
+  const problemsId = useId();
+  const lineProblems = lineProblemsOf(v.lines, (line) => isBlankMoneyLine(line) || isTextLine(line));
+  const shownProblems = hasTriedToSave ? lineProblems : [];
+  useMarkedLineBoxes(tableRef, shownProblems, problemsId);
+  const ready = !!v.billDate && (total > 0 || lineProblems.length > 0) && !belowReceived;
+  const save = () => {
+    setHasTriedToSave(true);
+    if (lineProblems.length > 0) {
+      lineBoxOf(tableRef.current, lineProblems[0])?.focus();
+      return;
+    }
+    void onSubmit(toBillSubmit(v));
+  };
   const saveLabel = mode === 'edit' ? 'Save & re-post' : 'Post bill';
   /* F3 / Ctrl+S = the save button (owner 2026-09-08: 像 autocount 按 f3);
      a form that is not ready ignores it, as the button would. */
-  useSaveHotkey(() => { if (ready) void onSubmit(toBillSubmit(v)); }, !saving);
+  useSaveHotkey(() => { if (ready) save(); }, !saving);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)', fontSize: 'var(--fs-13)' }}>
@@ -136,29 +188,29 @@ export const DebtorBillForm = ({ mode, initial, accounts, receivedSen = 0, savin
           </tr>
         </thead>
         <tbody>
-          {v.lines.map((l) => (
+          {v.lines.map((l, lineIndex) => (
             <tr key={l.rid} data-line={l.rid}>
-              <td style={td}>
+              <td style={td} data-field="account">
                 <AccountSelect accounts={accounts} value={l.creditAccountCode} className={styles.fieldInput}
                   onChange={(code) => patchLine(l.rid, { creditAccountCode: code })} placeholder="— account this line credits —" />
               </td>
               <td style={td}>
-                <input className={styles.fieldInput} style={{ width: '100%' }} placeholder="Description" value={l.description} aria-label={`line ${l.rid} description`}
+                <input className={styles.fieldInput} style={{ width: '100%' }} placeholder="Description" value={l.description} aria-label={`line ${lineIndex + 1} description`}
                   onChange={(e) => patchLine(l.rid, { description: e.target.value })} />
               </td>
-              <td style={td}>
-                <MoneyInput bare valueSen={l.amountSen} inputClassName={styles.fieldInput} selectOnFocus aria-label={`line ${l.rid} amount`}
+              <td style={td} data-field="amount">
+                <MoneyInput bare valueSen={l.amountSen} inputClassName={styles.fieldInput} selectOnFocus aria-label={`line ${lineIndex + 1} amount`}
                   placeholder="0.00" style={{ width: '100%' }}
                   onCommit={(sen) => patchLine(l.rid, { amountSen: sen ?? 0 })}
                   onKeyDown={(e) => { if (e.key === 'Enter') hopFrom(l.rid); }} />
               </td>
-              <td style={td}>
-                <SubDepartmentSelect className={styles.fieldInput} style={{ width: '100%' }} label={`line ${l.rid} department`}
+              <td style={td} data-field="department">
+                <SubDepartmentSelect className={styles.fieldInput} style={{ width: '100%' }} label={`line ${lineIndex + 1} department`}
                   value={{ department: l.department, subDepartmentId: l.subDepartmentId ?? null }} onChange={(v) => patchLine(l.rid, v)} />
               </td>
               <td style={td}>
                 {v.lines.length > 1 && (
-                  <button type="button" aria-label={`remove line ${l.rid}`} onClick={() => removeLine(l.rid)} style={iconBtn}>
+                  <button type="button" aria-label={`remove line ${lineIndex + 1}`} onClick={() => removeLine(l.rid)} style={iconBtn}>
                     <X size={14} strokeWidth={1.75} />
                   </button>
                 )}
@@ -179,11 +231,15 @@ export const DebtorBillForm = ({ mode, initial, accounts, receivedSen = 0, savin
         </tfoot>
       </table>
 
+      <div id={problemsId} role="alert" style={{ color: WRONG_BOX_BORDER }}>
+        {shownProblems.map((problem) => <div key={`${problem.rid}-${problem.field}`}>{problem.message}</div>)}
+      </div>
+
       <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'flex-end', alignItems: 'center' }}>
         {belowReceived && <span style={{ fontSize: 'var(--fs-12)', color: 'var(--c-festive-b, #B8331F)' }}>The total cannot fall below the {fmtSen(receivedSen)} already received.</span>}
         <span style={{ fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' }}>{SAVE_HOTKEY_HINT}</span>
         <Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" size="sm" onClick={() => void onSubmit(toBillSubmit(v))} disabled={saving || !ready}>
+        <Button variant="primary" size="sm" onClick={save} disabled={saving || !ready}>
           {saving ? 'Saving…' : saveLabel}
         </Button>
       </div>

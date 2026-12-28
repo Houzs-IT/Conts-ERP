@@ -156,7 +156,8 @@ function MobileStockTransferForm({
   // A line is valid only once its variant BUCKET is picked (variantKey set) —
   // moving stock without it would desync the FIFO bucket + MRP.
   const validLines = lines.filter((l) => l.itemCode.trim() && l.qty > 0 && l.variantKey !== undefined);
-  const needsBucket = lines.some((l) => l.itemCode.trim() && l.qty > 0 && l.variantKey === undefined);
+  const bucketlessItemCodes = [...new Set(lines.filter((l) => l.itemCode.trim() && l.qty > 0 && l.variantKey === undefined).map((line) => line.itemCode))];
+  const needsBucket = bucketlessItemCodes.length > 0;
   const canCreate =
     !!fromWarehouseId && !!toWarehouseId && !sameWarehouse && !!transferDate &&
     validLines.length > 0 && !needsBucket && !create.isPending;
@@ -268,7 +269,7 @@ function MobileStockTransferForm({
 
         {needsBucket && (
           <div className="st-warn">
-            Pick which stock each line moves: an item with options is kept as separate stock for each option.
+            Pick which stock to move for {bucketlessItemCodes.join(", ")}: an item with options is kept as separate stock for each option.
           </div>
         )}
 

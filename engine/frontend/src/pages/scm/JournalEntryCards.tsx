@@ -153,7 +153,12 @@ export function journalSaveProblems(lines: readonly DraftLine[], totals: { dr: n
   if (noAccount.length > 0) out.push({ code: 'account_required', message: `Pick an account on ${lineList(noAccount)}.` });
   const noDepartment = numbers((l) => !!l.accountCode && !l.department);
   if (noDepartment.length > 0) out.push({ code: 'department_required', message: `Pick a department on ${lineList(noDepartment)}.` });
-  if (totals.bad) out.push({ code: 'bad_amount', message: 'An amount is not a number, or a line has both a debit and a credit. Give each line one amount.' });
+  const badAmount = numbers((l) => {
+    const debitSen = rmToSen(l.debit);
+    const creditSen = rmToSen(l.credit);
+    return debitSen == null || creditSen == null || (debitSen > 0 && creditSen > 0);
+  });
+  if (totals.bad) out.push({ code: 'bad_amount', message: `Fix the amount on ${lineList(badAmount)}: enter a number in debit or credit, not both.` });
   else if (totals.dr === 0 && totals.cr === 0) out.push({ code: 'no_amount', message: 'Enter the debit and credit amounts.' });
   else if (totals.dr !== totals.cr) out.push({ code: 'not_balanced', message: `Debits (${fmt(totals.dr)}) and credits (${fmt(totals.cr)}) must be equal.` });
   return out;

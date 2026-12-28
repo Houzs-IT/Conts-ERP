@@ -221,6 +221,7 @@ import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER,
 import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
 import { userErrorText } from '../../lib/error-sentences';
+import { noProductMessage } from '../../lib/line-numbers';
 
 /** `rows` in the order `keys` names; rows it does not name keep their own order, after the named ones. */
 function sortByKeys<T extends { key: string }>(rows: readonly T[], keys: readonly string[]): T[] {
@@ -1095,36 +1096,46 @@ export const SalesOrderDetail = () => {
   /* Not until the lines are in the draft: for the first moment of Edit the form is still filling, and "Can't save" over
      a blank form read as a broken order (owner, 3 Nov 2026). */
   const { problems: editBackendProblems } = useSoValidate(liveEditDraft, isEditing && !!header && (items.length === 0 || editedDraftGroups.length > 0));
-  const blankStagedAddProblem = useCallback((pendingAction: 'saving' | 'submitting'): SaveProblem | null => {
-    const blankRow = addingDrafts.find((row) => !row.draft.itemCode.trim());
-    if (!blankRow) return null;
-    const editedLiveItems = items.filter((it) => !it.cancelled && it.id in editingDrafts);
+  const unpickedProductProblem = useCallback((rowKeys: readonly string[]): SaveProblem | null => {
+    if (rowKeys.length === 0) return null;
+    const liveItems = items.filter((it) => !it.cancelled);
+    const editedLiveItems = liveItems.filter((it) => it.id in editingDrafts);
+    let lineNumberByKey = new Map<string, number>([
+      ...liveItems.map((it, position) => [it.id, position + 1] as const),
+      ...addingDrafts.map((row, position) => [row.key, editedLiveItems.length + position + 1] as const),
+    ]);
     let roomName = '';
     if (renoLines) {
-      const shownOrder = groupRoomRows(renoRooms, [
+      const shownOrder = groupRoomRows(renoRooms, sortByKeys([
         ...editedLiveItems.map((it) => ({ key: it.id, room: renoRowRoom[it.id] ?? '', group: soItemFrozen(it) ? FROZEN_LINE_LABEL : undefined })),
         ...addingDrafts.map((row) => ({ key: row.key, room: renoRowRoom[row.key] ?? '' })),
-      ]);
-      roomName = shownOrder.roomOf[blankRow.key] ?? '';
+      ], renoRowOrder ?? []));
+      lineNumberByKey = shownOrder.lineNumberOf;
+      roomName = shownOrder.roomOf[rowKeys[0] ?? ''] ?? '';
     }
-    return {
-      code: 'line_unpicked',
-      message: `An item${roomName ? ` (${roomName})` : ''} has no product picked. Pick one from the list, or remove it before ${pendingAction}.`,
-      field: 'Line items',
-    };
-  }, [addingDrafts, items, editingDrafts, renoLines, renoRooms, renoRowRoom]);
+    const lineNumbers = rowKeys.flatMap((key) => lineNumberByKey.get(key) ?? []);
+    return { code: 'line_unpicked', message: noProductMessage(lineNumbers, roomName), field: 'Line items' };
+  }, [addingDrafts, items, editingDrafts, renoLines, renoRooms, renoRowRoom, renoRowOrder]);
+  const blankStagedAddProblem = useCallback(
+    () => unpickedProductProblem(addingDrafts.filter((row) => !row.draft.itemCode.trim()).map((row) => row.key)),
+    [addingDrafts, unpickedProductProblem],
+  );
+  const blankSavedLineProblem = useCallback(
+    () => unpickedProductProblem(Object.entries(editingDrafts).filter(([, draft]) => !draft.itemCode.trim()).map(([id]) => id)),
+    [editingDrafts, unpickedProductProblem],
+  );
   /* A line just added is still being filled: it counts on the "Can't save" pill only once Save has been pressed, so
      adding a line does not flash the pill and push Save onto a second row (walk W1-23). Save itself still refuses it. */
   const [saveTried, setSaveTried] = useState(false);
   useEffect(() => { if (!isEditing) setSaveTried(false); }, [isEditing]);
   const editClientExtras = useMemo<SaveProblem[]>(() => {
-    const blankAddProblem = saveTried ? blankStagedAddProblem('saving') : null;
-    const blankLine = Object.values(editingDrafts).some((d) => !d.itemCode.trim());
+    const blankAddProblem = saveTried ? blankStagedAddProblem() : null;
+    const blankLineProblem = blankSavedLineProblem();
     return [
-      ...(blankLine ? [{ code: 'line_unpicked', message: 'Every item must have a product selected before saving.', field: 'Line items' }] : []),
+      ...(blankLineProblem ? [blankLineProblem] : []),
       ...(blankAddProblem ? [blankAddProblem] : []),
     ];
-  }, [editingDrafts, blankStagedAddProblem, saveTried]);
+  }, [blankSavedLineProblem, blankStagedAddProblem, saveTried]);
   const editBlockingProblems = useMemo(() => [...editBackendProblems, ...editClientExtras], [editBackendProblems, editClientExtras]);
   const openEditBlockingList = () => {
     void notify({ title: saveProblemsTitle(editBlockingProblems.length), body: <SaveProblemsList problems={editBlockingProblems} />, tone: 'error' });
@@ -1184,8 +1195,8 @@ export const SalesOrderDetail = () => {
 
     /* Backend authors the business-rule blockers; merge the client-only extras
        (blank line, blank staged add, CustomerCard date fault). PATCH below gates. */
-    const blankAddProblem = blankStagedAddProblem('saving');
-    const blankLine = Object.values(editingDrafts).find((d) => !d.itemCode.trim());
+    const blankAddProblem = blankStagedAddProblem();
+    const blankLineProblem = blankSavedLineProblem();
     const headerErr = handle.validate();
     let serverProblems: SaveProblem[] = [];
     try {
@@ -1197,7 +1208,7 @@ export const SalesOrderDetail = () => {
     const problems: SaveProblem[] = [
       ...serverProblems,
       ...(blankAddProblem ? [blankAddProblem] : []),
-      ...(blankLine ? [{ code: 'line_unpicked', message: 'Every item must have a product selected before saving.', field: 'Line items' }] : []),
+      ...(blankLineProblem ? [blankLineProblem] : []),
       ...(headerErr ? [{ code: 'date_invalid', message: headerErr, field: 'Dates' }] : []),
     ];
     if (problems.length > 0) {
@@ -1609,7 +1620,7 @@ export const SalesOrderDetail = () => {
        and the header date fault (the shared guard's original-date carve-out
        keeps this from tripping on the SO's own unchanged past processing date —
        the state every amendable SO is in). */
-    const blankAddProblem = blankStagedAddProblem('submitting');
+    const blankAddProblem = blankStagedAddProblem();
     const headerErr = handle.validate();
     /* An amendment's only backend business rule is the compulsory phone (variants
        and sofa mix ride the line diff): validate with the STORED lines and no

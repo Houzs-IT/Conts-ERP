@@ -75,6 +75,7 @@ import { computeTotalHeight, isTotalHeightCategory, isTotalHeightPart } from '..
 import { DateField } from "../../vendor/scm/components/DateField";
 import { fmtDate } from '../../vendor/shared/format';
 import { userErrorText } from '../../lib/error-sentences';
+import { lineNumbersWhere, noProductMessage } from '../../lib/line-numbers';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -425,7 +426,7 @@ export const PurchaseConsignmentOrderDetail = () => {
     if (savingDraft) return;
     const blankLine = editLines.find((d) => !d.itemCode.trim());
     if (blankLine) {
-      notify({ title: 'Every line needs a product', body: 'Pick a product for each line, or remove the empty one before saving.', tone: 'error' });
+      notify({ title: 'Every line needs a product', body: noProductMessage(lineNumbersWhere(editLines, (draft) => !draft.itemCode.trim())), tone: 'error' });
       return;
     }
     setSavingDraft(true);

@@ -97,7 +97,7 @@ async function checkAccounts(
   sb: any,
   companyId: number | null,
   codes: string[],
-): Promise<{ ok: true } | { ok: false; status: 'account_invalid' | 'account_check_failed'; reason: string }> {
+): Promise<{ ok: true } | { ok: false; status: 'account_check_failed'; reason: string } | { ok: false; status: 'account_invalid'; accountCode: string; reason: string }> {
   const co = accMastersCompanyId(companyId, 'checkAccounts');
   const { data, error } = await sb
     .from('accounts')
@@ -118,9 +118,9 @@ async function checkAccounts(
   const parents = new Set(chart.map((a) => a.parent_code).filter((p): p is string => p != null && p !== ''));
   for (const code of codes) {
     const acc = byCode.get(code);
-    if (!acc) return { ok: false, status: 'account_invalid', reason: `account ${code} does not exist for company ${co}` };
-    if (acc.is_active === false) return { ok: false, status: 'account_invalid', reason: `account ${code} is deactivated` };
-    if (parents.has(code)) return { ok: false, status: 'account_invalid', reason: `account ${code} is a parent header — post to its children` };
+    if (!acc) return { ok: false, status: 'account_invalid', accountCode: code, reason: `does not exist for company ${co}` };
+    if (acc.is_active === false) return { ok: false, status: 'account_invalid', accountCode: code, reason: 'is deactivated' };
+    if (parents.has(code)) return { ok: false, status: 'account_invalid', accountCode: code, reason: 'is a parent header. Post to its children' };
   }
   return { ok: true };
 }
@@ -139,18 +139,19 @@ export async function validateJournal(sb: any, input: PostJournalInput): Promise
   if (lines.length < 2) return { ok: false, status: 'min_2_lines' };
   let dr = 0;
   let cr = 0;
-  for (const l of lines) {
+  for (const [lineIndex, l] of lines.entries()) {
+    const lineName = `Line ${lineIndex + 1} (account ${l.accountCode})`;
     if (!isIntSen(l.debitSen ?? 0) || !isIntSen(l.creditSen ?? 0)) {
-      return { ok: false, status: 'bad_line', reason: `non-integer sen on account ${l.accountCode}` };
+      return { ok: false, status: 'bad_line', reason: `${lineName} has non-integer sen` };
     }
     if ((l.debitSen ?? 0) > 0 && (l.creditSen ?? 0) > 0) {
-      return { ok: false, status: 'bad_line', reason: `line on ${l.accountCode} carries both debit and credit` };
+      return { ok: false, status: 'bad_line', reason: `${lineName} carries both debit and credit` };
     }
     if (l.department != null && !isDepartment(l.department)) {
-      return { ok: false, status: 'bad_line', reason: `line on ${l.accountCode} names an unknown department` };
+      return { ok: false, status: 'bad_line', reason: `${lineName} names an unknown department` };
     }
     if (l.projectId != null && !Number.isSafeInteger(l.projectId)) {
-      return { ok: false, status: 'bad_line', reason: `line on ${l.accountCode} names a project that is not a whole number` };
+      return { ok: false, status: 'bad_line', reason: `${lineName} names a project that is not a whole number` };
     }
     dr += l.debitSen ?? 0;
     cr += l.creditSen ?? 0;
@@ -160,7 +161,11 @@ export async function validateJournal(sb: any, input: PostJournalInput): Promise
 
   // 3 — the chart allows every named account.
   const chartOk = await checkAccounts(sb, companyId, [...new Set(lines.map((l) => l.accountCode))]);
-  if (!chartOk.ok) return { ok: false, status: chartOk.status, reason: chartOk.reason };
+  if (!chartOk.ok) {
+    if (chartOk.status === 'account_check_failed') return { ok: false, status: chartOk.status, reason: chartOk.reason };
+    const lineNo = lines.findIndex((l) => l.accountCode === chartOk.accountCode) + 1;
+    return { ok: false, status: chartOk.status, reason: `Line ${lineNo} (account ${chartOk.accountCode}) ${chartOk.reason}` };
+  }
 
   // 3b — control accounts are SYSTEM-maintained (brief §2.4): a MANUAL journal
   // may not name them. Every AR/AP movement must come from a document through

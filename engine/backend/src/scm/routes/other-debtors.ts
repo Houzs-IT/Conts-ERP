@@ -208,22 +208,23 @@ function buildBillLines(raw: unknown): { lines: BillLine[]; total: number } | { 
     return { error: 'lines_required', message: 'A bill needs between 1 and 50 entries.' };
   }
   const lines: BillLine[] = [];
-  for (const line of rawLines) {
+  for (const [lineIndex, line] of rawLines.entries()) {
+    const lineNo = lineIndex + 1;
     const code = String(line?.creditAccountCode ?? '').trim();
     const description = line?.description ? String(line.description).trim() : '';
     const blankAmount = line?.amountSen === undefined || line?.amountSen === null || line?.amountSen === '';
     const amount = blankAmount ? 0 : Number(line?.amountSen);
     if (!code && amount === 0) {
-      if (!description) return { error: 'bad_line', message: 'One of the entries is empty. Type a description or remove it.' };
+      if (!description) return { error: 'bad_line', message: `Line ${lineNo} is empty. Type a description or remove it.` };
       lines.push({ description, code: null, amountSen: 0, department: DEFAULT_DEPARTMENT });
       continue;
     }
-    if (!code) return { error: 'bad_line', message: `${description || 'One of the entries'} has no account. Choose an account.` };
+    if (!code) return { error: 'bad_line', message: `Line ${lineNo}: choose an account.` };
     if (!Number.isInteger(amount) || amount <= 0) {
-      return { error: 'bad_line', message: `Account ${code} has no amount. Enter an amount above 0.` };
+      return { error: 'bad_line', message: `Line ${lineNo}: enter an amount above 0.` };
     }
     if (line?.department != null && !isDepartment(line.department)) {
-      return { error: 'bad_line', message: `Choose a department for account ${code}: Rental, Renovation or Shared.` };
+      return { error: 'bad_line', message: `Line ${lineNo}: choose a department: Rental, Renovation or Shared.` };
     }
     lines.push({ description: description || null, code, amountSen: amount, department: isDepartment(line?.department) ? line.department : DEFAULT_DEPARTMENT });
   }

@@ -15,7 +15,7 @@
 // ----------------------------------------------------------------------------
 
 import { oneOf, useListMemory } from '../../hooks/useListMemory';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { AddLineButton } from '../../vendor/scm/components/AddLineButton';
@@ -86,6 +86,14 @@ export const bodyOf = (v: FormValues): { kind: NoteKind; noteDate: string; reaso
   lines: v.lines
     .filter((l) => l.amountRm.trim() !== '')
     .map((l) => ({ description: l.description.trim() || null, accountCode: l.accountCode || null, amountSen: toSen(l.amountRm) })),
+});
+
+const isLineFilled = (line: FormLine): boolean => [line.description, line.accountCode, line.amountRm].some((typed) => typed.trim() !== '');
+
+export const lineProblemsOf = (lines: readonly FormLine[]): Array<{ rid: number; message: string }> => lines.flatMap((line, lineIndex) => {
+  if (!isLineFilled(line) || toSen(line.amountRm) > 0) return [];
+  const typedAmount = line.amountRm.trim();
+  return [{ rid: line.rid, message: `Line ${lineIndex + 1} ${typedAmount ? `has ${typedAmount}` : 'has no amount'}. Enter an amount above 0.` }];
 });
 
 const StatusPill = ({ status }: { status: NoteStatus }) => (
@@ -312,6 +320,9 @@ const NoteDetail = ({ id, onClose, onEdit }: { id: string; onClose: () => void; 
 const NoteForm = ({ mode, id, initial, onClose, onSaved }: { mode: 'new' | 'edit'; id?: string; initial: FormValues; onClose: () => void; onSaved: (id: string) => void }) => {
   const [v, setV] = useState<FormValues>(initial);
   const [postAfter, setPostAfter] = useState(false);
+  const [hasTriedToSave, setHasTriedToSave] = useState(false);
+  const amountInputs = useRef(new Map<number, HTMLInputElement>());
+  const problemsId = useId();
   /* D19 (#1126): the note this form already created. When the post after it fails, the form stays open on a saved
      draft; the next Save must update that draft and post it, never create a second note. */
   const [createdId, setCreatedId] = useState<string | null>(null);
@@ -327,9 +338,16 @@ const NoteForm = ({ mode, id, initial, onClose, onSaved }: { mode: 'new' | 'edit
   const busy = create.isPending || update.isPending || post.isPending;
   const failed = create.isError ? create.error : update.isError ? update.error : post.isError ? post.error : null;
   const setLine = (rid: number, patch: Partial<FormLine>) => setV((p) => ({ ...p, lines: p.lines.map((l) => (l.rid === rid ? { ...l, ...patch } : l)) }));
-  const canSave = totalSen > 0 && v.noteDate !== '' && (v.kind === 'SCN' ? v.supplierId !== '' : v.soDocNo.trim() !== '' || v.partyName.trim() !== '');
+  const lineProblems = lineProblemsOf(v.lines);
+  const shownProblems = hasTriedToSave ? lineProblems : [];
+  const canSave = (totalSen > 0 || lineProblems.length > 0) && v.noteDate !== '' && (v.kind === 'SCN' ? v.supplierId !== '' : v.soDocNo.trim() !== '' || v.partyName.trim() !== '');
 
   const save = async () => {
+    setHasTriedToSave(true);
+    if (lineProblems.length > 0) {
+      amountInputs.current.get(lineProblems[0].rid)?.focus();
+      return;
+    }
     try {
       const body = bodyOf(v);
       let noteId = id ?? createdId ?? '';
@@ -385,18 +403,24 @@ const NoteForm = ({ mode, id, initial, onClose, onSaved }: { mode: 'new' | 'edit
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead><tr><th style={th}>Description</th><th style={th}>Account (blank = the kind's default)</th><th style={{ ...th, textAlign: 'right' }}>Amount (RM)</th><th style={th} /></tr></thead>
           <tbody>
-            {v.lines.map((l) => (
+            {v.lines.map((l, lineIndex) => {
+              const isWrong = shownProblems.some((problem) => problem.rid === l.rid);
+              return (
               <tr key={l.rid}>
-                <td style={td}><input value={l.description} onChange={(e) => setLine(l.rid, { description: e.target.value })} aria-label={`Line ${l.rid} description`} style={{ ...input, minWidth: 220 }} /></td>
+                <td style={td}><input value={l.description} onChange={(e) => setLine(l.rid, { description: e.target.value })} aria-label={`Line ${lineIndex + 1} description`} style={{ ...input, minWidth: 220 }} /></td>
                 <td style={td}><AccountSelect accounts={leaves} value={l.accountCode} onChange={(code) => setLine(l.rid, { accountCode: code })} placeholder="— default for this kind —" /></td>
-                <td style={{ ...td, ...num }}><input type="number" min={0} step="0.01" value={l.amountRm} onChange={(e) => setLine(l.rid, { amountRm: e.target.value })} aria-label={`Line ${l.rid} amount`} style={{ ...input, minWidth: 120, textAlign: 'right' }} /></td>
+                <td style={{ ...td, ...num }}><input type="number" min={0} step="0.01" value={l.amountRm} onChange={(e) => setLine(l.rid, { amountRm: e.target.value })} aria-label={`Line ${lineIndex + 1} amount`}
+                  ref={(amountInput) => { if (amountInput) amountInputs.current.set(l.rid, amountInput); else amountInputs.current.delete(l.rid); }}
+                  aria-invalid={isWrong || undefined} aria-describedby={isWrong ? problemsId : undefined}
+                  style={{ ...input, minWidth: 120, textAlign: 'right', ...(isWrong ? { border: `1px solid ${danger}` } : {}) }} /></td>
                 <td style={td}>
                   {v.lines.length > 1 && (
-                    <button type="button" onClick={() => setV({ ...v, lines: v.lines.filter((x) => x.rid !== l.rid) })} aria-label={`Remove line ${l.rid}`} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fg-muted)' }}><X size={14} /></button>
+                    <button type="button" onClick={() => setV({ ...v, lines: v.lines.filter((x) => x.rid !== l.rid) })} aria-label={`Remove line ${lineIndex + 1}`} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--fg-muted)' }}><X size={14} /></button>
                   )}
                 </td>
               </tr>
-            ))}
+              );
+            })}
             <tr>
               <td colSpan={2} style={td}>
                 <AddLineButton variant="ghost" onClick={() => setV({ ...v, lines: [...v.lines, emptyLine(Math.max(0, ...v.lines.map((x) => x.rid)) + 1)] })} />
@@ -416,7 +440,10 @@ const NoteForm = ({ mode, id, initial, onClose, onSaved }: { mode: 'new' | 'edit
           <Button variant="ghost" size="sm" onClick={onClose} disabled={busy}>Close</Button>
           <Button size="sm" onClick={() => void save()} disabled={!canSave || busy}>{busy ? 'Saving…' : mode === 'new' ? 'Save note' : 'Save changes'}</Button>
         </div>
-        {failed != null && <div style={{ fontSize: 'var(--fs-13)', color: danger }}>{errText(failed)}</div>}
+        <div id={problemsId} role="alert" style={{ fontSize: 'var(--fs-13)', color: danger }}>
+          {shownProblems.map((problem) => <div key={problem.rid}>{problem.message}</div>)}
+        </div>
+        {failed != null && shownProblems.length === 0 && <div style={{ fontSize: 'var(--fs-13)', color: danger }}>{errText(failed)}</div>}
         {createdId && mode === 'new' && <div style={{ fontSize: 'var(--fs-13)' }}>The note is saved as a draft. Save again to update it{postAfter ? ' and post it' : ''} - no second note is made.</div>}
       </div>
     </Modal>

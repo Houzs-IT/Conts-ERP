@@ -194,7 +194,8 @@ export interface InstalmentPct {
 /** A payment schedule must add up to exactly 100%. */
 export function instalmentPctError(rows: InstalmentPct[]): string | null {
   if (rows.length === 0) return 'A payment schedule needs at least one instalment.';
-  if (rows.some((r) => !Number.isInteger(r.pctBp) || r.pctBp <= 0)) return 'Every instalment needs a percentage above 0.';
+  const zeroRow = rows.find((r) => !Number.isInteger(r.pctBp) || r.pctBp <= 0);
+  if (zeroRow) return `Instalment ${zeroRow.seq}: enter a percentage above 0.`;
   const seqs = new Set(rows.map((r) => r.seq));
   if (seqs.size !== rows.length) return 'Two instalments share one number.';
   const sum = rows.reduce((s, r) => s + r.pctBp, 0);

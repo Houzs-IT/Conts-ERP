@@ -381,7 +381,11 @@ export const PaymentVoucherDetail = () => {
     setLinesEdit((prev) => (prev ?? []).map((l) => (l.rid === rid ? repurpose(l, patch, sideOf, subs) : l)));
   const onSaveLines = async () => {
     if (!linesEdit || !pv) return;
-    if (!linesDescOnly && linesEdit.some((l) => !l.debitAccountCode)) { void notify({ title: 'Pick an account', body: 'Each line needs its debit account.', tone: 'error' }); return; }
+    if (!linesDescOnly && linesEdit.some((l) => !l.debitAccountCode)) {
+      const accountlessLineNo = linesEdit.findIndex((l) => !l.debitAccountCode) + 1;
+      void notify({ title: 'Pick an account', body: `Line ${accountlessLineNo}: pick its debit account.`, tone: 'error' });
+      return;
+    }
     try {
       const r = await updateLines.mutateAsync({
         id: String(pv.id),

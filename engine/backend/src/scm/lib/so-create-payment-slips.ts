@@ -91,7 +91,10 @@ export function planCreatePaymentSlips(
 ): CreatePaymentSlipPlan {
   const claimed = rows.map((r) => r.uploadSessionId ?? '').filter((id) => id !== '');
   if (new Set(claimed).size !== claimed.length) {
-    return { ok: false, reason: 'Each payment needs its own slip.' };
+    const sessionIds = rows.map((r) => r.uploadSessionId ?? '');
+    const repeatIndex = sessionIds.findIndex((id, i) => id !== '' && sessionIds.indexOf(id) !== i);
+    const firstIndex = sessionIds.indexOf(sessionIds[repeatIndex] ?? '');
+    return { ok: false, reason: `Payment ${repeatIndex + 1}: same slip as payment ${firstIndex + 1}. Each payment needs its own.` };
   }
 
   const slipKeys: Array<string | null> = [];

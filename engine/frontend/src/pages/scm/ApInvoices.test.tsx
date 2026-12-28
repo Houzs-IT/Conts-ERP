@@ -212,7 +212,10 @@ describe('raising an AP invoice', () => {
     setAmount('line 1 amount', '420');
     expect((within(d).getByLabelText('line 1 amount') as HTMLInputElement).value).toBe('420.00');
     /* Conts: each line's department (finance phase 1, spec 3.5) — Save waits for it. */
-    expect((within(d).getByText('Save as draft').closest('button') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(d).getByText('Save as draft'));
+    expect(within(d).getByRole('alert').textContent).toBe('Line 1: choose a department.');
+    expect(within(d).getByLabelText('line 1 department').getAttribute('aria-invalid')).toBe('true');
+    expect(createAsync).not.toHaveBeenCalled();
     fireEvent.change(within(d).getByLabelText('line 1 department'), { target: { value: 's-gen' } });
     /* Conts: the project a cost belongs to (renovation completion %, plan 2026-10-31 Task 2) — blank means none. */
     fireEvent.click(within(d).getByRole('combobox', { name: 'line 1 project' }));
@@ -223,6 +226,23 @@ describe('raising an AP invoice', () => {
       supplierId: 'sup-h', supplierInvoiceRef: 'HVH-1001', notes: 'Rent October',
       lines: [{ description: 'Rent Oct', debitAccountCode: '900-A001', amountSen: 42_000, department: 'rental', subDepartmentId: 's-gen', projectId: 7 }],
     });
+  });
+
+  test('a wrong line is named by its place on screen and its boxes are marked; a blank line is not', () => {
+    createAsync.mockClear();
+    draw();
+    fireEvent.click(screen.getByText('New AP invoice'));
+    const d = dialog();
+    fireEvent.focus(within(d).getByLabelText('AP invoice supplier'));
+    fireEvent.mouseDown(screen.getByText('405-H001 · HOUZS VENTURE HOLDING SDN BHD'));
+    fireEvent.keyDown(within(d).getByLabelText('line 1 amount'), { key: 'Insert' });
+    fireEvent.change(within(d).getByLabelText('line 2 description'), { target: { value: 'Rent Oct' } });
+    fireEvent.click(within(d).getByText('Save as draft'));
+    expect([...within(d).getByRole('alert').children].map((problem) => problem.textContent))
+      .toEqual(['Line 2: choose an account.', 'Line 2: enter an amount above 0.', 'Line 2: choose a department.']);
+    expect(within(d).getByLabelText('line 2 amount').getAttribute('aria-invalid')).toBe('true');
+    expect(within(d).getByLabelText('line 1 amount').getAttribute('aria-invalid')).toBeNull();
+    expect(createAsync).not.toHaveBeenCalled();
   });
 
   test('the bill project fills every line, added ones too', async () => {

@@ -777,7 +777,8 @@ purchaseInvoices.post('/', async (c) => {
   for (const [i, it] of items.entries()) {
     const code = String(it.accountCode ?? '').trim();
     if (!code && !String(it.itemCode ?? '').trim()) {
-      return refuseWithoutWriting(c, { error: 'line_needs_item_or_account', reason: 'An item has no item code or account. Choose an item or an account.' }, 400);
+      const lineName = String(it.materialName ?? '').trim() || String(it.description ?? '').trim() || 'An item';
+      return refuseWithoutWriting(c, { error: 'line_needs_item_or_account', reason: `${lineName} has no item code or account. Choose an item or an account.` }, 400);
     }
   }
   for (const code of [...new Set(items.map((it) => String(it.accountCode ?? '').trim()).filter(Boolean))]) {
@@ -806,7 +807,7 @@ purchaseInvoices.post('/', async (c) => {
     });
     if (!parsed.ok) {
       const b = invalidLineNumberBody(parsed.invalid);
-      return refuseWithoutWriting(c, { ...b, reason: `${String(it.itemCode ?? '').trim() || String(it.description ?? '').trim() || 'An item'}: ${b.reason}` }, 400);
+      return refuseWithoutWriting(c, { ...b, reason: `${String(it.itemCode ?? '').trim() || String(it.materialName ?? '').trim() || String(it.description ?? '').trim() || 'An item'}: ${b.reason}` }, 400);
     }
   }
   const itemRows = items.map((it) => {

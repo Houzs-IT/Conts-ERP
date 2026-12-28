@@ -196,7 +196,9 @@ describe('the unified money-in list', () => {
     fireEvent.blur(amount);
     expect(amount.value).toBe('888.00');
     /* Conts: each line's department (finance phase 1, spec 3.5) — Post waits for it. */
-    expect((screen.getByText('Post receipt').closest('button') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByText('Post receipt'));
+    expect(screen.getByRole('alert').textContent).toBe('Line 1: choose a department.');
+    expect(createAsync).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText('Line 1 department'), { target: { value: 's-gen' } });
     fireEvent.click(screen.getByText('Post receipt'));
     await waitFor(() => expect(createAsync).toHaveBeenCalledWith({
@@ -206,6 +208,27 @@ describe('the unified money-in list', () => {
       lines: [{ description: '车险赔偿', creditAccountCode: '700-0000', amountSen: 88800, department: 'rental', subDepartmentId: 's-gen' }],
       idempotencyKey: expect.any(String),
     }));
+  });
+
+  test('a wrong line is named by its place on screen, a blank line above it left alone, and its box is marked', () => {
+    createAsync.mockClear();
+    draw();
+    fireEvent.click(screen.getByText('New receipt'));
+    fireEvent.change(screen.getByLabelText(/Received from/), { target: { value: 'ALLIANZ INSURANCE' } });
+    fireEvent.focus(screen.getAllByRole('combobox')[0] as HTMLElement);
+    fireEvent.mouseDown(screen.getByText('310-0010 · MAYBANK'));
+    fireEvent.click(screen.getByRole('button', { name: 'Line' }));
+    const amount = screen.getByLabelText('line 2 amount');
+    fireEvent.focus(amount);
+    fireEvent.change(amount, { target: { value: '888' } });
+    fireEvent.blur(amount);
+    fireEvent.change(screen.getByLabelText('Line 2 department'), { target: { value: 's-gen' } });
+    fireEvent.click(screen.getByText('Post receipt'));
+
+    expect(screen.getByRole('alert').textContent).toBe('Line 2: choose an account.');
+    const wrongAccount = amount.closest('[data-line]')?.querySelector('[data-field="account"] input');
+    expect(wrongAccount?.getAttribute('aria-invalid')).toBe('true');
+    expect(createAsync).not.toHaveBeenCalled();
   });
 
   /* The server puts it there (backend conts/unit-money.ts, conts/receipt-rents.ts); the form says so first. */

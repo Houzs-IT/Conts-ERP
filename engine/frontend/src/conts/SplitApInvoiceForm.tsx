@@ -2,9 +2,10 @@
 // the option to split bill, so that i can create 2 ap invoices"). Each invoice is the AP invoice form itself without its
 // supplier and buttons (ApInvoiceForm `half`): its own number, date, lines and papers. The supplier is one for both, and
 // one button saves both. With one half (the other was cancelled) it makes the missing one.
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Button } from "@2990s/design-system";
-import { ApInvoiceForm, type ApFormSubmit, type ApFormValues } from "../pages/scm/ApInvoiceForm";
+import { ApInvoiceForm, lineProblemsOf, type ApFormSubmit, type ApFormValues } from "../pages/scm/ApInvoiceForm";
 import type { Account } from "../vendor/scm/lib/accounting-queries";
 import { SearchCombo } from "../vendor/scm/components/SearchCombo";
 import { sortByText } from "../vendor/scm/lib/sort-options";
@@ -63,13 +64,22 @@ export function SplitApInvoiceForm({ requestId, supplierId: initialSupplier, sup
   const left = files.filter((f) => two && !fileIds.some((ids) => ids.includes(f.id)));
   const ready = !!supplierId && !sameNo && state.every((s) => s.ready && s.submit);
   const nameOf = (f: RequestPaper) => `${f.mime === "application/pdf" ? "PDF" : "Photo"} ${files.indexOf(f) + 1}`;
-  const save = () => void onSubmit(supplierId, state.map((s, i) => {
-    const { supplierId: _s, provisional: _p, ...bill } = s.submit!;
-    return { ...bill, fileIds: fileIds[i]! };
-  }));
+  const formRef = useRef<HTMLDivElement>(null);
+  const [hasTriedToSave, setHasTriedToSave] = useState(false);
+  const save = () => {
+    if (state.some((s) => lineProblemsOf(s.values.lines).length > 0)) {
+      flushSync(() => setHasTriedToSave(true));
+      formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+      return;
+    }
+    void onSubmit(supplierId, state.map((s, i) => {
+      const { supplierId: _s, provisional: _p, ...bill } = s.submit!;
+      return { ...bill, fileIds: fileIds[i]! };
+    }));
+  };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-3)", fontSize: "var(--fs-13)" }}>
+    <div ref={formRef} style={{ display: "flex", flexDirection: "column", gap: "var(--space-3)", fontSize: "var(--fs-13)" }}>
       <label className={styles.field} style={{ maxWidth: 420 }}>
         <span className={styles.fieldLabel}>{two ? "Supplier (both invoices) *" : "Supplier *"}</span>
         <SearchCombo options={sortByText(suppliers).map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` }))}
@@ -97,7 +107,7 @@ export function SplitApInvoiceForm({ requestId, supplierId: initialSupplier, sup
             </div>
             {h.note && <span style={{ fontSize: "var(--fs-12)", color: "var(--c-orange)" }}>{h.note}</span>}
             <ApInvoiceForm mode="new" initial={h.values} suppliers={suppliers} lineAccounts={lineAccounts} saving={saving} onSubmit={() => undefined} onCancel={onCancel}
-              half={{ index: i, onChange: change, restSen: i === 1 && !h.read && totalOf(state[0]!.values) > 0 ? Math.max(0, askedSen - totalOf(state[0]!.values)) : null }} />
+              half={{ index: i, onChange: change, hasTriedToSave, restSen: i === 1 && !h.read && totalOf(state[0]!.values) > 0 ? Math.max(0, askedSen - totalOf(state[0]!.values)) : null }} />
           </section>
         );
       })}

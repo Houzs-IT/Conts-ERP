@@ -114,6 +114,7 @@ import { renoPoCategoryClashes, renoPoCategoryRefusal } from './renovationPoCate
 import { PoLineProjectField } from '../../conts/PoLineProjectField';
 import { fromOrder, poProjectName, usePoProject } from '../../conts/poProject';
 import { userErrorText } from '../../lib/error-sentences';
+import { lineNumbersWhere, noProductMessage } from '../../lib/line-numbers';
 
 /** The one-category note: the same red as the SO-drift note on a line. */
 const RENO_CATEGORY_NOTE = {
@@ -750,7 +751,7 @@ export const PurchaseOrderEdit = () => {
     // Guard: every line must reference a product before Save.
     const blankLine = editLines.find((d) => !d.itemCode.trim());
     if (blankLine) {
-      notify({ title: 'Every line needs a product', body: 'Pick a product for each line, or remove the empty one before saving.', tone: 'error' });
+      notify({ title: 'Every line needs a product', body: noProductMessage(lineNumbersWhere(editLines, (draft) => !draft.itemCode.trim())), tone: 'error' });
       return;
     }
     if (categoryClashes.size > 0) {

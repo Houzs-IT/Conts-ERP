@@ -64,6 +64,7 @@ import { useDrRelationshipMap } from "./sales-doc-relationship-map";
 import { ActivityRow, AsideCard, Divider, Field, initialsOf, KeyDateRow, PersonRow } from "./soDetailParts";
 import styles from "./SalesOrderDetail.module.css";
 import { userErrorText } from "../../lib/error-sentences";
+import { lineNumbersWhere, noProductMessage } from "../../lib/line-numbers";
 
 type DrHeader = {
   id: string;
@@ -316,7 +317,7 @@ function useReturnEditor({ header, items, isEditing, onSaved }: {
     if (!header || !form || isSaving) return;
     setSaveError(null);
     if ([...lineDrafts.values()].some((draft) => !draft.itemCode.trim())) {
-      setSaveError("Every line must have a product selected before saving.");
+      setSaveError(noProductMessage(lineNumbersWhere(items, (line) => lineDrafts.get(line.id)?.itemCode.trim() === "")));
       return;
     }
     setIsSaving(true);

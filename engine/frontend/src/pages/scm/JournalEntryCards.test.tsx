@@ -267,7 +267,7 @@ describe('Save draft says why it cannot be pressed', () => {
     expect(journalSaveProblems([line({ debit: '5' }), line({ accountCode: 'A', credit: '5', department: 'shared' })], { dr: 500, cr: 500, bad: false })
       .map((p) => p.message)).toEqual(['Pick an account on line 1.']);
     expect(journalSaveProblems([line({ accountCode: 'A', debit: '5', credit: '5', department: 'shared' })], { dr: 0, cr: 0, bad: true })
-      .map((p) => p.message)).toEqual(['An amount is not a number, or a line has both a debit and a credit. Give each line one amount.']);
+      .map((p) => p.message)).toEqual(['Fix the amount on line 1: enter a number in debit or credit, not both.']);
     expect(journalSaveProblems([line({}), line({})], { dr: 0, cr: 0, bad: false }).map((p) => p.message)).toEqual(['Enter the debit and credit amounts.']);
     expect(journalSaveProblems([line({ accountCode: 'A', debit: '10', department: 'shared' }), line({ accountCode: 'B', credit: '5', department: 'shared' })], { dr: 1000, cr: 500, bad: false })
       .map((p) => p.message)).toEqual(['Debits (RM 10.00) and credits (RM 5.00) must be equal.']);

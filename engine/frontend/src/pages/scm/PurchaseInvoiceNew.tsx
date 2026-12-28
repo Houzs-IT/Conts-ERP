@@ -81,6 +81,7 @@ import { uploadDocFile } from '../../components/doc-attachments/docAttachmentsAp
 import { useAccounts, postableAccounts } from '../../vendor/scm/lib/accounting-queries';
 import { AccountSelect } from '../../vendor/scm/components/AccountSelect';
 import { userErrorText } from '../../lib/error-sentences';
+import { lineNumbersWhere, lineRefs } from '../../lib/line-numbers';
 
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
 const RED = 'var(--c-festive-b)';
@@ -617,7 +618,7 @@ export const PurchaseInvoiceNew = () => {
       setDialog({ title: 'Add at least one line', body: 'Pick an item, or an account, for at least one line.' });
       return;
     }
-    if (!canSave) { setDialog({ title: 'Check the quantities', body: 'Each line needs qty > 0.' }); return; }
+    if (!canSave) { setDialog({ title: 'Check the quantities', body: `${lineRefs(lineNumbersWhere(lines, (line) => !(line.qty > 0)))}: enter a quantity above 0.` }); return; }
     if (qtyProblems.length > 0) { showQtyProblems(); return; }
     try {
       const payload = {

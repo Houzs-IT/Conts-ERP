@@ -123,6 +123,22 @@ describe('the Credit & Debit Notes page', () => {
     });
   });
 
+  test('a wrong amount is named by its line, marked and not sent', async () => {
+    createMutate.mockClear();
+    render(<MemoryRouter><ConfirmProvider><CreditNotes /></ConfirmProvider></MemoryRouter>);
+    fireEvent.click(screen.getByText('New note'));
+    const dialog = await screen.findByLabelText('Note form');
+    fireEvent.change(within(dialog).getByLabelText('Sales order'), { target: { value: '2990-SO-2607-019' } });
+    fireEvent.change(within(dialog).getByLabelText('Line 1 amount'), { target: { value: '10' } });
+    fireEvent.click(within(dialog).getByText('Add line'));
+    fireEvent.change(within(dialog).getByLabelText('Line 2 amount'), { target: { value: '-5' } });
+    fireEvent.click(within(dialog).getByText('Save note'));
+    expect(within(dialog).getByRole('alert').textContent).toBe('Line 2 has -5. Enter an amount above 0.');
+    expect(within(dialog).getByLabelText('Line 2 amount').getAttribute('aria-invalid')).toBe('true');
+    expect(within(dialog).getByLabelText('Line 1 amount').getAttribute('aria-invalid')).toBeNull();
+    expect(createMutate).not.toHaveBeenCalled();
+  });
+
   test('the body of a supplier note carries the supplier, and a typed customer name stands in for an order', () => {
     const scn = bodyOf({ kind: 'SCN', noteDate: '2026-09-03', soDocNo: '', partyName: '', supplierId: 'sup-h', sourceDocNo: 'PRT-2609-003', reason: '', lines: [{ rid: 1, description: '', accountCode: '', amountRm: '500' }] });
     expect(scn).toEqual({ kind: 'SCN', noteDate: '2026-09-03', reason: null, sourceDocNo: 'PRT-2609-003', supplierId: 'sup-h', lines: [{ description: null, accountCode: null, amountSen: 50000 }] });

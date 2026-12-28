@@ -296,7 +296,8 @@ function billLines(c: Ctx, raw: unknown): BillLine[] | Response {
     dueDate: DAY.test(String(x.dueDate ?? '')) ? String(x.dueDate) : null,
     description: [KIND_LABEL[String(x.kind)] ?? 'Utility', MONTH.test(String(x.billMonth ?? '')) ? String(x.billMonth) : null, x.accountNo ? String(x.accountNo).slice(0, 40) : null].filter(Boolean).join(' '),
   }));
-  if (lines.some(l => !l.unitId || !Number.isInteger(l.amountSen) || l.amountSen <= 0)) return c.json({ error: 'validation', message: 'Every bill needs its unit and an amount.' }, 422);
+  const incompleteBill = lines.find(l => !l.unitId || !Number.isInteger(l.amountSen) || l.amountSen <= 0);
+  if (incompleteBill) return c.json({ error: 'validation', message: `${incompleteBill.description}: this bill needs its unit and an amount above 0.` }, 422);
   return lines;
 }
 

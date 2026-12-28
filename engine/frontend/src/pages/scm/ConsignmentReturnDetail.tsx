@@ -63,6 +63,7 @@ import type { PdfAction } from '../../vendor/scm/lib/pdf-common';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
 import { userErrorText } from '../../lib/error-sentences';
+import { lineNumbersWhere, noProductMessage } from '../../lib/line-numbers';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -304,7 +305,7 @@ export const ConsignmentReturnDetail = () => {
     }
     const blankLine = Object.values(editingDrafts).find((d) => !d.itemCode.trim());
     if (blankLine) {
-      setSaveError('Every line must have a product selected before saving.');
+      setSaveError(noProductMessage(lineNumbersWhere(items, (it) => it.id in editingDrafts && !editingDrafts[it.id].itemCode.trim())));
       return;
     }
 

@@ -204,9 +204,11 @@ export const claimLinksOf = (lines: ReadonlyArray<Paying>): { claimLinks?: Array
   (lines.some((l) => l.pays) ? { claimLinks: lines.map((l) => ({ paymentRequestId: l.pays?.paymentRequestId ?? null, staffReceiptId: l.pays?.staffReceiptId ?? null })) } : {});
 
 /** A line paying a request or a claim is paid only with its account: none is left out of the save by mistake. */
-export const missingAccount = (lines: ReadonlyArray<Paying & { amountSen: number; debitAccountCode: string }>): { title: string; body: string } | null =>
-  (lines.some((l) => l.pays && l.amountSen > 0 && !l.debitAccountCode)
-    ? { title: "Choose each line's account", body: "Every line paying a request or a claim needs its account." } : null);
+export const missingAccount = (lines: ReadonlyArray<Paying & { amountSen: number; debitAccountCode: string }>): { title: string; body: string } | null => {
+  const lineNo = lines.findIndex((l) => l.pays && l.amountSen > 0 && !l.debitAccountCode) + 1;
+  return lineNo > 0
+    ? { title: "Choose each line's account", body: `Line ${lineNo}: choose its account. It pays a request or a claim.` } : null;
+};
 
 /** On a voucher for several, the request or claim line N pays, under its description: a line added pays what the line
     above it pays until someone says otherwise here. `from`: everything the voucher was opened for, so a wrong choice can

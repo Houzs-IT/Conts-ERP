@@ -160,7 +160,9 @@ describe('the Debtor Bill — a pop-out form whose lines pick their own account'
     setAmount(d, 'line 1 amount', '450');
     await waitFor(() => expect((within(d).getByLabelText('line 1 amount') as HTMLInputElement).value).toBe('450.00'));
     /* Conts: each money line's department (finance phase 1, spec 3.5) — Post waits for it. */
-    expect((within(d).getByText('Post bill').closest('button') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(d).getByText('Post bill'));
+    expect(within(d).getByRole('alert').textContent).toBe('Line 1: choose a department.');
+    expect(createBillAsync).not.toHaveBeenCalled();
     fireEvent.change(within(d).getByLabelText('line 1 department'), { target: { value: 's-gen' } });
     fireEvent.click(within(d).getByText('Post bill'));
     await waitFor(() => expect(createBillAsync).toHaveBeenCalledTimes(1));
@@ -193,6 +195,28 @@ describe('the Debtor Bill — a pop-out form whose lines pick their own account'
       { description: 'Rental September', creditAccountCode: '700-0000', amountSen: 45000, department: 'rental', subDepartmentId: 's-gen' },
       { description: 'Unit 3A, ground floor', amountSen: 0 },
     ]);
+  });
+
+  test('a wrong line is named by its place on screen after a delete, and its box is marked', () => {
+    detail = baseDetail();
+    createBillAsync.mockClear();
+    draw();
+    fireEvent.click(screen.getByText('AHMAD BIN ALI'));
+    fireEvent.click(screen.getByText('New bill'));
+    const d = dialog();
+    fireEvent.keyDown(within(d).getByLabelText('line 1 amount'), { key: 'Insert' });
+    fireEvent.keyDown(within(d).getByLabelText('line 2 amount'), { key: 'Insert' });
+    fireEvent.click(within(d).getByLabelText('remove line 2'));
+    fireEvent.focus(within(within(d).getByLabelText('line 2 amount').closest('tr') as HTMLElement).getAllByRole('combobox')[0] as HTMLElement);
+    fireEvent.mouseDown(screen.getByText('700-0000 · Other Income'));
+    fireEvent.change(within(d).getByLabelText('line 2 department'), { target: { value: 's-gen' } });
+    fireEvent.click(within(d).getByText('Post bill'));
+
+    expect(within(d).getByRole('alert').textContent).toBe('Line 2: enter an amount above 0.');
+    expect(within(d).getByLabelText('line 2 amount').getAttribute('aria-invalid')).toBe('true');
+    expect(document.activeElement).toBe(within(d).getByLabelText('line 2 amount'));
+    expect(within(d).getByLabelText('line 1 amount').getAttribute('aria-invalid')).toBeNull();
+    expect(createBillAsync).not.toHaveBeenCalled();
   });
 
   test("the lines are a table in the owner's order; Insert adds a line and lands on its account; Enter on an amount moves down; a line can be removed", () => {

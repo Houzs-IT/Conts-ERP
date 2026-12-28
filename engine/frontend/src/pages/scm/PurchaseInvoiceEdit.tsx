@@ -90,6 +90,7 @@ import { ADD_LINE_LABEL } from '../../vendor/scm/lib/add-line-handoff';
 import { purchaseInvoiceLinesLocked } from '../../vendor/scm/lib/line-add-lock';
 import { useAddLineHandoff } from '../../vendor/scm/lib/useAddLineHandoff';
 import { userErrorText } from '../../lib/error-sentences';
+import { lineNumbersWhere, noProductMessage } from '../../lib/line-numbers';
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
 const fmtRm = (centi: number | null | undefined, currency = 'MYR'): string => {
@@ -503,7 +504,7 @@ export const PurchaseInvoiceEdit = () => {
     // Guard: every line must reference a product before Save.
     const blankLine = editLines.find((d) => !d.itemCode.trim());
     if (blankLine) {
-      notify({ title: 'Every line needs a product', body: 'Pick a product for each line, or remove the empty one before saving.', tone: 'error' });
+      notify({ title: 'Every line needs a product', body: noProductMessage(lineNumbersWhere(editLines, (draft) => !draft.itemCode.trim())), tone: 'error' });
       return;
     }
     setSavingDraft(true);

@@ -25,7 +25,8 @@
 // still raised on the Other Debtors page.
 // ----------------------------------------------------------------------------
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { isBlankMoneyLine, lineBoxOf, lineProblemsOf, useMarkedLineBoxes } from './DebtorBillForm';
 import { isMonthOrEmpty, useListMemory } from '../../hooks/useListMemory';
 import { DEPARTMENT_OPTIONS, type Department } from '../../conts/department';
 import { nextLineSub, SubDepartmentSelect } from '../../conts/SubDepartmentSelect';
@@ -259,6 +260,7 @@ export const Receipts = () => {
      and sent as nothing. */
   const [receiptDate, setReceiptDate] = useState<string>(() => todayMyt());
   const [lines, setLines] = useState<Line[]>([{ rid: 1, description: '', creditAccountCode: '', amountSen: 0, department: '', projectId: null, unitId: null }]);
+  const [hasTriedToSave, setHasTriedToSave] = useState(false);
   const total = lines.reduce((s, l) => s + (l.amountSen > 0 ? l.amountSen : 0), 0);
   /* Editing a POSTED general receipt (owner 2026-09-07: 收钱的日期错了 → 做 b):
      the same form, seeded from the receipt, saved through PATCH — the server
@@ -286,11 +288,23 @@ export const Receipts = () => {
     setPayer(''); setBank(''); setReceiptDate(todayMyt());
     setLines([{ rid: 1, description: '', creditAccountCode: '', amountSen: 0, department: '', projectId: null, unitId: null }]);
     setKind('GENERAL'); setDebtorId(''); setDebtorAllocs({});
+    setHasTriedToSave(false);
   };
   const patchLine = (rid: number, patch: Partial<Line>) =>
     setLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...patch } : l)));
+  const formRef = useRef<HTMLDivElement>(null);
+  const problemsId = useId();
+  const debtorMode = !editing && kind === 'DEBTOR';
+  const lineProblems = debtorMode ? [] : lineProblemsOf(lines, (line) => isBlankMoneyLine(line) && line.projectId == null && !line.unitId);
+  const shownProblems = hasTriedToSave ? lineProblems : [];
+  useMarkedLineBoxes(formRef, shownProblems, problemsId);
 
   const save = async () => {
+    setHasTriedToSave(true);
+    if (lineProblems.length > 0) {
+      lineBoxOf(formRef.current, lineProblems[0])?.focus();
+      return;
+    }
     const sendLines = lines
       .filter((l) => l.creditAccountCode && l.amountSen > 0)
       .map((l) => ({ ...(l.description.trim() ? { description: l.description.trim() } : {}), creditAccountCode: l.creditAccountCode, amountSen: l.amountSen, department: l.department || undefined, ...(l.subDepartmentId ? { subDepartmentId: l.subDepartmentId } : {}), ...(l.projectId != null ? { projectId: l.projectId } : {}), ...(l.department === 'rental' && l.unitId ? { unitId: l.unitId } : {}) }));
@@ -382,10 +396,9 @@ export const Receipts = () => {
   }), [canEdit, canCancel]);
 
   /* The one "may post" for the button and the key alike. */
-  const debtorMode = !editing && kind === 'DEBTOR';
   const canPost = debtorMode
     ? debtorTotal > 0 && !!debtorId && !!bank && !!receiptDate
-    : total > 0 && !!payer.trim() && !!bank && !!receiptDate && !lines.some((l) => l.amountSen > 0 && (!l.creditAccountCode || !l.department));
+    : (total > 0 || lineProblems.length > 0) && !!payer.trim() && !!bank && !!receiptDate;
   const saving = createReceipt.isPending || updateReceipt.isPending || createDebtorReceipt.isPending;
   /* F3 / Ctrl+S posts the open form (owner 2026-09-08: 像 autocount 按 f3). */
   useSaveHotkey(() => { if (canPost) void save(); }, adding && !saving);
@@ -423,7 +436,7 @@ export const Receipts = () => {
               PV form's), on a grid: Date | Received from | Received into, then
               Description | Account | Amount per line. Owner 2026-09-07: 没办法
               输入日期, 格子等等不整齐, 有些有格子有些没有. */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)', fontSize: 'var(--fs-13)' }}>
+          <div ref={formRef} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)', fontSize: 'var(--fs-13)' }}>
             {!editing && (
               <div role="radiogroup" aria-label="Receipt kind" style={{ display: 'flex', gap: 6 }}>
                 {([['GENERAL', 'Sundry income'], ['DEBTOR', 'Other Debtor']] as const).map(([k, label]) => (
@@ -512,27 +525,36 @@ export const Receipts = () => {
                 </table>
               )
             )}
-            {!debtorMode && lines.map((l) => (
-              <div key={l.rid} style={{ display: 'grid', gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 'var(--space-2)', alignItems: 'center' }}>
+            {!debtorMode && lines.map((l, lineIndex) => (
+              <div key={l.rid} data-line={l.rid} style={{ display: 'grid', gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 'var(--space-2)', alignItems: 'center' }}>
                 <input placeholder="Description" value={l.description} className={styles.fieldInput}
                   onChange={(e) => patchLine(l.rid, { description: e.target.value })} />
-                <AccountSelect accounts={accounts} value={l.creditAccountCode} className={styles.fieldInput}
-                  onChange={(code) => patchLine(l.rid, { creditAccountCode: code })} />
-                <MoneyInput bare valueSen={l.amountSen > 0 ? l.amountSen : null} allowBlank placeholder="Amount (RM)"
-                  aria-label={`line ${l.rid} amount`} inputClassName={styles.fieldInput}
-                  onCommit={(sen) => patchLine(l.rid, { amountSen: sen ?? 0 })} />
-                <SubDepartmentSelect className={styles.fieldInput} label={`Line ${l.rid} department`} blank="Department…"
-                  value={{ department: l.department, subDepartmentId: l.subDepartmentId ?? null }} onChange={(v) => patchLine(l.rid, { ...v, unitId: v.department === 'rental' ? l.unitId : null })} />
+                <span data-field="account" style={{ display: 'contents' }}>
+                  <AccountSelect accounts={accounts} value={l.creditAccountCode} className={styles.fieldInput}
+                    onChange={(code) => patchLine(l.rid, { creditAccountCode: code })} />
+                </span>
+                <span data-field="amount" style={{ display: 'contents' }}>
+                  <MoneyInput bare valueSen={l.amountSen > 0 ? l.amountSen : null} allowBlank placeholder="Amount (RM)"
+                    aria-label={`line ${lineIndex + 1} amount`} inputClassName={styles.fieldInput}
+                    onCommit={(sen) => patchLine(l.rid, { amountSen: sen ?? 0 })} />
+                </span>
+                <span data-field="department" style={{ display: 'contents' }}>
+                  <SubDepartmentSelect className={styles.fieldInput} label={`Line ${lineIndex + 1} department`} blank="Department…"
+                    value={{ department: l.department, subDepartmentId: l.subDepartmentId ?? null }} onChange={(v) => patchLine(l.rid, { ...v, unitId: v.department === 'rental' ? l.unitId : null })} />
+                </span>
                 <span style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-                  <ProjectPicker value={l.projectId} onChange={(id) => patchLine(l.rid, { projectId: id })} placeholder="No project" ariaLabel={`Line ${l.rid} project`} inputClass={styles.fieldInput} />
+                  <ProjectPicker value={l.projectId} onChange={(id) => patchLine(l.rid, { projectId: id })} placeholder="No project" ariaLabel={`Line ${lineIndex + 1} project`} inputClass={styles.fieldInput} />
                   {l.department === 'rental' && (
-                    <UnitPicker value={l.unitId} onChange={(u) => patchLine(l.rid, { unitId: u })} ariaLabel={`Line ${l.rid} unit`} inputClass={styles.fieldInput} />
+                    <UnitPicker value={l.unitId} onChange={(u) => patchLine(l.rid, { unitId: u })} ariaLabel={`Line ${lineIndex + 1} unit`} inputClass={styles.fieldInput} />
                   )}
                 </span>
                 {editing && (l.id ? <LineFilesButton docType="receipt" docId={editing.id} lineId={l.id} canEdit={canEdit} /> : <span />)}
                 <LineNote words={noteOf({ account: l.creditAccountCode, words: l.description, unitId: l.department === 'rental' ? l.unitId : null }, receiptDate)} />
               </div>
             ))}
+            <div id={problemsId} role="alert" style={{ color: 'var(--c-festive-b)' }}>
+              {shownProblems.map((problem) => <div key={`${problem.rid}-${problem.field}`}>{problem.message}</div>)}
+            </div>
             <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>
               {!debtorMode && (
                 <Button variant="ghost" size="sm" onClick={() => setLines((p) => [...p, { rid: Math.max(...p.map((x) => x.rid)) + 1, description: '', creditAccountCode: '', amountSen: 0, ...nextLineSub(p.map((x) => ({ department: x.department, subDepartmentId: x.subDepartmentId ?? null }))), projectId: null, unitId: null }])}>

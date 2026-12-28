@@ -54,6 +54,7 @@ import { PageHeader } from '../../components/Layout';
 import { computeTotalHeight, isTotalHeightCategory, isTotalHeightPart } from '../../vendor/shared/total-height';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { userErrorText } from '../../lib/error-sentences';
+import { lineNumbersWhere, lineRefs } from '../../lib/line-numbers';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -375,7 +376,7 @@ export const PurchaseConsignmentReceiveNew = () => {
       return;
     }
     if (!canSave) {
-      setDialog({ title: 'Check the quantities', body: 'Each line must have a received qty of 0 or more.' });
+      setDialog({ title: 'Check the quantities', body: `${lineRefs(lineNumbersWhere(lines, (line) => !(line.qtyReceived >= 0)))}: enter a quantity of 0 or more.` });
       return;
     }
     try {

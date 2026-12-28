@@ -285,8 +285,8 @@ export async function lineSubs(sb: any, companyId: number, rows: Array<PvLineRow
   for (const r of rows) {
     if (!r.sub_department_id) continue;
     const s = resolveLineSub(loaded.list, { subDepartmentId: r.sub_department_id }, { saved: savedSub(r) });
-    if (!s.ok) return { ok: false, status: 400, body: { error: s.error, message: `Account ${r.debit_account_code}: ${s.message}` } };
-    if (r.unit_id && s.department !== 'rental') return { ok: false, status: 400, body: { error: 'unit_needs_rental', message: `Account ${r.debit_account_code}: a unit can only be used with the Rental department.` } };
+    if (!s.ok) return { ok: false, status: 400, body: { error: s.error, message: `Line ${r.line_no} (account ${r.debit_account_code}): ${s.message}` } };
+    if (r.unit_id && s.department !== 'rental') return { ok: false, status: 400, body: { error: 'unit_needs_rental', message: `Line ${r.line_no} (account ${r.debit_account_code}): a unit can only be used with the Rental department.` } };
     r.department = s.department;
   }
   return { ok: true, list: loaded.list };
@@ -1695,9 +1695,9 @@ export const updatePvLinesHandler = async (c: any) => {
   for (const raw of body.lines as Array<Record<string, unknown>>) {
     const n = Number(raw.lineNo);
     const at = next.find((l) => l.line_no === n);
-    if (!at) return c.json({ error: 'line_unknown', message: 'One of the entries is not on this voucher. Reload the page and try again.' }, 400);
+    if (!at) return c.json({ error: 'line_unknown', message: `${Number.isInteger(n) ? `Line ${n}` : 'One of the entries'} is not on this voucher. Reload the page and try again.` }, 400);
     if (raw.amountSen !== undefined && parseAmountSen(raw.amountSen) !== at.amount_sen) {
-      return c.json({ error: 'amount_fixed', message: `Account ${at.debit_account_code}: the amount cannot be changed. Cancel the voucher and make a new one to pay another amount.` }, 400);
+      return c.json({ error: 'amount_fixed', message: `Line ${at.line_no} (account ${at.debit_account_code}): the amount cannot be changed. Cancel the voucher and make a new one to pay another amount.` }, 400);
     }
     if (raw.description !== undefined) at.description = optText(raw.description) ?? null;
     const account = optText(raw.debitAccountCode);
@@ -1720,7 +1720,7 @@ export const updatePvLinesHandler = async (c: any) => {
     if (sub !== undefined) at.sub_department_id = sub;
     if (unit !== undefined) at.unit_id = unit;
     if (project !== undefined) at.project_id = project;
-    if (at.unit_id && at.project_id != null) return c.json({ error: 'unit_and_project', message: `Account ${at.debit_account_code}: choose a unit or a project, not both.` }, 400);
+    if (at.unit_id && at.project_id != null) return c.json({ error: 'unit_and_project', message: `Line ${at.line_no} (account ${at.debit_account_code}): choose a unit or a project, not both.` }, 400);
     if (at.unit_id) at.department = 'rental';
   }
 
@@ -1756,7 +1756,7 @@ export const updatePvLinesHandler = async (c: any) => {
         const old = before.find((b) => b.line_no === l.line_no)!;
         const rec = l.payment_request_id ? byReq.get(l.payment_request_id) : byRec.get(String(l.staff_receipt_id));
         if ((rec ?? []).some((r) => r.charged && r.unitId === old.unit_id)) {
-          return c.json({ error: 'unit_charged', message: `Account ${l.debit_account_code}: the unit's owner was already charged for it. Keep the unit and correct the owner statement instead.` }, 409);
+          return c.json({ error: 'unit_charged', message: `Line ${l.line_no} (account ${l.debit_account_code}): the unit's owner was already charged for it. Keep the unit and correct the owner statement instead.` }, 409);
         }
       }
     }

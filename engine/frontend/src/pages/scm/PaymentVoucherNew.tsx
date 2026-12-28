@@ -19,7 +19,7 @@
 // the PI list (Houzs has no supplier-filtered outstanding endpoint yet).
 // ----------------------------------------------------------------------------
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { departmentOf } from '../../conts/department';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Save, Trash2, X } from 'lucide-react';
@@ -57,7 +57,7 @@ import { ProjectLimitField } from '../../conts/ProjectLimitField';
 import { UnitPicker } from '../../conts/Pickers';
 import { newTabAddress } from '../../conts/embed';
 import {
-  DepartmentTag, LinePaysSelect, LineSubSelect, LineTarget, claimLinksOf, lineDepartment, missingAccount, missingTarget, paidByLines, purposeOfNew, purposeOfSaved, purposePayload,
+  DepartmentTag, LinePaysSelect, LineSubSelect, LineTarget, claimLinksOf, lineDepartment, missingTarget, paidByLines, purposeOfNew, purposeOfSaved, purposePayload,
   repurpose, useProjectSides, voucherLineCss, type LinePays, type PurposeDraft,
 } from '../../conts/VoucherLineFor';
 import { LineNote, useUnitMoneyNote } from '../../conts/UnitMoneyNote';
@@ -126,6 +126,22 @@ const newLine = (purpose: PurposeDraft = purposeOfNew([]), pays?: LinePays): Dra
 /* A new line is for what the line above was for, and pays what it pays: finance splits a claim over projects by adding
    lines under it. */
 const lineUnder = (above: readonly DraftLine[]): DraftLine => newLine(purposeOfNew(above), above.at(-1)?.pays);
+
+type LineBox = 'department' | 'account' | 'amount';
+type LineProblem = { rid: string; box: LineBox; message: string };
+const WRONG_LINE_COLOR = 'var(--c-festive-b)';
+
+const lineProblemsOf = (lines: readonly DraftLine[], accountForEveryLine: string): LineProblem[] => lines.flatMap((line, lineIndex) => {
+  const hasTypedAccount = line.debitAccountCode !== '' && line.debitAccountCode !== accountForEveryLine;
+  if (line.amountSen <= 0 && line.description.trim() === '' && !hasTypedAccount) return [];
+  const lineNumber = lineIndex + 1;
+  const problems: LineProblem[] = [];
+  const departmentProblem = missingTarget([{ ...line, n: lineNumber }]);
+  if (departmentProblem) problems.push({ rid: line.rid, box: 'department', message: departmentProblem.body });
+  if (!line.debitAccountCode) problems.push({ rid: line.rid, box: 'account', message: `Line ${lineNumber}: choose an account.` });
+  if (line.amountSen <= 0) problems.push({ rid: line.rid, box: 'amount', message: `Line ${lineNumber}: enter an amount above 0.` });
+  return problems;
+});
 
 /* One outstanding-PI row in the "Apply to PI" picker, with the amount the
    operator chooses to apply (centi, MYR). */
@@ -642,7 +658,7 @@ export const PaymentVoucherNew = () => {
     isTransfer, toAccountCode, transferAmount,
     exchangeRate, rateSource, myrPaidSen, currencyOverride,
     lines, allocAmounts, advanceSen,
-    refundType, refundDocInput, refundDocNo, refundAmountSen,
+    refundType, refundDocInput, refundDocNo, refundAmountSen, allAccount,
   };
   const draft = useFormDraft('pv-new', isRefund ? 'refund' : isAp ? 'ap' : 'pv', draftValue, {
     enabled: draftAllowed,
@@ -666,6 +682,7 @@ export const PaymentVoucherNew = () => {
     setCurrencyOverride(v.currencyOverride); setRateSource(v.rateSource); setExchangeRate(v.exchangeRate); setMyrPaidSen(v.myrPaidSen);
     if (Array.isArray(v.lines) && v.lines.length > 0) setLines(v.lines);
     setRefundType(v.refundType); setRefundDocInput(v.refundDocInput); setRefundDocNo(v.refundDocNo); setRefundAmountSen(v.refundAmountSen);
+    setAllAccount(v.allAccount || '');
     if (v.supplierId === supplierId) {
       setAllocAmounts(v.allocAmounts); setAdvanceSen(v.advanceSen);
     } else {
@@ -702,13 +719,38 @@ export const PaymentVoucherNew = () => {
     ? rolesQ.data?.roles.AP_OTHER
     : rolesQ.data?.roles.AP)) ?? '';
   const realLines = lines.filter((l) => l.debitAccountCode && l.amountSen > 0);
+  const [hasTriedToSave, setHasTriedToSave] = useState(false);
+  const lineProblemsId = useId();
+  const lineProblems = !isAp && !isRefund && !isTransfer ? lineProblemsOf(lines, allAccount) : [];
+  const shownProblems = hasTriedToSave ? lineProblems : [];
+  const getLineBoxAttributes = (rid: string, box: LineBox) => ({
+    'data-box': box,
+    'data-wrong': shownProblems.some((problem) => problem.rid === rid && problem.box === box) || undefined,
+  });
+  const focusLineBox = ({ rid, box }: LineProblem) => {
+    const boxSelector = `[data-line="${rid}"] [data-box="${box}"]`;
+    linesBox.current?.querySelector<HTMLElement>(`${boxSelector} input, ${boxSelector} select`)?.focus();
+  };
+  useEffect(() => {
+    for (const control of linesBox.current?.querySelectorAll<HTMLElement>('[data-box] input, [data-box] select') ?? []) {
+      const isWrong = control.closest('[data-box]')?.hasAttribute('data-wrong') ?? false;
+      control.style.borderColor = isWrong ? WRONG_LINE_COLOR : '';
+      if (isWrong) {
+        control.setAttribute('aria-invalid', 'true');
+        control.setAttribute('aria-describedby', lineProblemsId);
+      } else {
+        control.removeAttribute('aria-invalid');
+        control.removeAttribute('aria-describedby');
+      }
+    }
+  });
   const canSave = isRefund
     ? !!refundSrc && refundSrc.eligible && !!creditAccountCode && (refundAmountSen ?? 0) > 0 && (refundAmountSen ?? 0) <= refundSrc.refundableSen
     : isAp
     ? !!payeeName.trim() && !!supplierId && !!creditAccountCode && totalSen > 0 && !!apAccountCode
     : isTransfer
       ? !!creditAccountCode && !!toAccountCode && toAccountCode !== creditAccountCode && transferSen > 0
-      : !!payeeName.trim() && !!creditAccountCode && realLines.length > 0;
+      : !!payeeName.trim() && !!creditAccountCode && (realLines.length > 0 || lineProblems.length > 0);
 
   const transferMode = !isAp && isTransfer;
   const transferPayee = toAccount ? `Internal transfer to ${toAccount.account_code} ${toAccount.account_name}` : '';
@@ -729,12 +771,10 @@ export const PaymentVoucherNew = () => {
     if (!creditAccountCode) { setDialog({ title: 'Pick a “Paid From” account', body: 'Choose the bank / cash account the money leaves.' }); return; }
     if (isAp && !supplierId) { setDialog({ title: 'Pick a supplier', body: 'An AP Payment settles a supplier — choose whose invoices this pays.' }); return; }
     if (isAp && totalSen === 0) { setDialog({ title: 'Nothing to pay yet', body: 'Tick an invoice, type a partial amount, or enter a prepay figure.' }); return; }
+    setHasTriedToSave(true);
+    const firstProblem = lineProblems.at(0);
+    if (firstProblem) { focusLineBox(firstProblem); return; }
     if (!isAp && realLines.length === 0) { setDialog({ title: 'Add at least one line', body: 'Each line needs a debit account and an amount > 0.' }); return; }
-    if (!isAp) {
-      /* A Unit line names its unit, a Project line its project. */
-      const missing = missingAccount(lines) ?? missingTarget(lines.map((l, i) => ({ ...l, n: i + 1 })).filter((l) => l.debitAccountCode && l.amountSen > 0));
-      if (missing) { setDialog(missing); return; }
-    }
     }
 
     /* AP Payment: the ONE GL line is written here — Dr the AP control account
@@ -1139,10 +1179,10 @@ export const PaymentVoucherNew = () => {
                 {lines.map((l, idx) => {
                   const note = noteOf(l);
                   const cell: Record<string, React.ReactNode> = {
-                    department: <LineSubSelect n={idx + 1} line={l} subs={subs} className={styles.fieldInput} onChange={(id) => setPurpose(l.rid, { subDepartmentId: id })} />,
+                    department: <span {...getLineBoxAttributes(l.rid, 'department')} style={{ display: 'block' }}><LineSubSelect n={idx + 1} line={l} subs={subs} className={styles.fieldInput} onChange={(id) => setPurpose(l.rid, { subDepartmentId: id })} /></span>,
                     for: <LineTarget n={idx + 1} line={l} subs={subs} inputClass={styles.fieldInput}
                       onUnit={(u) => setPurpose(l.rid, { unitId: u })} onProject={(p) => setPurpose(l.rid, { projectId: p })} />,
-                    account: <span data-land style={{ display: 'block' }}><AccountSelect accounts={accounts} value={l.debitAccountCode} ariaLabel="Account *"
+                    account: <span data-land {...getLineBoxAttributes(l.rid, 'account')} style={{ display: 'block' }}><AccountSelect accounts={accounts} value={l.debitAccountCode} ariaLabel="Account *"
                       onChange={(v) => setLine(l.rid, { debitAccountCode: v })} className={styles.fieldInput}
                       placeholder={accountsQ.isLoading ? 'Loading accounts…' : '— Expense / charge account —'} /><LineNote words={note} /></span>,
                     description: <>
@@ -1150,10 +1190,10 @@ export const PaymentVoucherNew = () => {
                         aria-label={`line ${idx + 1} description`} placeholder="e.g. Sea freight — Shenzhen → Klang" className={styles.fieldInput} style={{ width: '100%' }} />
                       <LinePaysSelect n={idx + 1} pays={l.pays} from={paying} onChange={(pays) => setLine(l.rid, { pays })} />
                     </>,
-                    amount: <MoneyInput bare valueSen={l.amountSen} aria-label={`line ${idx + 1} amount`}
+                    amount: <span {...getLineBoxAttributes(l.rid, 'amount')} style={{ display: 'block' }}><MoneyInput bare valueSen={l.amountSen} aria-label={`line ${idx + 1} amount`}
                       onCommit={(sen) => setLine(l.rid, { amountSen: sen ?? 0 })}
                       onKeyDown={(e) => { if (e.key === 'Enter') hopFrom(l.rid); }}
-                      inputClassName={styles.fieldInput} selectOnFocus />,
+                      inputClassName={styles.fieldInput} selectOnFocus /></span>,
                     tag: <DepartmentTag n={idx + 1} department={lineDepartment(l, sideOf(l.projectId))} />,
                   };
                   /* With what it pays under the description, or a note under the account, the fields sit level from the top. */
@@ -1184,7 +1224,7 @@ export const PaymentVoucherNew = () => {
           {lines.map((l, idx) => (
             <div key={l.rid} data-line={l.rid} className={voucherLineCss.row}
               onKeyDown={(e) => { if (e.key === 'Insert') { e.preventDefault(); addLineAndLand(l.rid); } }}>
-              <div className={`${voucherLineCss.cell} ${voucherLineCss.forCell}`}>
+              <div className={`${voucherLineCss.cell} ${voucherLineCss.forCell}`} {...getLineBoxAttributes(l.rid, 'department')}>
                 <span className={styles.fieldLabel}>Line {idx + 1} · Department *</span>
                 <LineSubSelect n={idx + 1} line={l} subs={subs} className={styles.fieldInput} onChange={(id) => setPurpose(l.rid, { subDepartmentId: id })} />
               </div>
@@ -1193,7 +1233,7 @@ export const PaymentVoucherNew = () => {
                 <LineTarget n={idx + 1} line={l} subs={subs} inputClass={styles.fieldInput}
                   onUnit={(u) => setPurpose(l.rid, { unitId: u })} onProject={(p) => setPurpose(l.rid, { projectId: p })} />
               </div>
-              <label className={voucherLineCss.cell} data-land>
+              <label className={voucherLineCss.cell} data-land {...getLineBoxAttributes(l.rid, 'account')}>
                 <span className={styles.fieldLabel}>Account *</span>
                 <AccountSelect
                   accounts={accounts}
@@ -1212,7 +1252,7 @@ export const PaymentVoucherNew = () => {
                 </label>
                 <LinePaysSelect n={idx + 1} pays={l.pays} from={paying} onChange={(pays) => setLine(l.rid, { pays })} />
               </div>
-              <label className={voucherLineCss.cell}>
+              <label className={voucherLineCss.cell} {...getLineBoxAttributes(l.rid, 'amount')}>
                 <span className={styles.fieldLabel}>Amount (MYR)</span>
                 <MoneyInput bare valueSen={l.amountSen} aria-label={`line ${idx + 1} amount`}
                   onCommit={(sen) => setLine(l.rid, { amountSen: sen ?? 0 })}
@@ -1242,6 +1282,9 @@ export const PaymentVoucherNew = () => {
           )}
           </div>
           <AddLineButton variant="block" onClick={addLine} />
+          <div id={lineProblemsId} role="alert" style={{ fontSize: 'var(--fs-13)', color: WRONG_LINE_COLOR }}>
+            {shownProblems.map((problem) => <div key={`${problem.rid}-${problem.box}`}>{problem.message}</div>)}
+          </div>
         </div>
       </section>
       )}

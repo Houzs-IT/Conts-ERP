@@ -42,6 +42,7 @@ import { ActionResultDialog } from '../../vendor/scm/components/ActionResultDial
 import { FreshMount } from '../../lib/freshMount';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { userErrorText } from '../../lib/error-sentences';
+import { lineNumbersWhere, lineRefs } from '../../lib/line-numbers';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -293,7 +294,9 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
   // A line is valid only once its variant BUCKET is picked (variantKey set).
   // Transferring without it would move the unclassified bucket and desync stock.
   const validLines = lines.filter((l) => l.itemCode.trim() && l.qty > 0 && l.variantKey !== undefined);
-  const needsBucket = lines.some((l) => l.itemCode.trim() && l.qty > 0 && l.variantKey === undefined);
+  const bucketlessLineNumbers = lineNumbersWhere(lines, (line) => Boolean(line.itemCode.trim()) && line.qty > 0 && line.variantKey === undefined);
+  const needsBucket = bucketlessLineNumbers.length > 0;
+  const pickBucketMessage = `${lineRefs(bucketlessLineNumbers)}: pick which stock to move.`;
 
   const canSave = Boolean(
     fromWarehouseId &&
@@ -308,7 +311,7 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
     if (!canSave) {
       notify({
         title: needsBucket
-          ? 'Pick which stock each line moves.'
+          ? pickBucketMessage
           : 'Pick From + To warehouses (must differ), date, and at least one valid line.',
         tone: 'error',
       });
@@ -524,7 +527,7 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
             }}>
               <AlertTriangle size={16} strokeWidth={1.75} style={{ flexShrink: 0, marginTop: 2 }} />
               <span>
-                <strong>Pick which stock each line moves.</strong>
+                <strong>{pickBucketMessage}</strong>
                 {' '}An item with options (size, colour) is kept as separate stock for each option, so say which one moves.
               </span>
             </div>

@@ -84,7 +84,7 @@ export const numberingPut = async (c: any): Promise<Response> => {
     for (const raw of body.letters as Array<{ accountCode?: unknown; letter?: unknown }>) {
       const accountCode = String(raw.accountCode ?? '').trim();
       const letter = String(raw.letter ?? '').trim().toUpperCase();
-      if (!accountCode) return c.json({ error: 'bad_letter', message: 'Every letter row needs its account.' }, 400);
+      if (!accountCode) return c.json({ error: 'bad_letter', message: letter ? `Letter ${letter}: pick its account.` : 'Every letter row needs its account.' }, 400);
       /* The cash drawer never takes a configured letter: its series is fixed
          at C on both papers (CPV / COR), minted straight off roles.CASH. */
       if (accountCode === roles.CASH) {

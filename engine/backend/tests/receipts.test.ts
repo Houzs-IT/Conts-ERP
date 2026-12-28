@@ -398,7 +398,7 @@ describe('departments on a receipt', () => {
       payerName: 'X', bankAccountCode: '310-0010', lines: [{ creditAccountCode: '700-0000', amountSen: 100, department: 'hq' }],
     });
     expect(bad.status).toBe(400);
-    expect((await bad.json() as { error: string }).error).toBe('bad_line');
+    expect(await bad.json()).toEqual({ error: 'bad_line', message: 'Line 1: choose a department: Rental, Renovation or Shared.' });
     expect(tables.acc_receipts).toHaveLength(0);
     const ok = await post(app, '/', { payerName: 'X', bankAccountCode: '310-0010', lines: [{ creditAccountCode: '700-0000', amountSen: 100 }] });
     expect(ok.status).toBe(201);

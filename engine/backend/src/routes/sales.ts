@@ -797,16 +797,16 @@ app.post("/entries", requirePageAccess("sales"), async (c) => {
 
   // Validate payment dates / methods up front so we don't insert the
   // header and orphan a bad payment.
-  for (const p of payments) {
+  for (const [paymentIndex, p] of payments.entries()) {
     if (!/^\d{4}-\d{2}-\d{2}/.test(String(p.paid_at || ""))) {
-      return c.json({ error: "Enter each payment date as year-month-day." }, 400);
+      return c.json({ error: `Payment ${paymentIndex + 1}: enter its date as year-month-day.` }, 400);
     }
     if (!p.payment_method || typeof p.payment_method !== "string") {
-      return c.json({ error: "Choose how each payment was made." }, 400);
+      return c.json({ error: `Payment ${paymentIndex + 1}: choose how it was made.` }, 400);
     }
     const a = Number(p.amount);
     if (!isFinite(a) || a < 0) {
-      return c.json({ error: "Each payment amount must be 0 or more." }, 400);
+      return c.json({ error: `Payment ${paymentIndex + 1}: enter an amount of 0 or more.` }, 400);
     }
   }
 
@@ -992,14 +992,14 @@ async function validateEntryPatch(
     if (d > amt) return { error: "The deposit cannot be more than the total amount.", status: 400 };
   }
   if (Array.isArray(body.payments)) {
-    for (const p of body.payments as SalesPaymentInput[]) {
+    for (const [paymentIndex, p] of (body.payments as SalesPaymentInput[]).entries()) {
       if (!/^\d{4}-\d{2}-\d{2}/.test(String(p.paid_at || ""))) {
-        return { error: "Enter each payment date as year-month-day.", status: 400 };
+        return { error: `Payment ${paymentIndex + 1}: enter its date as year-month-day.`, status: 400 };
       }
-      if (!p.payment_method) return { error: "Choose how each payment was made.", status: 400 };
+      if (!p.payment_method) return { error: `Payment ${paymentIndex + 1}: choose how it was made.`, status: 400 };
       const a = Number(p.amount);
       if (!isFinite(a) || a < 0) {
-        return { error: "Each payment amount must be 0 or more.", status: 400 };
+        return { error: `Payment ${paymentIndex + 1}: enter an amount of 0 or more.`, status: 400 };
       }
     }
   }

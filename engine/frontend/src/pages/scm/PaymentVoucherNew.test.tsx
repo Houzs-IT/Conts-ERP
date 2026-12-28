@@ -689,7 +689,24 @@ describe('each line says what it is for', () => {
     expect(screen.queryByRole('radiogroup', { name: 'Line 1 for' })).toBeNull();
     expect(deptOf(1).value).toBe('');
     save();
-    expect(await screen.findByText('Pick the department')).toBeTruthy();
+    expect(await screen.findByText('Line 1: pick its department.')).toBeTruthy();
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  test('a half-typed line is named and its boxes marked, a blank one is left alone, and nothing is saved', async () => {
+    mutateAsync.mockClear();
+    scanned();
+    setDept(1, 's-co');
+    fireEvent.click(screen.getByLabelText('Add a line below line 1'));
+    fireEvent.click(screen.getByLabelText('Add a line below line 2'));
+    fireEvent.change(screen.getByLabelText('line 2 description'), { target: { value: 'PARKING' } });
+    save();
+    expect(await screen.findByText('Line 2: choose an account.')).toBeTruthy();
+    expect(screen.getByText('Line 2: enter an amount above 0.')).toBeTruthy();
+    expect(screen.queryByText(/^Line 3: /)).toBeNull();
+    expect(screen.getByLabelText('line 2 amount').getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByLabelText('line 3 amount').getAttribute('aria-invalid')).toBeNull();
+    expect(document.activeElement?.getAttribute('aria-invalid')).toBe('true');
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 
@@ -884,7 +901,7 @@ describe('opened from claims: a line added pays what the line above it pays', ()
     expect(pays()).toEqual(['Pays CLM-2612-056', 'Pays CLM-2612-056', 'Pays CLM-2612-058', 'Pays CLM-2612-058']);
     /* An amount with no account yet: asked for, never left off the voucher. */
     save();
-    expect(await screen.findByText("Choose each line's account")).toBeTruthy();
+    expect(await screen.findByText('Line 2: choose an account.')).toBeTruthy();
     expect(mutateAsync).not.toHaveBeenCalled();
     account(2);
     account(4);
