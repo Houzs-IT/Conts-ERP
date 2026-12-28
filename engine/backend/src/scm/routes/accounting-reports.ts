@@ -49,7 +49,8 @@
 // day), one line per bucket on the bucket's own accounts; the balance sheet's
 // STOCK is the engine as at its date. The GL's own 330 / 600 / 620 lines are
 // set aside so nothing counts twice, and the earnings figure is adjusted by
-// the same difference, so the self-check still reads zero. At a month-end
+// the same difference, so the self-check still reads zero. What they leave
+// when a pair has one side only stays a cost (ledgerStockLeft). At a month-end
 // the close has booked, engine and ledger are the same number; anywhere
 // else (the open month, a mid-month date) the closing is flagged
 // PROVISIONAL — it is what the shelves hold today, not yet a journal.
@@ -291,6 +292,13 @@ async function loadStockLines(src: ReportSources, from: string | null, to: strin
   return { ok: true, stock: { opening: openingR.buckets, closing: closingR.buckets, closingTotalSen: closingR.totalSen, closingProvisional: !booked, roles, codes: stockCodesOf(roles) } };
 }
 
+/** Conts (28 Dec 2026): what the ledger's own stock lines leave. A month's close is a pair on these accounts and leaves nothing.
+    The opening entry has AutoCount's opening stock with no closing stock against it: a cost of the year it was used up in. */
+const ledgerStockLeft = (sums: SumRow[], stock: StockLines): ReportLine[] => {
+  const own = lines(sums.filter((r) => stock.codes.has(r.code)).map((r) => ({ r, section: 'COST OF GOODS SOLD' })), debit);
+  return total(own) === 0 ? [] : own;
+};
+
 /** A stock line on the statement: the role's account, its chart name (or the role's own when the chart lacks the row). */
 const stockLine = (stock: StockLines, names: Map<string, string>, role: AccountRole, section: string, amountSen: number): ReportLine => {
   const code = stock.roles[role];
@@ -324,11 +332,11 @@ type PnlBlocks = Pick<PnlReport, 'tradingIncome' | 'costOfSales' | 'otherIncome'
 
 /** The P&L's five blocks from account sums; `stockLines` close the cost of sales. */
 const pnlBlocks = (sums: SumRow[], stock: StockLines, secOf: (r: SumRow) => string, stockLines: ReportLine[]): PnlBlocks => {
-  /* The GL's own stock lines are set aside: the engine's take their place. */
+  /* The GL's own stock lines are set aside, but for what they leave: the engine's take their place. */
   const rows: Sectioned[] = sums.filter((r) => !stock.codes.has(r.code)).map((r) => ({ r, section: secOf(r) }));
   return {
     tradingIncome: lines(inSections(rows, ['SALES', 'SALES ADJUSTMENTS']), credit),
-    costOfSales: [...lines(inSections(rows, ['COST OF GOODS SOLD']), debit), ...stockLines],
+    costOfSales: [...lines(inSections(rows, ['COST OF GOODS SOLD']), debit), ...ledgerStockLeft(sums, stock), ...stockLines],
     otherIncome: lines(inSections(rows, ['OTHER INCOMES', 'EXTRA-ORDINARY INCOME']), credit),
     expenses: lines(inSections(rows, ['EXPENSES']), debit),
     taxation: lines(inSections(rows, ['TAXATION']), debit),
@@ -486,12 +494,12 @@ export async function buildBalanceSheet(src: ReportSources, companyId: number, a
   const earningsSen = inSections(rows, sectionsOfType('INCOME')).reduce((s, x) => s + credit(x.r), 0)
     - inSections(rows, sectionsOfType('EXPENSE')).reduce((s, x) => s + debit(x.r), 0)
     /* The engine's closing stock is the stock effect on earnings to this date — the GL's pair was taken out of `rows` above. */
-    + stock.closingTotalSen;
+    + stock.closingTotalSen - total(ledgerStockLeft(sums.sums, stock));
   /* Retained: the same sum to the day before the fiscal year, with the stock as it stood that day. */
   const priorRows: Sectioned[] = priorSums.sums.filter((r) => !stock.codes.has(r.code)).map((r) => ({ r, section: secOf(r) }));
   const retainedEarningsSen = inSections(priorRows, sectionsOfType('INCOME')).reduce((s, x) => s + credit(x.r), 0)
     - inSections(priorRows, sectionsOfType('EXPENSE')).reduce((s, x) => s + debit(x.r), 0)
-    + priorStock.totalSen;
+    + priorStock.totalSen - total(ledgerStockLeft(priorSums.sums, stock));
   const currentYearEarningsSen = earningsSen - retainedEarningsSen;
 
   const assetsSen = total(assets);
