@@ -422,6 +422,44 @@ describe('the P&L by sub-department', () => {
   });
 });
 
+/* The Conts' ledger opens on AutoCount's trial balance, which has the stock its last year opened with and no closing stock: one
+   side of a pair. Set aside with the ledger's other stock lines, it left the balance sheet out by it on every date (28 Dec 2026). */
+describe('the stock in the opening entry, with no closing stock against it', () => {
+  const OPENED: Row[] = [
+    gl('501-0000', 'INCOME', 0, 10_000, { entry_date: '2026-08-31' }), gl('600-0000', 'EXPENSE', 6_500, 0, { entry_date: '2026-08-31' }), gl('310-0010', 'ASSET', 3_500, 0, { entry_date: '2026-08-31' }),
+    gl('501-0000', 'INCOME', 0, 2_000, { entry_date: '2026-09-15' }), gl('310-0010', 'ASSET', 2_000, 0, { entry_date: '2026-09-15' }),
+  ];
+
+  /* The Conts books every kind of opening stock on the one account. */
+  const opened = () => {
+    const { app, sb } = harness(OPENED, []);
+    sb.tables.acc_account_roles = ['CUSTOMER', 'DISPLAY', 'SERVICE'].map((b) => ({ company_id: CO, role: `OPENING_STOCK_${b}`, account_code: '600-0000' }));
+    return app;
+  };
+
+  test('is a cost of the year before: retained earnings bear it, and the sheet balances on every date', async () => {
+    const app = opened();
+    const asOf = async (day: string) => (await (await app.request(`/accounting/reports/balance-sheet?asOf=${day}`)).json() as { assets: Line[]; totals: Record<string, number> });
+    expect((await asOf('2026-08-31')).totals).toMatchObject({ assetsSen: 3_500, earningsSen: 3_500, retainedEarningsSen: 0, currentYearEarningsSen: 3_500, checkSen: 0 });
+    const sep = await asOf('2026-09-30');
+    expect(sep.totals).toMatchObject({ assetsSen: 5_500, earningsSen: 5_500, retainedEarningsSen: 3_500, currentYearEarningsSen: 2_000, checkSen: 0 });
+    expect(sep.assets.map((l) => l.code)).toEqual(['310-0010']);
+  });
+
+  test('the P&L has it in the month of the opening entry, and in no month after', async () => {
+    const app = opened();
+    type Pnl = { costOfSales: Line[]; totals: Record<string, number>; departments: Array<{ totals: Record<string, number> }> };
+    const pnl = async (from: string, to: string) => (await (await app.request(`/accounting/reports/pnl?from=${from}&to=${to}`)).json() as Pnl);
+    const aug = await pnl('2026-08-01', '2026-08-31');
+    expect(aug.costOfSales.map((l) => [l.code, l.amountSen])).toEqual([['600-0000', 6_500]]);
+    expect(aug.totals.netProfitSen).toBe(3_500);
+    expect(aug.departments.reduce((t, d) => t + d.totals.netProfitSen!, 0)).toBe(3_500);
+    const sep = await pnl('2026-09-01', '2026-09-30');
+    expect(sep.costOfSales).toEqual([]);
+    expect(sep.totals.netProfitSen).toBe(2_000);
+  });
+});
+
 /* The fiscal year on the balance sheet (spec 3.7): earnings split at the start of the fiscal year the date falls
    in — retained earnings before it, profit this year from it — and the two add up to the earnings, so the
    self-check still reads zero. Conts ends its year in August (the default). */
