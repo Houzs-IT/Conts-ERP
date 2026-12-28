@@ -7,6 +7,7 @@
 import { createContext, useContext, useState } from "react";
 import { api } from "../api/client";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
+import { userErrorText } from "../lib/error-sentences";
 
 // ── Defect-file ACTION TIMELINE (owner 2026-07-29) ──────────────
 // Append-only Ongoing / Done log the purchaser (Sim) + BD stamp on each
@@ -60,7 +61,7 @@ export function DefectFileActions({ att }: { att: { id: number } }) {
       // theoretical one.
       await notify({
         title: "Not saved",
-        body: e instanceof Error ? e.message : "Please try again.",
+        body: userErrorText(e, "Please try again."),
         tone: "error",
       });
     } finally {

@@ -23,6 +23,7 @@ import {
 } from '../lib/delivery-planning-queries';
 import { useNotify } from './NotifyDialog';
 import styles from '../../../pages/scm/Suppliers.module.css';
+import { userErrorText } from '../../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -93,7 +94,7 @@ export const SendDeliveryMessageModal = ({ rows, onClose, kind = 'delivery' }: {
       },
       onError: (err) => notify({
         title: 'Send failed',
-        body: err instanceof Error ? err.message : 'Something went wrong.',
+        body: userErrorText(err, 'Refresh to check, then try again.'),
         tone: 'error',
       }),
     });

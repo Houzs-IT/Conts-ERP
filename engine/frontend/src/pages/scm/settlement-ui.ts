@@ -14,6 +14,7 @@
 import type { CSSProperties } from 'react';
 import { fmtSen } from '../../vendor/shared/format';
 import type { SettlementBucket } from './settlement-queries';
+import { userErrorText } from '../../lib/error-sentences';
 
 export const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -76,7 +77,7 @@ export const refusalText = (err: unknown, fallback: string): string => {
   } catch { /* not JSON — fall through */ }
   /* An EMPTY message is silence too — fall through to the caller's sentence
      rather than render a blank red line. */
-  return e?.message?.trim() ? e.message : fallback;
+  return userErrorText(e?.message, fallback);
 };
 
 /** What a statement promised to pay: its own stated total, else its lines. */

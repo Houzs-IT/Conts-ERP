@@ -61,7 +61,7 @@ const uid = (c: Ctx): number => (c as unknown as { get?: (k: string) => number }
 
 export async function reopenCaseRoute(c: Ctx) {
   const id = parseInt(c.req.param("id") ?? "", 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const body = await c.req.json<{ complaint?: string; stage?: string }>().catch(() => ({}) as { complaint?: string; stage?: string });
   const complaint = (body.complaint ?? "").trim();
   if (!complaint) return c.json({ error: "A new complaint is required to reopen" }, 400);

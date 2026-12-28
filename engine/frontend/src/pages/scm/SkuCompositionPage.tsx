@@ -19,6 +19,7 @@ import {
   useAddComposition, useCompositionSkus, useDeleteComposition, useRawSkus, useSkuCompositions, useUpdateComposition, type CompositionRow,
 } from "../../vendor/scm/lib/production-order-queries";
 import { RawMaterialAddPanel, type RawPick } from "./RawMaterialAddPanel";
+import { userErrorText } from "../../lib/error-sentences";
 
 const LABEL = "font-mono text-[9.5px] font-semibold uppercase tracking-brand text-ink-muted";
 const INPUT = "h-9 w-full rounded-md border border-border bg-surface px-2 text-[13px]";
@@ -74,7 +75,7 @@ export function SkuCompositionPage() {
   const mine = all.filter((r) => r.sku_code === sku);
   const taken = useMemo(() => new Set(mine.map((r) => r.material_code)), [mine]);
   const current = list.find((r) => r.code === sku);
-  const refused = (title: string) => (e: unknown) => notify({ title, body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" });
+  const refused = (title: string) => (e: unknown) => notify({ title, body: userErrorText(e, "Refresh to check, then try again."), tone: "error" });
 
   const open = (code: string | null) => { setSku(code); setSeed(undefined); };
   const addPicks = async (picks: RawPick[]) => {

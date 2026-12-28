@@ -85,6 +85,7 @@ import {
   AC_RESTORE_FAILED_LINE,
   type AcArchiveResult,
 } from "./autocountArchive";
+import { userErrorText } from "./error-sentences";
 
 /**
  * The states the page can filter to. FOUR tabs (owner, 2026-08-21: *"4个"*, after
@@ -622,7 +623,7 @@ export function useAcRequeue(onAccepted: () => void) {
             /* No dictionary entry: there is no code, because the server never
                answered. The sentence above already says the only thing true. */
             todo: null,
-            quote: e instanceof Error ? e.message : String(e),
+            quote: userErrorText(e, "") || null,
             quoteTechnical: null,
             /* The call was never answered, so nothing is known to have been sent
                — an ancestor list here would be an invention. */
@@ -677,7 +678,7 @@ export function useAcRequeue(onAccepted: () => void) {
           tone: "bad",
           text: "Nothing was matched — the request never got through.",
           todo: null,
-          quote: e instanceof Error ? e.message : String(e),
+          quote: userErrorText(e, "") || null,
           quoteTechnical: null,
           ancestors: [],
           clearsReason: false,

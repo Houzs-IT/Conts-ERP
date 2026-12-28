@@ -8,6 +8,7 @@ import { Button } from "../components/Button";
 import { DataTable, type Column } from "../components/DataTable";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import styles from "../pages/scm/SalesOrderDetail.module.css";
+import { userErrorText } from "../lib/error-sentences";
 
 export type StaffEmailRow = { userId: string; name: string; department: string | null; email: string | null; source: "finance" | "login" | null };
 
@@ -28,7 +29,7 @@ export function StaffEmails() {
       void qc.invalidateQueries({ queryKey: KEY });
       void qc.invalidateQueries({ queryKey: ["payment-vouchers"] });
     },
-    onError: (e) => setNote(e instanceof Error ? e.message : "Not saved."),
+    onError: (error) => setNote(userErrorText(error, "Not saved.")),
   });
   const open = (s: StaffEmailRow) => { setNote(null); setEditing(s); setEmail(s.source === "finance" ? s.email ?? "" : ""); };
 

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Trash2 } from 'lucide-react';
 import { useDeleteBinding } from '../../vendor/scm/lib/suppliers-queries';
+import { userErrorText } from '../../lib/error-sentences';
 
 /* Remove a supplier binding from the product drawer — the twin of
    AddSupplierBinding. Both hit /suppliers/:id/bindings (company-scoped,
@@ -34,7 +35,7 @@ export const DeleteBindingButton = ({
           void qc.invalidateQueries({ queryKey: ['mfg-product-suppliers'] });
           setConfirming(false);
         },
-        onError: (e) => setError(e instanceof Error ? e.message : 'Could not remove the binding.'),
+        onError: (error) => setError(userErrorText(error, 'Could not remove the binding.')),
       },
     );
   };

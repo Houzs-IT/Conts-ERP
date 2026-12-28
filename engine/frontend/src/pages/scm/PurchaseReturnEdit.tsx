@@ -65,6 +65,7 @@ import { RelationshipMapButton } from '../../vendor/scm/components/RelationshipM
 import { StatusPill } from '../../vendor/scm/components/StatusPill';
 import styles from './SalesOrderDetail.module.css';
 import { DetailLoadFailure } from './DetailLoadFailure';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
@@ -325,7 +326,7 @@ export const PurchaseReturnEdit = () => {
       setHeaderDraft(null);
       setLineDrafts({});
     } catch (e) {
-      void notify({ title: 'Save failed', body: `${e instanceof Error ? e.message : String(e)}`, tone: 'error' });
+      void notify({ title: 'Return not saved', body: userErrorText(e, 'Check the details and try again.'), tone: 'error' });
     } finally {
       setSavingDraft(false);
     }
@@ -336,7 +337,7 @@ export const PurchaseReturnEdit = () => {
     // PO/GRN/PI's handlePrint wiring its own purchase-return-pdf helper.
     import('../../vendor/scm/lib/purchase-return-pdf').then(({ generatePurchaseReturnPdf }) =>
       generatePurchaseReturnPdf(pr, items),
-    ).catch((e) => notify({ title: 'PDF generation failed', body: `${e instanceof Error ? e.message : String(e)}`, tone: 'error' }));
+    ).catch((error) => notify({ title: 'PDF not made', body: userErrorText(error, 'Try again.'), tone: 'error' }));
   };
 
   return (
@@ -382,7 +383,7 @@ export const PurchaseReturnEdit = () => {
                   danger: true,
                 }))) return;
                 cancel.mutate(pr.id, {
-                  onError: (err) => notify({ title: 'Cancel failed', body: `${err instanceof Error ? err.message : String(err)}`, tone: 'error' }),
+                  onError: (err) => notify({ title: 'Return not cancelled', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
                 });
               }}
               disabled={cancel.isPending}>

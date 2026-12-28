@@ -144,7 +144,7 @@ function supplierTargetDateIso(stageEnteredAt: string | null, stageTargetDays: n
 
 app.get("/:id", requirePermission("service_cases.read"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.text("Invalid ID", 400);
+  if (isNaN(id)) return c.text("That record could not be opened. Refresh the page and try again.", 400);
 
   const rawVariant = (c.req.query("variant") || "office").toLowerCase();
   const variant: Variant =

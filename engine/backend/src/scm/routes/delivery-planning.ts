@@ -1940,13 +1940,13 @@ deliveryPlanning.patch('/:type/:id/fields', async (c) => {
   // Whitelist delivery_substatus to the known HC values (blank/null always ok).
   if (p.deliverySubstatus != null && p.deliverySubstatus !== '' &&
       !(HC_SUBSTATUS_VALUES as readonly string[]).includes(String(p.deliverySubstatus))) {
-    return c.json({ error: 'invalid_substatus', reason: `delivery_substatus must be one of: ${HC_SUBSTATUS_VALUES.join(', ')} (or blank).` }, 400);
+    return c.json({ error: 'invalid_substatus', reason: `Choose a delivery status from the list: ${HC_SUBSTATUS_VALUES.join(', ')}, or leave it blank.` }, 400);
   }
 
   // Whitelist delivery_message_status to the 23 known workflow values (blank/null ok).
   if (p.deliveryMessageStatus != null && p.deliveryMessageStatus !== '' &&
       !(HC_MESSAGE_STATUS_VALUES as readonly string[]).includes(String(p.deliveryMessageStatus))) {
-    return c.json({ error: 'invalid_message_status', reason: 'delivery_message_status is not one of the allowed workflow values.' }, 400);
+    return c.json({ error: 'invalid_message_status', reason: 'Choose a message status from the list.' }, 400);
   }
 
   const sb = c.get('supabase');

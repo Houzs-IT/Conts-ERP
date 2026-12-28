@@ -31,6 +31,7 @@ import { canOperateDeliveryOrders, canDriverCompleteDelivery } from "../auth/sal
 import { MobileTrackingBanner } from "./MobileTrackingBanner";
 import "./mobile.css";
 import { MobileJobStop, jobRefOf, jobKey, jobLabelOf, useJobProgressMap } from "./MobileJobStop";
+import { userErrorText } from "../lib/error-sentences";
 
 /* ------------------------------------------------------------------ *
  * Mobile Delivery Planning — driver run-sheet screen (v2 job card).
@@ -1412,7 +1413,7 @@ function StopDetail({
     onError: async (e) => {
       await notify({
         title: "Couldn't mark arrival",
-        body: e instanceof Error ? e.message : "Something went wrong. Please try again.",
+        body: userErrorText(e, "Something went wrong. Please try again."),
       });
     },
   });
@@ -1450,7 +1451,7 @@ function StopDetail({
       if (msg === "already_delivered") {
         await notify({ title: "Nothing to deliver", body: "Every line on this order is already delivered." });
       } else {
-        await notify({ title: "Couldn't create the delivery order", body: msg });
+        await notify({ title: "Couldn't create the delivery order", body: userErrorText(e, "Refresh to check, then try again.") });
       }
     }
   };
@@ -1481,7 +1482,7 @@ function StopDetail({
       onError: async (e) => {
         await notify({
           title: "Couldn't start the delivery",
-          body: e instanceof Error ? e.message : "Something went wrong. Please try again.",
+          body: userErrorText(e, "Something went wrong. Please try again."),
         });
       },
     });
@@ -1809,7 +1810,7 @@ function StopDetail({
               } catch (e) {
                 await notify({
                   title: "Couldn't save",
-                  body: e instanceof Error ? e.message : "Something went wrong.",
+                  body: userErrorText(e, "Refresh to check, then try again."),
                 });
                 return;
               }
@@ -1828,7 +1829,7 @@ function StopDetail({
                 await notify({
                   title: "Disposal change NOT submitted",
                   body: `${
-                    e instanceof Error ? e.message : "Something went wrong."
+                    userErrorText(e, "Refresh to check, then try again.")
                   } The other fields were saved.`,
                   tone: "error",
                 });
@@ -2037,9 +2038,7 @@ function StopDetail({
               >
                 {(() => {
                   const e = start.error;
-                  return e instanceof Error && e.message !== "no_do"
-                    ? e.message
-                    : "Couldn't update this stop. Please try again.";
+                  return userErrorText(e, "Couldn't update this stop. Please try again.");
                 })()}
               </div>
             )}

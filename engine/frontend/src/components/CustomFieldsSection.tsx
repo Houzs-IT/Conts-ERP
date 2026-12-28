@@ -4,6 +4,7 @@ import { Button } from "./Button";
 import type { UseUdfResult, UdfFieldType } from "../hooks/useUdf";
 import { useDialog } from "../hooks/useDialog";
 import { useToast } from "../hooks/useToast";
+import { userErrorText } from "../lib/error-sentences";
 
 /**
  * Custom fields (UDF) editor — add and delete the user-defined columns a
@@ -72,7 +73,7 @@ export function CustomFieldsSection({ udf, label }: { udf: UseUdfResult; label: 
       setOptionsRaw("");
       setCreating(false);
     } catch (e: any) {
-      setFormError(e?.message || "Something went wrong. Please try again.");
+      setFormError(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setSubmitting(false);
     }
@@ -83,7 +84,7 @@ export function CustomFieldsSection({ udf, label }: { udf: UseUdfResult; label: 
     try {
       await udf.deleteField(fieldKey);
     } catch (e: any) {
-      toast.error(`Failed to delete: ${e?.message || e}`);
+      toast.error(userErrorText(e, "Couldn't delete this field. Refresh, then try again."));
     }
   }
 

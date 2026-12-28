@@ -59,6 +59,7 @@ import { PaymentInfoBlock, type RecordedPaymentLike } from "./PaymentInfoBlock";
 import { ConvertSourceField, convertedBody, rmInput, useMobileConvertSources, withConvertOption } from "./MobileOrderMoney";
 import { CONVERT_LABEL, CONVERTED_METHOD } from "../vendor/scm/lib/so-money-queries";
 import { DateField } from "../vendor/scm/components/DateField";
+import { userErrorText } from "../lib/error-sentences";
 
 /* A persisted payment as either mobile surface holds it. Superset of
    RecordedPaymentLike; the casing pairs cover the postgres.js / PostgREST drift
@@ -166,7 +167,7 @@ function SlipLink({ docNo, paymentId }: { docNo: string; paymentId: string }) {
       const resolved = url ?? (await fetchPaymentSlipUrl(docNo, paymentId)).url;
       window.open(resolved, "_blank", "noopener");
     } catch (e) {
-      void notify({ title: "Couldn't open slip", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" });
+      void notify({ title: "Couldn't open slip", body: userErrorText(e, "Try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -429,8 +430,8 @@ export function AddPaymentSheet({
       }
       await onSaved();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't record the payment. Please try again.");
-      void notify({ title: isEdit ? "Changes not saved" : "Payment not recorded", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" });
+      setError(userErrorText(e, "Couldn't record the payment. Please try again."));
+      void notify({ title: isEdit ? "Changes not saved" : "Payment not recorded", body: userErrorText(e, "Refresh to check, then try again."), tone: "error" });
       setBusy(false);
     }
   };
@@ -701,7 +702,7 @@ export function RecordedPaymentsList({
       await attachSlipMut.mutateAsync({ docNo, id: target.id, uploadSessionId, ...(reason ? { reason } : {}) });
       await onChanged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't attach the proof. Please try again.");
+      setError(userErrorText(e, "Couldn't attach the proof. Please try again."));
     } finally {
       setAttaching(null);
     }
@@ -748,7 +749,7 @@ export function RecordedPaymentsList({
       await deletePaymentMut.mutateAsync({ docNo, id: paymentId, version: row.version, ...(reason ? { reason } : {}) });
       await onChanged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't delete the payment. Please try again.");
+      setError(userErrorText(e, "Couldn't delete the payment. Please try again."));
     } finally {
       setWorking(false);
     }

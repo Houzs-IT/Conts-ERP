@@ -24,6 +24,7 @@ import { ledgerSkipSentence } from './ledger-skip-words';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 import { applyPiListMrpEnrichment, type EnrichablePiRow, type PiListMrpEnrichment } from '../../../lib/piListEnrichment';
+import { userErrorText } from '../../../lib/error-sentences';
 
 /* ── Purchase Invoice ────────────────────────────────────────────────── */
 export const usePurchaseInvoices = (status?: string) =>
@@ -192,7 +193,7 @@ export const useCancelPurchaseInvoice = () => {
       qc.invalidateQueries({ queryKey: ['purchase-invoice-detail', id] });
     },
     onError: (err) => {
-      serviceNotify({ title: 'Cancel invoice failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      serviceNotify({ title: 'Cancel invoice failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     },
   });
 };

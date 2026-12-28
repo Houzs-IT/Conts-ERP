@@ -34,6 +34,7 @@ import {
   useHrPickers,
   type HrConfigPatch, type HrFlagType, type HrOverrideMode, type HrPickerRef, type HrTier,
 } from '../../vendor/scm/lib/hr-queries';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -274,7 +275,7 @@ export const HrSettings = () => {
       /* The draft is deliberately NOT cleared and edit mode stays open: the
          rates on screen are what the user meant to save, and silently dropping
          them on a failed request would look like the save succeeded. */
-      await notify({ title: 'Could not save', body: (e as Error)?.message, tone: 'error' });
+      await notify({ title: 'Could not save', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     } finally {
       setSaving(false);
     }
@@ -309,7 +310,7 @@ export const HrSettings = () => {
       setNewStaff('');
       setNewShowroom('');
     } catch (e) {
-      await notify({ title: 'Could not add salesperson', body: (e as Error)?.message, tone: 'error' });
+      await notify({ title: 'Could not add salesperson', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -360,7 +361,7 @@ export const HrSettings = () => {
               : '') +
             // authed-fetch already ran the response through humanApiError and
             // threw an Error carrying that plain sentence — do not re-wrap it.
-            `${(e as Error)?.message ?? 'The system did not say why.'}\n\nPlease add the missing ones again — the rules listed as added are already saved, so do not re-add those.`,
+            `${userErrorText(e, 'The system did not say why.')}\n\nPlease add the missing ones again. The rules listed as added are already saved, so do not re-add those.`,
           tone: 'error',
         });
         // Keep the failures selected so the retry is one click, not a re-pick.
@@ -390,7 +391,7 @@ export const HrSettings = () => {
       setNewLevelRate('');
       setNewLevelLabel('');
     } catch (e) {
-      await notify({ title: 'Could not add override level', body: (e as Error)?.message, tone: 'error' });
+      await notify({ title: 'Could not add override level', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -426,22 +427,22 @@ export const HrSettings = () => {
           of them means nobody gets paid. */}
       {config.isError && (
         <div className="rounded-md border border-err/40 bg-err/5 px-3 py-3 text-[13px] text-ink">
-          {(config.error as Error)?.message || 'The commission rate settings could not be loaded.'}
+          {userErrorText(config.error, 'The commission rate settings could not be loaded.')}
         </div>
       )}
       {profiles.isError && (
         <div className="rounded-md border border-err/40 bg-err/5 px-3 py-3 text-[13px] text-ink">
-          {(profiles.error as Error)?.message || 'The salesperson list could not be loaded.'}
+          {userErrorText(profiles.error, 'The salesperson list could not be loaded.')}
         </div>
       )}
       {itemKpi.isError && (
         <div className="rounded-md border border-err/40 bg-err/5 px-3 py-3 text-[13px] text-ink">
-          {(itemKpi.error as Error)?.message || 'The item KPI list could not be loaded.'}
+          {userErrorText(itemKpi.error, 'The item KPI list could not be loaded.')}
         </div>
       )}
       {levels.isError && (
         <div className="rounded-md border border-err/40 bg-err/5 px-3 py-3 text-[13px] text-ink">
-          {(levels.error as Error)?.message || 'The override levels could not be loaded.'}
+          {userErrorText(levels.error, 'The override levels could not be loaded.')}
         </div>
       )}
 
@@ -513,7 +514,7 @@ export const HrSettings = () => {
                         try {
                           await deleteProfile.mutateAsync(p.id);
                         } catch (e) {
-                          await notify({ title: 'Could not remove', body: (e as Error)?.message, tone: 'error' });
+                          await notify({ title: 'Could not remove', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
                         }
                       }}
                     >
@@ -716,7 +717,7 @@ export const HrSettings = () => {
                         try {
                           await deleteItemKpi.mutateAsync(it.id);
                         } catch (e) {
-                          await notify({ title: 'Could not remove', body: (e as Error)?.message, tone: 'error' });
+                          await notify({ title: 'Could not remove', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
                         }
                       }}
                     >
@@ -909,7 +910,7 @@ export const HrSettings = () => {
                         try {
                           await deleteLevel.mutateAsync(lv.id);
                         } catch (e) {
-                          await notify({ title: 'Could not remove', body: (e as Error)?.message, tone: 'error' });
+                          await notify({ title: 'Could not remove', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
                         }
                       }}
                     >

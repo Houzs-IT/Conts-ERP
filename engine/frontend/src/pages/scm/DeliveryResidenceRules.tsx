@@ -35,6 +35,7 @@ import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import styles from './Suppliers.module.css';
 import { PageHeader } from '../../components/Layout';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -66,7 +67,7 @@ export const DeliveryResidenceRules = ({ embedded = false }: { embedded?: boolea
     setEdits((e) => { const next = { ...e }; delete next[id]; return next; });
 
   const failNotify = (err: unknown) =>
-    notify({ title: 'Update failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+    notify({ title: 'Update failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
 
   // Commit the text/number buffer for a row (building type, duration, windows,
   // notes). Toggles (flags / active) write immediately elsewhere, not here.
@@ -113,7 +114,7 @@ export const DeliveryResidenceRules = ({ embedded = false }: { embedded?: boolea
       danger: true,
     }))) return;
     del.mutate(row.id, {
-      onError: (err) => notify({ title: 'Cannot delete rule', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+      onError: (err) => notify({ title: 'Cannot delete rule', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
     });
   };
 
@@ -380,7 +381,7 @@ const CreateRuleDrawer = ({ onClose }: { onClose: () => void }) => {
       isActive: true,
     }, {
       onSuccess: onClose,
-      onError: (err) => notify({ title: 'Create failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+      onError: (err) => notify({ title: 'Create failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
     });
   };
 

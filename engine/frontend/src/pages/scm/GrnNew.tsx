@@ -66,6 +66,7 @@ import { resolveFxRate } from './fx-rate';
 import { computeTotalHeight, isTotalHeightCategory, isTotalHeightPart } from '../../vendor/shared/total-height';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -792,7 +793,7 @@ export const GrnNew = () => {
         goLabel: backToPo ? 'Back to PO' : undefined,
       });
     } catch (err) {
-      setDialog({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.' });
+      setDialog({ title: 'Save failed', body: userErrorText(err, 'Refresh to check, then try again.') });
     }
   };
 

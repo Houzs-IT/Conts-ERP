@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, X } from "lucide-react";
 import { cn } from "../lib/utils";
 import { DateField } from "../vendor/scm/components/DateField";
+import { userErrorText } from "../lib/error-sentences";
 
 type Status = "idle" | "saving" | "ok" | "error";
 
@@ -43,7 +44,7 @@ export function InlineEdit({ label, value, type = "text", onSave, placeholder, t
       setTimeout(() => setStatus("idle"), 1500);
     } catch (e: any) {
       setStatus("error");
-      setError(e?.message || "Something went wrong. Please try again.");
+      setError(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 

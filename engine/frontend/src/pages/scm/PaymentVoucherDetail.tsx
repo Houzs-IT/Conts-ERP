@@ -79,6 +79,7 @@ import {
 } from '../../conts/VoucherLineFor';
 import { LineNote, useUnitMoneyNote } from '../../conts/UnitMoneyNote';
 import { useSubDepartments } from '../../conts/subDepartmentQueries';
+import { userErrorText } from '../../lib/error-sentences';
 const ICON    = { size: 16, strokeWidth: 1.75 } as const;
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
 
@@ -240,7 +241,7 @@ export const PaymentVoucherDetail = () => {
         { action, withFilesOf: includeFiles && rows.length + billRows > 0 ? id : null },
       );
     })().catch((e: unknown) => {
-      notify({ title: 'PDF generation failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      notify({ title: 'PDF generation failed', body: userErrorText(e, 'Try again.'), tone: 'error' });
     });
   };
   const print = usePrintPreview(deliverPrintPdf);
@@ -396,7 +397,7 @@ export const PaymentVoucherDetail = () => {
       setLinesEdit(null);
       if (r.changed > 0) void notify({ title: 'Lines saved', body: r.journal ? `Journal ${r.journal.jeNo} now reads the same; its number and the bank line are as they were.` : 'Saved.', tone: 'info' });
     } catch (err) {
-      void notify({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Save failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -602,7 +603,7 @@ export const PaymentVoucherDetail = () => {
       });
       setIsEditing(false);
     } catch (err) {
-      notify({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      notify({ title: 'Save failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -616,7 +617,7 @@ export const PaymentVoucherDetail = () => {
     try {
       await cancel.mutateAsync(id);
     } catch (err) {
-      notify({ title: 'Cancel failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      notify({ title: 'Cancel failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -625,12 +626,12 @@ export const PaymentVoucherDetail = () => {
      both do. */
   const onPrepare = async () => {
     try { await submit.mutateAsync(id); } catch (err) {
-      void notify({ title: 'Prepare failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Prepare failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
   const onWithdraw = async () => {
     try { await withdraw.mutateAsync(id); } catch (err) {
-      void notify({ title: 'Withdraw failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Withdraw failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
   const onCheck = async () => {
@@ -642,7 +643,7 @@ export const PaymentVoucherDetail = () => {
   const onApprove = async () => {
     if (!(await askConfirm({ title: `Approve ${pv.pv_number}?`, body: 'The second yes posts the journal entry to the General Ledger in the same step — money leaves the books now.', confirmLabel: 'Approve & post' }))) return;
     try { await approve.mutateAsync(id); } catch (err) {
-      void notify({ title: 'Approve failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Approve failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
   const onPostNow = async () => {
@@ -656,7 +657,7 @@ export const PaymentVoucherDetail = () => {
       await reject.mutateAsync({ id, note: rejectNote ?? '' });
       setRejectNote(null);
     } catch (err) {
-      void notify({ title: 'Reject failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Reject failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -766,13 +767,13 @@ export const PaymentVoucherDetail = () => {
                 )}
                 {unfinished === 'post' && (canApprove || can('scm.payment_voucher.post')) && (
                   <Button variant="primary" size="md" disabled={busy} title="An invoice this voucher pays was not settled when it posted"
-                    onClick={() => finishPost.mutate(id, { onError: (err) => notify({ title: 'Finish posting failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }) })}>
+                    onClick={() => finishPost.mutate(id, { onError: (err) => notify({ title: 'Finish posting failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }) })}>
                     <CheckCircle2 {...ICON} /> Finish posting
                   </Button>
                 )}
                 {unfinished === 'cancel' && canCancel && (
                   <Button variant="primary" size="md" disabled={busy} title="The cancel did not reverse everything this voucher moved"
-                    onClick={() => cancel.mutate(id, { onError: (err) => notify({ title: 'Finish cancel failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }) })}>
+                    onClick={() => cancel.mutate(id, { onError: (err) => notify({ title: 'Finish cancel failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }) })}>
                     <Ban {...ICON} /> Finish cancel
                   </Button>
                 )}
@@ -1431,7 +1432,7 @@ const AdvanceCard = ({ pvId, supplierId }: { pvId: string; supplierId: string })
                 .map((r) => (r.kind === 'API' ? { apInvoiceId: r.id, amountSen: amounts[r.key]! } : { piId: r.id, amountSen: amounts[r.key]! }));
               applyM.mutate({ pvId, allocations }, {
                 onSuccess: (d: { appliedSen: number; remainingSen: number }) => { setAmounts({}); setNote(`Knocked off ${fmtRm(d.appliedSen)} — ${fmtRm(d.remainingSen)} of the advance remains.`); },
-                onError: (e) => setNote(e instanceof Error ? e.message : 'Not applied.'),
+                onError: (error) => setNote(userErrorText(error, 'Not applied.')),
               });
             }}>
             {applyM.isPending ? 'Applying…' : 'Apply advance'}

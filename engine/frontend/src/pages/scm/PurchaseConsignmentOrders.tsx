@@ -40,6 +40,7 @@ import { StatusPill } from '../../vendor/scm/components/StatusPill';
 import styles from './Suppliers.module.css';
 import { PageHeader } from '../../components/Layout';
 import { FilterPills } from '../../components/FilterPills';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -195,7 +196,7 @@ export const PurchaseConsignmentOrders = () => {
       danger: true,
     }))) return;
     cancelPo.mutate(po.id, {
-      onError: (e) => notify({ title: 'Cancel failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' }),
+      onError: (error) => notify({ title: 'Cancel failed', body: userErrorText(error, 'Refresh to check, then try again.'), tone: 'error' }),
     });
   };
 
@@ -229,7 +230,7 @@ export const PurchaseConsignmentOrders = () => {
       {error && !isLoading && (
         <div className={styles.bannerWarn}>
           <strong>Failed to load.</strong>{' '}
-          {error instanceof Error ? error.message : 'Something went wrong.'}
+          {userErrorText(error, 'This did not load. Try again.')}
         </div>
       )}
 
@@ -364,7 +365,7 @@ const ExpandedLines = ({ po }: { po: PoHeaderRow }) => {
     return (
       <div style={{ padding: 'var(--space-2) var(--space-3) var(--space-3) 40px', background: 'var(--c-cream)' }}>
         <p style={{ fontSize: 'var(--fs-11)', color: 'var(--c-festive-b, var(--c-festive-b))', margin: 0 }}>
-          Failed to load lines: {detail.error instanceof Error ? detail.error.message : String(detail.error)}
+          Failed to load lines: {userErrorText(detail.error, 'Try again.')}
         </p>
       </div>
     );

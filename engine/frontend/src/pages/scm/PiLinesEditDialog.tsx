@@ -10,6 +10,7 @@ import { useAccounts, postableAccounts } from '../../vendor/scm/lib/accounting-q
 import { useUpdatePurchaseInvoiceItem } from '../../vendor/scm/lib/purchase-invoice-queries';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { fmtMoneySen } from '@2990s/shared';
+import { userErrorText } from '../../lib/error-sentences';
 
 export type PiLineToEdit = { id: string; item_code?: string | null; description?: string | null; account_code?: string | null; line_total_sen?: number | null };
 type Row = { id: string; code: string; description: string; accountCode: string; amountSen: number; was: { description: string; accountCode: string } };
@@ -44,7 +45,7 @@ export function PiLinesEditDialog({ piId, currency, items, onClose }: { piId: st
       }
       onClose();
     } catch (err) {
-      void notify({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Save failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     } finally {
       setBusy(false);
     }

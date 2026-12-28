@@ -29,6 +29,7 @@ import {
 } from '../lib/pi-scan-jobs';
 import { useScanJobDriver, isStalledScanJob } from '../lib/scan-job-driver';
 import { ScanJobRetry } from './ScanJobRetry';
+import { userErrorText } from '../../../lib/error-sentences';
 
 const ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf';
 
@@ -76,7 +77,7 @@ export function ScanInvoiceModal({ onClose }: { onClose: () => void }) {
       // Refresh immediately so the new queued card appears without waiting a tick.
       try { setJobs(await fetchPiScanJobs()); } catch { /* poll will catch up */ }
     } catch (e) {
-      setError((e as Error).message || 'Could not upload the invoice. Please try again.');
+      setError(userErrorText(e, 'Could not upload the invoice. Please try again.'));
     } finally {
       setBusy(false);
     }

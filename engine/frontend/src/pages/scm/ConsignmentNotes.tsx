@@ -38,6 +38,7 @@ import { cancelledDocNoClass, cancelledRowClass } from '../../lib/scm';
 import { PageHeader } from '../../components/Layout';
 import { StatCard } from '../../components/StatCard';
 import { FilterPills } from '../../components/FilterPills';
+import { userErrorText } from '../../lib/error-sentences';
 
 /* ── Row shape (CN header — mirrors the DO header) ─────────────────────── */
 type CnRow = {
@@ -256,7 +257,7 @@ const ExpandedCnLines = ({ id, canFinance }: { id: string; canFinance: boolean }
   if (q.error) {
     return (
       <div style={{ padding: '8px 12px', fontSize: 'var(--fs-11)', color: 'var(--c-festive-b, #B8331F)' }}>
-        Failed to load lines: {q.error instanceof Error ? q.error.message : String(q.error)}
+        Failed to load lines: {userErrorText(q.error, 'Try again.')}
       </div>
     );
   }
@@ -404,7 +405,7 @@ export const ConsignmentNotes = () => {
       danger: true,
     }))) return;
     updateStatus.mutate({ id: row.id, status: 'CANCELLED' },
-      { onError: (e) => notify({ title: 'Failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' }) });
+      { onError: (error) => notify({ title: 'Failed', body: userErrorText(error, 'Refresh to check, then try again.'), tone: 'error' }) });
   };
 
   /* KPI tiles are the shared <StatCard/> now (owner 2026-07-26). */
@@ -427,7 +428,7 @@ export const ConsignmentNotes = () => {
       {error && !isLoading && (
         <div className={styles.bannerWarn}>
           <strong>Failed to load.</strong>{' '}
-          {error instanceof Error ? error.message : 'Something went wrong.'}
+          {userErrorText(error, 'This did not load. Try again.')}
         </div>
       )}
 

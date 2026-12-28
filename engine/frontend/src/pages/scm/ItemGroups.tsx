@@ -30,6 +30,7 @@ import {
   useItemGroups, useCreateItemGroup, useBindItemGroup, usePatchItemGroup, useBindSubCategory,
   type ItemGroup, type ItemGroupBinding, type ItemSubCategory, type SubCategoryBinding,
 } from './accounting-phase1-queries';
+import { userErrorText } from '../../lib/error-sentences';
 
 /* Each slot names the side of the ledger it may bind to — the purchase slots
    take EXPENSE accounts, the sales slots INCOME. The picker filters on this,
@@ -110,7 +111,7 @@ const pick = <T,>(rec: Record<string, T>, key: string): T | undefined => rec[key
 
 const complete = (b: ItemGroupBinding | undefined): b is ItemGroupBinding => !!b && SLOTS.every((s) => b[s.key].trim() !== '');
 const sameBinding = (a: ItemGroupBinding, b: ItemGroupBinding | undefined): boolean => !!b && SLOTS.every((s) => a[s.key] === b[s.key]);
-const errorText = (e: unknown): string => String((e as { message?: string } | null)?.message ?? 'The change was not saved.');
+const errorText = (e: unknown): string => userErrorText((e as { message?: string } | null)?.message, 'The change was not saved.');
 
 type GroupStatus = 'bound' | 'unbound' | 'off';
 type Mutation<V> = { mutate: (v: V, opts?: { onSuccess?: () => void }) => void; isPending: boolean; isError: boolean; error: unknown };

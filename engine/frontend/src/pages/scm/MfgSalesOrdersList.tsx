@@ -112,6 +112,7 @@ import { buildVariantSummary, fmtSen, fmtDate, orderLineIdentity } from "@2990s/
 import { formatPhone } from "@2990s/shared/phone";
 import { customerRefOf } from '../../lib/customer-ref';
 import { isBlankCell } from "../../lib/phoneCard";
+import { userErrorText } from "../../lib/error-sentences";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 // Minimal row shape the listing needs. The full SoRow (in MfgSalesOrdersList
@@ -1268,7 +1269,7 @@ export function MfgSalesOrdersList() {
         onError: (e) =>
           notify({
             title: "Reopen failed",
-            body: e instanceof Error ? e.message : "Something went wrong.",
+            body: userErrorText(e, "Refresh to check, then try again."),
             tone: "error",
           }),
       }
@@ -1284,7 +1285,7 @@ export function MfgSalesOrdersList() {
       confirmLabel: "Change status",
     }))) return;
     updateStatus.mutate({ docNo: r.doc_no, status, expectedStatus: r.status }, {
-      onError: (e) => notify({ title: "Status not changed", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" }),
+      onError: (error) => notify({ title: "Status not changed", body: userErrorText(error, "Refresh to check, then try again."), tone: "error" }),
     });
   };
   /* Not setSoStatus: the WORDS are the point — Close sits one menu entry from
@@ -1397,7 +1398,7 @@ export function MfgSalesOrdersList() {
     } catch (e) {
       notify({
         title: "PDF generation failed",
-        body: e instanceof Error ? e.message : "Something went wrong.",
+        body: userErrorText(e, "Try again."),
         tone: "error",
       });
     } finally {
@@ -2113,7 +2114,7 @@ export function MfgSalesOrdersList() {
       {/* Phone → CardsGrid ALWAYS. Desktop → the view toggle decides. */}
       <div className="md:hidden">
         {error ? (
-          <ListErrorPanel message={(error as Error).message} />
+          <ListErrorPanel message={userErrorText(error, "This list did not load. Try again.")} />
         ) : data === undefined ? (
           <SearchPendingPanel label="Loading orders…" />
         ) : searchTransition.resultsAreStale ? (
@@ -2179,14 +2180,14 @@ export function MfgSalesOrdersList() {
               fetchRows: () => fetchSoExportRows<SoRow>({ status, q: debouncedSearch, sort, filters: soFilters }),
               linesOf: (r) => r.lines ?? [],
               sheetName: "Sales Orders",
-              onError: (e) => void notify({ title: "Export failed", body: e.message || "The export could not be completed.", tone: "error" }),
+              onError: (error) => void notify({ title: "Export failed", body: userErrorText(error, "The export could not be completed."), tone: "error" }),
             }}
             tableId="sales-orders-v2"
             documentLabel="Sales Orders"
             layoutPresets={layoutPresets}
             rows={rows}
             loading={listLoading}
-            error={error ? (error as Error).message ?? "Failed to load" : null}
+            error={error ? userErrorText(error, "Failed to load") : null}
             columns={columns}
             getRowKey={(r) => r.doc_no}
             getRowClassName={(r) =>
@@ -2264,7 +2265,7 @@ export function MfgSalesOrdersList() {
             </div>
           </div>
           {error ? (
-            <ListErrorPanel message={(error as Error).message} />
+            <ListErrorPanel message={userErrorText(error, "This list did not load. Try again.")} />
           ) : searchTransition.resultsAreStale ? (
             <SearchPendingPanel label={searchTransition.statusText} />
           ) : <><CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />

@@ -110,17 +110,17 @@ lorryServiceRecords.post('/', async (c) => {
 
   const serviceDate = dateField(body.serviceDate);
   if (!serviceDate.ok || serviceDate.value === null) {
-    return c.json({ error: 'invalid_date', reason: 'serviceDate is required and must be YYYY-MM-DD' }, 400);
+    return c.json({ error: 'invalid_date', reason: 'Enter the service date as YYYY-MM-DD.' }, 400);
   }
   const nextDate = dateField(body.nextServiceDate);
-  if (!nextDate.ok) return c.json({ error: 'invalid_date', reason: 'nextServiceDate must be YYYY-MM-DD' }, 400);
+  if (!nextDate.ok) return c.json({ error: 'invalid_date', reason: 'Enter the next service date as YYYY-MM-DD.' }, 400);
 
   const cost = intField(body.costSen);
-  if (!cost.ok) return c.json({ error: 'invalid_amount', reason: 'costSen must be a non-negative integer (cents)' }, 400);
+  if (!cost.ok) return c.json({ error: 'invalid_amount', reason: 'Enter a cost of RM 0 or more.' }, 400);
   const odo = intField(body.odometerKm);
-  if (!odo.ok) return c.json({ error: 'invalid_odometer', reason: 'odometerKm must be a non-negative whole number' }, 400);
+  if (!odo.ok) return c.json({ error: 'invalid_odometer', reason: 'Enter the odometer (km) as a whole number of 0 or more.' }, 400);
   const nextKm = intField(body.nextServiceKm);
-  if (!nextKm.ok) return c.json({ error: 'invalid_odometer', reason: 'nextServiceKm must be a non-negative whole number' }, 400);
+  if (!nextKm.ok) return c.json({ error: 'invalid_odometer', reason: 'Enter the next service odometer (km) as a whole number of 0 or more.' }, 400);
 
   const sb = c.get('supabase');
   const { data, error } = await sb.from('lorry_service_records').insert({
@@ -170,27 +170,27 @@ lorryServiceRecords.patch('/:id', async (c) => {
   }
   if (body.serviceDate !== undefined) {
     const d = dateField(body.serviceDate);
-    if (!d.ok || d.value === null) return c.json({ error: 'invalid_date', reason: 'serviceDate must be YYYY-MM-DD' }, 400);
+    if (!d.ok || d.value === null) return c.json({ error: 'invalid_date', reason: 'Enter the service date as YYYY-MM-DD.' }, 400);
     updates.service_date = d.value;
   }
   if (body.nextServiceDate !== undefined) {
     const d = dateField(body.nextServiceDate);
-    if (!d.ok) return c.json({ error: 'invalid_date', reason: 'nextServiceDate must be YYYY-MM-DD' }, 400);
+    if (!d.ok) return c.json({ error: 'invalid_date', reason: 'Enter the next service date as YYYY-MM-DD.' }, 400);
     updates.next_service_date = d.value;
   }
   if (body.costSen !== undefined) {
     const v = intField(body.costSen);
-    if (!v.ok) return c.json({ error: 'invalid_amount', reason: 'costSen must be a non-negative integer (cents)' }, 400);
+    if (!v.ok) return c.json({ error: 'invalid_amount', reason: 'Enter a cost of RM 0 or more.' }, 400);
     updates.cost_sen = v.value ?? 0;
   }
   if (body.odometerKm !== undefined) {
     const v = intField(body.odometerKm);
-    if (!v.ok) return c.json({ error: 'invalid_odometer', reason: 'odometerKm must be a non-negative whole number' }, 400);
+    if (!v.ok) return c.json({ error: 'invalid_odometer', reason: 'Enter the odometer (km) as a whole number of 0 or more.' }, 400);
     updates.odometer_km = v.value;
   }
   if (body.nextServiceKm !== undefined) {
     const v = intField(body.nextServiceKm);
-    if (!v.ok) return c.json({ error: 'invalid_odometer', reason: 'nextServiceKm must be a non-negative whole number' }, 400);
+    if (!v.ok) return c.json({ error: 'invalid_odometer', reason: 'Enter the next service odometer (km) as a whole number of 0 or more.' }, 400);
     updates.next_service_km = v.value;
   }
   if (body.workshop !== undefined) updates.workshop = (body.workshop as string)?.trim() || null;

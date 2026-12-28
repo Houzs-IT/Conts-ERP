@@ -77,6 +77,7 @@ const docHrefFor = (m: InventoryMovement): string | null => {
 };
 import styles from './Inventory.module.css';
 import { stockAdjustmentHref } from '../../vendor/scm/lib/stock-adjustment-link';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
 const ICON_MD = { size: 16, strokeWidth: 1.75 } as const;
@@ -517,7 +518,7 @@ const BalancesTab = ({
       {error && !isLoading && (
         <div className={BANNER_ERR}>
           <strong className="font-semibold">Failed to load.</strong>{' '}
-          {error instanceof Error ? error.message : 'Something went wrong.'}
+          {userErrorText(error, 'This did not load. Try again.')}
         </div>
       )}
 
@@ -1009,7 +1010,7 @@ const BatchesTab = ({
       {error && !isLoading && (
         <div className={BANNER_ERR}>
           <strong className="font-semibold">Failed to load.</strong>{' '}
-          {error instanceof Error ? error.message : 'Something went wrong.'}
+          {userErrorText(error, 'This did not load. Try again.')}
         </div>
       )}
 
@@ -1285,7 +1286,7 @@ const ReservationsTab = ({
       {error && !isLoading && (
         <div className={BANNER_ERR}>
           <strong className="font-semibold">Failed to load.</strong>{' '}
-          {error instanceof Error ? error.message : 'Something went wrong.'}
+          {userErrorText(error, 'This did not load. Try again.')}
         </div>
       )}
 
@@ -1720,7 +1721,7 @@ const MovementsTab = ({
       {error && !isLoading && (
         <div className={BANNER_ERR}>
           <strong className="font-semibold">Failed to load.</strong>{' '}
-          {error instanceof Error ? error.message : 'Something went wrong.'}
+          {userErrorText(error, 'This did not load. Try again.')}
         </div>
       )}
 
@@ -1825,7 +1826,7 @@ export const CogsTab = ({
 
       <p className={styles.eyebrow} style={isError ? { color: 'var(--c-festive-b, var(--c-festive-b))' } : undefined}>
         {isLoading ? 'Loading…'
-          : isError ? `Not loaded — the COGS entries could not be read, which is not the same as there being none. ${error instanceof Error ? error.message : ''}`
+          : isError ? `Not loaded. The COGS entries could not be read, which is not the same as there being none. ${userErrorText(error, 'Try again.')}`
           : `${cogs.length} consumption entries`}
       </p>
 

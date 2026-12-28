@@ -12,6 +12,7 @@ import { useState } from 'react';
 import { fmtDateTime, fmtMoneySen } from '@2990s/shared';
 import { useSoRevisions, type SoRevisionRow } from '../../vendor/scm/lib/so-amendment-queries';
 import styles from './SalesOrderDetail.module.css';
+import { userErrorText } from '../../lib/error-sentences';
 
 const fmtRm = (centi: number, currency = 'MYR'): string => fmtMoneySen(centi, currency);
 
@@ -34,7 +35,7 @@ export const RevisionsTab = ({ docNo, currency }: { docNo: string; currency: str
         ) : error ? (
           <div className={styles.bannerWarn}>
             <strong>Could not load revisions.</strong>{' '}
-            {error instanceof Error ? error.message : 'Something went wrong.'}
+            {userErrorText(error, 'This did not load. Try again.')}
           </div>
         ) : revisions.length === 0 ? (
           <p className={styles.muted}>

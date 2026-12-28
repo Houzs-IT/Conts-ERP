@@ -21,6 +21,7 @@ import {
   type TitlePolicyEntry,
   type TitlePolicyPayload,
 } from "../lib/titlePolicyModel";
+import { userErrorText } from "../lib/error-sentences";
 
 /**
  * Mobile Titles — the phone presentation of the desktop Roles & Permissions ›
@@ -214,7 +215,7 @@ function TitleDetail({
       onSaved();
     } catch (e) {
       setDraft(previous);
-      toast.error(e instanceof Error ? e.message : "Could not save the change");
+      toast.error(userErrorText(e, "Could not save the change"));
     } finally {
       setBusy(false);
     }
@@ -227,7 +228,7 @@ function TitleDetail({
       await api.del(`/api/position-policy/${entry.id}`);
       onSaved();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not reset the Title");
+      toast.error(userErrorText(e, "Could not reset the Title"));
     } finally {
       setBusy(false);
     }

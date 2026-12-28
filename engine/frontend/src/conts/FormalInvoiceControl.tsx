@@ -10,6 +10,7 @@ import { Button } from "../components/Button";
 import { usePrompt } from "../vendor/scm/components/PromptDialog";
 import { useAuth } from "../auth/AuthContext";
 import { pettyPath, requestsPath, useFinanceAction, type FormalInvoice } from "./claimsQueries";
+import { userErrorText } from "../lib/error-sentences";
 
 /** A day in Malaysia, as "18 Dec 2026". */
 export const fiDay = (v: string | null): string =>
@@ -54,7 +55,7 @@ export function FormalInvoiceControl({ kind, id, no, closed, formalInvoice: f, q
   const path = kind === "request" ? `${requestsPath}/${id}/formal-invoice` : `${pettyPath}/receipts/${id}/formal-invoice`;
   const run = async (body: { action: "owed" | "checked" | "clear"; note?: string }) => {
     setNote(null);
-    try { await act.mutateAsync({ path, body }); } catch (e) { setNote(e instanceof Error ? e.message : "Not saved."); }
+    try { await act.mutateAsync({ path, body }); } catch (e) { setNote(userErrorText(e, "Not saved.")); }
   };
   const ask = async (again: boolean) => {
     const v = await prompt({

@@ -51,6 +51,7 @@ import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import grid from './MerchantRecon.module.css';
 import { downloadCSV, toCSV } from '../../lib/csv';
 import { fmtDate } from '../../vendor/shared/format';
+import { userErrorText } from '../../lib/error-sentences';
 
 /** 2026-09 → 09/2026 — a month in the house's own numeric, unambiguous shape,
     one field shorter than fmtDate's 16/08/2026.
@@ -178,7 +179,7 @@ const MonthView = ({ picked, bank, missingSince, onUpload }: {
         unmatchedEntries: data.unmatchedEntries,
       }, { action });
     } catch (e) {
-      void notify({ title: 'PDF generation failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'PDF generation failed', body: userErrorText(e, 'Try again.'), tone: 'error' });
     }
   });
 

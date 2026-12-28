@@ -16,6 +16,7 @@ import {
   ACCEPT, MAX_FILE_MB, MAX_VIDEO_MB, docFilesKey, fileBaseUrl, fileCountWords, formatSize, formatWhen, lineLabel, listDocFiles, refusal,
   removeDocFile, setCaption, uploadDocFile, type DocFile, type DocType,
 } from './docAttachmentsApi';
+import { userErrorText } from '../../lib/error-sentences';
 
 /** A thumbnail fetched with the session (the files are not public). */
 export function FileThumb({ url, file, className = '' }: { url: string; file: DocFile; className?: string }) {
@@ -175,7 +176,7 @@ export function DocAttachments({ docType, docId, lineId, canEdit = true, title, 
           if (r.duplicate) dupes.push(`${f.name} is already attached.`);
           setPending((p) => p.filter((e) => e.key !== k));
         } catch (e) {
-          setPending((p) => p.map((x) => (x.key === k ? { ...x, error: (e as Error).message } : x)));
+          setPending((p) => p.map((x) => (x.key === k ? { ...x, error: userErrorText(e, 'This file did not attach. Refresh to check, then try again.') } : x)));
         }
         void refresh();
       }
@@ -197,7 +198,7 @@ export function DocAttachments({ docType, docId, lineId, canEdit = true, title, 
       await removeDocFile(docType, id, f.id);
       setViewing(null);
     } catch (e) {
-      setNotes([(e as Error).message]);
+      setNotes([userErrorText(e, 'The file was not removed. Refresh to check, then try again.')]);
     }
     void refresh();
   }
@@ -323,7 +324,7 @@ export function DocAttachments({ docType, docId, lineId, canEdit = true, title, 
           baseUrlFor={(f) => fileBaseUrl(f, docType, id)}
           edit={editable ? {
             save: async (f, caption) => {
-              try { await setCaption(docType, id, f.id, caption); } catch (e) { setNotes([(e as Error).message]); }
+              try { await setCaption(docType, id, f.id, caption); } catch (e) { setNotes([userErrorText(e, 'The caption was not saved. Refresh to check, then try again.')]); }
               await refresh();
             },
             remove,

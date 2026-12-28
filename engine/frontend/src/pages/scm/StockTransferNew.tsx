@@ -41,6 +41,7 @@ import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { ActionResultDialog } from '../../vendor/scm/components/ActionResultDialog';
 import { FreshMount } from '../../lib/freshMount';
 import { DateField } from "../../vendor/scm/components/DateField";
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -338,7 +339,7 @@ const StockTransferForm = ({ onStartNew }: { onStartNew: () => void }) => {
       { ...payload, idempotencyKey: key },
       settleOutcome(idemKeys, {
         onSuccess: (res) => { setCreated(res); setResultOpen(true); },
-        onError:   (err) => notify({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+        onError:   (err) => notify({ title: 'Save failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
       }),
     );
     })();

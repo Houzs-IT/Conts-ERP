@@ -41,6 +41,7 @@ import { sortByText } from '../../vendor/scm/lib/sort-options';
 import { parseMoneyToSen } from '../../lib/money';
 import styles from './ProductModels.module.css';
 import { allMfgCategories } from '../../vendor/shared/product-categories';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
 
@@ -327,7 +328,7 @@ export const ProductModels = () => {
 
       {error && (
         <div className={BANNER_ERR}>
-          Failed to load: {error instanceof Error ? error.message : 'Something went wrong.'}
+          Failed to load: {userErrorText(error, 'Try again.')}
         </div>
       )}
 
@@ -374,7 +375,7 @@ export const ProductModels = () => {
                 const ids = Array.from(selectedIds);
                 const results = await Promise.all(ids.map((id) =>
                   deleteMut.mutateAsync(id).then(() => ({ id, ok: true as const }))
-                    .catch((e) => ({ id, ok: false as const, err: e instanceof Error ? e.message : 'Something went wrong.' })),
+                    .catch((error) => ({ id, ok: false as const, err: userErrorText(error, 'This model was not updated. Refresh to check, then try again.') })),
                 ));
                 setDeleting(false);
                 setSelectedIds(new Set());
@@ -584,7 +585,7 @@ function ModelPhotoCell({ model }: { model: ProductModelRow }) {
     try {
       await upload.mutateAsync({ id: model.id, file });
     } catch (ex) {
-      setErr(ex instanceof Error ? ex.message.slice(0, 120) : 'Upload failed');
+      setErr(userErrorText(ex, 'Upload failed').slice(0, 120));
     }
   };
 
@@ -601,7 +602,7 @@ function ModelPhotoCell({ model }: { model: ProductModelRow }) {
     try {
       await remove.mutateAsync(model.id);
     } catch (ex) {
-      setErr(ex instanceof Error ? ex.message.slice(0, 120) : 'Remove failed');
+      setErr(userErrorText(ex, 'Remove failed').slice(0, 120));
     }
   };
 
@@ -918,7 +919,7 @@ export function NewModelDialog({
             const r = await generateMut.mutateAsync({ id: m.id });
             return { model: m, generated: r.generated ?? 0, skipped: r.skipped ?? 0, codes: r.codes ?? [], error: null as string | null, reason: r.reason ?? null };
           } catch (err) {
-            return { model: m, generated: 0, skipped: 0, codes: [] as string[], error: err instanceof Error ? err.message : 'Something went wrong.', reason: null as string | null };
+            return { model: m, generated: 0, skipped: 0, codes: [] as string[], error: userErrorText(err, 'The SKUs were not generated. Refresh to check, then try again.'), reason: null as string | null };
           }
         }));
         totalGenerated = results.reduce((sum, r) => sum + r.generated, 0);
@@ -1020,7 +1021,7 @@ export function NewModelDialog({
         onClose();
       }
     } catch (e2) {
-      setBatchError(e2 instanceof Error ? e2.message : 'Something went wrong.');
+      setBatchError(userErrorText(e2, 'The models were not created. Refresh to check, then try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -1643,7 +1644,7 @@ function EditModelDialog({
           }
           onClose();
         },
-        onError: (e) => setError(e instanceof Error ? e.message : 'Something went wrong.'),
+        onError: (error) => setError(userErrorText(error, 'The model was not saved. Refresh to check, then try again.')),
       },
     );
   };
@@ -1957,7 +1958,7 @@ export function ModularAssignSupplierDialog({
         }
         onSaved();
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Something went wrong.'))
+      .catch((e: unknown) => setError(userErrorText(e, 'The supplier was not assigned. Refresh to check, then try again.')))
       .finally(() => setSaving(false));
   };
 

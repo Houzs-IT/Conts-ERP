@@ -11,6 +11,7 @@ import {
   shortCompanyName,
 } from "../lib/branding";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 /** Mobile login — 1:1 with the owner's design: dark surface, drifting aurora
  *  glows, ambient snow particles, staggered entrance. Wired to the real auth:
@@ -57,7 +58,7 @@ export function MobileLogin() {
       // e.message carries the server's specific plain sentence (wrong code vs
       // expired sign-in attempt); the fallback must be a sentence too, not
       // the machine-flavoured "Invalid code.".
-      setErr(e instanceof Error && e.message ? e.message : "That code didn't work — try the current code or a backup code.");
+      setErr(userErrorText(e, "That code didn't work. Try the current code or a backup code."));
       setBusy(false);
     }
   }

@@ -61,6 +61,7 @@ import {
   doScanConfirmation,
   type DoScanStep,
 } from '../../vendor/scm/lib/do-next-step';
+import { userErrorText } from '../../lib/error-sentences';
 
 export const DoLoadScan = () => {
   const [params] = useSearchParams();
@@ -171,7 +172,7 @@ export const DoLoadScan = () => {
           <p className="text-xs text-ink-secondary">{step.note}</p>
           {updateStatus.isError && (
             <div className="rounded-md border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900">
-              {updateStatus.error instanceof Error ? updateStatus.error.message : 'Could not save — try again or tell the dispatcher.'}
+              {userErrorText(updateStatus.error, 'Could not save. Try again or tell the dispatcher.')}
             </div>
           )}
         </>

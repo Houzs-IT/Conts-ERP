@@ -16,6 +16,7 @@ import { useReorderable } from "../hooks/useReorderable";
 import { api } from "../api/client";
 import { queryClient } from "../lib/queryClient";
 import { cn } from "../lib/utils";
+import { userErrorText } from "../lib/error-sentences";
 
 /**
  * Generic CRUD card for a "lookup" table — slug + name + active +
@@ -103,7 +104,7 @@ export function LookupManager({ apiPath, title, description, extra }: Props) {
       await api.put(`${apiPath}/reorder`, { ids });
       refreshShared();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to reorder");
+      toast.error(userErrorText(e, "Failed to reorder"));
       refreshShared();
     }
   });
@@ -127,7 +128,7 @@ export function LookupManager({ apiPath, title, description, extra }: Props) {
       refreshShared();
       toast.success(`Added ${trimmed}`);
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setAdding(false);
     }
@@ -138,7 +139,7 @@ export function LookupManager({ apiPath, title, description, extra }: Props) {
       await api.patch(`${apiPath}/${row.id}`, body);
       refreshShared();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -168,7 +169,7 @@ export function LookupManager({ apiPath, title, description, extra }: Props) {
       toast.success("Deleted");
       refreshShared();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 

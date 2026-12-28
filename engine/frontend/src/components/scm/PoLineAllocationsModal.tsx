@@ -34,6 +34,7 @@ import {
   type PoItemRow,
   type PoLineAllocation,
 } from "../../vendor/scm/lib/suppliers-queries";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* The printable sub-number: PO-2606-001 + seq 2 -> "PO-2606-001-02". Mirrors
    backend allocationSubNumber (scm/lib/po-allocations.ts). */
@@ -41,7 +42,7 @@ const subNumberOf = (poNumber: string | null | undefined, seq: number): string =
   `${poNumber ?? ""}-${String(seq).padStart(2, "0")}`;
 
 const plainError = (e: unknown): string =>
-  e instanceof Error ? e.message : "Something went wrong. Please try again.";
+  userErrorText(e, "Something went wrong. Please try again.");
 
 const STOCK = "";
 

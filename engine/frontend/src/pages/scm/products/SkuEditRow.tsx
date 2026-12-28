@@ -7,6 +7,7 @@ import { Truck } from 'lucide-react';
 import { fmtSen } from '@2990s/shared';
 import { mfgCategoryLabel, type MfgProductRow, type SeatHeightPrice, type SofaPriceTier } from '../../../vendor/scm/lib/mfg-products-queries';
 import styles from '../Products.module.css';
+import { userErrorText } from '../../../lib/error-sentences';
 
 type Tier = SofaPriceTier;
 
@@ -109,7 +110,7 @@ export async function saveStagedEdits(
       await save(id, patch);
       savedIds.push(id);
     } catch (e) {
-      failures.push({ id, message: e instanceof Error ? e.message : 'Something went wrong.' });
+      failures.push({ id, message: userErrorText(e, 'This SKU was not saved. Refresh to check, then try again.') });
     }
   }
   return { savedIds, failures };

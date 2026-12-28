@@ -114,6 +114,7 @@ import { ADD_LINE_LABEL, addLineHref } from "../../vendor/scm/lib/add-line-hando
 import { renoLineColumns, useRenoDocInfo } from "./RenovationDocInfo";
 import { PoProjectSection } from "../../conts/PoProjectSection";
 import { DocAttachments, LineFilesButton } from "../../components/doc-attachments/DocAttachments";
+import { userErrorText } from "../../lib/error-sentences";
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 const fmtMoney = (centi: number, currency = "MYR"): string => fmtMoneySen(centi, currency);
@@ -471,7 +472,7 @@ function PurchaseOrderDetailReadOnly() {
       await uploadPoItemPhoto(purchaseOrder.id, itemId, file);
       await detail.refetch();
     } catch (e) {
-      void notify({ title: "Photo not added", body: e instanceof Error ? e.message : "Upload failed.", tone: "error" });
+      void notify({ title: "Photo not added", body: userErrorText(e, "Upload failed."), tone: "error" });
     }
   };
   const deleteLinePhoto = async (itemId: string, photoKey: string) => {
@@ -487,7 +488,7 @@ function PurchaseOrderDetailReadOnly() {
       await deletePoItemPhoto(purchaseOrder.id, itemId, photoKey);
       await detail.refetch();
     } catch (e) {
-      void notify({ title: "Photo not deleted", body: e instanceof Error ? e.message : "Delete failed.", tone: "error" });
+      void notify({ title: "Photo not deleted", body: userErrorText(e, "Delete failed."), tone: "error" });
     }
   };
   // In-flight guard for the supplier send — see doSendToSupplier.
@@ -623,7 +624,7 @@ function PurchaseOrderDetailReadOnly() {
       .catch((e) =>
         notify({
           title: "PDF generation failed",
-          body: e instanceof Error ? e.message : "Something went wrong.",
+          body: userErrorText(e, "Try again."),
           tone: "error",
         })
       );
@@ -700,7 +701,7 @@ function PurchaseOrderDetailReadOnly() {
          moments ago) reach here already in plain language: authedFetch runs the
          response through humanApiError and throws an Error carrying that
          sentence, so e.message is the operator-facing text. */
-      notify({ title: "Send failed", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" });
+      notify({ title: "Send failed", body: userErrorText(e, "Refresh to check, then try again."), tone: "error" });
     } finally {
       setSendingToSupplier(false);
     }
@@ -1117,7 +1118,7 @@ function PurchaseOrderDetailReadOnly() {
           Couldn't load purchase order
         </div>
         <p className="text-[13px] text-ink-muted">
-          {(detail.error as Error | undefined)?.message ?? "The PO was not found."}
+          {userErrorText(detail.error, "The PO was not found.")}
         </p>
         <div className="mt-4">
           <Button variant="secondary" onClick={goBack} icon={<ArrowLeft size={14} />}>

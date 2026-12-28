@@ -26,6 +26,7 @@ import { afterOnsiteConfirm } from './onsite-twin-queries';
 import { invalidateSoLists } from './sales-order-queries';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
+import { userErrorText } from '../../../lib/error-sentences';
 
 // Re-export the SO-side prefill hooks the New-DO page pulls from this module in
 // the source (they live in the vendored SO slice — single source of truth).
@@ -395,7 +396,7 @@ export const useUpdateMfgDeliveryOrderStatus = () => {
       }
     },
     onError: (err) => {
-      serviceNotify({ title: 'Status update failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      serviceNotify({ title: 'Status update failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     },
   });
 };
@@ -453,7 +454,7 @@ export const useRevertMfgDeliveryOrder = () => {
       releaseSoSideQueries(qc);
     },
     onError: (err) => {
-      void serviceNotify({ title: 'Revert failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      void serviceNotify({ title: 'Revert failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     },
   });
 };

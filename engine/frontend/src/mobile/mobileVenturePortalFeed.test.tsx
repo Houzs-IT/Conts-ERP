@@ -199,7 +199,7 @@ describe("the phone screen", () => {
     await screen.findByText(/could not be delivered/);
 
     await userEvent.click(screen.getByRole("button", { name: /Save address/i }));
-    expect(await screen.findByText(/Not saved: url_must_be_https/)).toBeTruthy();
+    expect(await screen.findByText(/Not saved: The web address must start with https\. Check it and try again\./)).toBeTruthy();
   });
 
   it("counts the filter chips from the server's totals", async () => {

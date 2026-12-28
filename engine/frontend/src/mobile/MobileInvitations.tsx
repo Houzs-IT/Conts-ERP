@@ -17,6 +17,7 @@ import { copyInviteLink, inviteExpiry } from "../lib/invitations";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
 import type { Invitation } from "../types";
+import { userErrorText } from "../lib/error-sentences";
 
 const SMALL_BTN: CSSProperties = {
   border: "1px solid #bcdcd7",
@@ -91,7 +92,7 @@ export function MobileInvitations() {
     } catch (e) {
       await notify({
         title: "Resend failed",
-        body: e instanceof Error ? e.message : "Try again.",
+        body: userErrorText(e, "Try again."),
         tone: "error",
       });
     } finally {
@@ -114,7 +115,7 @@ export function MobileInvitations() {
     } catch (e) {
       await notify({
         title: "Revoke failed",
-        body: e instanceof Error ? e.message : "Try again.",
+        body: userErrorText(e, "Try again."),
         tone: "error",
       });
     } finally {
@@ -137,7 +138,7 @@ export function MobileInvitations() {
     } catch (e) {
       await notify({
         title: "Some revokes failed",
-        body: e instanceof Error ? e.message : "Try again.",
+        body: userErrorText(e, "Try again."),
         tone: "error",
       });
     } finally {

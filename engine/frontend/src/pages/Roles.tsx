@@ -44,6 +44,7 @@ import {
 } from "../lib/rolesPermissionModel";
 import { RoleSettingsDrawer } from "./roles/RoleSettingsDrawer";
 import { NewRoleModal, RolePickerModal, type NewRoleDraft } from "./roles/RolesModals";
+import { userErrorText } from "../lib/error-sentences";
 
 type GroupFilter = "all" | "system" | "custom";
 
@@ -249,7 +250,7 @@ export function RolesTab({
       toast.success("Permissions saved.");
       rolesQ.reload();
     } catch (e) {
-      toast.error((e instanceof Error && e.message) || "Save failed. Please try again.");
+      toast.error(userErrorText(e, "Save failed. Please try again."));
     } finally {
       setSaving(false);
     }
@@ -266,7 +267,7 @@ export function RolesTab({
       toast.success("Cleared the unrecognised keys.");
       rolesQ.reload();
     } catch (e) {
-      toast.error((e instanceof Error && e.message) || "Could not clear the keys.");
+      toast.error(userErrorText(e, "Could not clear the keys."));
     }
   }
 
@@ -291,7 +292,7 @@ export function RolesTab({
       if (selected === r.id) setSelected(null);
       rolesQ.reload();
     } catch (e) {
-      toast.error((e instanceof Error && e.message) || "Delete failed.");
+      toast.error(userErrorText(e, "Delete failed."));
     }
   }
 
@@ -320,7 +321,7 @@ export function RolesTab({
       onCloseCreate();
       rolesQ.reload();
     } catch (e) {
-      toast.error((e instanceof Error && e.message) || "Could not create the role.");
+      toast.error(userErrorText(e, "Could not create the role."));
     } finally {
       setCreatingBusy(false);
     }
@@ -346,7 +347,7 @@ export function RolesTab({
       toast.success(`Duplicated as “${name}”.`);
       rolesQ.reload();
     } catch (e) {
-      toast.error((e instanceof Error && e.message) || "Could not duplicate the role.");
+      toast.error(userErrorText(e, "Could not duplicate the role."));
     }
   }
 
@@ -364,7 +365,7 @@ export function RolesTab({
       setPicker(null);
       rolesQ.reload();
     } catch (e) {
-      toast.error((e instanceof Error && e.message) || "Could not apply permissions.");
+      toast.error(userErrorText(e, "Could not apply permissions."));
     } finally {
       setPickerBusy(false);
     }

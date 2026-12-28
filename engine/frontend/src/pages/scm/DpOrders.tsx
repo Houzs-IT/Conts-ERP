@@ -38,6 +38,7 @@ import { statusLabel } from '../../vendor/scm/lib/status-pill';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { cancelledDocNoClass, cancelledRowClass } from '../../lib/scm';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -127,7 +128,7 @@ export const DpOrders = () => {
       },
       onError: (err) => notify({
         title: 'Could not cancel',
-        body: err instanceof Error ? err.message : 'Something went wrong.',
+        body: userErrorText(err, 'Refresh to check, then try again.'),
         tone: 'error',
       }),
     });
@@ -275,7 +276,7 @@ export const DpOrders = () => {
         exportName="dp-orders"
         rows={list.isLoading ? null : rows}
         loading={list.isLoading}
-        error={list.error ? (list.error instanceof Error ? list.error.message : 'Failed to load DP orders.') : undefined}
+        error={list.error ? (userErrorText(list.error, 'Failed to load DP orders.')) : undefined}
         emptyLabel={searchTerm ? 'No DP orders match this search.' : 'No DP orders yet. Create one with “New DP order”.'}
         getRowKey={(r) => r.id}
         getRowClassName={(r) => cancelledRowClass(r.status)}

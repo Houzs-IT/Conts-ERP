@@ -33,6 +33,7 @@ import {
   type DocumentTypeOption,
   type Company,
 } from "./announcementModel";
+import { userErrorText } from "../../lib/error-sentences";
 
 // ────────────────────────────────────────────────────────────────────────────
 // ComposerModal — the wide composer (design handoff 2026-09-04, screen 4):
@@ -382,7 +383,7 @@ export function ComposerModal(p: ComposerModalProps) {
             setLocalPreviews((prev) => ({ ...prev, [res.r2Key]: url }));
           }
         } catch (e) {
-          toast.error(e instanceof Error ? e.message : "Upload failed");
+          toast.error(userErrorText(e, "Upload failed"));
           break;
         }
       }
@@ -410,7 +411,7 @@ export function ComposerModal(p: ComposerModalProps) {
         setLocalPreviews((prev) => ({ ...prev, [res.r2Key]: url }));
         return { key: res.r2Key, src: url };
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Upload failed");
+        toast.error(userErrorText(e, "Upload failed"));
         return null;
       } finally {
         setUploading(false);
@@ -478,7 +479,7 @@ export function ComposerModal(p: ComposerModalProps) {
       );
       p.onPosted();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to post");
+      toast.error(userErrorText(e, "Failed to post"));
     } finally {
       postingRef.current = false;
       setPosting(false);

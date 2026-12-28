@@ -13,6 +13,7 @@
 
 import { useState } from 'react';
 import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
+import { userErrorText } from '../../lib/error-sentences';
 
 type Item = { invoiceNumber: string; totalSen: number; kind: 'missing' | 'reshape' };
 type DryRun = { dryRun: true; missing: Item[]; reshape: Item[]; current: number };
@@ -44,7 +45,7 @@ export const PiBackfillCard = () => {
     try {
       setPreview(await authedFetch<DryRun>('/accounting/backfill/pi-periodic?dryRun=1', { method: 'POST', body: '{}' }));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Dry run failed.');
+      setError(userErrorText(e, 'Dry run failed.'));
     } finally {
       setBusy(null);
     }
@@ -66,7 +67,7 @@ export const PiBackfillCard = () => {
       /* Re-classify so the card's counts tell the after-state truth. */
       setPreview(await authedFetch<DryRun>('/accounting/backfill/pi-periodic?dryRun=1', { method: 'POST', body: '{}' }));
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'The write pass stopped.');
+      setError(userErrorText(e, 'The write pass stopped.'));
     } finally {
       setBusy(null);
     }

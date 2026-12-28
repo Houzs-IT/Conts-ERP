@@ -12,6 +12,7 @@ import { useDebtors } from "./debtorQueries";
 import { usePartyLedger, type PartyKind, type PartyLedgerLine } from "./partyLedgerQueries";
 import styles from "../pages/scm/SalesOrderDetail.module.css";
 import { unconfirmedReceivedLine } from "./customerMoneyWords";
+import { userErrorText } from "../lib/error-sentences";
 
 const myt = (): string => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 const money = (sen: number): string => (sen === 0 ? "—" : fmtSenPlain(sen));
@@ -105,7 +106,7 @@ export function PartyLedger() {
       </div>
 
       {!code && <div style={{ color: "var(--fg-muted)", fontSize: "var(--fs-13)" }}>Pick a {kind === "debtor" ? "customer" : "supplier"} to see their ledger.</div>}
-      {code && q.isError && <div role="alert" style={{ color: "var(--c-festive-b, #b3261e)" }}>{q.error instanceof Error ? q.error.message : "The ledger did not load."}</div>}
+      {code && q.isError && <div role="alert" style={{ color: "var(--c-festive-b, #b3261e)" }}>{userErrorText(q.error, "The ledger did not load.")}</div>}
       {d && (
         <>
           <div style={{ fontSize: "var(--fs-14)" }}>

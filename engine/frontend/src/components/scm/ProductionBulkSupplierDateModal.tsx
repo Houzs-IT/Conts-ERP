@@ -25,6 +25,7 @@ import { Button } from "../Button";
 import { authedFetch, humanApiError } from "../../vendor/scm/lib/authed-fetch";
 import { DateField } from "../../vendor/scm/components/DateField";
 import { sendInGroups } from "../../lib/sendInGroups";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* Orders per request. A long pick goes in groups of this many, one after another, so each request ends well inside the
    browser's 30-second wait and the button can count progress (owner, 26 Dec 2026: a batch of 50 seemed to hang). */
@@ -37,7 +38,7 @@ const plainError = (e: unknown): string => {
   if (typeof err?.status === "number" && typeof err?.body === "string") {
     return humanApiError(err.status, err.body);
   }
-  return err?.message ?? "Something went wrong. Please try again.";
+  return userErrorText(err, "Something went wrong. Please try again.");
 };
 
 /** The three supplier-revised slots on a Production Order (mig 0026 / 0180). */

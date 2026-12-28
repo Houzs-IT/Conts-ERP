@@ -17,6 +17,7 @@ import {
   type CollaboratorStaff,
 } from "../lib/so-collaborators";
 import { useShareSalesOrder } from "../lib/so-share-queries";
+import { userErrorText } from "../../../lib/error-sentences";
 
 export function SoSharedWith({
   docNo,
@@ -59,7 +60,7 @@ function ShareEditor({
     setError(null);
     share.mutate(
       { docNo, staffId, mode },
-      { onError: (e) => setError(e instanceof Error ? e.message : "Could not update sharing.") },
+      { onError: (error) => setError(userErrorText(error, "Could not update sharing.")) },
     );
   };
 

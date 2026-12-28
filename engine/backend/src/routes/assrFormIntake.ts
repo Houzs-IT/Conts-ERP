@@ -206,7 +206,7 @@ app.post("/attachments", async (c) => {
   if (denied) return denied;
 
   const caseId = parseInt(c.req.query("case_id") || "", 10);
-  if (isNaN(caseId)) return c.json({ error: "case_id is required" }, 400);
+  if (isNaN(caseId)) return c.json({ error: "The request did not say which case the file belongs to." }, 400);
   const fileName = (c.req.query("name") || "").slice(0, 200) || null;
 
   const contentType = (c.req.header("Content-Type") || "").split(";")[0].trim().toLowerCase();
@@ -286,7 +286,7 @@ app.post("/attachments-by-so", async (c) => {
   const so = (c.req.query("so") || "").trim();
   if (!so) return c.json({ error: "so is required" }, 400);
   const driveId = (c.req.query("drive_id") || "").trim().slice(0, 120);
-  if (!driveId) return c.json({ error: "drive_id is required" }, 400);
+  if (!driveId) return c.json({ error: "The request did not include the Drive file to attach." }, 400);
   const ts = parseInt(c.req.query("ts") || "", 10); // form-submission epoch millis
   const fileName = (c.req.query("name") || "").slice(0, 200) || null;
 

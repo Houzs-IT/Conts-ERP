@@ -38,6 +38,7 @@ import { useChooseBank } from '../../conts/ClaimsParts';
 import { useChoice } from '../../vendor/scm/components/ChoiceDialog';
 import { receiptStatusWords } from '../../conts/customerMoneyWords';
 import { SetItNow } from '../../conts/SetItNow';
+import { userErrorText } from '../../lib/error-sentences';
 
 type ReceiptRow = ReceiptPdfData & {
   id: number;
@@ -166,7 +167,7 @@ export const OfficialReceipts = () => {
       const posted = !bill.posting || bill.posting.status === 'posted' || bill.posting.status === 'already_posted' ? '' : ` Its journal is not posted yet (${bill.posting.reason ?? bill.posting.status}).`;
       void notify({ title: 'Instalment billed', body: `Sales invoice ${bill.invoiceNumber ?? ''} issued for ${fmtSen(bill.amountSen)}.${posted}` });
     } catch (e) {
-      void notify({ title: 'Not billed', body: (e as { message?: string } | null)?.message ?? 'The instalment was not billed. Bill it from the contract.' });
+      void notify({ title: 'Not billed', body: userErrorText((e as { message?: string } | null)?.message, 'The instalment was not billed. Bill it from the contract.') });
     }
   };
   /* Which bank did the money land in? The default bank first. */
@@ -293,7 +294,7 @@ export const OfficialReceipts = () => {
 
       {formalise.isError && (
         <div role="alert" style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)' }}>
-          {String((formalise.error as { message?: string } | null)?.message ?? 'The receipt was not confirmed.')}{' '}
+          {String(userErrorText((formalise.error as { message?: string } | null)?.message, 'The receipt was not confirmed.'))}{' '}
           <SetItNow err={formalise.error} />
         </div>
       )}

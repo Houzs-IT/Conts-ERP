@@ -15,9 +15,10 @@ import {
   type HoursAction, type ProductionHours, type ProductionTimeEntry, type ProductionWorker,
 } from "../../vendor/scm/lib/production-order-queries";
 import { mytDate, mytTime } from "./renovationProductionDays";
+import { userErrorText } from "../../lib/error-sentences";
 
 const FIELD = "mt-1 block h-10 w-full rounded-md border border-border bg-surface px-2.5 text-[14px] text-ink";
-const message = (e: unknown): string => (e instanceof Error ? e.message : "Something went wrong.");
+const message = (e: unknown): string => (userErrorText(e, "The hours were not saved. Refresh to check, then try again."));
 
 /** A Malaysia date and HH:MM as an instant. */
 export const isoFromMyt = (date: string, time: string): string => new Date(`${date}T${time.length === 5 ? `${time}:00` : time}+08:00`).toISOString();

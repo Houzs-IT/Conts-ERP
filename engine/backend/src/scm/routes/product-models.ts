@@ -363,7 +363,7 @@ productModels.get('/by-code-batch', async (c) => {
   // No `?? []` here: with error null a select yields an array, so a null `skus`
   // means the read did not answer. Folding that into "no rows" would report
   // every line as Model-less and silently unrestrict its dropdowns.
-  if (!skus) return c.json({ error: 'load_failed', reason: 'mfg_products read returned no rows' }, 500);
+  if (!skus) return c.json({ error: 'load_failed', reason: 'Products could not be loaded. Try again.' }, 500);
 
   const skuByCode = new Map<string, { productId: string | null; modelId: string | null; category: string | null; uom: string | null }>();
   for (const r of skus as Array<Record<string, unknown>>) {
@@ -397,7 +397,7 @@ productModels.get('/by-code-batch', async (c) => {
       .select('id, allowed_options')
       .in('id', modelIds);
     if (modelErr) return c.json({ error: 'load_failed', reason: modelErr.message }, 500);
-    if (!models) return c.json({ error: 'load_failed', reason: 'product_models read returned no rows' }, 500);
+    if (!models) return c.json({ error: 'load_failed', reason: 'Product models could not be loaded. Try again.' }, 500);
     for (const m of models as Array<Record<string, unknown>>) {
       if (m.id == null) continue;
       allowedByModelId.set(String(m.id), m.allowedOptions ?? m.allowed_options ?? null);

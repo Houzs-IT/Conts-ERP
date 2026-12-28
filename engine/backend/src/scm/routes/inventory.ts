@@ -307,7 +307,7 @@ export const patchWarehouseHandler = async (c: any) => {
   /* The closing-stock bucket (owner 2026-09-21): one of the three, or null = by type. */
   if (body.stockBucket !== undefined) {
     if (body.stockBucket !== null && !isStockBucket(body.stockBucket)) {
-      return c.json({ error: 'bad_stock_bucket', message: 'stockBucket must be customer, display, service or null (by type).' }, 400);
+      return c.json({ error: 'bad_stock_bucket', message: 'Choose a stock type: customer, display or service, or leave it blank.' }, 400);
     }
     updates.stock_bucket = body.stockBucket;
   }
@@ -418,7 +418,7 @@ export const listInventoryHandler = async (c: any) => {
   });
   if (error) {
     if (/relation .* does not exist/i.test(error.message) || /column .* does not exist/i.test(error.message)) {
-      return c.json({ error: 'migration_pending', reason: 'Run the SCM inventory view migrations (including 0154, which adds company_id to v_inventory_all_skus) against Supabase.' }, 500);
+      return c.json({ error: 'migration_pending', reason: 'Inventory is not fully set up yet. Ask an admin to finish the inventory setup.' }, 500);
     }
     return c.json({ error: 'load_failed', reason: error.message }, 500);
   }

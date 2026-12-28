@@ -80,8 +80,8 @@ describe('a refused history is not an empty history', () => {
   });
 
   it('shows the reason the server gave, so the refusal is diagnosable', () => {
-    panel({ error: new Error('permission denied for table entity_audit_log') });
-    expect(screen.getByText(/permission denied for table entity_audit_log/i)).toBeTruthy();
+    panel({ error: new Error('Only an admin can see this history.') });
+    expect(screen.getByText(/only an admin can see this history/i)).toBeTruthy();
   });
 
   it('an error wins over emptiness even while a retry is in flight', () => {

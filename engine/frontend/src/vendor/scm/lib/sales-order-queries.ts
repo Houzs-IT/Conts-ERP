@@ -44,6 +44,7 @@ import { contractNotice, refreshAfterContract, type ContractOutcome } from '../.
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { prepareImageForUpload } from '../../../lib/imagePipeline';
 import { resolveLoadedSoVersion, runSoVersionedMutation } from './so-versioned-mutation';
+import { userErrorText } from '../../../lib/error-sentences';
 
 // The vendored authedFetch already handles FormData correctly (it omits the
 // JSON content-type for non-string bodies so the multipart boundary survives),
@@ -547,7 +548,7 @@ export const useUpdateMfgSalesOrderStatus = () => {
          silent of all. Sibling useUpdateSoItemStockStatus already does this. */
       serviceNotify({
         title: 'Status update failed',
-        body: err instanceof Error ? err.message : 'Something went wrong.',
+        body: userErrorText(err, 'Refresh to check, then try again.'),
         tone: 'error',
       });
     },
@@ -715,7 +716,7 @@ export const useUpdateSoItemStockStatus = () => {
       return qc.invalidateQueries({ queryKey: ['mfg-sales-order-detail', vars.docNo] });
     },
     onError: (err) => {
-      serviceNotify({ title: 'Stock status update failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      serviceNotify({ title: 'Stock status update failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     },
   });
 };

@@ -23,6 +23,7 @@ import { fmtDate, fmtSenPlain } from '../../vendor/shared/format';
 import {
   useUnmatchedBankLines, useUnmatchedPayments, type BankLineWhat, type UnmatchedBankLine, type UnmatchedPayment, type UnmatchedState,
 } from './unmatched-payments-queries';
+import { userErrorText } from '../../lib/error-sentences';
 
 type ListKey = 'payments' | 'bank';
 const LISTS: ReadonlyArray<{ key: ListKey; label: string; sub: string; file: string }> = [
@@ -187,7 +188,7 @@ export const UnmatchedPayments = () => {
         });
       }
     } catch (e) {
-      setPrintError(`The file could not be made — ${e instanceof Error ? e.message : 'something went wrong.'}`);
+      setPrintError(`The file could not be made. ${userErrorText(e, 'Try again.')}`);
     }
   };
 

@@ -37,6 +37,7 @@ import { useNotify } from './NotifyDialog';
 import styles from '../../../pages/scm/Suppliers.module.css';
 import { DateField } from "./DateField";
 import { DateTimeField } from "./DateTimeField";
+import { userErrorText } from '../../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 const HOUSE_TYPES = ['New House', 'Replacement'] as const;
@@ -172,13 +173,13 @@ export const DeliveryFieldsDrawer = ({
           onError: (err) =>
             notify({
               title: 'Disposal change NOT submitted',
-              body: `${err instanceof Error ? err.message : 'Something went wrong.'} The other fields were saved.`,
+              body: `${userErrorText(err, 'Refresh to check, then try again.')} The other fields were saved.`,
               tone: 'error',
             }),
         });
       },
       onError: (err) =>
-        notify({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+        notify({ title: 'Save failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
     });
   };
 

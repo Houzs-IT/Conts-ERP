@@ -11,6 +11,7 @@ import {
   type OwedAck,
   type ThreadReaders,
 } from "../pages/MailCenter/mail-acks";
+import { userErrorText } from "../lib/error-sentences";
 
 export function MobileReadBy({ readers }: { readers?: ThreadReaders | null }) {
   if (!readers || readers.members.length < 2) return null;
@@ -47,7 +48,7 @@ export function MobileMessageAcks({
       toast.success("Acknowledged.");
       onAcked();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't acknowledge.");
+      toast.error(userErrorText(e, "Couldn't acknowledge."));
     } finally {
       setBusy(false);
     }

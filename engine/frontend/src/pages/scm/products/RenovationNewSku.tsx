@@ -14,6 +14,7 @@ import { CatalogCategoryPicker } from './CatalogCategoryPicker';
 import { UomSelect } from './UomSelect';
 import { MISSING_FIELD_STYLE, missingFieldsMessage, scrollToFirstMissing } from '../../../lib/missingFields';
 import styles from '../Products.module.css';
+import { userErrorText } from '../../../lib/error-sentences';
 
 const defaultUom = (sub: string | null) => genericSkus().find((g) => g.sub === sub)?.uom ?? 'UNIT';
 
@@ -73,7 +74,7 @@ export function RenovationNewSku({
           void notify({ title: `${res.code} created and active.` });
           onCreated({ id: res.id, code: res.code });
         },
-        onError: (e) => setError(e instanceof Error ? e.message : 'Could not create the SKU.'),
+        onError: (error) => setError(userErrorText(error, 'Could not create the SKU.')),
       },
     );
   };

@@ -581,7 +581,7 @@ app.get("/entries/change-requests", requirePageAccess("sales"), async (c) => {
 
 export const approveChangeRequestHandler = async (c: HandlerCtx<"/entries/change-requests/:reqId/approve">) => {
   const reqId = parseInt(c.req.param("reqId"), 10);
-  if (!reqId) return c.json({ error: "Invalid ID." }, 400);
+  if (!reqId) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   const companyId = activeCompanyId(c);
   const note = await c.req.json<{ note?: string }>().then((b) => b?.note ?? null).catch(() => null);
@@ -618,7 +618,7 @@ export const approveChangeRequestHandler = async (c: HandlerCtx<"/entries/change
   try {
     body = JSON.parse(cr.payload);
   } catch {
-    return c.json({ error: "Stored change payload is corrupt" }, 500);
+    return c.json({ error: "This change request could not be read. Ask the office to check it." }, 500);
   }
   // Re-validate against the CURRENT row (amounts may have moved since queued).
   const invalid = await validateEntryPatch(c.env, entry.id, body);
@@ -640,7 +640,7 @@ app.post("/entries/change-requests/:reqId/approve", requirePageAccess("sales", "
 
 export const rejectChangeRequestHandler = async (c: HandlerCtx<"/entries/change-requests/:reqId/reject">) => {
   const reqId = parseInt(c.req.param("reqId"), 10);
-  if (!reqId) return c.json({ error: "Invalid ID." }, 400);
+  if (!reqId) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   const companyId = activeCompanyId(c);
   const note = await c.req.json<{ note?: string }>().then((b) => b?.note ?? null).catch(() => null);
@@ -673,7 +673,7 @@ app.post("/entries/change-requests/:reqId/reject", requirePageAccess("sales", "f
 // ── Detail ───────────────────────────────────────────────────
 app.get("/entries/:id", requirePageAccess("sales"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   const canManage = c.get("access_level") === "full";
   const companyId = activeCompanyId(c);
@@ -786,10 +786,10 @@ app.post("/entries", requirePageAccess("sales"), async (c) => {
   const isQuickLog = body.quick_log === true || !customerNameInput;
   const customerName = isQuickLog ? QUICK_LOG_SENTINEL : customerNameInput;
   const amount = Number(body.amount);
-  if (!isFinite(amount)) return c.json({ error: "amount must be a number" }, 400);
+  if (!isFinite(amount)) return c.json({ error: "Enter the amount as a number." }, 400);
   const occurredAt = (body.occurred_at || "").trim();
   if (!/^\d{4}-\d{2}-\d{2}/.test(occurredAt)) {
-    return c.json({ error: "occurred_at must be a yyyy-mm-dd date" }, 400);
+    return c.json({ error: "Enter the date as year-month-day, for example 2026-12-31." }, 400);
   }
 
   const items = Array.isArray(body.items) ? body.items : [];
@@ -799,14 +799,14 @@ app.post("/entries", requirePageAccess("sales"), async (c) => {
   // header and orphan a bad payment.
   for (const p of payments) {
     if (!/^\d{4}-\d{2}-\d{2}/.test(String(p.paid_at || ""))) {
-      return c.json({ error: "payments[].paid_at must be yyyy-mm-dd" }, 400);
+      return c.json({ error: "Enter each payment date as year-month-day." }, 400);
     }
     if (!p.payment_method || typeof p.payment_method !== "string") {
-      return c.json({ error: "payments[].payment_method is required" }, 400);
+      return c.json({ error: "Choose how each payment was made." }, 400);
     }
     const a = Number(p.amount);
     if (!isFinite(a) || a < 0) {
-      return c.json({ error: "payments[].amount must be a non-negative number" }, 400);
+      return c.json({ error: "Each payment amount must be 0 or more." }, 400);
     }
   }
 
@@ -827,10 +827,10 @@ app.post("/entries", requirePageAccess("sales"), async (c) => {
   } else {
     const d = Number(body.deposit_amount);
     if (!isFinite(d) || d < 0) {
-      return c.json({ error: "deposit_amount must be a non-negative number" }, 400);
+      return c.json({ error: "The deposit must be 0 or more." }, 400);
     }
     if (d > amount) {
-      return c.json({ error: "deposit_amount cannot exceed amount" }, 400);
+      return c.json({ error: "The deposit cannot be more than the total amount." }, 400);
     }
     depositAmount = d;
     paymentType = body.deposit_payment_type?.trim() || null;
@@ -838,7 +838,7 @@ app.post("/entries", requirePageAccess("sales"), async (c) => {
 
   if (paymentType && !PAYMENT_TYPES.has(paymentType)) {
     return c.json(
-      { error: "deposit_payment_type must be one of cash, card_cc, card_db, epp, cheque, online" },
+      { error: "Choose how the deposit was paid: cash, card, EPP, cheque or online." },
       400
     );
   }
@@ -923,7 +923,7 @@ app.post("/entries", requirePageAccess("sales"), async (c) => {
 // ── Patch ────────────────────────────────────────────────────
 app.patch("/entries/:id", requirePageAccess("sales"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   const canManage = c.get("access_level") === "full";
   const companyId = activeCompanyId(c);
@@ -973,14 +973,14 @@ async function validateEntryPatch(
 ): Promise<{ error: string; status: number } | null> {
   if ("deposit_payment_type" in body && body.deposit_payment_type) {
     if (!PAYMENT_TYPES.has(String(body.deposit_payment_type))) {
-      return { error: "deposit_payment_type must be one of cash, card_cc, card_db, epp", status: 400 };
+      return { error: "Choose how the deposit was paid: cash, card or EPP.", status: 400 };
     }
   }
   // deposit ≤ amount — fall back to the stored amount when only one moves.
   if ("deposit_amount" in body && body.deposit_amount != null) {
     const d = Number(body.deposit_amount);
     if (!isFinite(d) || d < 0) {
-      return { error: "deposit_amount must be a non-negative number", status: 400 };
+      return { error: "The deposit must be 0 or more.", status: 400 };
     }
     const amt =
       "amount" in body && body.amount != null
@@ -989,17 +989,17 @@ async function validateEntryPatch(
             .bind(id)
             .first<{ amount: number }>()
             .then((r) => r?.amount ?? 0);
-    if (d > amt) return { error: "deposit_amount cannot exceed amount", status: 400 };
+    if (d > amt) return { error: "The deposit cannot be more than the total amount.", status: 400 };
   }
   if (Array.isArray(body.payments)) {
     for (const p of body.payments as SalesPaymentInput[]) {
       if (!/^\d{4}-\d{2}-\d{2}/.test(String(p.paid_at || ""))) {
-        return { error: "payments[].paid_at must be yyyy-mm-dd", status: 400 };
+        return { error: "Enter each payment date as year-month-day.", status: 400 };
       }
-      if (!p.payment_method) return { error: "payments[].payment_method is required", status: 400 };
+      if (!p.payment_method) return { error: "Choose how each payment was made.", status: 400 };
       const a = Number(p.amount);
       if (!isFinite(a) || a < 0) {
-        return { error: "payments[].amount must be a non-negative number", status: 400 };
+        return { error: "Each payment amount must be 0 or more.", status: 400 };
       }
     }
   }
@@ -1151,7 +1151,7 @@ export async function queueEntryChange(
 // pattern: SELECT + UPDATE both bounded by company_id when resolved.
 app.post("/entries/:id/submit", requirePageAccess("sales"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   const canManage = c.get("access_level") === "full";
   const companyId = activeCompanyId(c);
@@ -1174,7 +1174,7 @@ app.post("/entries/:id/submit", requirePageAccess("sales"), async (c) => {
   // promote to 'submitted' (and from there toward AutoCount push).
   if (current.customer_name === QUICK_LOG_SENTINEL) {
     return c.json(
-      { error: "Fill customer details before submitting" },
+      { error: "Add the customer details, then submit again." },
       400,
     );
   }
@@ -1192,7 +1192,7 @@ app.post("/entries/:id/submit", requirePageAccess("sales"), async (c) => {
 // ── Unsubmit (back to draft; managers only) ──────────────────
 app.post("/entries/:id/unsubmit", requirePageAccess("sales", "full"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   const companyId = activeCompanyId(c);
   await c.env.DB.prepare(
@@ -1208,7 +1208,7 @@ app.post("/entries/:id/unsubmit", requirePageAccess("sales", "full"), async (c) 
 // ── Void ─────────────────────────────────────────────────────
 app.post("/entries/:id/void", requirePageAccess("sales", "full"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   const companyId = activeCompanyId(c);
   const before = await c.env.DB.prepare(
@@ -1232,7 +1232,7 @@ app.post("/entries/:id/void", requirePageAccess("sales", "full"), async (c) => {
 // ── Delete (soft) ────────────────────────────────────────────
 app.delete("/entries/:id", requirePageAccess("sales"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const user = c.get("user");
   const canManage = c.get("access_level") === "full";
   const companyId = activeCompanyId(c);
@@ -1268,7 +1268,7 @@ app.delete("/entries/:id", requirePageAccess("sales"), async (c) => {
 // "Push" button without a 404.
 app.post("/entries/:id/push", requirePageAccess("sales", "full"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   return c.json(
     {
       error:

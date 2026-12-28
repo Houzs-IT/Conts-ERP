@@ -11,6 +11,7 @@ import {
   type MfgProductRow,
   type MfgProductPriceChangeRow,
 } from '../../vendor/scm/lib/mfg-products-queries';
+import { userErrorText } from '../../lib/error-sentences';
 
 /* Effective-dated SELLING price timeline (Pricing "Option B", ph.2). Lives on the
    SKU detail drawer: shows the current price, a "Next: RM X from <date>" badge for
@@ -47,7 +48,7 @@ export const ProductPriceTimeline = ({ row }: { row: MfgProductRow }) => {
       { id: row.id, effectiveFrom: effDate, sellPriceSen: amount, notes: notes.trim() || undefined },
       {
         onSuccess: () => { setAmount(null); setNotes(''); setEffDate(todayMyt()); },
-        onError: (e) => setFormError(e instanceof Error ? e.message : 'Could not schedule the price.'),
+        onError: (error) => setFormError(userErrorText(error, 'Could not schedule the price.')),
       },
     );
   };

@@ -4,6 +4,7 @@ import { useQuery } from "../../hooks/useQuery";
 import { useToast } from "../../hooks/useToast";
 import { Button } from "../../components/Button";
 import { Eyebrow } from "./teamShared";
+import { userErrorText } from "../../lib/error-sentences";
 
 type ToRemove = Array<{ id: string; address: string; name: string; personLeft: boolean }>;
 
@@ -26,7 +27,7 @@ export function MailHostRemove() {
       toast.success(`${row.address} marked as removed from Email Routing`);
       reload();
     } catch (e) {
-      toast.error((e instanceof Error ? e.message : "Could not mark it").replace(/^\d+:\s*/, ""));
+      toast.error(userErrorText(e instanceof Error ? e.message.replace(/^\d+:\s*/, "") : e, "Could not mark it"));
     } finally {
       setBusy(null);
     }

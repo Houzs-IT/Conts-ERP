@@ -19,6 +19,7 @@ import {
 } from "../lib/browserNotificationPreference";
 import { PasswordStrengthMeter } from "../components/PasswordStrengthMeter";
 import { validatePasswordStrength } from "../lib/passwordStrength";
+import { userErrorText } from "../lib/error-sentences";
 
 /**
  * Self-service profile page for every authenticated staff user.
@@ -69,7 +70,7 @@ export function Profile() {
       await reload();
       toast.success("Display name updated");
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setSavingName(false);
     }
@@ -381,7 +382,7 @@ function PasswordSection() {
       setConfirm("");
       toast.success("Password updated — other sessions signed out");
     } catch (e: any) {
-      setError(e?.message || "Something went wrong. Please try again.");
+      setError(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setSubmitting(false);
     }

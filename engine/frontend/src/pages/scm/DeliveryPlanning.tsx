@@ -70,6 +70,7 @@ import { useDrivers } from '../../vendor/scm/lib/drivers-queries';
 import { useLorries } from '../../vendor/scm/lib/lorries-queries';
 import { useAuth } from '../../auth/AuthContext';
 import { canOperateDeliveryOrders } from '../../auth/salesAccess';
+import { userErrorText } from '../../lib/error-sentences';
 
 export const DeliveryPlanning = () => {
   const navigate = useNavigate();
@@ -141,7 +142,7 @@ export const DeliveryPlanning = () => {
         notify({ title: 'Job cancelled', body: 'It is off the board and off its trip.' });
       }
     } catch (e) {
-      notify({ title: 'Cancel failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      notify({ title: 'Cancel failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -189,7 +190,7 @@ export const DeliveryPlanning = () => {
         tone: res.failed.length > 0 ? 'error' : 'info',
       });
     } catch (e) {
-      notify({ title: 'Transfer failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      notify({ title: 'Transfer failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 

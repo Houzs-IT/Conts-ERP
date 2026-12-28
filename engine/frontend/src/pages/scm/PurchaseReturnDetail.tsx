@@ -50,6 +50,7 @@ import type { PdfAction } from "../../vendor/scm/lib/pdf-common";
 import { statusLabel } from "../../vendor/scm/lib/status-pill";
 import { cn } from "../../lib/utils";
 import { DocAttachments, LineFilesButton } from "../../components/doc-attachments/DocAttachments";
+import { userErrorText } from "../../lib/error-sentences";
 
 type PrStatus = "DRAFT" | "POSTED" | "COMPLETED" | "CANCELLED" | string;
 
@@ -328,8 +329,8 @@ function PurchaseReturnDetailReadOnly() {
       )
       .catch((e) =>
         notify({
-          title: "PDF generation failed",
-          body: e instanceof Error ? e.message : "Something went wrong.",
+          title: "PDF not made",
+          body: userErrorText(e, "Try again."),
           tone: "error",
         })
       );
@@ -466,7 +467,7 @@ function PurchaseReturnDetailReadOnly() {
       <div className="mx-auto max-w-lg px-4 py-16 text-center">
         <div className="mb-2 font-display text-[18px] font-extrabold text-err">Couldn't load purchase return</div>
         <p className="text-[13px] text-ink-muted">
-          {(detail.error as Error | undefined)?.message ?? "The return was not found."}
+          {userErrorText(detail.error, "The return was not found.")}
         </p>
         <div className="mt-4">
           <Button variant="secondary" onClick={goBack} icon={<ArrowLeft size={14} />}>

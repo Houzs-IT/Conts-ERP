@@ -37,6 +37,7 @@ import styles from './SalesOrderDetail.module.css';
 import { PageHeader } from '../../components/Layout';
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { DateField } from "../../vendor/scm/components/DateField";
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -227,7 +228,7 @@ export const SoFromProducts = () => {
         const res = await createSo.mutateAsync(specToBody(s));
         created.push(res.docNo);
       } catch (e) {
-        errors.push({ name: s.customerName, msg: e instanceof Error ? e.message : 'Something went wrong.' });
+        errors.push({ name: s.customerName, msg: userErrorText(e, 'This sales order was not created. Refresh to check, then try again.') });
       }
       setProgress((p) => ({ done: p.done + 1, total: p.total }));
     }

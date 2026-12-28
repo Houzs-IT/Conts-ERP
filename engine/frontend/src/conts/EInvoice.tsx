@@ -17,6 +17,7 @@ import {
   type EInvoiceSettings, type EInvoiceSeller, type OutboxRow, type OutboxStatus,
 } from "./einvoiceQueries";
 import { fmtDate } from "../vendor/shared/format";
+import { userErrorText } from "../lib/error-sentences";
 
 const rm = (sen: number): string => (sen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const STATUS_COLOR: Record<OutboxStatus, string> = {
@@ -64,7 +65,7 @@ export function EInvoice() {
     setRecheck(null);
     refresh.mutate(undefined, {
       onSuccess: (r) => setRecheck({ ok: true, text: r.remaining > 0 ? `${r.refreshed} checked, ${r.remaining} still to go: press Re-check all again.` : `${r.refreshed} checked. All up to date.` }),
-      onError: (err) => setRecheck({ ok: false, text: refusalOf(err).message ?? (err instanceof Error ? err.message : "The re-check failed.") }),
+      onError: (err) => setRecheck({ ok: false, text: refusalOf(err).message ?? userErrorText(err, "The re-check failed.") }),
     });
   };
 
@@ -87,7 +88,7 @@ export function EInvoice() {
       setNote({ text: left > 0 ? `Saved. ${left} waiting e-invoices still to re-check: press Re-check all.` : "Saved. Waiting e-invoices were checked again.", ok: true });
     } catch (err) {
       const r = refusalOf(err) as { message?: string; field?: string };
-      setNote({ field: r.field, text: r.message ?? (err instanceof Error ? err.message : "The settings could not be saved.") });
+      setNote({ field: r.field, text: r.message ?? userErrorText(err, "The settings could not be saved.") });
     }
   };
 

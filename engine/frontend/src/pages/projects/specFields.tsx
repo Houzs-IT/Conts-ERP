@@ -4,6 +4,7 @@ import { useToast } from "../../hooks/useToast";
 import { api } from "../../api/client";
 import { cn } from "../../lib/utils";
 import type { FinanceLine } from "./types";
+import { userErrorText } from "../../lib/error-sentences";
 
 // Shared className for every editable input in the strip — keeps
 // dropdowns + text inputs + date inputs visually identical.
@@ -64,7 +65,7 @@ export function QuickRentalField({
       toast.success("Rental updated");
       onSaved();
     } catch (e) {
-      toast.error((e as { message?: string } | null)?.message || "Failed to save rental");
+      toast.error(userErrorText((e as { message?: string } | null)?.message, "Failed to save rental"));
     } finally {
       setSaving(false);
     }

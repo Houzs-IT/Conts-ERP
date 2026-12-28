@@ -20,7 +20,7 @@
 //   is kept verbatim.
 // ---------------------------------------------------------------------------
 
-import { sentenceForCode, wordsAndNextStep } from '../../../lib/error-sentences';
+import { plainFieldWords, sentenceForCode, wordsAndNextStep } from '../../../lib/error-sentences';
 import { serviceConfirm } from './dialog-service';
 import { describeRefusal } from './refusal-detail';
 import {
@@ -823,9 +823,9 @@ export function humanApiError(status: number, body: string): string {
     const withoutTail = (r: string) => r.replace(/\s*\([^()]*\)\s*(\.?)\s*$/, '$1').trim();
     const sayable = (raw: unknown): string | null => {
       if (typeof raw !== 'string') return null;
-      if (isPlain(raw)) return raw;
+      if (isPlain(raw)) return plainFieldWords(raw);
       const trimmed = withoutTail(raw);
-      return trimmed !== raw && isPlain(trimmed) ? trimmed : null;
+      return trimmed !== raw && isPlain(trimmed) ? plainFieldWords(trimmed) : null;
     };
     // 1. Known error code → curated plain message.
     if (typeof j.error === 'string') {

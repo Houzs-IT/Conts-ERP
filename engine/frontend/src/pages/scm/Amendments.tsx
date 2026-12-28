@@ -58,6 +58,7 @@ import { FilterPills } from '../../components/FilterPills';
 import { useStaffLookup } from '../../hooks/useStaffLookup';
 import { customerRefOf } from '../../lib/customer-ref';
 import { VoRowLines, voContract, voPoImpact, voSignedSen, voWhatChanged } from './renovationVoRow';
+import { userErrorText } from '../../lib/error-sentences';
 
 // SIMPLIFIED status filter (owner 2026-07-24; Rejected added 2026-09-17): Requested / Approved / Rejected / All.
 // The backend so_amendment_status enum still carries the granular two-gate values
@@ -336,7 +337,7 @@ export const Amendments = () => {
             <strong className="font-semibold">Failed to load VOs.</strong>{' '}
             {/* authedFetch already ran this through humanApiError, so `message`
                 is a plain sentence; the fallback covers a non-Error throw. */}
-            {error instanceof Error ? error.message : 'Something went wrong.'}
+            {userErrorText(error, 'This did not load. Try again.')}
           </div>
         )}
 

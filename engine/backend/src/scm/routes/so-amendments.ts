@@ -1009,7 +1009,7 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
     if (e instanceof Error && e.message.includes('so_line_over_delivered')) {
       return c.json({
         error: 'qty_below_delivered',
-        message: 'A Delivery Order has just shipped this Sales Order line. Its qty can no longer be cut below what was delivered. Refresh and check the order.',
+        message: 'A delivery order has just shipped this item, so the quantity cannot go below what was delivered. Refresh and check the order.',
         reason: e.message,
       }, 409);
     }

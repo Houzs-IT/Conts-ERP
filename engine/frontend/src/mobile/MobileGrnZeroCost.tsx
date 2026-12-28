@@ -36,6 +36,7 @@ import {
   type ZeroCostRefusal,
   type ZeroCostRefusalLine,
 } from "../vendor/scm/lib/zero-cost-refusal";
+import { userErrorText } from "../lib/error-sentences";
 
 /** What the operator decided about ONE refused line. */
 type Decision = { price: string; ack: boolean; reason: string };
@@ -117,7 +118,7 @@ export function MobileGrnZeroCostSheet({ grnId, refusal, onClose, onPosted }: {
       await authedFetch(`/grns/${encodeURIComponent(grnId)}/post`, { method: "PATCH" });
     },
     onSuccess: () => { onPosted(); onClose(); },
-    onError: (e) => setError(e instanceof Error ? e.message : "Couldn't post the goods receipt. Please try again."),
+    onError: (error) => setError(userErrorText(error, "Couldn't post the goods receipt. Please try again.")),
   });
 
   return (

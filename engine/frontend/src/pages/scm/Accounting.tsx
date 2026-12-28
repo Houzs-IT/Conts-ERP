@@ -63,6 +63,7 @@ import { OrdersToSignCard } from './OrdersToSignCard';
 import { PageHeader } from '../../components/Layout';
 import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import { DateField } from "../../vendor/scm/components/DateField";
+import { userErrorText } from '../../lib/error-sentences';
 
 
 // The ONE guarded centi→"RM …" formatter — returns "—" for an absent/non-finite
@@ -292,7 +293,7 @@ export const TrialBalanceTab = () => {
           color: 'var(--c-festive-b, #B8331F)',
         }}>
           <strong>The account balances could not be loaded, so this report is not a statement about the books.</strong>{' '}
-          {q.error instanceof Error ? q.error.message : 'Please try again.'}
+          {userErrorText(q.error, 'Please try again.')}
         </div>
       )}
       <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 'var(--space-3)' }}>
@@ -428,7 +429,7 @@ export const UnbookedPaymentsCard = ({ p }: { p: UnbookedPayments }) => {
             + 'Anything earlier is history that was deliberately left unbooked.'}
       </div>
 
-      {dry.isError && <div style={{ fontSize: 'var(--fs-13)', color: bad }}>The check could not run: {dry.error instanceof Error ? dry.error.message : String(dry.error)}</div>}
+      {dry.isError && <div style={{ fontSize: 'var(--fs-13)', color: bad }}>The check could not run: {userErrorText(dry.error, 'Try again.')}</div>}
       {dry.data && <DryRunResult r={dry.data} />}
       {bookable && !book.data && (
         <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'center' }}>
@@ -446,7 +447,7 @@ export const UnbookedPaymentsCard = ({ p }: { p: UnbookedPayments }) => {
           <span style={{ fontSize: 'var(--fs-12)', color: 'var(--c-ink-soft, #777)' }}>Nothing is written until you confirm.</span>
         </div>
       )}
-      {book.isError && <div style={{ fontSize: 'var(--fs-13)', color: bad }}>The booking could not run: {book.error instanceof Error ? book.error.message : String(book.error)}</div>}
+      {book.isError && <div style={{ fontSize: 'var(--fs-13)', color: bad }}>The booking could not run: {userErrorText(book.error, 'Refresh to check, then try again.')}</div>}
       {book.data && (
         <div style={{ fontSize: 'var(--fs-13)', color: book.data.failed.length > 0 ? bad : good, fontWeight: 600 }}>
           Booked {book.data.posted}, skipped {book.data.skipped}, refused {book.data.failed.length}

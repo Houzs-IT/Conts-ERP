@@ -47,6 +47,7 @@ import { PageHeader } from '../../components/Layout';
 import { StatCard } from '../../components/StatCard';
 import styles from './Inventory.module.css';
 import chrome from './SalesOrderDetail.module.css';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -535,9 +536,7 @@ export const StockCard = () => {
         {!movementsQ.isLoading && movementsQ.error ? (
           <div className="m-3 rounded-lg border border-err/40 bg-err/10 px-4 py-3 text-[13px] text-err">
             <strong>Failed to load.</strong>{' '}
-            {movementsQ.error instanceof Error
-              ? movementsQ.error.message
-              : String(movementsQ.error)}
+            {userErrorText(movementsQ.error, 'This did not load. Try again.')}
           </div>
         ) : (
           <DataTable<MovementRow>

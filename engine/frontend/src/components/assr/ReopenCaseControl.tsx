@@ -7,6 +7,7 @@ import { useState } from "react";
 import { RotateCcw } from "lucide-react";
 import { api } from "../../api/client";
 import { REOPEN_STAGE_OPTIONS } from "../../vendor/scm/lib/assr/reopen";
+import { userErrorText } from "../../lib/error-sentences";
 
 export function ReopenCaseControl({
   caseId,
@@ -40,7 +41,7 @@ export function ReopenCaseControl({
         setComplaint("");
         onReopened();
       })
-      .catch((e: unknown) => onError(e instanceof Error ? e.message : "Couldn't reopen the case"))
+      .catch((e: unknown) => onError(userErrorText(e, "Couldn't reopen the case")))
       .finally(() => setBusy(false));
   };
 

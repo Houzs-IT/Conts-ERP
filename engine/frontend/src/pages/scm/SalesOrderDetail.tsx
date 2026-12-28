@@ -220,6 +220,7 @@ import { useAddLineHandoff } from '../../vendor/scm/lib/useAddLineHandoff';
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
 import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
+import { userErrorText } from '../../lib/error-sentences';
 
 /** `rows` in the order `keys` names; rows it does not name keep their own order, after the named ones. */
 function sortByKeys<T extends { key: string }>(rows: readonly T[], keys: readonly string[]): T[] {
@@ -888,7 +889,7 @@ export const SalesOrderDetail = () => {
       const target = { doc: 'si' as const, docNo: invoiceId, key: invoiceId };
       await renderPrintBundle(target, await fetchPrintBundle(target), 'preview');
     } catch (e) {
-      void notify({ title: 'Invoice not printed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      void notify({ title: 'Invoice not printed', body: userErrorText(e, 'Try again.'), tone: 'error' });
     }
   }, [notify]);
 
@@ -1095,23 +1096,20 @@ export const SalesOrderDetail = () => {
      a blank form read as a broken order (owner, 3 Nov 2026). */
   const { problems: editBackendProblems } = useSoValidate(liveEditDraft, isEditing && !!header && (items.length === 0 || editedDraftGroups.length > 0));
   const blankStagedAddProblem = useCallback((pendingAction: 'saving' | 'submitting'): SaveProblem | null => {
-    const blankIndex = addingDrafts.findIndex((row) => !row.draft.itemCode.trim());
-    const blankRow = addingDrafts[blankIndex];
+    const blankRow = addingDrafts.find((row) => !row.draft.itemCode.trim());
     if (!blankRow) return null;
     const editedLiveItems = items.filter((it) => !it.cancelled && it.id in editingDrafts);
-    let lineNumber = editedLiveItems.length + blankIndex + 1;
     let roomName = '';
     if (renoLines) {
       const shownOrder = groupRoomRows(renoRooms, [
         ...editedLiveItems.map((it) => ({ key: it.id, room: renoRowRoom[it.id] ?? '', group: soItemFrozen(it) ? FROZEN_LINE_LABEL : undefined })),
         ...addingDrafts.map((row) => ({ key: row.key, room: renoRowRoom[row.key] ?? '' })),
       ]);
-      lineNumber = shownOrder.lineNumberOf.get(blankRow.key) ?? lineNumber;
       roomName = shownOrder.roomOf[blankRow.key] ?? '';
     }
     return {
       code: 'line_unpicked',
-      message: `Line ${lineNumber}${roomName ? ` (${roomName})` : ''} has no product picked. Pick one from the list, or remove that line before ${pendingAction}.`,
+      message: `An item${roomName ? ` (${roomName})` : ''} has no product picked. Pick one from the list, or remove it before ${pendingAction}.`,
       field: 'Line items',
     };
   }, [addingDrafts, items, editingDrafts, renoLines, renoRooms, renoRowRoom]);
@@ -1123,7 +1121,7 @@ export const SalesOrderDetail = () => {
     const blankAddProblem = saveTried ? blankStagedAddProblem('saving') : null;
     const blankLine = Object.values(editingDrafts).some((d) => !d.itemCode.trim());
     return [
-      ...(blankLine ? [{ code: 'line_unpicked', message: 'Every line must have a product selected before saving.', field: 'Line items' }] : []),
+      ...(blankLine ? [{ code: 'line_unpicked', message: 'Every item must have a product selected before saving.', field: 'Line items' }] : []),
       ...(blankAddProblem ? [blankAddProblem] : []),
     ];
   }, [editingDrafts, blankStagedAddProblem, saveTried]);
@@ -1199,7 +1197,7 @@ export const SalesOrderDetail = () => {
     const problems: SaveProblem[] = [
       ...serverProblems,
       ...(blankAddProblem ? [blankAddProblem] : []),
-      ...(blankLine ? [{ code: 'line_unpicked', message: 'Every line must have a product selected before saving.', field: 'Line items' }] : []),
+      ...(blankLine ? [{ code: 'line_unpicked', message: 'Every item must have a product selected before saving.', field: 'Line items' }] : []),
       ...(headerErr ? [{ code: 'date_invalid', message: headerErr, field: 'Dates' }] : []),
     ];
     if (problems.length > 0) {
@@ -1521,7 +1519,7 @@ export const SalesOrderDetail = () => {
     try {
       discount = contractDiscountSen(lines, items);
     } catch (e) {
-      setSaveError(e instanceof Error ? e.message : String(e));
+      setSaveError(userErrorText(e, 'The discount could not be worked out. Check the item prices and try again.'));
       return;
     }
     const { discountSen, discountRemark } = discount;
@@ -1589,7 +1587,7 @@ export const SalesOrderDetail = () => {
       });
     } catch (e) {
       setSavingOrder(false);
-      setSaveError(e instanceof Error ? e.message : 'Something went wrong.');
+      setSaveError(userErrorText(e, 'The changes were not saved. Refresh to check, then try again.'));
     }
   };
 
@@ -1741,7 +1739,7 @@ export const SalesOrderDetail = () => {
       const conflict = readVersionConflict((e as { body?: string } | undefined)?.body);
       if (conflict) { setVersionConflict(conflict); return; }
       // authed-fetch already humanises the API error to one plain sentence.
-      setSaveError(e instanceof Error ? e.message : 'Something went wrong.');
+      setSaveError(userErrorText(e, 'The amendment was not submitted. Refresh to check, then try again.'));
     }
   };
 
@@ -1806,7 +1804,7 @@ export const SalesOrderDetail = () => {
             cb?.onSuccess?.();
           },
           // Pass the raw Error too — its `.body` carries the aggregated problems.
-          onError:   (e) => cb?.onError?.(e instanceof Error ? e.message : 'Something went wrong.', e),
+          onError:   (error) => cb?.onError?.(userErrorText(error, 'The sales order was not saved. Refresh to check, then try again.'), error),
         },
       );
     },
@@ -2221,7 +2219,7 @@ export const SalesOrderDetail = () => {
     approveSo.mutate({ id: openAmendment.id }, {
       onError: (e) => notify({
         title: 'Could not approve the revision',
-        body: e instanceof Error ? e.message : 'Something went wrong.',
+        body: userErrorText(e, 'Refresh to check, then try again.'),
         tone: 'error',
       }),
       onSuccess: () => notify({ title: 'SO revision approved' }),
@@ -2321,7 +2319,7 @@ export const SalesOrderDetail = () => {
     } catch (e) {
       notify({
         title: 'Could not discard this draft',
-        body: `${e instanceof Error ? e.message : String(e)} Nothing was changed — please try again.`,
+        body: `${userErrorText(e, 'The draft was not discarded.')} Refresh to check before you try again.`,
         tone: 'error',
       });
     }
@@ -2358,9 +2356,7 @@ export const SalesOrderDetail = () => {
              so this arrives as a plain sentence. Re-mapping it here would be a
              second copy of that rule. */
           body: `${
-            printPaymentsQ.error instanceof Error
-              ? printPaymentsQ.error.message
-              : 'The payment records for this order could not be read.'
+            userErrorText(printPaymentsQ.error, 'The payment records for this order could not be read.')
           } Printing now would show the customer an empty Payments table.`,
           tone: 'error',
         });
@@ -2383,7 +2379,7 @@ export const SalesOrderDetail = () => {
         console.error('PDF generation failed:', e);
         notify({
           title: 'PDF generation failed',
-          body: `${e instanceof Error ? e.message : 'Something went wrong.'}`,
+          body: `${userErrorText(e, 'Try again.')}`,
           tone: 'error',
         });
       });
@@ -4611,7 +4607,7 @@ const SupplierConfirmForm = ({
         onSuccess: () => { notify({ title: 'Supplier confirmation recorded' }); onDone(); },
         onError: (e) => notify({
           title: 'Could not record the confirmation',
-          body: e instanceof Error ? e.message : 'Something went wrong.',
+          body: userErrorText(e, 'Refresh to check, then try again.'),
           tone: 'error',
         }),
       },
@@ -4733,7 +4729,7 @@ const AmendmentDiffModal = ({
           ) : error ? (
             <div className={styles.bannerWarn}>
               <strong>Could not load the changes.</strong>{' '}
-              {error instanceof Error ? error.message : 'Something went wrong.'}
+              {userErrorText(error, 'This did not load. Try again.')}
             </div>
           ) : lines.length === 0 && headerDiffs.length === 0 ? (
             /* Distinguish "nothing recorded" from "every recorded line is a

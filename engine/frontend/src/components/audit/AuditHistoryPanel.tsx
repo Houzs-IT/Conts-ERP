@@ -24,6 +24,7 @@ import {
 } from './audit-labels';
 import { historyRows } from './audit-rows';
 import styles from './AuditHistoryPanel.module.css';
+import { userErrorText } from '../../lib/error-sentences';
 
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
 
@@ -68,9 +69,9 @@ const relTime = (iso: string): string => {
    its own string rather than swallowed, because an unrenderable error is still
    better than a blank. */
 const reasonOf = (error: unknown): string => {
-  if (error instanceof Error && error.message) return error.message;
+  if (error instanceof Error && error.message) return userErrorText(error, 'no reason given');
   const s = typeof error === 'string' ? error : String(error ?? '');
-  return s && s !== '[object Object]' ? s : 'no reason given';
+  return userErrorText(s, 'no reason given');
 };
 
 export type AuditHistoryPanelProps = {

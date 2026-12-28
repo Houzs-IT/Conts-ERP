@@ -201,7 +201,7 @@ describe("the desktop page", () => {
     await screen.findByText(/could not be delivered/);
 
     await userEvent.click(screen.getByRole("button", { name: /Save address/i }));
-    expect(await screen.findByText(/Not saved: secret_too_short/)).toBeTruthy();
+    expect(await screen.findByText(/Not saved: The shared secret is too short\. Use a longer secret\./)).toBeTruthy();
   });
 
   it("reports what a connection test actually found", async () => {

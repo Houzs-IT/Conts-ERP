@@ -118,6 +118,7 @@ import { DocumentHistoryDrawer } from "./DocumentHistoryDrawer";
 import { isFocLine } from '../../vendor/scm/lib/foc-line';
 import { RenovationDocBlock, renoLineColumns, useRenoDocInfo } from "./RenovationDocInfo";
 import { siCancelBody, siHeroLabel } from "./salesInvoiceCancel";
+import { userErrorText } from "../../lib/error-sentences";
 // ─── Row shapes (subset — see SalesInvoiceDetail.tsx for the full 40-field
 // header) ───────────────────────────────────────────────────────────────
 
@@ -784,7 +785,7 @@ export function SalesInvoiceDetail() {
           void notify({ title: "Invoice updated", tone: "info" });
         },
         onError: (err) =>
-          notify({ title: "Update failed", body: err instanceof Error ? err.message : "Something went wrong.", tone: "error" }),
+          notify({ title: "Update failed", body: userErrorText(err, "Refresh to check, then try again."), tone: "error" }),
       },
     );
   };
@@ -859,7 +860,7 @@ export function SalesInvoiceDetail() {
       .catch((e) =>
         notify({
           title: "PDF generation failed",
-          body: e instanceof Error ? e.message : "Something went wrong.",
+          body: userErrorText(e, "Try again."),
           tone: "error",
         })
       );
@@ -982,7 +983,7 @@ export function SalesInvoiceDetail() {
       .catch((e) =>
         notify({
           title: "Failed to save payments",
-          body: e instanceof Error ? e.message : "Something went wrong.",
+          body: userErrorText(e, "Refresh to check, then try again."),
           tone: "error",
         })
       )
@@ -1164,8 +1165,7 @@ export function SalesInvoiceDetail() {
           Couldn't load sales invoice
         </div>
         <p className="text-[13px] text-ink-muted">
-          {(detail.error as Error | undefined)?.message ??
-            "The invoice was not found."}
+          {userErrorText(detail.error, "The invoice was not found.")}
         </p>
         <div className="mt-4">
           <Button variant="secondary" onClick={goBack} icon={<ArrowLeft size={14} />}>

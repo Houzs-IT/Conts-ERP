@@ -156,6 +156,7 @@ import {
   splitCategories,
   toggleCategory,
 } from "../lib/assrProductCategories";
+import { userErrorText } from "../lib/error-sentences";
 
 type StageFilter = "ALL" | AssrStage;
 
@@ -1067,7 +1068,7 @@ function CasesView({
                 "service-cases.csv"
               );
             } catch (e: any) {
-              toast.error(`Export failed: ${e?.message || e}`);
+              toast.error(userErrorText(e, "The export did not finish. Try again."));
             }
           }}
         >
@@ -1088,7 +1089,7 @@ function CasesView({
               toast.success(`Delivery orders refreshed — ${r.upserted} of ${r.fetched} updated`);
               list.reload();
             } catch (e: any) {
-              toast.error(e?.message || "Delivery orders could not be refreshed");
+              toast.error(userErrorText(e, "Delivery orders could not be refreshed"));
             } finally {
               setSyncingDo(false);
             }
@@ -1128,7 +1129,7 @@ function CasesView({
               setBulkSelected(new Set());
               list.reload();
             } catch (e: any) {
-              toast.error(e?.message || "Bulk archive failed");
+              toast.error(userErrorText(e, "Bulk archive failed"));
             }
           }}
           onUnarchive={async () => {
@@ -1144,7 +1145,7 @@ function CasesView({
               setBulkSelected(new Set());
               list.reload();
             } catch (e: any) {
-              toast.error(e?.message || "Bulk restore failed");
+              toast.error(userErrorText(e, "Bulk restore failed"));
             }
           }}
           onAssignToMe={
@@ -1161,7 +1162,7 @@ function CasesView({
                     setBulkSelected(new Set());
                     list.reload();
                   } catch (e: any) {
-                    toast.error(e?.message || "Bulk assign failed");
+                    toast.error(userErrorText(e, "Bulk assign failed"));
                   }
                 }
               : null
@@ -2633,7 +2634,7 @@ function CreatePanel({
       setSelectedItems(new Set());
       setItemQty({});
     } catch (e: any) {
-      toast.error(`Lookup failed: ${e?.message || e}`);
+      toast.error(userErrorText(e, "Couldn't look that up. Check the number and search again."));
     } finally {
       setLookingUp(false);
     }
@@ -2696,7 +2697,7 @@ function CreatePanel({
           );
           setLookupItems(res.items);
         } catch (e: any) {
-          toast.error(`Lookup failed: ${e?.message || e}`);
+          toast.error(userErrorText(e, "Couldn't look that up. Check the number and search again."));
         } finally {
           setLookingUp(false);
         }
@@ -2793,7 +2794,7 @@ function CreatePanel({
       if (errCode === 'duplicate_open_case' && typeof errMsg === 'string') {
         toast.error(errMsg);
       } else {
-        toast.error(`Failed: ${e?.message || e}`);
+        toast.error(userErrorText(e, "Couldn't save that change. Check the details and try again."));
       }
     } finally {
       setSubmitting(false);
@@ -3415,7 +3416,7 @@ function DetailContent({
       onUpdated();
       return true;
     } catch (e: any) {
-      toast.error(e?.message || "Transition failed");
+      toast.error(userErrorText(e, "Transition failed"));
       return false;
     } finally {
       setTransitioning(false);
@@ -3482,7 +3483,7 @@ function DetailContent({
       for (const f of accepted) await uploadAssrAttachment(id, f, category);
       toast.success(accepted.length > 1 ? `${accepted.length} files uploaded` : "File uploaded");
     } catch (err: any) {
-      toast.error(`Upload failed: ${err?.message || err}`);
+      toast.error(userErrorText(err, "The file did not upload. Check its size and try again."));
     } finally {
       setUploading(false);
       // Reload even on failure — earlier files of a batch may have saved.
@@ -3506,7 +3507,7 @@ function DetailContent({
       );
       setLookupItems(res.items);
     } catch (e: any) {
-      toast.error(`Lookup failed: ${e?.message || e}`);
+      toast.error(userErrorText(e, "Couldn't look that up. Check the number and search again."));
       setLookupItems([]);
     } finally {
       setLookupLoading(false);
@@ -3523,7 +3524,7 @@ function DetailContent({
       );
       setLookupItems(res.items);
     } catch (e: any) {
-      toast.error(`Lookup failed: ${e?.message || e}`);
+      toast.error(userErrorText(e, "Couldn't look that up. Check the number and search again."));
       setLookupItems([]);
     } finally {
       setLookupLoading(false);
@@ -3559,7 +3560,7 @@ function DetailContent({
       closeAddItem();
       detail.reload();
     } catch (e: any) {
-      toast.error(`Failed: ${e?.message || e}`);
+      toast.error(userErrorText(e, "Couldn't save that change. Check the details and try again."));
     }
   }
 
@@ -3568,7 +3569,7 @@ function DetailContent({
       await api.del(`/api/assr/${id}/items/${itemId}`);
       detail.reload();
     } catch (e: any) {
-      toast.error(`Failed: ${e?.message || e}`);
+      toast.error(userErrorText(e, "Couldn't save that change. Check the details and try again."));
     }
   }
 
@@ -3661,7 +3662,7 @@ function DetailContent({
                     detail.reload();
                     onUpdated();
                   } catch (e: any) {
-                    toast.error(e?.message || "Something went wrong. Please try again.");
+                    toast.error(userErrorText(e, "Something went wrong. Please try again."));
                   }
                 }}
               >
@@ -3678,7 +3679,7 @@ function DetailContent({
                     detail.reload();
                     onUpdated();
                   } catch (e: any) {
-                    toast.error(e?.message || "Something went wrong. Please try again.");
+                    toast.error(userErrorText(e, "Something went wrong. Please try again."));
                   }
                 }}
               >
@@ -3773,7 +3774,7 @@ function DetailContent({
               onUndo={() => void undoMove()}
               disabled={!!c.archived_at}
               subStatus={caseSubStatus(c)}
-              onSubChange={(k) => { patch({ sub_status: k }).catch((e: unknown) => toast.error(e instanceof Error ? e.message : "Couldn't switch sub-status")); }}
+              onSubChange={(value) => { patch({ sub_status: value }).catch((error: unknown) => toast.error(userErrorText(error, "Couldn't switch sub-status"))); }}
               voidReason={c.void_reason ?? null}
             />
             <StatusSummaryBar
@@ -3872,7 +3873,7 @@ function DetailContent({
                               toast.success(visible ? "Now visible to customer" : "Hidden from customer");
                               detail.reload();
                             } catch (e: any) {
-                              toast.error(e?.message || "Something went wrong. Please try again.");
+                              toast.error(userErrorText(e, "Something went wrong. Please try again."));
                             }
                           }}
                           onArchive={c.archived_at ? undefined : async () => {
@@ -3882,7 +3883,7 @@ function DetailContent({
                               toast.success("Archived");
                               detail.reload();
                             } catch (e: any) {
-                              toast.error(e?.message || "Something went wrong. Please try again.");
+                              toast.error(userErrorText(e, "Something went wrong. Please try again."));
                             }
                           }}
                         />
@@ -4163,7 +4164,7 @@ function DetailContent({
                       detail.reload();
                       onUpdated();
                     } catch (e: any) {
-                      toast.error(e?.message || "Failed to generate PO");
+                      toast.error(userErrorText(e, "Failed to generate PO"));
                     }
                   }}
                   className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-accent hover:underline"
@@ -5333,7 +5334,7 @@ function DetailContent({
                                   toast.success("Archived");
                                   detail.reload();
                                 } catch (e: any) {
-                                  toast.error(e?.message || "Something went wrong. Please try again.");
+                                  toast.error(userErrorText(e, "Something went wrong. Please try again."));
                                 }
                               }}
                               className="ml-auto rounded p-0.5 text-ink-muted opacity-0 transition-opacity hover:text-err group-hover:opacity-100"
@@ -6661,7 +6662,7 @@ function MilestoneAttachmentSlot({
       for (const f of accepted) await uploadAssrAttachment(caseId, f, category);
       toast.success(accepted.length > 1 ? `${accepted.length} files uploaded` : `${label} uploaded`);
     } catch (err: any) {
-      toast.error(err?.message || "Upload failed");
+      toast.error(userErrorText(err, "Upload failed"));
     } finally {
       setUploading(false);
       // Reload even on failure — earlier files of a batch may have saved.
@@ -6694,7 +6695,7 @@ function MilestoneAttachmentSlot({
                     toast.success("Archived");
                     detail.reload();
                   } catch (err: any) {
-                    toast.error(err?.message || "Something went wrong. Please try again.");
+                    toast.error(userErrorText(err, "Something went wrong. Please try again."));
                   }
                 }}
               />
@@ -6810,7 +6811,7 @@ function LogisticsRow({
       detail.reload();
       setEditing(false);
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setSaving(false);
     }
@@ -6932,7 +6933,7 @@ function LogisticsRow({
                   toast.success("Archived");
                   detail.reload();
                 } catch (e: any) {
-                  toast.error(e?.message || "Something went wrong. Please try again.");
+                  toast.error(userErrorText(e, "Something went wrong. Please try again."));
                 }
               }}
               className="rounded p-1 text-ink-muted opacity-0 transition-opacity hover:text-err group-hover:opacity-100"
@@ -7069,7 +7070,7 @@ function PrintMenu({
     try {
       await api.openHtml(path(v, e));
     } catch (e2: any) {
-      toast.error(e2?.message || "Failed to open print view");
+      toast.error(userErrorText(e2, "Failed to open print view"));
     }
   }
 
@@ -7085,7 +7086,7 @@ function PrintMenu({
     try {
       html = await api.getHtml(path(v, e));
     } catch (err: any) {
-      toast.error(err?.message || "Failed to load the print view");
+      toast.error(userErrorText(err, "Failed to load the print view"));
       return;
     }
     const frame = document.createElement("iframe");
@@ -7458,7 +7459,7 @@ function CostTrackingPanel({
       );
       setSuggestion(res);
     } catch (e: any) {
-      toast.error(e?.message || "Lookup failed");
+      toast.error(userErrorText(e, "Couldn't look that up. Check the number and search again."));
     } finally {
       setFetching(false);
     }
@@ -7481,7 +7482,7 @@ function CostTrackingPanel({
       toast.success("Cost updated");
       setSuggestion(null);
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setApplying(false);
     }
@@ -7724,7 +7725,7 @@ function PortalLinkRow({
       // The parent reload is async — optimistically tell the user it worked.
       toast.success("Portal link generated.");
     } catch (e: any) {
-      toast.error(e?.message || "Failed to generate link");
+      toast.error(userErrorText(e, "Failed to generate link"));
     } finally {
       setBusy(false);
     }
@@ -7802,7 +7803,7 @@ function SupplierPortalLinkRow({
       setLink(`${window.location.origin}/portal/supplier/${r.token}`);
       toast.success("Supplier link generated.");
     } catch (e: any) {
-      toast.error(e?.message || "Failed to generate link");
+      toast.error(userErrorText(e, "Failed to generate link"));
     } finally {
       setBusy(false);
     }
@@ -7883,7 +7884,7 @@ function SalesPortalLinkRow({
       setLink(`${window.location.origin}/portal/case/${assrSlug(assrNo)}/${r.token}`);
       toast.success("Sales link generated.");
     } catch (e: any) {
-      toast.error(e?.message || "Failed to generate link");
+      toast.error(userErrorText(e, "Failed to generate link"));
     } finally {
       setBusy(false);
     }
@@ -7961,7 +7962,7 @@ function SurveyLinkButton({ id, toast }: { id: number; toast: ReturnType<typeof 
       if (copied) toast.success("Survey link copied to clipboard");
       else toast.info("Survey link ready — copy it from the box below. Your browser wouldn't let us copy it for you.");
     } catch (e: any) {
-      toast.error(e?.message || "We couldn't create the survey link. Please try again.");
+      toast.error(userErrorText(e, "We couldn't create the survey link. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -8156,7 +8157,7 @@ function LogisticsForm({
       });
       onCreated();
     } catch (e: any) {
-      toast.error(`Failed: ${e?.message || e}`);
+      toast.error(userErrorText(e, "Couldn't save that change. Check the details and try again."));
     } finally {
       setSubmitting(false);
     }
@@ -8282,7 +8283,7 @@ function SupplierField({ c, id, detail, toast, onUpdated }: {
       detail.reload();
       onUpdated();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to set supplier");
+      toast.error(userErrorText(e, "Failed to set supplier"));
     } finally {
       setSaving(false);
     }
@@ -8310,7 +8311,7 @@ function SupplierField({ c, id, detail, toast, onUpdated }: {
       detail.reload();
       onUpdated();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to create supplier");
+      toast.error(userErrorText(e, "Failed to create supplier"));
     } finally {
       setSaving(false);
     }
@@ -8365,7 +8366,7 @@ function SupplierField({ c, id, detail, toast, onUpdated }: {
                   detail.reload();
                   onUpdated();
                 } catch (e: any) {
-                  toast.error(`Resolve failed: ${e?.message || e}`);
+                  toast.error(userErrorText(e, "The case was not resolved. Try again."));
                 }
               }}
               className="shrink-0 rounded-md border border-accent/40 bg-accent-soft/40 px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-accent transition-colors hover:bg-accent-soft/70"
@@ -8506,7 +8507,7 @@ function ItemQtyStepper({ caseId, item, disabled, onSaved, toast }: {
       await api.patch(`/api/assr/${caseId}/items/${item.id}`, { qty: clamped });
       onSaved();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to update quantity");
+      toast.error(userErrorText(e, "Failed to update quantity"));
     } finally {
       setSaving(false);
     }
@@ -8566,7 +8567,7 @@ function ItemCartonStepper({ caseId, item, disabled, onSaved, toast }: {
       await api.patch(`/api/assr/${caseId}/items/${item.id}`, { qty_carton: clamped });
       onSaved();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to update carton quantity");
+      toast.error(userErrorText(e, "Failed to update carton quantity"));
     } finally {
       setSaving(false);
     }
@@ -8646,7 +8647,7 @@ function ItemRemarkInput({ caseId, item, field, label, placeholder, disabled, on
       toast.success(`${label} remark saved`);
       onSaved();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to save remark");
+      toast.error(userErrorText(e, "Failed to save remark"));
     }
   }
 
@@ -8889,9 +8890,7 @@ function StaffLightbox({
       .catch((e: unknown) => {
         if (revoked) return;
         setLoadError(
-          e instanceof Error && e.message
-            ? e.message
-            : "We couldn't load this attachment. Please try again.",
+          userErrorText(e, "We couldn't load this attachment. Please try again."),
         );
       });
     return () => { revoked = true; if (url) URL.revokeObjectURL(url); };

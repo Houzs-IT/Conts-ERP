@@ -6,6 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { serviceNotify } from './dialog-service';
+import { userErrorText } from '../../../lib/error-sentences';
 
 export type StateWarehouseMapping = {
   id:          string;
@@ -61,7 +62,7 @@ export function useUpsertStateWarehouseMapping() {
          reverted edit misroutes real goods. */
       serviceNotify({
         title: 'Warehouse mapping not saved',
-        body: err instanceof Error ? err.message : 'Something went wrong.',
+        body: userErrorText(err, 'Refresh to check, then try again.'),
         tone: 'error',
       });
     },

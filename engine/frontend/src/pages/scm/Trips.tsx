@@ -97,6 +97,7 @@ import { useTripLatestLocations } from '../../vendor/scm/lib/trip-locations-quer
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
 import { DateField } from "../../vendor/scm/components/DateField";
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
 
@@ -291,7 +292,7 @@ export function Trips() {
         if (!depot) gaps.push({ date: g.date, label: null });
         else if (r.configured && !r.depot) gaps.push({ date: g.date, label: depot.label });
       } catch (e) {
-        failures.push(`${g.date} (${e instanceof Error ? e.message : 'Something went wrong.'})`);
+        failures.push(`${g.date} (${userErrorText(e, 'Refresh to check, then try again.')})`);
       }
     }
     setProposing(false);
@@ -413,7 +414,7 @@ export function Trips() {
         body: `${km(r.totalDistanceMetres)} · ${mins(r.totalDurationSeconds)} driving${apply ? ' — stop order and ETAs saved.' : ' — nothing saved yet.'}`,
       });
     } catch (e) {
-      notify({ title: 'Optimise failed', body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      notify({ title: 'Optimise failed', body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 

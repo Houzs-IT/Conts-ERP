@@ -51,6 +51,7 @@ import { fmtMoneySen } from '@2990s/shared';
 import { afterCreatePath, sourceDocPath } from '../../lib/returnToSource';
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from '../../lib/addressLineCopy';
 import { GrowingTextarea } from '../../vendor/scm/components/GrowingTextarea';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -312,7 +313,7 @@ export const DeliveryReturnNew = () => {
           /* Click sweep G18: Transfer from Delivery Order on the returns list opens the new return, not the DO. */
           navigate(afterCreatePath(`/scm/delivery-returns/${res.id}`, fromList ? null : sourceDocPath.deliveryOrder(fromDo)));
         },
-        onError: (err) => notify({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+        onError: (err) => notify({ title: 'Save failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
       }),
     );
     })();

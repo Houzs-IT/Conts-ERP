@@ -137,6 +137,7 @@ import {
 import { fmtDate, fmtDateTime, fmtTime as fmtClock } from "../../vendor/shared/format";
 import { appendUniqueById } from "../../lib/appendUniqueById";
 import { mytDayOf, todayMyt } from "../../vendor/scm/lib/dates";
+import { userErrorText } from "../../lib/error-sentences";
 
 type MailThreadRow = {
   id: string;
@@ -1720,7 +1721,7 @@ export function MailInbox() {
                   deleteDraft(d.id);
                   toast.success("Draft discarded.");
                 } catch (error) {
-                  toast.error(error instanceof Error ? error.message : "Draft could not be discarded. Please try again.");
+                  toast.error(userErrorText(error, "Draft could not be discarded. Please try again."));
                 }
               }}
             />

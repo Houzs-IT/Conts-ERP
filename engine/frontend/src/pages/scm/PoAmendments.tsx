@@ -43,6 +43,7 @@ import { AMENDMENT_APPROVER_LABEL } from '../../vendor/scm/lib/amendment-approve
 import { PageHeader } from '../../components/Layout';
 import { FilterPills } from '../../components/FilterPills';
 import { useStaffLookup } from '../../hooks/useStaffLookup';
+import { userErrorText } from '../../lib/error-sentences';
 
 // SIMPLIFIED status filter (owner 2026-07-24; Rejected added 2026-09-17): Requested /
 // Approved / Rejected / All — the same shared chip list as the SO amendment queue.
@@ -191,7 +192,7 @@ export const PoAmendments = () => {
         {error && !isLoading && (
           <div className="rounded-lg border border-err/40 bg-err/10 px-4 py-2.5 text-[12.5px] text-err">
             <strong className="font-semibold">Failed to load amendments.</strong>{' '}
-            {error instanceof Error ? error.message : 'Something went wrong.'}
+            {userErrorText(error, 'This did not load. Try again.')}
           </div>
         )}
 

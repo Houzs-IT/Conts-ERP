@@ -14,6 +14,7 @@
 // ----------------------------------------------------------------------------
 import type { ReactNode } from 'react';
 import { parseSaveProblems, type SaveProblem } from '../lib/authed-fetch';
+import { userErrorText } from '../../../lib/error-sentences';
 
 export function SaveProblemsList({ problems }: { problems: SaveProblem[] }) {
   return (
@@ -73,5 +74,5 @@ export async function notifySaveProblems(
     });
     return;
   }
-  onOther(err instanceof Error ? err.message : genericMessage);
+  onOther(userErrorText(err, genericMessage));
 }

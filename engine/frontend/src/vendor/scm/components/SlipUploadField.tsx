@@ -5,6 +5,7 @@ import {
   uploadSlipFull, type SlipUploadPhase,
 } from '../lib/slip';
 import paymentsStyles from '../../../pages/scm/Payments.module.css';
+import { userErrorText } from '../../../lib/error-sentences';
 
 const IMAGE_SLIP_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
@@ -86,7 +87,7 @@ export function SlipUploadField({
       setPhase('done');
       onConfirmed(result.uploadSessionId);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Upload failed.');
+      setErrorMsg(userErrorText(err, 'Upload failed.'));
       setPhase('error'); onCleared();
     }
   };

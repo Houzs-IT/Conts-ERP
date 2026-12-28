@@ -14,6 +14,7 @@ import { validatePasswordStrength } from "../lib/passwordStrength";
 import { AmbientSnow } from "../components/AmbientSnow";
 import { consumeCorrelated, correlatedFetch } from "../lib/requestCorrelation";
 import { readRememberedEmail } from "../lib/rememberedEmail";
+import { userErrorText } from "../lib/error-sentences";
 
 // NOTE: this module is lazy-loaded by auth/AuthGate.tsx — every screen here is
 // unauthenticated-only UI, kept out of the initial bundle on purpose. AuthGate
@@ -276,7 +277,7 @@ export function LoginScreen() {
          the old blanket "That code didn't work" here overwrote them all — the
          expired-challenge case told people to keep trying codes forever. Show
          the server's sentence; the fallback only covers a non-HTTP throw. */
-      setErr(e?.message || "That code didn't work — try the current code or a backup code.");
+      setErr(userErrorText(e, "That code didn't work. Try the current code or a backup code."));
     } finally {
       setBusy(false);
     }
@@ -488,7 +489,7 @@ export function BootstrapScreen() {
     try {
       await bootstrap(email, name, password);
     } catch (e: any) {
-      setErr(e?.message || "We couldn't create the owner account. Please try again.");
+      setErr(userErrorText(e, "We couldn't create the owner account. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -615,7 +616,7 @@ export function AcceptInviteScreen() {
       // invite-only tree into the authenticated staff/mobile shell.
       navigate("/", { replace: true });
     } catch (e: any) {
-      setErr(e?.message || "Couldn't accept invitation");
+      setErr(userErrorText(e, "Couldn't accept invitation"));
     } finally {
       setBusy(false);
     }

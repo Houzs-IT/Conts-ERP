@@ -43,6 +43,7 @@ import { PageHeader } from '../../components/Layout';
 import { DateField } from "../../vendor/scm/components/DateField";
 import { StaffMultiPick } from '../../vendor/scm/components/StaffMultiPick';
 import { useCategoryOptions } from '../../vendor/scm/lib/renovation-catalog-queries';
+import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -155,7 +156,7 @@ export const StockTakeNew = () => {
       },
       {
         onSuccess: (res) => navigate(`/scm/stock-takes/${res.id}`),
-        onError:   (err) => notify({ title: 'Create failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+        onError:   (err) => notify({ title: 'Create failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
       },
     );
   };

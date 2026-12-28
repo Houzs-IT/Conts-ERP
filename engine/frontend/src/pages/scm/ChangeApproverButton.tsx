@@ -19,6 +19,7 @@ import { useNotify } from "../../vendor/scm/components/NotifyDialog";
 import { humanApiError } from "../../vendor/scm/lib/authed-fetch";
 import { useChangeAmendmentLane } from "../../vendor/scm/lib/so-amendment-queries";
 import { soAmendmentApprover, AMENDMENT_APPROVER_LABEL, SO_AMENDMENT_LANE_APPROVE_PERM } from "../../vendor/scm/lib/amendment-approver";
+import { userErrorText } from "../../lib/error-sentences";
 
 export type AmendmentLaneKey = "LINES" | "DELIVERY" | "PRICE";
 
@@ -45,7 +46,7 @@ const deskOf = (lane: AmendmentLaneKey) => AMENDMENT_APPROVER_LABEL[soAmendmentA
 const plainError = (e: unknown): string => {
   const err = (e ?? {}) as { status?: number; body?: string; message?: string };
   if (typeof err.status === "number" && typeof err.body === "string") return humanApiError(err.status, err.body);
-  return err.message ?? "Something went wrong. Please try again.";
+  return userErrorText(err, "Something went wrong. Please try again.");
 };
 
 export function ChangeApproverButton({ amendment, variant }: {

@@ -23,6 +23,7 @@ import { FormalInvoiceControl, formalInvoiceLine } from "./FormalInvoiceControl"
 import { projectLabel } from "./Pickers";
 import { useProjectOptions } from "./projectLimitQueries";
 import styles from "../pages/scm/SalesOrderDetail.module.css";
+import { userErrorText } from "../lib/error-sentences";
 
 const ringgitToSen = (v: string): number | null => {
   const n = Number(v.replace(/[,\s]/g, "").replace(/^RM/i, ""));
@@ -56,7 +57,7 @@ export function PettyCashFloat() {
       const failed = (res.results as Array<{ ok: boolean; message?: string }> | undefined)?.filter((x) => !x.ok) ?? [];
       if (failed.length) setNote(failed.map((x) => x.message ?? "Not checked.").join(" "));
       return res;
-    } catch (e) { setNote(e instanceof Error ? e.message : "Not saved."); return null; }
+    } catch (e) { setNote(userErrorText(e, "Not saved.")); return null; }
   };
 
   const f = q.data?.float;

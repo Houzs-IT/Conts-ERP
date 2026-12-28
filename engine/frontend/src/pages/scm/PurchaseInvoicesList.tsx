@@ -81,6 +81,7 @@ import { usePrintDocument } from "../../components/scm/PrintChainProvider";
 import { purchaseInvoicePrintChain } from "../../lib/printChain";
 import { OVERDUE_CLASS, isPastDue } from "../../lib/tableHighlight";
 import { isBlankCell } from "../../lib/phoneCard";
+import { userErrorText } from "../../lib/error-sentences";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -601,7 +602,7 @@ function PiLinesExpansion({ id }: { id: string }) {
         isLoading={detailQ.isLoading}
         coverage={coverageStateOf(covQ)}
         isError={Boolean(detailQ.error)}
-        errorMessage={detailQ.error instanceof Error ? detailQ.error.message : null}
+        errorMessage={detailQ.error ? userErrorText(detailQ.error, "This list did not load. Try again.") : null}
         lines={lines}
         emptyLabel="No lines on this purchase invoice."
         showAssignment
@@ -790,7 +791,7 @@ export function PurchaseInvoicesList() {
     linesOf: (r: PiRow): readonly PiListLine[] => r.lines ?? [],
     sheetName: "Purchase Invoices",
     onError: (e: Error) => {
-      void notify({ title: "Export failed", body: e.message || "The export could not be completed.", tone: "error" });
+      void notify({ title: "Export failed", body: userErrorText(e, "The export could not be completed."), tone: "error" });
     },
   };
 
@@ -875,7 +876,7 @@ export function PurchaseInvoicesList() {
     } catch (e) {
       notify({
         title: "PDF generation failed",
-        body: e instanceof Error ? e.message : "Something went wrong.",
+        body: userErrorText(e, "Try again."),
         tone: "error",
       });
     } finally {
@@ -907,7 +908,7 @@ export function PurchaseInvoicesList() {
       onError: (e) =>
         notify({
           title: `Couldn't confirm ${r.invoice_number}`,
-          body: `${e instanceof Error ? e.message : "Something went wrong."} The invoice is unchanged — please try again.`,
+          body: `${userErrorText(e, "The system did not say why.")} The invoice is unchanged. Please try again.`,
           tone: "error",
         }),
     });
@@ -926,7 +927,7 @@ export function PurchaseInvoicesList() {
       onError: (e) =>
         notify({
           title: `Couldn't cancel ${r.invoice_number}`,
-          body: `${e instanceof Error ? e.message : "Something went wrong."} The invoice is unchanged — please try again.`,
+          body: `${userErrorText(e, "The system did not say why.")} The invoice is unchanged. Please try again.`,
           tone: "error",
         }),
     });
@@ -1301,7 +1302,7 @@ export function PurchaseInvoicesList() {
         </div>
 
         <div className="md:hidden">
-          {error ? <ListErrorPanel message={(error as Error).message} /> : searchTransition.resultsAreStale ? <SearchPendingPanel label={searchTransition.statusText} /> : <CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />}
+          {error ? <ListErrorPanel message={userErrorText(error, "This list did not load. Try again.")} /> : searchTransition.resultsAreStale ? <SearchPendingPanel label={searchTransition.statusText} /> : <CardsGrid rows={rows} onOpen={(value) => setSelected(value)} />}
           {!searchTransition.resultsAreStale && <div className="pb-24">
             <ListPager
               page={page}
@@ -1358,7 +1359,7 @@ export function PurchaseInvoicesList() {
                 onFilteredRowsChange={visible.onFilteredRowsChange}
                 onColFiltersChange={onColFiltersChange}
                 loading={listLoading}
-                error={error ? (error as Error).message ?? "Failed to load" : null}
+                error={error ? userErrorText(error, "Failed to load") : null}
                 columns={columns}
                 getRowKey={(r) => r.id}
                 getRowClassName={(r) =>
@@ -1429,7 +1430,7 @@ export function PurchaseInvoicesList() {
                   )}
                 </div>
               </div>
-              {error ? <ListErrorPanel message={(error as Error).message} /> : searchTransition.resultsAreStale ? <SearchPendingPanel label={searchTransition.statusText} /> : <><CardsGrid rows={rows} onOpen={(r) => setSelected(r)} />
+              {error ? <ListErrorPanel message={userErrorText(error, "This list did not load. Try again.")} /> : searchTransition.resultsAreStale ? <SearchPendingPanel label={searchTransition.statusText} /> : <><CardsGrid rows={rows} onOpen={(value) => setSelected(value)} />
               <ListPager
                 page={page}
                 pageSize={pageSize}

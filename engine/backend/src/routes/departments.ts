@@ -91,7 +91,7 @@ app.post("/", requirePermission("users.manage"), async (c) => {
   // unique across departments regardless of case.
   const codeGiven = body.code != null && String(body.code).trim() !== "";
   const code = codeGiven ? normaliseCode(body.code) : null;
-  if (codeGiven && !code) return c.json({ error: "code must be 2–4 letters (e.g. OPS, FIN)" }, 400);
+  if (codeGiven && !code) return c.json({ error: "The department code must be 2 to 4 letters, for example OPS or FIN." }, 400);
 
   const db = getDb(c.env);
   // Name is UNIQUE — fail fast on dupes (idempotent create plays
@@ -139,7 +139,7 @@ app.post("/", requirePermission("users.manage"), async (c) => {
  */
 app.patch("/:id", requirePermission("users.manage"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
 
   const body = await c.req.json<{
     name?: string;
@@ -163,7 +163,7 @@ app.patch("/:id", requirePermission("users.manage"), async (c) => {
       set.code = null;
     } else {
       const code = normaliseCode(body.code);
-      if (!code) return c.json({ error: "code must be 2–4 letters (e.g. OPS, FIN)" }, 400);
+      if (!code) return c.json({ error: "The department code must be 2 to 4 letters, for example OPS or FIN." }, 400);
       const holder = await codeTakenBy(getDb(c.env), code);
       if (holder != null && holder !== id) {
         return c.json({ error: `Code ${code} is already used by another department` }, 409);
@@ -192,14 +192,14 @@ app.patch("/:id", requirePermission("users.manage"), async (c) => {
     } else {
       const leadId = Number(body.lead_user_id);
       if (!Number.isInteger(leadId) || leadId <= 0) {
-        return c.json({ error: "lead_user_id must be a user id or null" }, 400);
+        return c.json({ error: "Choose a department head from the list, or leave it empty." }, 400);
       }
       const leadRow = await getDb(c.env)
         .select({ id: users.id })
         .from(users)
         .where(eq(users.id, leadId))
         .limit(1);
-      if (leadRow.length === 0) return c.json({ error: "lead_user_id is not a known user" }, 400);
+      if (leadRow.length === 0) return c.json({ error: "That department head is not a known user. Choose one from the list." }, 400);
       set.lead_user_id = leadId;
     }
   }
@@ -210,7 +210,7 @@ app.patch("/:id", requirePermission("users.manage"), async (c) => {
     } else {
       const target = Number(body.headcount_target);
       if (!Number.isInteger(target) || target < 0) {
-        return c.json({ error: "headcount_target must be a non-negative whole number or null" }, 400);
+        return c.json({ error: "The headcount target must be a whole number, 0 or more, or empty." }, 400);
       }
       set.headcount_target = target;
     }
@@ -238,7 +238,7 @@ app.patch("/:id", requirePermission("users.manage"), async (c) => {
  */
 app.delete("/:id", requirePermission("users.manage"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
 
   const db = getDb(c.env);
   const existing = await db

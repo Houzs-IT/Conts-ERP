@@ -54,7 +54,7 @@ fabricTierAddonConfig.get('/', async (c) => {
   )
     .maybeSingle();
   if (error) return c.json({ error: 'fetch_failed', reason: error.message }, 500);
-  if (!data) return c.json({ error: 'not_configured', reason: 'no fabric_tier_addon_config for this company' }, 404);
+  if (!data) return c.json({ error: 'not_configured', reason: 'Fabric tier add-ons are not set up for this company yet. Ask an admin to set them up.' }, 404);
   return c.json({
     sofaTier2Delta:     data.sofa_tier2_delta,
     sofaTier3Delta:     data.sofa_tier3_delta,

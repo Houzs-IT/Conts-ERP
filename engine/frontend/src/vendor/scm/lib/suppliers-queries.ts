@@ -6,6 +6,7 @@
 // (auth now lives entirely in authed-fetch via localStorage). Everything else
 // is verbatim.
 
+import { userErrorText } from '../../../lib/error-sentences';
 import { useMemo } from 'react';
 import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
@@ -640,7 +641,7 @@ export async function deleteBindingsInBatches(
     outcomes.forEach((outcome, index) => {
       const bindingId = batch[index] ?? '';
       if (outcome.status === 'fulfilled') deletedIds.push(bindingId);
-      else failures.push({ id: bindingId, message: outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason) });
+      else failures.push({ id: bindingId, message: userErrorText(outcome.reason, 'This price link was not removed. Refresh to check, then try again.') });
     });
   }
   return { deletedIds, failures };

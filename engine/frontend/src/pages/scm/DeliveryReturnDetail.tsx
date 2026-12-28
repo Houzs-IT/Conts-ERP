@@ -63,6 +63,7 @@ import { DetailLoadFailure } from "./DetailLoadFailure";
 import { useDrRelationshipMap } from "./sales-doc-relationship-map";
 import { ActivityRow, AsideCard, Divider, Field, initialsOf, KeyDateRow, PersonRow } from "./soDetailParts";
 import styles from "./SalesOrderDetail.module.css";
+import { userErrorText } from "../../lib/error-sentences";
 
 type DrHeader = {
   id: string;
@@ -264,8 +265,6 @@ const linePatchOf = (draft: SoLineDraft): Record<string, unknown> => ({
   notes: draft.remark,
 });
 
-const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
 type ReturnEditor = {
   form: HeaderForm | null;
   patchForm: (patch: Partial<HeaderForm>) => void;
@@ -321,17 +320,19 @@ function useReturnEditor({ header, items, isEditing, onSaved }: {
       return;
     }
     setIsSaving(true);
-    let failurePrefix = "";
+    let didHeaderSave = false;
     try {
       await updateHeader.mutateAsync({ id: header.id, ...headerPatchOf(form) });
-      failurePrefix = "Lines failed to save: ";
+      didHeaderSave = true;
       await Promise.all(
         [...lineDrafts].map(([lineId, draft]) =>
           updateLine.mutateAsync({ id: header.id, itemId: lineId, ...linePatchOf(draft) })),
       );
       onSaved();
     } catch (error) {
-      setSaveError(`${failurePrefix}${messageOf(error)}`);
+      setSaveError(didHeaderSave
+        ? `The items were not saved. ${userErrorText(error, "Check them and try again.")}`
+        : userErrorText(error, "The return was not saved. Check the details and try again."));
     } finally {
       setIsSaving(false);
     }
@@ -914,7 +915,7 @@ function useReturnPrint(header: DrHeader | null, items: DrItem[]) {
           })),
           { action },
         ))
-      .catch((error: unknown) => notify({ title: "PDF generation failed", body: messageOf(error), tone: "error" }));
+      .catch((error: unknown) => notify({ title: "PDF generation failed", body: userErrorText(error, "Try again."), tone: "error" }));
   };
   const print = usePrintPreview(deliverPrintPdf);
   useOpenPrintPreviewFromUrl(print.openPreview, !!header);

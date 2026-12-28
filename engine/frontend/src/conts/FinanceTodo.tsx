@@ -15,6 +15,7 @@ import { fmtDate, fmtSen } from "../vendor/shared/format";
 import { canUseLedger } from "./ledger";
 import styles from "./FinanceTodo.module.css";
 import { useFinanceTodo, type FinanceTodo, type TodoCheck, type TodoGroup, type TodoIcon, type TodoJob, type TodoTone } from "./financeTodoQueries";
+import { userErrorText } from "../lib/error-sentences";
 
 const ICON: Record<TodoIcon, LucideIcon> = {
   upload: Upload, landmark: Landmark, send: Send, wallet: Wallet, receipt: Receipt, "alert-triangle": AlertTriangle,
@@ -148,7 +149,7 @@ export function FinanceTodoPage() {
           </div>
         )}
       />
-      {q.isError && <div className={styles.problem}>To do could not be read — {q.error instanceof Error ? q.error.message : "try again"}.</div>}
+      {q.isError && <div className={styles.problem}>To do could not be read. {userErrorText(q.error, "Try again.")}</div>}
       {data && data.problems.length > 0 && (
         <div className={styles.problem}>Some of it could not be read, so it is not listed: {data.problems.join(" · ")}.</div>
       )}

@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { fmtDateTime, fmtSen } from '../../vendor/shared/format';
 import { useStockClose, useRunStockClose, type StockCloseRun } from './accounting-phase1-queries';
 import { DataTable, type Column } from '../../components/DataTable';
+import { userErrorText } from '../../lib/error-sentences';
 
 const cardStyle: React.CSSProperties = {
   padding: 'var(--space-4)',
@@ -99,7 +100,7 @@ export const StockCloseTab = () => {
           </div>
           {runClose.isError && (
             <div style={{ fontSize: 'var(--fs-13)', color: 'var(--c-danger, #a33)', marginTop: 6 }}>
-              {String((runClose.error as { message?: string } | null)?.message ?? 'The run failed.')}
+              {String(userErrorText((runClose.error as { message?: string } | null)?.message, 'The run failed.'))}
             </div>
           )}
         </div>

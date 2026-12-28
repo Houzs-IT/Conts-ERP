@@ -70,6 +70,7 @@ import { useSetBreadcrumbs } from "../../hooks/useBreadcrumbs";
 import { PrintPreviewModal, usePrintPreview } from "../../components/scm/PrintPreviewModal";
 import type { PdfAction } from "../../vendor/scm/lib/pdf-common";
 import { cn } from "../../lib/utils";
+import { userErrorText } from "../../lib/error-sentences";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -87,7 +88,7 @@ const plainError = (e: unknown): string => {
   if (typeof err?.status === "number" && typeof err?.body === "string") {
     return humanApiError(err.status, err.body);
   }
-  return err?.message ?? "Something went wrong. Please try again.";
+  return userErrorText(err, "Something went wrong. Please try again.");
 };
 
 // ─── Revision-status hero (2 stages: Requested -> Approved) ──────────────────
@@ -323,7 +324,7 @@ export function PoAmendmentDetail() {
       supplierName: null,
     });
     return Promise.resolve(generateAmendmentPdf(input, { action })).catch((e: unknown) =>
-      notify({ title: "PDF generation failed", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" }),
+      notify({ title: "PDF generation failed", body: userErrorText(e, "Try again."), tone: "error" }),
     );
   };
   const print = usePrintPreview(deliverPrintPdf);
@@ -462,7 +463,7 @@ export function PoAmendmentDetail() {
           Couldn't load this amendment
         </div>
         <p className="text-[13px] text-ink-muted">
-          {(error as Error | undefined)?.message ?? "The amendment was not found."}
+          {userErrorText(error, "The amendment was not found.")}
         </p>
         <div className="mt-4">
           <Button variant="secondary" onClick={goBack} icon={<ArrowLeft size={14} />}>

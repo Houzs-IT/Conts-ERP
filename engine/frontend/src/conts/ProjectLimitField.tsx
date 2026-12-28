@@ -5,6 +5,7 @@ import { useState } from "react";
 import { fmtSenPlain } from "../vendor/shared/format";
 import { useAskLimit, useProjectLimit } from "./projectLimitQueries";
 import { ProjectPicker } from "./Pickers";
+import { userErrorText } from "../lib/error-sentences";
 
 const BAD = "var(--c-festive-b, #b3261e)";
 
@@ -34,7 +35,7 @@ export function ProjectLimitField({ projectId, onChange, amountSen, disabled, ex
       setAsking(false);
       setReason("");
     } catch (e) {
-      setSent(e instanceof Error ? e.message : "The request was not sent.");
+      setSent(userErrorText(e, "The request was not sent."));
     }
   };
 
