@@ -155,3 +155,29 @@ describe('NumberInput — stepper (DEV-62 line qty)', () => {
     expect(screen.queryByLabelText('Increase')).toBeNull();
   });
 });
+
+describe('NumberInput with a unit', () => {
+  function UnitHarness() {
+    const [qty, setQty] = useState<number | null>(2);
+    return <NumberInput value={qty} sign="unsigned" decimal={false} step={1} min={1} unit="PANELSET" aria-label="n" onValueChange={setQty} />;
+  }
+
+  test('shows the unit, describes the box with it and draws no arrow buttons', () => {
+    render(<UnitHarness />);
+    const unitText = screen.getByTitle('PANELSET');
+    expect(unitText.textContent).toBe('PANELSET');
+    expect(box().getAttribute('aria-describedby')).toBe(unitText.id);
+    expect(screen.queryByLabelText('Increase')).toBeNull();
+    expect(screen.queryByLabelText('Decrease')).toBeNull();
+  });
+
+  test('ArrowUp / ArrowDown still step the value', () => {
+    render(<UnitHarness />);
+    fireEvent.focus(box());
+    fireEvent.keyDown(box(), { key: 'ArrowUp' });
+    expect(box().value).toBe('3');
+    fireEvent.keyDown(box(), { key: 'ArrowDown' });
+    fireEvent.keyDown(box(), { key: 'ArrowDown' });
+    expect(box().value).toBe('1');
+  });
+});

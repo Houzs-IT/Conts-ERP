@@ -30,7 +30,7 @@ function show(table: GridTable, widths: readonly number[] | null) {
 export function useGridColumns(table: GridTable) {
   useLayoutEffect(() => {
     const kept = readMyLineLayout(`grid-${table.name}`).widths;
-    const widths = table.columns.map((_, i) => kept[`c${i}`] ?? 0);
+    const widths = table.columns.map((column, columnIndex) => Math.max(kept[`c${columnIndex}`] ? column.least : 0, kept[`c${columnIndex}`] ?? 0));
     show(table, widths.every((w) => w > 0) ? widths : null);
   }, [table]);
 }
